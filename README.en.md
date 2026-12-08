@@ -6,7 +6,7 @@
 
 **Your agent finished the job. Now understand how it did it.**
 
-[![npm](https://img.shields.io/npm/v/%40kirkchinese%2Fdsh-citeciter?label=npm&color=2f6feb)](https://www.npmjs.com/package/@kirkchinese/dsh-citeciter) [![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.2%2B-0b2a5b)](#install) [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
+[![npm](https://img.shields.io/npm/v/%40kirkchinese%2Fdsh-citeciter?label=npm&color=2f6feb)](https://www.npmjs.com/package/@kirkchinese/dsh-citeciter) [![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.2%20%E2%80%93%200.2.2-0b2a5b)](#install) [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 
 [中文](README.md) · **English** · [Changelog](CHANGELOG.md) · [Issues](https://github.com/kirkchinese/CiteCiter/issues)
 
@@ -63,11 +63,12 @@ When on, Citer has a cheap model of your choice look at each completed turn of t
 
 ## Install
 
-CiteCiter needs DSH and a working model. It declares only the oldest DSH it supports, so DSH updates never refuse to load it; if an update changes an API Citer uses, the affected feature may fail until a fix ships. Citer is checked against the newest DSH every day. Pick the release for your DSH:
+CiteCiter needs DSH and a working model. It declares the DSH versions it has been verified on, so DSH outside that range refuses to load it instead of loading it and failing; Citer is checked against the newest DSH every day. DSH 0.2.3 prereleases changed APIs Citer uses and an adapted release is in progress; until it ships, use DSH 0.2.2 or earlier. Pick the release for your DSH:
 
 | DSH version | CiteCiter version |
 | --- | --- |
-| `0.2.0-rc.2` and every later release (the official Desktop and every later alpha, release candidate and final release) | `0.9.0-beta.13` |
+| `0.2.3` prereleases | Not yet supported; adaptation in progress |
+| `0.2.0-rc.2` through `0.2.2`, including the official Desktop | `0.9.0-beta.14` |
 | `0.1.7-rc.2` | `0.9.0-alpha.3` |
 | `0.1.5-rc.1` | `0.8.2` |
 | `0.1.2-rc.1` | `0.6.0` |
@@ -77,13 +78,13 @@ CiteCiter needs DSH and a working model. It declares only the oldest DSH it supp
 **CLI and Web.**
 
 ```sh
-dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.13
+dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.14
 ```
 
 You can also install a release tag straight from the repository, which ships the built plugin, so nothing is built at install time:
 
 ```sh
-dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v0.9.0-beta.13"
+dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v0.9.0-beta.14"
 ```
 
 Restart DSH and reload the page after installing or upgrading. Do not use `dsh plugin allow-version` to force a plugin that does not match your host version, and do not run two host processes on the same DSH home.
