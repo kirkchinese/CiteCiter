@@ -2,6 +2,12 @@
 
 All notable changes to CiteCiter. Detailed notes for each published version are on [GitHub Releases](https://github.com/kirkchinese/CiteCiter/releases). Versions are listed with the DSH host line they target.
 
+## 0.9.0-beta.14 — 2026-12-08
+
+Targets DSH `>=0.2.0-rc.2 <0.2.3-0`.
+
+- DSH 0.2.3 prereleases now refuse to load Citer instead of loading it and failing. From `0.2.3-alpha.3`, DSH changed APIs Citer uses (`0.2.3-alpha.4` also moved the session store Citer builds its Topics on), and releases from `0.9.0-beta.9` to `0.9.0-beta.13`, which declared no upper DSH bound, load there but do not work. This release declares support up to the DSH `0.2.2` line only; a release adapted to `0.2.3` is in progress. Nothing else changes, and Topics, drafts and settings are kept as they are.
+
 ## 0.9.0-beta.13 — 2026-11-26
 
 Targets DSH `>=0.2.0-rc.2`, verified on `0.2.2-rc.5` and `0.2.3-alpha.2`.

@@ -1,8 +1,9 @@
 name: DSH compatibility
 
-# Every day, build and test Citer against the newest DSH releases. engines.dsh has no upper bound,
-# so DSH never refuses a newer host and every probed release is one users can already run Citer on:
-# a failure there means a DSH change broke Citer and needs a fix release.
+# Every day, build and test Citer against the newest DSH releases. A failure on a release inside
+# engines.dsh means users already load Citer there and a DSH change broke it: it opens an issue and
+# needs a fix release. A release past the upper bound is refused by DSH, so its result is only an
+# early warning for the next line.
 on:
   schedule:
     - cron: '17 1 * * *'
