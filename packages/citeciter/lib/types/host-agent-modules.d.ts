@@ -1,6 +1,7 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis';
 import type AgentLoop from '@deepseek-ai/dsh-agent-loop';
-import type SessionStore from '@deepseek-ai/dsh-session';
+import type PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted';
+import type SessionStore from '@deepseek-ai/dsh-session-store';
 import type { Config as JsonlPersistenceConfig } from '@deepseek-ai/dsh-session-persistence-jsonl';
 import type SessionTitleService from '@deepseek-ai/dsh-session-title';
 interface HostScope {
@@ -18,6 +19,7 @@ export interface SessionTitleLlmConfig {
 export interface HostAgentModules {
     readonly AgentLoop: typeof AgentLoop;
     readonly SessionStore: typeof SessionStore;
+    readonly SessionData: typeof PersistedSessionDataService;
     /** DSH's JSONL session persistence, which registers `ctx.sessionPersistence`. */
     readonly SessionPersistence: Plugin<JsonlPersistenceConfig>;
     readonly SessionTitleService: typeof SessionTitleService;

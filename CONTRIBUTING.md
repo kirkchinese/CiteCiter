@@ -6,7 +6,7 @@ CiteCiter is an external [DSH](https://github.com/deepseek-ai/deepseek-harness) 
 
 ## Setup and checks
 
-Use Node.js `^22.19.0 || >=24.0.0` and pnpm `11.21.0`.
+Use Node.js `^24.22.3 || >=26.13.1` and pnpm `11.21.0`.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -14,7 +14,7 @@ pnpm check:git-entry     # root Git-install manifest matches the package manifes
 pnpm check:readme        # package READMEs match the repository READMEs
 pnpm peers check
 pnpm typecheck           # Host and Client against the main SDK
-pnpm typecheck:desktop   # the same sources against the official Desktop SDK
+pnpm typecheck:desktop   # the same sources against the Desktop compatibility SDK
 pnpm test                # unit tests (compiles first)
 pnpm build               # rebuilds the committed lib/
 ```
@@ -26,23 +26,21 @@ CI runs the same commands on Ubuntu and Windows. `pnpm --dir packages/citeciter 
 | Path | Contents |
 | --- | --- |
 | `packages/citeciter/` | The plugin: `src/` (Host files at the top level, browser code in `client/`), `tests/`, `scripts/`, and the committed build output `lib/` |
-| `packages/citeciter-compat-desktop/` | A private, compile-only manifest pinning the official Desktop SDK for `typecheck:desktop` |
+| `packages/citeciter-compat-desktop/` | A private, compile-only manifest pinning the Desktop compatibility SDK for `typecheck:desktop` |
 | `package.json` (root) | The Git-install entry; generated from the package manifest |
 | `docs/product.zh.md` | Product rules |
 
 ## Two SDK baselines
 
-The package's `devDependencies` pin the main SDK (currently DSH `0.2.2-rc.5`). `citeciter-compat-desktop` pins the oldest supported SDK (`0.2.0-rc.2`, the first official Desktop), and `scripts/check-desktop.mjs` compiles the same Host and Client sources against it. Host and Client are separate TypeScript programs (`tsconfig.host.json`, `tsconfig.client.json`) because both faces declare services with the same names.
+The package's `devDependencies` pin the main SDK (currently DSH `0.3.0-rc.1`). `citeciter-compat-desktop` pins the oldest supported SDK (`0.3.0-alpha.1`), and `scripts/check-desktop.mjs` compiles the same Host and Client sources against it. Host and Client are separate TypeScript programs (`tsconfig.host.json`, `tsconfig.client.json`) because both faces declare services with the same names.
 
 ## Declared DSH support
 
-DSH refuses to load a plugin whose declared requirements do not include the running version. From `0.2.1-alpha.4` it reads `engines.dsh` alone; earlier hosts read every `@deepseek-ai/dsh*` peer. Both are evaluated as semver ranges with prereleases included. The manifest therefore declares one range, `>=0.2.0-rc.2 <0.2.3-0`, in `engines.dsh` and in every DSH peer. The lower bound stays at the oldest host Citer is built against. The upper bound is the first DSH line Citer has not been verified on, written with the `-0` prerelease floor: with prereleases included, `<0.2.3` still admits `0.2.3-alpha.*`. Releases from `0.9.0-beta.9` to `0.9.0-beta.13` declared no upper bound, so new lines never refused Citer, and the DSH `0.2.3` prereleases, which moved the session store Citer builds on, loaded those releases and broke them instead of refusing them. A refused plugin is clearer to users than one that loads and fails, so the range now ends at the last verified line, and the daily compatibility check below warns as soon as the next line appears. Citer still reads host data defensively, because the range is only as good as that check.
+DSH checks `engines.dsh` at installation and startup. This field and all DSH peers declare `>=0.3.0-alpha.1 <0.3.1-0`. The `-0` upper bound excludes prereleases of the next line. Compiling against both SDKs does not replace verification in a real host.
 
-Where releases in the range declare the same logged data in different packages (`0.2.2` moved the `run_code` dispatch events to `dsh-tool-executor-ptc` and the user-question projection types to `dsh-session-projection`), Citer reads the logged shape field by field (`tool-events.ts`, `projectedQuestions` in `topic-questions.ts`) instead of importing a type map that only one release has. Client signatures that changed (`readAttachment`, `createDrafts`) accept both forms at the call site.
+The scheduled workflow `DSH compatibility` checks DSH's `latest`, `next` and `alpha` tags daily. It skips versions below the minimum, which may lack the required SDK packages. For other versions `scripts/use-sdk.mjs` swaps the SDK for the probe. An install or check failure inside the declared range opens an issue; results above the range appear only in the run summary as an early warning.
 
-The scheduled workflow `DSH compatibility` builds and tests against DSH's `latest`, `next` and `alpha` tags every day (`scripts/use-sdk.mjs` swaps the SDK for the probe). A failure on a version inside the range opens an issue: users of that version already load Citer, and the fix is an adapted release, not a narrower range. A version outside the range only reports its result in the run summary, as an early warning for the next line.
-
-To extend support to a new line: run `node packages/citeciter/scripts/use-sdk.mjs <version>`, `pnpm sync:git-entry` and an unfrozen `pnpm install`, fix the breaks, keep the change as the new main SDK, raise the upper bound in `engines.dsh` and the DSH peers to the next line's `-0` floor, then run all checks and verify in a real host. `@deepseek-ai/cordis`, `@deepseek-ai/schemastery` and the `cordis-plugin-*` packages have their own version lines; extend those peers and pins when a release moves them. Remove a peer only when nothing in `src/` imports it.
+To extend support to a new line: run `node packages/citeciter/scripts/use-sdk.mjs <version>`, update `engines.dsh` and all DSH peer ranges, run `pnpm sync:git-entry` and `pnpm install --no-frozen-lockfile`, fix incompatibilities, then run all checks and verify in a real host. `@deepseek-ai/cordis`, `@deepseek-ai/schemastery` and the `cordis-plugin-*` packages have their own version lines; extend those peers and pins when a release moves them. Remove a peer only when nothing in `src/` imports it.
 
 ## Committed build output and Git installs
 

@@ -1,5 +1,12 @@
 import type { TopicMessage } from '../topic.ts'
 
+/** A blank source may have a model selected but no saved route yet. Do not infer this from its title. */
+export function sourceSetupHint(message: string) {
+  if (message.includes('Citation source has no model route')) return 'panel.error.noSourceModel' as const
+  if (message === '来源 Session 尚未保存，请先在主对话发送消息') return 'panel.error.sourceSessionUnsaved' as const
+  return undefined
+}
+
 /**
  * Decide whether one Topic event belongs in the user-facing transcript. Like DSH's chat, ordinary
  * context (runtime, time, skill catalogs, prompt injections) stays out of the transcript unless the

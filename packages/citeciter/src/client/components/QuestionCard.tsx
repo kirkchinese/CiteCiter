@@ -21,7 +21,7 @@ export interface QuestionCardProps {
   readonly onAnswer: (answer: AskUserQuestionAnswer) => Promise<unknown>
   readonly onCancel: () => Promise<unknown>
   readonly interaction?: QuestionInteraction
-  readonly surface?: RefObject<HTMLFormElement>
+  readonly surface?: RefObject<HTMLFormElement | null>
   readonly draftStore?: QuestionDraftController | undefined
 }
 

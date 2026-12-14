@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { actionDelivery, actionQuestion, DEFAULT_WHEEL_SLOTS, ENGLISH_WHEEL_SLOTS, localizedWheelSlots, wheelSlotsSchema } from '../lib/types/actions.js'
+import { actionDelivery, actionQuestion, DEFAULT_WHEEL_SLOTS, draftAction, ENGLISH_WHEEL_SLOTS, localizedWheelSlots, wheelSlotsSchema } from '../lib/types/actions.js'
 
 const ask = { label: '提问', prompt: '', ask: true, presentation: 'side' }
 const preset = { label: '翻译', prompt: '请翻译。', ask: false, presentation: 'floating' }
@@ -11,6 +11,13 @@ test('preset actions follow the delivery setting while questions always open the
   assert.equal(actionDelivery(preset, 'send'), 'send')
   assert.equal(actionDelivery(preset, 'draft'), 'draft')
   assert.equal(actionDelivery(ask, 'send'), 'draft')
+})
+
+test('quoting a document or Topic never injects a preset or sends a request', () => {
+  const quote = draftAction('Quote')
+  assert.equal(actionDelivery(quote, 'send'), 'draft')
+  assert.equal(actionQuestion(quote, ''), '')
+  assert.equal(quote.presentation, 'side')
 })
 
 test('default actions are valid, start with a question and carry no per-slot target', () => {

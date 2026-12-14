@@ -70,5 +70,7 @@ export declare function localizedWheelSlots(slots: readonly (CiteAction | null)[
  * @returns `draft` for questions the user writes, otherwise the preference.
  */
 export declare function actionDelivery(action: CiteAction, preference: ActionDelivery | undefined): ActionDelivery;
+/** A reference-only action must not inherit a preset's prompt or delivery preference. */
+export declare function draftAction(label: string): CiteAction;
 /** Combine a mode and optional user question without hidden system state. */
 export declare function actionQuestion(action: CiteAction, question: string): string;

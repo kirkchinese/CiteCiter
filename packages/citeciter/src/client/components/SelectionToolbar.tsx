@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
-import { localizedWheelSlots, type CiteAction } from '../../actions.ts'
+import { actionDelivery, draftAction, localizedWheelSlots, type CiteAction } from '../../actions.ts'
 import type { ActionSource } from '../action-controller.ts'
 import type { CompanionSnapshot } from '../companion-controller.ts'
 import type { SelectionAnchor, SelectionToolbarSnapshot } from '../selection-toolbar.ts'
@@ -16,7 +16,7 @@ const GAP = 8
 export interface SelectionToolbarActions {
   readonly dismiss: () => void
   readonly run: (source: ActionSource, action: CiteAction, x: number, y: number, newTopic?: boolean) => void
-  readonly quote: (source: ActionSource) => Promise<void>
+  readonly quote: (source: Extract<ActionSource, { kind: 'conversation' | 'quote' }>) => void
 }
 
 /**
@@ -47,19 +47,18 @@ export function SelectionToolbar({ useToolbar, useCompanion, toolbar }: {
   useLocale()
   const current = useToolbar(value => value.current)
   const savedSlots = useCompanion(value => value.settings.wheelSlots)
+  const preference = useCompanion(value => value.settings.actionDelivery)
   const slots = localizedWheelSlots(savedSlots, isChinese())
-  const newTopicAction: CiteAction = { label: t('settings.toolbar.newTopic'), prompt: '', ask: true, presentation: 'side' }
   const ref = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState<{ left: number, top: number } | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [quoteError, setQuoteError] = useState<string | null>(null)
-  const [quoting, setQuoting] = useState(false)
   useEffect(() => { setMenuOpen(false); setQuoteError(null) }, [current])
   useLayoutEffect(() => {
     const element = ref.current
     if (current === null || element === null) { setPosition(null); return }
     setPosition(place(current.anchor, element.offsetWidth, element.offsetHeight, element.parentElement))
-  }, [current])
+  }, [current, preference, savedSlots, quoteError])
   if (current === null) return null
   const actions = slots.filter((slot): slot is CiteAction => slot !== null)
   const inline = actions.slice(0, INLINE_ACTIONS)
@@ -69,17 +68,28 @@ export function SelectionToolbar({ useToolbar, useCompanion, toolbar }: {
     toolbar.dismiss()
     if (current.source.kind !== 'document') window.getSelection()?.removeAllRanges()
   }
-  const quote = async () => {
-    if (quoting) return
-    setQuoting(true)
+  const actionButton = (action: CiteAction, index: number, menu = false) => {
+    const send = actionDelivery(action, preference) === 'send'
+    const outcome = action.ask ? t('settings.toolbar.ask') : send ? t('settings.actions.send') : t('settings.actions.draft')
+    return <button key={index} type="button" role={menu ? 'menuitem' : undefined} aria-description={outcome}
+      title={action.ask ? outcome : `${outcome} · ${action.prompt}`} onClick={() => choose(action)}>
+      {action.label}{send && <span className={css.send} aria-hidden="true">↗</span>}
+    </button>
+  }
+  const quote = () => {
+    // Citer references use the same model, retry and selection retention as Ask. Main-chat chips stay native.
+    if (current.source.kind === 'document' || current.source.kind === 'topic') {
+      choose(draftAction(t('settings.toolbar.quote')))
+      return
+    }
     setQuoteError(null)
     try {
-      await toolbar.quote(current.source)
+      toolbar.quote(current.source)
       toolbar.dismiss()
-      if (current.source.kind !== 'document') window.getSelection()?.removeAllRanges()
+      window.getSelection()?.removeAllRanges()
     } catch (error) {
       setQuoteError(error instanceof Error ? error.message : String(error))
-    } finally { setQuoting(false) }
+    }
   }
   // A passage of a Topic's own transcript continues that Topic.
   const inTopic = current.source.kind === 'topic'
@@ -89,17 +99,17 @@ export function SelectionToolbar({ useToolbar, useCompanion, toolbar }: {
       onMouseDown={event => event.preventDefault()} onPointerDown={event => event.preventDefault()}>
       <img className={css.mark} src={mascotUrl} alt="" aria-hidden="true" />
       {/* The first action keeps its place; Quote follows it, then the other actions. */}
-      {inline.slice(0, 1).map(action => <button key={0} type="button" title={action.ask ? t('settings.toolbar.ask') : action.prompt} onClick={() => choose(action)}>{action.label}</button>)}
-      <button type="button" disabled={quoting} title={inTopic ? t('settings.toolbar.quoteTopic') : current.source.kind === 'document' ? t('settings.toolbar.quoteCiter') : t('settings.toolbar.quoteMain')} onClick={() => { void quote() }}>{t('settings.toolbar.quote')}</button>
+      {inline[0] && actionButton(inline[0], 0)}
+      <button type="button" title={inTopic ? t('settings.toolbar.quoteTopic') : current.source.kind === 'document' ? t('settings.toolbar.quoteCiter') : t('settings.toolbar.quoteMain')} onClick={quote}>{t('settings.toolbar.quote')}</button>
       {quoteError !== null && <span className={css.error} role="alert" title={quoteError}>{quoteError}</span>}
-      {inline.slice(1).map((action, index) => <button key={index + 1} type="button" title={action.ask ? t('settings.toolbar.ask') : action.prompt} onClick={() => choose(action)}>{action.label}</button>)}
+      {inline.slice(1).map((action, index) => actionButton(action, index + 1))}
       {(more.length > 0 || !inTopic) && <button type="button" className={css.more} aria-label={t('settings.toolbar.more')} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h.01M10 10h.01M15 10h.01" /></svg>
       </button>}
       {menuOpen && <div className={css.menu} role="menu" aria-label={t('settings.toolbar.more')}>
-        {more.map((action, index) => <button key={index} type="button" role="menuitem" title={action.ask ? t('settings.toolbar.ask') : action.prompt} onClick={() => choose(action)}>{action.label}</button>)}
+        {more.map((action, index) => actionButton(action, index, true))}
         {more.length > 0 && !inTopic && <hr />}
-        {!inTopic && <button type="button" role="menuitem" onClick={() => choose(actions.find(action => action.ask) ?? newTopicAction, true)}>{t('settings.toolbar.askNewTopic')}</button>}
+        {!inTopic && <button type="button" role="menuitem" onClick={() => choose(actions.find(action => action.ask) ?? draftAction(t('settings.toolbar.newTopic')), true)}>{t('settings.toolbar.askNewTopic')}</button>}
       </div>}
     </div>
   </OverlayPortal>

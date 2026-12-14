@@ -28,10 +28,12 @@ jobs:
           version: 11.21.0
       - uses: actions/setup-node@v4
         with:
-          node-version: 22.19.0
+          node-version: 24.22.3
       - name: Resolve the DSH version
         id: dsh
-        run: echo "version=$(npm view @deepseek-ai/dsh@${{ matrix.tag }} version)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(npm view @deepseek-ai/dsh@${{ matrix.tag }} version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: pnpm install --frozen-lockfile
       - name: Use DSH ${{ steps.dsh.outputs.version }} as the main SDK
         id: sdk
@@ -40,6 +42,7 @@ jobs:
       # first and the Git entry is synchronized with node directly.
       - name: Install the probe SDK
         id: install
+        if: steps.sdk.outputs.below != 'true'
         # Outside engines.dsh a failure is an early warning, not a broken release.
         continue-on-error: ${{ steps.sdk.outputs.declared != 'true' }}
         run: |
@@ -55,9 +58,9 @@ jobs:
           pnpm build
       - name: Summary
         if: always()
-        run: echo "DSH ${{ steps.dsh.outputs.version }} (${{ matrix.tag }}), inside engines.dsh = ${{ steps.sdk.outputs.declared }}, install = ${{ steps.install.outcome }}, checks = ${{ steps.checks.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "DSH ${{ steps.dsh.outputs.version }} (${{ matrix.tag }}), below minimum = ${{ steps.sdk.outputs.below }}, inside engines.dsh = ${{ steps.sdk.outputs.declared }}, install = ${{ steps.install.outcome }}, checks = ${{ steps.checks.outcome }}" >> "$GITHUB_STEP_SUMMARY"
       - name: Report a broken supported release
-        if: failure() && steps.sdk.outputs.declared == 'true'
+        if: failure() && steps.sdk.outputs.declared == 'true' && (steps.install.outcome == 'failure' || steps.checks.outcome == 'failure')
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.dsh.outputs.version }}

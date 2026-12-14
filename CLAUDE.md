@@ -1,6 +1,6 @@
 # CiteCiter
 
-CiteCiter is an external DSH plugin (npm `@kirkchinese/dsh-citeciter`), not the DSH monorepo. [CONTRIBUTING.md](CONTRIBUTING.md) owns commands, layout, architecture and the release steps; [docs/product.zh.md](docs/product.zh.md) owns product rules. For DSH design rules read its [AGENTS.md](https://github.com/deepseek-ai/deepseek-harness/blob/master/AGENTS.md), [architecture](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md) and [defensive patterns](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/defensive-patterns.md), and check APIs against the installed DSH version rather than `master`.
+CiteCiter is an external DSH plugin (npm `@kirkchinese/dsh-citeciter`), not the DSH monorepo. [CONTRIBUTING.md](CONTRIBUTING.md) owns commands, layout, architecture and the release steps; [docs/product.zh.md](docs/product.zh.md) owns product rules. For DSH design rules read its [AGENTS.md](https://github.com/deepseek-ai/deepseek-harness/blob/master/AGENTS.md), [architecture](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md) and [defensive patterns](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/defensive-patterns/README.md), and check APIs against the installed DSH version rather than `master`.
 
 ## Design rules
 

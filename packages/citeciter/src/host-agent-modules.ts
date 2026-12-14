@@ -1,6 +1,7 @@
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import type AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import type SessionStore from '@deepseek-ai/dsh-session'
+import type PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import type SessionStore from '@deepseek-ai/dsh-session-store'
 import type { Config as JsonlPersistenceConfig } from '@deepseek-ai/dsh-session-persistence-jsonl'
 import type SessionTitleService from '@deepseek-ai/dsh-session-title'
 
@@ -16,6 +17,7 @@ export interface SessionTitleLlmConfig {
 export interface HostAgentModules {
   readonly AgentLoop: typeof AgentLoop
   readonly SessionStore: typeof SessionStore
+  readonly SessionData: typeof PersistedSessionDataService
   /** DSH's JSONL session persistence, which registers `ctx.sessionPersistence`. */
   readonly SessionPersistence: Plugin<JsonlPersistenceConfig>
   readonly SessionTitleService: typeof SessionTitleService
@@ -40,10 +42,11 @@ function modulePlugin<T>(module: object): Plugin<T> {
  * @returns the host's AgentLoop, SessionStore, session persistence, title service and provider, and scope factory.
  */
 export async function loadHostAgentModules(): Promise<HostAgentModules> {
-  const [loop, scope, session, persistence, title, titleProvider] = await Promise.all([
+  const [loop, scope, session, data, persistence, title, titleProvider] = await Promise.all([
     import('@deepseek-ai/dsh-agent-loop'),
     import('@deepseek-ai/dsh-scope'),
-    import('@deepseek-ai/dsh-session'),
+    import('@deepseek-ai/dsh-session-store'),
+    import('@deepseek-ai/dsh-session-data-persisted'),
     import('@deepseek-ai/dsh-session-persistence-jsonl'),
     import('@deepseek-ai/dsh-session-title'),
     import('@deepseek-ai/dsh-session-title-first-prompt-llm'),
@@ -51,6 +54,7 @@ export async function loadHostAgentModules(): Promise<HostAgentModules> {
   return {
     AgentLoop: loop.AgentLoop,
     SessionStore: session.SessionStore,
+    SessionData: data.PersistedSessionDataService,
     SessionPersistence: modulePlugin<JsonlPersistenceConfig>(persistence),
     SessionTitleService: title.SessionTitleService,
     SessionTitleProvider: modulePlugin<SessionTitleLlmConfig>(titleProvider),

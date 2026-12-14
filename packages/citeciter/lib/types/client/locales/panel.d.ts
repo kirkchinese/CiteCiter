@@ -1,12 +1,14 @@
 /** The Citer workspace shell: header, Topic list and menu, empty state, composer, questions, notices and dialogs. */
 export declare const zh: {
     readonly 'panel.placeholder': "继续提问";
+    readonly 'panel.placeholder.excerpt': "针对选中的文段提问…";
+    readonly 'panel.placeholder.new': "写下你的问题…";
     readonly 'panel.phase.creating': "正在准备…";
     readonly 'panel.phase.running': "正在回答…";
     readonly 'panel.phase.stopping': "正在停止…";
     readonly 'panel.phase.stopped': "已停止";
     readonly 'panel.phase.error': "出错了";
-    readonly 'panel.error.noSourceModel': "当前主会话还没有可复用的模型。请先在主对话发送一条消息，再创建 Topic。";
+    readonly 'panel.error.noSourceModel': "请先在主对话发一条消息，或在 Citer 设置中为新 Topic 指定模型。";
     readonly 'panel.error.modelAddress': "模型服务地址";
     readonly 'panel.error.requestFailed': "请求失败";
     readonly 'panel.error.separator': "：";
@@ -20,8 +22,17 @@ export declare const zh: {
     readonly 'panel.error.sourceUnavailable': "Citer 来源存储不可用";
     readonly 'panel.error.sourceDirectoryUnavailable': "Citer 来源目录不可用";
     readonly 'panel.nextQuestions': "接下来可能想问";
-    readonly 'panel.empty.title': "把没懂的地方，慢慢讲明白";
-    readonly 'panel.empty.description': "在主对话里选中文字，用工具条提问；或者新建一个 Topic。";
+    readonly 'panel.empty.title': "想读懂哪一段？";
+    readonly 'panel.empty.description': "在主对话或文档中选中文字，就能带着原文提问。";
+    readonly 'panel.empty.firstStep': "先在主对话发一条消息，再选中回答，点「问 Citer」。也可以先打开文档阅读。";
+    readonly 'panel.empty.showQuote': "查看完整引文";
+    readonly 'panel.empty.write': "写下问题";
+    readonly 'panel.empty.library': "文档库";
+    readonly 'panel.empty.recent': "最近的 Topic";
+    readonly 'panel.empty.all': "查看全部";
+    readonly 'panel.empty.draft': "添加到草稿";
+    readonly 'panel.empty.explain': "用通俗的话解释这段内容。";
+    readonly 'panel.empty.example': "能举个具体的例子吗？";
     readonly 'panel.newTopic': "新建 Topic";
     readonly 'panel.quote': "引用 · ";
     readonly 'panel.sourceUnavailable': "来源对话暂时不可用，Citer 读不到它的内容。";
@@ -52,7 +63,9 @@ export declare const zh: {
     readonly 'panel.title.saveFailed': "保存失败，可重试或按 Escape 取消";
     readonly 'panel.title.renameHint': "双击重命名 · F2";
     readonly 'panel.nav.list': "Topic 列表";
-    readonly 'panel.nav.search': "搜索 Topic";
+    readonly 'panel.nav.search': "搜索标题或引文";
+    readonly 'panel.nav.archived': "已归档";
+    readonly 'panel.nav.noDocuments': "没有匹配的文档";
     readonly 'panel.nav.showActive': "查看活动";
     readonly 'panel.nav.showArchived': "查看归档";
     readonly 'panel.nav.noMatches': "没有匹配的 Topic";
@@ -71,7 +84,7 @@ export declare const zh: {
     readonly 'panel.menu.delete': "永久删除…";
     readonly 'panel.composer.addQuestion': "补充问题";
     readonly 'panel.composer.editDraft': "编辑草稿";
-    readonly 'panel.composer.ask': "继续向 Citer 提问";
+    readonly 'panel.composer.ask': "向 Citer 提问";
     readonly 'panel.composer.attach': "添加图片或文件";
     readonly 'panel.composer.stop': "停止回答";
     readonly 'panel.composer.queueHint': "当前：排队发送；点击切换为插话";

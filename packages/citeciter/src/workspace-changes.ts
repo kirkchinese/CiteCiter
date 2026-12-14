@@ -58,7 +58,8 @@ function git(args: readonly string[], options: { readonly cwd: string, readonly 
   return new Promise((resolvePromise, reject) => {
     execFile('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotepath=false', ...args], {
       cwd: options.cwd,
-      env: options.env ?? process.env,
+      // Repository discovery distinguishes missing work trees from other Git errors by diagnostic.
+      env: { ...(options.env ?? process.env), LC_ALL: 'C' },
       encoding: 'utf8',
       maxBuffer: GIT_MAX_BUFFER,
       timeout: GIT_TIMEOUT_MS,

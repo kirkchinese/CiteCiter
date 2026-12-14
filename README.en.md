@@ -6,7 +6,7 @@
 
 **Your agent finished the job. Now understand how it did it.**
 
-[![npm](https://img.shields.io/npm/v/%40kirkchinese%2Fdsh-citeciter?label=npm&color=2f6feb)](https://www.npmjs.com/package/@kirkchinese/dsh-citeciter) [![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.2%20%E2%80%93%200.2.2-0b2a5b)](#install) [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
+[![npm](https://img.shields.io/npm/v/%40kirkchinese%2Fdsh-citeciter?label=npm&color=2f6feb)](https://www.npmjs.com/package/@kirkchinese/dsh-citeciter) [![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.1-0b2a5b)](#install) [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 
 [中文](README.md) · **English** · [Changelog](CHANGELOG.md) · [Issues](https://github.com/kirkchinese/CiteCiter/issues)
 
@@ -31,13 +31,15 @@ CiteCiter is a [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-
 
 ### ① Select and ask
 
-Select text in an answer, your own message, a tool result, a command card or a document and the Citer toolbar appears. Explain, Find errors and Translate send at once; Ask Citer lets you write your own question first; Quote drops the passage into the main composer as a quote chip, so you can discuss or dispute it with the main agent.
+Select text in an answer, your own message, a tool result, a command card or a document to open the Citer toolbar. Actions marked ↗ send immediately. Ask Citer lets you write your own question. Quote never sends a message. It adds text from the main conversation to the main draft and text from a document or Topic to the Topic draft.
 
 <img src="assets/docs/select.en.webp" alt="Selecting a sentence in the main conversation shows the Citer toolbar" />
 
 ### ② Understand it in a Topic
 
 Citer opens a Topic in the right sidebar. It knows which conversation the passage came from and reads it when needed, draws diagrams, derivations and animations on the blackboard, and takes as many follow-ups as you like. Topics are read-only by default and never write to the main conversation.
+
+Open Citer in the right sidebar to start a Topic, browse the Library or resume a recent Topic. If you forget a title, search the Topic list by quoted text. The prompts under “Add to draft” fill the composer without sending.
 
 <img src="assets/docs/topic.en.webp" alt="Citer answers in the right sidebar while the blackboard animates a timeline of two save requests" />
 
@@ -63,28 +65,25 @@ When on, Citer has a cheap model of your choice look at each completed turn of t
 
 ## Install
 
-CiteCiter needs DSH and a working model. It declares the DSH versions it has been verified on, so DSH outside that range refuses to load it instead of loading it and failing; Citer is checked against the newest DSH every day. DSH 0.2.3 prereleases changed APIs Citer uses and an adapted release is in progress; until it ships, use DSH 0.2.2 or earlier. Pick the release for your DSH:
+CiteCiter needs DSH and a working model. Check the host version with `dsh --version` and choose the exact plugin version below. The examples use DSH `0.3.0-rc.1`.
 
 | DSH version | CiteCiter version |
 | --- | --- |
-| `0.2.3` prereleases | Not yet supported; adaptation in progress |
-| `0.2.0-rc.2` through `0.2.2`, including the official Desktop | `0.9.0-beta.14` |
-| `0.1.7-rc.2` | `0.9.0-alpha.3` |
-| `0.1.5-rc.1` | `0.8.2` |
-| `0.1.2-rc.1` | `0.6.0` |
+| `>=0.3.0-alpha.1 <0.3.1-0` | `0.9.0-beta.15` |
+| `>=0.2.0-rc.2 <0.2.3-0` | `0.9.0-beta.14` |
 
-**Desktop app.** Install the npm package `@kirkchinese/dsh-citeciter` from the Plugins page, or enter `https://github.com/kirkchinese/CiteCiter.git` in its Git field, then restart when prompted.
+**Desktop app.** On the Plugins page, install `@kirkchinese/dsh-citeciter@0.9.0-beta.15` from npm. For an older host in the table, replace the version with `0.9.0-beta.14`.
 
 **CLI and Web.**
 
 ```sh
-dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.14
+dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.15
 ```
 
 You can also install a release tag straight from the repository, which ships the built plugin, so nothing is built at install time:
 
 ```sh
-dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v0.9.0-beta.14"
+dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v0.9.0-beta.15"
 ```
 
 Restart DSH and reload the page after installing or upgrading. Do not use `dsh plugin allow-version` to force a plugin that does not match your host version, and do not run two host processes on the same DSH home.
@@ -98,8 +97,8 @@ Restart DSH and reload the page after installing or upgrading. Do not use `dsh p
 
 After you select text, the toolbar shows the first action (Ask Citer by default), then Quote, then the next three actions; the rest plus "Ask in a new Topic" are under "⋯". Actions go to the open Topic by default, or create one when there is none or it is archived.
 
-- **Quote** puts the selected sentences into the main composer as a quote chip that looks like an `@file` chip, keeping the text and attachments already there. When you send, the main agent receives the exact passage and who said it (its reply, your message or a tool result), so it knows which sentence your next words are about. From DSH `0.2.1-rc.2`, sent messages show the quote as a chip too.
-- **Ask Citer** opens the composer for your own question; preset actions such as Explain, Find errors and Translate send directly without touching an existing draft.
+- **Quote** in the main conversation appends a quote chip to the main composer, keeping your text and attachments. When you send, the main agent receives the exact passage and who said it (its reply, your message or a tool result). In a document, Quote adds the passage to the open Topic's draft or starts a new Topic if none is available.
+- **Ask Citer** opens the composer for your question. Presets marked ↗ send immediately without changing your existing draft. Choose “Place in composer” in Settings to remove the arrows and draft instead of sending.
 - **Command cards**: the command and arguments on a tool card can be selected too, and Citer knows they are the tool call's input.
 - **Citer's own answers** show the toolbar as well; the action continues that Topic, and Quote adds the passage to that Topic's composer.
 - **Customizing**: action names, prompts and order are configurable in Settings. If you prefer gestures, turn on the wheel: hold the right mouse button (or the chosen key) after selecting text, move to an action and release.
@@ -122,7 +121,7 @@ While Citer is closed, its mascot peeks over the window edge; she stands up when
 
 <br />
 
-Choose "Open document" in Citer's empty state, or import a `.md` / `.txt` file from the Documents page of the Topic list; the document opens as a tab in the right sidebar. Markdown is typeset (headings, lists, code blocks, math), text and code show line numbers, and long documents render as you scroll. Selecting text shows the same toolbar. A Topic asked from a document shows "document · line N" beside its quote; "Open source" returns to that passage and briefly highlights it.
+Choose "Open document" on the Citer reading home page, or import a `.md` / `.txt` file from the Documents page of the Topic list; the document opens as a tab in the right sidebar. Markdown is typeset (headings, lists, code blocks, math), text and code show line numbers, and long documents render as you scroll. Selecting text shows the same toolbar. A Topic asked from a document shows "document · line N" beside its quote; "Open source" returns to that passage and briefly highlights it.
 
 Workspace files (including files opened by an absolute path, and common code, configuration, data and ROS files) open in DSH's own file preview; choose "Citer Reading" in its view menu to select and ask the same way, and asking saves a snapshot of the file to Citer's documents. Selecting a formula quotes its Markdown source. The Documents page searches and deletes documents; deleting removes only the document, and the Topics about it keep their conversations.
 

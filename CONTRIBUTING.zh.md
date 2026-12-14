@@ -6,7 +6,7 @@ CiteCiter 是外部 [DSH](https://github.com/deepseek-ai/deepseek-harness) 插�
 
 ## 环境与检查
 
-使用 Node.js `^22.19.0 || >=24.0.0` 和 pnpm `11.21.0`。
+使用 Node.js `^24.22.3 || >=26.13.1` 和 pnpm `11.21.0`。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -14,7 +14,7 @@ pnpm check:git-entry     # 根目录的 Git 安装入口与包 manifest 一致
 pnpm check:readme        # 包内 README 与仓库 README 一致
 pnpm peers check
 pnpm typecheck           # 用主 SDK 检查 Host 与 Client
-pnpm typecheck:desktop   # 用官方桌面版 SDK 检查同一套源码
+pnpm typecheck:desktop   # 用桌面版兼容基线 SDK 检查同一套源码
 pnpm test                # 单元测试（会先编译）
 pnpm build               # 重新生成提交在仓库中的 lib/
 ```
@@ -26,15 +26,21 @@ CI 在 Ubuntu 和 Windows 上运行同样的命令。`pnpm --dir packages/citeci
 | 路径 | 内容 |
 | --- | --- |
 | `packages/citeciter/` | 插件本身：`src/`（顶层是 Host 代码，`client/` 是浏览器代码）、`tests/`、`scripts/` 和提交在仓库中的构建产物 `lib/` |
-| `packages/citeciter-compat-desktop/` | 私有、只用于编译检查的 manifest，固定官方桌面版 SDK，供 `typecheck:desktop` 使用 |
+| `packages/citeciter-compat-desktop/` | 私有、只用于编译检查的 manifest，固定桌面版兼容基线 SDK，供 `typecheck:desktop` 使用 |
 | 根目录 `package.json` | Git 安装入口，由包 manifest 生成 |
 | `docs/product.zh.md` | 产品规则 |
 
 ## 两套 SDK 基线
 
-包的 `devDependencies` 固定主 SDK（目前为 DSH `0.2.1-rc.2`），`peerDependencies` 列出插件支持的全部 DSH 版本。`citeciter-compat-desktop` 固定官方桌面版 SDK（`0.2.0-rc.2`），`scripts/check-desktop.mjs` 用它编译同一套 Host 和 Client 源码。Host 与 Client 是两个独立的 TypeScript 程序（`tsconfig.host.json`、`tsconfig.client.json`），因为两侧声明了同名的服务。
+包的 `devDependencies` 固定主 SDK（目前为 DSH `0.3.0-rc.1`），`peerDependencies` 列出插件支持的全部 DSH 版本。`citeciter-compat-desktop` 固定桌面版兼容基线 SDK（`0.3.0-alpha.1`），`scripts/check-desktop.mjs` 用它编译同一套 Host 和 Client 源码。Host 与 Client 是两个独立的 TypeScript 程序（`tsconfig.host.json`、`tsconfig.client.json`），因为两侧声明了同名的服务。
 
-支持新的 DSH 版本时：更新 `devDependencies` 中的 DSH 版本（桌面版更新则改 compat 包），把新版本加入每个 DSH peer 范围，运行 `pnpm sync:git-entry` 和 `pnpm install`，再运行全部检查。`@deepseek-ai/cordis`、`@deepseek-ai/schemastery` 和 `cordis-plugin-*` 各有自己的版本号：用 `npm view @deepseek-ai/dsh@<版本> dependencies` 查出新版本对应的版本，同样扩展这些 peer 并更新固定版本。只有 `src/` 不再引用某个包时才删除对应的 peer。
+## DSH 兼容范围
+
+DSH 安装和启动时检查 `engines.dsh`。该字段与所有 DSH peer 统一声明 `>=0.3.0-alpha.1 <0.3.1-0`，上限的 `-0` 排除下一版本的预发布版。两套 SDK 的编译检查不能代替真实宿主验证。
+
+`DSH compatibility` 工作流每天检查 `latest`、`next` 和 `alpha` 标签。低于下限的版本可能缺少所需的 SDK 包，直接跳过；其余版本由 `scripts/use-sdk.mjs` 切换 SDK 后构建并测试。范围内的安装或检查失败会创建 issue，高于上限的结果仅在运行摘要中预警。
+
+适配新版本时，运行 `node packages/citeciter/scripts/use-sdk.mjs <版本>`，更新 `engines.dsh` 和各 DSH peer 的范围，再运行 `pnpm sync:git-entry` 和 `pnpm install --no-frozen-lockfile`。检查 Cordis、Schemastery 和 `cordis-plugin-*` 各自的版本，修复不兼容处，运行全部检查并在真实宿主中验证。只有 `src/` 不再引用某个包时才删除对应的 peer。
 
 ## 提交构建产物与 Git 安装
 

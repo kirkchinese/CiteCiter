@@ -2,6 +2,16 @@
 
 All notable changes to CiteCiter. Detailed notes for each published version are on [GitHub Releases](https://github.com/kirkchinese/CiteCiter/releases). Versions are listed with the DSH host line they target.
 
+## 0.9.0-beta.15 — 2026-12-14
+
+Targets DSH `>=0.3.0-alpha.1 <0.3.1-0`. On DSH `>=0.2.0-rc.2 <0.2.3-0`, stay on `0.9.0-beta.14`.
+
+- Topics use DSH 0.3.0's persisted session data, model routing and question state. Community session projections can follow a Topic without writing to the source conversation. Existing Topic logs and drafts stay in place.
+- Start a Topic, open documents or resume recent reading from the Citer home page. Search by words from the title and quote together, navigate results with the keyboard and dismiss the list by leaving it.
+- Source and excerpt labels are distinct, example questions fill a draft only, and preset actions that send immediately are marked ↗. A blank conversation now explains how to get started instead of leaving a stale error.
+- Quoting a document uses the configured new-Topic model. If the source has no model yet, Ask and Quote retain the selection for retry without leaving an empty error panel behind.
+- Citer respects text composition, other editors and handled shortcuts, and no longer reclaims focus after switching conversations. Workspace checks now recognize non-Git folders regardless of the system language.
+
 ## 0.9.0-beta.14 — 2026-12-08
 
 Targets DSH `>=0.2.0-rc.2 <0.2.3-0`.

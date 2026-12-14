@@ -21,9 +21,10 @@ export function ReferenceAttachments({ references, onRemove, sourceTitle }: {
     <div className={css.rail} aria-label={t(onRemove === undefined ? 'transcript.reference.sent' : 'transcript.reference.pending')}>{references.map(reference => {
       const title = draftReferenceTitle(reference, sourceTitle)
       const kind = draftReferenceLabel(reference)
+      const label = kind === title ? kind : t('transcript.reference.chip', { kind, title })
       return <div className={css.chip} key={reference.id} data-kind={reference.kind}>
-        <button type="button" title={reference.kind === 'source' ? title : kind} aria-label={t('transcript.reference.chip', { kind, title })} aria-expanded={expanded === reference.id} onClick={() => setExpanded(expanded === reference.id ? null : reference.id)}>
-          <span aria-hidden="true">{reference.kind === 'source' ? '↳' : reference.kind === 'board' ? '▧' : '❝'}</span>{title}
+        <button type="button" title={label} aria-label={label} aria-expanded={expanded === reference.id} onClick={() => setExpanded(expanded === reference.id ? null : reference.id)}>
+          {kind !== title && reference.kind !== 'board' && <span className={css.kind}>{kind}</span>}<span className={css.title}>{title}</span>
         </button>
         {onRemove !== undefined && <button type="button" className={css.remove} title={t('transcript.reference.remove')} aria-label={t('transcript.reference.removeKind', { kind })} onClick={() => onRemove(reference.id)}><IconCloseOutlineRegular /></button>}
       </div>

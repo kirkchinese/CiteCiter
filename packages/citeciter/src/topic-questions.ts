@@ -128,7 +128,8 @@ export interface ProjectedQuestion {
  * @returns the answerable questions in ask order, or none when the projection is absent or unreadable.
  */
 export function projectedQuestions(agent: Agent): readonly ProjectedQuestion[] {
-  const state: unknown = agent.ctx.get('sessionProjections')?.stateOf(agent.session, 'userQuestions')
+  const entry = agent.session.readonlyView().getState('userQuestions')
+  const state = entry?.error === undefined ? entry?.value : undefined
   if (typeof state !== 'object' || state === null || !('questions' in state)) return []
   const { questions } = state as { questions: unknown }
   if (typeof questions !== 'object' || questions === null || !('active' in questions)) return []

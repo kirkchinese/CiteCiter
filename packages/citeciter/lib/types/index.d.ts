@@ -8,7 +8,7 @@ import { type CiteCiterRequest, type CiteCiterResponse } from './topic.ts';
 /** Cordis/Typert package identity. */
 export declare const name = "@kirkchinese/dsh-citeciter";
 /** Host services used to compose native Topic sessions. */
-export declare const inject: readonly ["llm", "sessionQuery", "agents", "agentPresets", "sessionController", "systemPrompt", "tools", "sandboxPolicy", "sessions", "sessionPersistence", "sessionTitle", "attachments"];
+export declare const inject: readonly ["llm", "sessionQuery", "agents", "agentPresets", "sessionController", "systemPrompt", "tools", "sandboxPolicy", "sessions", "sessionData", "sessionPersistence", "sessionTitle", "attachments"];
 /** Host settings identity shared with the browser settings scope. */
 export declare const CITECITER_SETTINGS_NS: "citeciter";
 /** Native settings schema for new Topics and the companion panel. */
@@ -19,7 +19,7 @@ export declare const CITECITER_SETTINGS_SCHEMA: z<object>;
  * Each request waits for the runtime instead, so an early browser call only waits longer.
  */
 export declare class CiteCiterHost extends TypertRemoteService {
-    static inject: readonly ["llm", "sessionQuery", "agents", "agentPresets", "sessionController", "systemPrompt", "tools", "sandboxPolicy", "sessions", "sessionPersistence", "sessionTitle", "attachments"];
+    static inject: readonly ["llm", "sessionQuery", "agents", "agentPresets", "sessionController", "systemPrompt", "tools", "sandboxPolicy", "sessions", "sessionData", "sessionPersistence", "sessionTitle", "attachments"];
     static Config: z<object, object, "volatile">;
     private readonly topics;
     private readonly updates;

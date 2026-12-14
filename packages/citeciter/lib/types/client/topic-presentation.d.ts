@@ -1,4 +1,6 @@
 import type { TopicMessage } from '../topic.ts';
+/** A blank source may have a model selected but no saved route yet. Do not infer this from its title. */
+export declare function sourceSetupHint(message: string): "panel.error.noSourceModel" | "panel.error.sourceSessionUnsaved" | undefined;
 /**
  * Decide whether one Topic event belongs in the user-facing transcript. Like DSH's chat, ordinary
  * context (runtime, time, skill catalogs, prompt injections) stays out of the transcript unless the
