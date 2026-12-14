@@ -8,4 +8,4 @@ export interface RichAnswerProps {
  * @param props - response text and streaming flag.
  * @returns isolated rich-answer element.
  */
-export declare function RichAnswer({ text, streaming }: RichAnswerProps): import("react").JSX.Element;
+export declare const RichAnswer: import("react").MemoExoticComponent<({ text, streaming }: RichAnswerProps) => import("react").JSX.Element>;

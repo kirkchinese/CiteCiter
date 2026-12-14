@@ -2,6 +2,13 @@
 
 All notable changes to CiteCiter. Detailed notes for each published version are on [GitHub Releases](https://github.com/kirkchinese/CiteCiter/releases). Versions are listed with the DSH host line they target.
 
+## 0.9.0-beta.16 — 2026-12-14
+
+Targets DSH `>=0.3.0-alpha.1 <0.3.1-0`. On DSH `>=0.2.0-rc.2 <0.2.3-0`, stay on `0.9.0-beta.14`.
+
+- Reloading DSH no longer opens Citer from a remembered Topic or a saved sidebar tab. Opening Citer or the blackboard still restores the last Topic when enabled, without opening the other surface.
+- Repeatedly switching between the panel and blackboard no longer duplicates polling. Unchanged replies and animation frames no longer rerender earlier answers or board content, and notes mode stops timeline playback.
+
 ## 0.9.0-beta.15 — 2026-12-14
 
 Targets DSH `>=0.3.0-alpha.1 <0.3.1-0`. On DSH `>=0.2.0-rc.2 <0.2.3-0`, stay on `0.9.0-beta.14`.

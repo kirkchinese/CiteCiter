@@ -4,7 +4,7 @@ import { type CitePanelProps } from './CitePanel.tsx';
  * Citer's workspace as a DSH right-sidebar tab. The sidebar owns placement, splitting, floating,
  * fullscreen and closing; while the tab is on screen Citer counts as open, so the desktop pet
  * steps aside and finished answers are not marked unread. When the user chose Citer's own panel,
- * a Citer tab (opened from the guide, or left from before) closes and opens that panel instead.
+ * a deliberately opened tab hands off to that panel instead. Never replay a saved layout as a click.
  */
 export declare function CiterTab(props: CitePanelProps & {
     readonly useTabInfo: UseSidebarRightTabInfo;

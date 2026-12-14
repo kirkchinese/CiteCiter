@@ -66,6 +66,14 @@ export interface PanelDocument {
   readonly revision: number
 }
 
+/** Saved DSH tabs start at navigation revision zero. Only a live open (including the guide)
+ * can mount the workspace or hand it off to the standalone panel. */
+export function panelTabMode(revision: number, visible: boolean, standalone: boolean): 'close' | 'hidden' | 'overlay' | 'tab' {
+  if (revision === 0) return 'close'
+  if (!visible) return 'hidden'
+  return standalone ? 'overlay' : 'tab'
+}
+
 /** Observable panel presentation and board-citation requests; gestures have their own controller. */
 export class CiteBus {
   private snapshot: CiteOverlaySnapshot = { panelOpen: false, host: 'overlay', sidebarAvailable: false, activation: 0, presentation: 'side', boardCitation: null, document: null, teacher: null }

@@ -56,7 +56,7 @@ export function CiteCiterSettings({ useCompanion, useDocument, useUpdate, useOve
   const updateSnapshot = useUpdate(value => value)
   const settings = snapshot.settings
   const saving = snapshot.settingsSaveStatus === 'saving'
-  useEffect(() => companion.retainVisible(), [companion])
+  useEffect(() => { void companion.loadModels() }, [companion])
   const [widthDraft, setWidthDraft] = useState(settings.panelWidthPercent)
   const [shortcutDraft, setShortcutDraft] = useState(settings.shortcutOpenPanel ?? '')
   const [shortcutError, setShortcutError] = useState<string | null>(null)

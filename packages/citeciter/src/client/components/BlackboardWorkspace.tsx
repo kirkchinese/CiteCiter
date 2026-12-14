@@ -26,7 +26,11 @@ export type BlackboardWorkspaceProps = ConvViewProps & BlackboardWorkspaceInject
  */
 export function BlackboardWorkspace({ useCompanion, sessionId, companion, bus, openPanel }: BlackboardWorkspaceProps) {
   useLocale()
-  const snapshot = useCompanion(value => value)
+  const matchesSource = useCompanion(value => value.sourceSessionId === sessionId)
+  const topicId = useCompanion(value => matchesSource && value.active?.topic.sourceSessionId === sessionId
+    ? value.active.topic.sessionId : undefined)
+  const board = useCompanion(value => topicId === undefined ? undefined : value.active?.board)
+  const animations = useCompanion(value => value.settings.boardAnimations ?? true)
   const workspaceRef = useRef<HTMLDivElement | null>(null)
   const [compact, setCompact] = useState(false)
   useLayoutEffect(() => {
@@ -39,19 +43,15 @@ export function BlackboardWorkspace({ useCompanion, sessionId, companion, bus, o
     return () => observer.disconnect()
   }, [])
 
-  useEffect(() => companion.retainVisible(), [companion])
+  useEffect(() => matchesSource ? companion.retainVisible() : undefined, [matchesSource, companion])
 
-  const active = snapshot.sourceSessionId === sessionId
-    && snapshot.active?.topic.sourceSessionId === sessionId
-    ? snapshot.active
-    : null
   const quote = (element: BoardElementState) => {
-    if (active === null) return
-    bus.requestBoardCitation(active.topic.sessionId, boardCitationPrompt(element))
+    if (topicId === undefined) return
+    bus.requestBoardCitation(topicId, boardCitationPrompt(element))
     openPanel()
   }
 
-  if (active === null) {
+  if (topicId === undefined) {
     return (
       <div ref={workspaceRef} className={css.workspaceBoard}>
         <section className={css.workspaceEmpty} aria-label={t('board.workspace.label')}>
@@ -65,9 +65,9 @@ export function BlackboardWorkspace({ useCompanion, sessionId, companion, bus, o
   return (
     <div ref={workspaceRef} className={css.workspaceBoard}>
       <BoardView
-        sessionId={active.topic.sessionId}
-        snapshot={active.board}
-        animations={snapshot.settings.boardAnimations ?? true}
+        sessionId={topicId}
+        snapshot={board}
+        animations={animations}
         compact={compact}
         onQuoteElement={quote}
       />

@@ -79,21 +79,21 @@ CiteCiter 需要 DSH 和一个可用的模型。用 `dsh --version` 查看宿主
 
 | DSH 版本 <sub>DSH version</sub> | 插件版本 <sub>Plugin</sub> |
 | --- | --- |
-| `>=0.3.0-alpha.1 <0.3.1-0` | `0.9.0-beta.15` |
+| `>=0.3.0-alpha.1 <0.3.1-0` | `0.9.0-beta.16` |
 | `>=0.2.0-rc.2 <0.2.3-0` | `0.9.0-beta.14` |
 
-**官方桌面版** <sub>Desktop app</sub>　在插件页从 npm 安装 `@kirkchinese/dsh-citeciter@0.9.0-beta.15`。使用表中的旧版宿主时，把版本号换成 `0.9.0-beta.14`。<br /><sub>On the Plugins page, install `@kirkchinese/dsh-citeciter@0.9.0-beta.15` from npm. For an older host in the table, replace the version with `0.9.0-beta.14`.</sub>
+**官方桌面版** <sub>Desktop app</sub>　在插件页从 npm 安装 `@kirkchinese/dsh-citeciter@0.9.0-beta.16`。使用表中的旧版宿主时，把版本号换成 `0.9.0-beta.14`。<br /><sub>On the Plugins page, install `@kirkchinese/dsh-citeciter@0.9.0-beta.16` from npm. For an older host in the table, replace the version with `0.9.0-beta.14`.</sub>
 
 **命令行与 Web** <sub>CLI and Web</sub>
 
 ```sh
-dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.15
+dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.16
 ```
 
 也可以从仓库安装发布标签；仓库已包含构建好的插件，安装时无需构建。<br /><sub>Or install a release tag from the repository, which ships the built plugin:</sub>
 
 ```sh
-dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v0.9.0-beta.15"
+dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v0.9.0-beta.16"
 ```
 
 安装或升级后重启 DSH 并刷新页面。不要用 `dsh plugin allow-version` 强行加载与宿主版本不匹配的插件；同一个 DSH 主目录不要同时运行两个宿主进程。<br /><sub>Restart DSH and reload the page after installing or upgrading. Do not force a mismatched plugin with `allow-version`, and do not run two hosts on one DSH home.</sub>

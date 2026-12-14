@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.15/assets/hero/citeciter-hero.png" alt="CiteCiter" width="100%" />
+<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.16/assets/hero/citeciter-hero.png" alt="CiteCiter" width="100%" />
 
 # CiteCiter
 
 **Your agent finished the job. Now understand how it did it.**
 
-[![npm](https://img.shields.io/npm/v/%40kirkchinese%2Fdsh-citeciter?label=npm&color=2f6feb)](https://www.npmjs.com/package/@kirkchinese/dsh-citeciter) [![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.1-0b2a5b)](#install) [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.15/LICENSE)
+[![npm](https://img.shields.io/npm/v/%40kirkchinese%2Fdsh-citeciter?label=npm&color=2f6feb)](https://www.npmjs.com/package/@kirkchinese/dsh-citeciter) [![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.1-0b2a5b)](#install) [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.16/LICENSE)
 
-[中文](README.zh.md) · **English** · [Changelog](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.15/CHANGELOG.md) · [Issues](https://github.com/kirkchinese/CiteCiter/issues)
+[中文](README.zh.md) · **English** · [Changelog](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.16/CHANGELOG.md) · [Issues](https://github.com/kirkchinese/CiteCiter/issues)
 
 </div>
 
@@ -18,8 +18,8 @@ CiteCiter is a [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-
 
 <table>
 <tr>
-<td width="50%"><a href="https://www.bilibili.com/video/BV1Epno6jESr/"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.15/assets/docs/video.en.webp" alt="English demo video: Your agent finished. Did you follow?" /></a></td>
-<td width="50%"><a href="https://www.bilibili.com/video/BV1H7no6SEjE/"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.15/assets/docs/video.zh.webp" alt="Chinese demo video" /></a></td>
+<td width="50%"><a href="https://www.bilibili.com/video/BV1Epno6jESr/"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.16/assets/docs/video.en.webp" alt="English demo video: Your agent finished. Did you follow?" /></a></td>
+<td width="50%"><a href="https://www.bilibili.com/video/BV1H7no6SEjE/"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.16/assets/docs/video.zh.webp" alt="Chinese demo video" /></a></td>
 </tr>
 <tr>
 <td align="center"><b>English</b> · 58 s · <a href="https://www.bilibili.com/video/BV1Epno6jESr/">Watch on Bilibili</a></td>
@@ -33,7 +33,7 @@ CiteCiter is a [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-
 
 Select text in an answer, your own message, a tool result, a command card or a document to open the Citer toolbar. Actions marked ↗ send immediately. Ask Citer lets you write your own question. Quote never sends a message. It adds text from the main conversation to the main draft and text from a document or Topic to the Topic draft.
 
-<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.15/assets/docs/select.en.webp" alt="Selecting a sentence in the main conversation shows the Citer toolbar" />
+<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.16/assets/docs/select.en.webp" alt="Selecting a sentence in the main conversation shows the Citer toolbar" />
 
 ### ② Understand it in a Topic
 
@@ -41,13 +41,13 @@ Citer opens a Topic in the right sidebar. It knows which conversation the passag
 
 Open Citer in the right sidebar to start a Topic, browse the Library or resume a recent Topic. If you forget a title, search the Topic list by quoted text. The prompts under “Add to draft” fill the composer without sending.
 
-<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.15/assets/docs/topic.en.webp" alt="Citer answers in the right sidebar while the blackboard animates a timeline of two save requests" />
+<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.16/assets/docs/topic.en.webp" alt="Citer answers in the right sidebar while the blackboard animates a timeline of two save requests" />
 
 ### ③ Teacher mode nudges you
 
 When on, Citer has a cheap model of your choice look at each completed turn of the main conversation. If there is a point worth stopping for, a note appears beside the desktop pet: Explain opens a Topic that teaches it, Dismiss puts it away. Off by default.
 
-<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.15/assets/docs/teacher.en.webp" alt="Teacher mode offers a point worth noticing beside the desktop pet" />
+<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.16/assets/docs/teacher.en.webp" alt="Teacher mode offers a point worth noticing beside the desktop pet" />
 
 > Explanations and boards can still be wrong. They help you understand and check; they do not replace evidence.
 
@@ -69,21 +69,21 @@ CiteCiter needs DSH and a working model. Check the host version with `dsh --vers
 
 | DSH version | CiteCiter version |
 | --- | --- |
-| `>=0.3.0-alpha.1 <0.3.1-0` | `0.9.0-beta.15` |
+| `>=0.3.0-alpha.1 <0.3.1-0` | `0.9.0-beta.16` |
 | `>=0.2.0-rc.2 <0.2.3-0` | `0.9.0-beta.14` |
 
-**Desktop app.** On the Plugins page, install `@kirkchinese/dsh-citeciter@0.9.0-beta.15` from npm. For an older host in the table, replace the version with `0.9.0-beta.14`.
+**Desktop app.** On the Plugins page, install `@kirkchinese/dsh-citeciter@0.9.0-beta.16` from npm. For an older host in the table, replace the version with `0.9.0-beta.14`.
 
 **CLI and Web.**
 
 ```sh
-dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.15
+dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.16
 ```
 
 You can also install a release tag straight from the repository, which ships the built plugin, so nothing is built at install time:
 
 ```sh
-dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v0.9.0-beta.15"
+dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v0.9.0-beta.16"
 ```
 
 Restart DSH and reload the page after installing or upgrading. Do not use `dsh plugin allow-version` to force a plugin that does not match your host version, and do not run two host processes on the same DSH home.
@@ -228,6 +228,6 @@ CiteCiter turns real AI work into material you can cite, question and check. Sta
 
 Bring a task where "the agent finished, but I still can't explain it" to the [issue tracker](https://github.com/kirkchinese/CiteCiter/issues), in English or Chinese. Include your DSH and plugin versions and whether you got stuck installing, citing and asking, or understanding the answer. Remove keys and private content before pasting material.
 
-See [CONTRIBUTING.md](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.15/CONTRIBUTING.md) for development and [docs/product.zh.md](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.15/docs/product.zh.md) (Chinese) for the product rules. [Claude2DSH](https://github.com/kirkchinese/claude2dsh), by the same author, migrates sessions and assets between Claude Code and DSH.
+See [CONTRIBUTING.md](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.16/CONTRIBUTING.md) for development and [docs/product.zh.md](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.16/docs/product.zh.md) (Chinese) for the product rules. [Claude2DSH](https://github.com/kirkchinese/claude2dsh), by the same author, migrates sessions and assets between Claude Code and DSH.
 
 MIT License.

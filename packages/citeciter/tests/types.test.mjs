@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CiteBus } from '../lib/types/client/types.js'
+import { CiteBus, panelTabMode } from '../lib/types/client/types.js'
+
+test('saved sidebar records cannot activate the panel or hand off to the standalone dock', () => {
+  for (const standalone of [true, false]) {
+    assert.equal(panelTabMode(0, true, standalone), 'close')
+    assert.equal(panelTabMode(0, false, standalone), 'close')
+    assert.equal(panelTabMode(1, false, standalone), 'hidden')
+  }
+  assert.equal(panelTabMode(1, true, false), 'tab')
+  assert.equal(panelTabMode(2, true, true), 'overlay')
+})
 
 test('a failed CiteBus subscriber does not starve later subscribers', () => {
   const errors = []
