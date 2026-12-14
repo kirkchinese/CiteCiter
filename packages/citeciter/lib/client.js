@@ -82,82 +82,34 @@ window.__ModuleLoader__.load({
 			return brandNumber(value);
 		}
 		//#endregion
-		//#region node_modules/zod/v4/core/core.js
-		var _a$1;
-		function $constructor(name, initializer, params) {
-			function init(inst, def) {
-				if (!inst._zod) Object.defineProperty(inst, "_zod", {
-					value: {
-						def,
-						constr: _,
-						traits: /* @__PURE__ */ new Set()
-					},
-					enumerable: false
-				});
-				if (inst._zod.traits.has(name)) return;
-				inst._zod.traits.add(name);
-				initializer(inst, def);
-				const proto = _.prototype;
-				const keys = Object.keys(proto);
-				for (let i = 0; i < keys.length; i++) {
-					const k = keys[i];
-					if (!(k in inst)) inst[k] = proto[k].bind(inst);
-				}
-			}
-			const Parent = params?.Parent ?? Object;
-			class Definition extends Parent {}
-			Object.defineProperty(Definition, "name", { value: name });
-			function _(def) {
-				var _a;
-				const inst = params?.Parent ? new Definition() : this;
-				init(inst, def);
-				(_a = inst._zod).deferred ?? (_a.deferred = []);
-				for (const fn of inst._zod.deferred) fn();
-				return inst;
-			}
-			Object.defineProperty(_, "init", { value: init });
-			Object.defineProperty(_, Symbol.hasInstance, { value: (inst) => {
-				if (params?.Parent && inst instanceof params.Parent) return true;
-				return inst?._zod?.traits?.has(name);
-			} });
-			Object.defineProperty(_, "name", { value: name });
-			return _;
-		}
-		var $ZodAsyncError = class extends Error {
-			constructor() {
-				super(`Encountered Promise during synchronous parse. Use .parseAsync() instead.`);
-			}
-		};
-		var $ZodEncodeError = class extends Error {
-			constructor(name) {
-				super(`Encountered unidirectional transform during encode: ${name}`);
-				this.name = "ZodEncodeError";
-			}
-		};
-		(_a$1 = globalThis).__zod_globalConfig ?? (_a$1.__zod_globalConfig = {});
-		const globalConfig = globalThis.__zod_globalConfig;
-		function config(newConfig) {
-			if (newConfig) Object.assign(globalConfig, newConfig);
-			return globalConfig;
-		}
-		//#endregion
 		//#region node_modules/zod/v4/core/util.js
 		function getEnumValues(entries) {
 			const numericValues = Object.values(entries).filter((v) => typeof v === "number");
 			return Object.entries(entries).filter(([k, _]) => numericValues.indexOf(+k) === -1).map(([_, v]) => v);
 		}
+		function joinValues(array, separator = "|") {
+			return array.map((val) => stringifyPrimitive(val)).join(separator);
+		}
 		function jsonStringifyReplacer(_, value) {
 			if (typeof value === "bigint") return value.toString();
 			return value;
 		}
-		function cached(getter) {
-			return { get value() {
-				{
-					const value = getter();
-					Object.defineProperty(this, "value", { value });
-					return value;
+		var Cached = class {
+			constructor(getter) {
+				this._getter = getter;
+				this._value = void 0;
+			}
+			get value() {
+				const getter = this._getter;
+				if (getter !== void 0) {
+					this._value = getter();
+					this._getter = void 0;
 				}
-			} };
+				return this._value;
+			}
+		};
+		function cached(getter) {
+			return new Cached(getter);
 		}
 		function nullish(input) {
 			return input === null || input === void 0;
@@ -170,27 +122,9 @@ window.__ModuleLoader__.load({
 		function floatSafeRemainder(val, step) {
 			const ratio = val / step;
 			const roundedRatio = Math.round(ratio);
-			const tolerance = Number.EPSILON * Math.max(Math.abs(ratio), 1);
+			const tolerance = 4 * Number.EPSILON * Math.max(Math.abs(ratio), 1);
 			if (Math.abs(ratio - roundedRatio) < tolerance) return 0;
 			return ratio - roundedRatio;
-		}
-		const EVALUATING = /* @__PURE__*/ Symbol("evaluating");
-		function defineLazy(object, key, getter) {
-			let value = void 0;
-			Object.defineProperty(object, key, {
-				get() {
-					if (value === EVALUATING) return;
-					if (value === void 0) {
-						value = EVALUATING;
-						value = getter();
-					}
-					return value;
-				},
-				set(v) {
-					Object.defineProperty(object, key, { value: v });
-				},
-				configurable: true
-			});
 		}
 		function assignProp(target, prop, value) {
 			Object.defineProperty(target, prop, {
@@ -199,6 +133,58 @@ window.__ModuleLoader__.load({
 				enumerable: true,
 				configurable: true
 			});
+		}
+		/**
+		* Whichever object a def's `shape` currently answers from: the one the caller passed until the first read, the frozen copy after it.
+		*
+		* Its keys and descriptors read without invoking anything, which is what lets a discriminated union check its discriminator, and the cycle walk read a shape, without resolving a getter that references the schema being constructed. A def that answers `shape` from an accessor of its own has none.
+		*/
+		function rawShape(def) {
+			const desc = Object.getOwnPropertyDescriptor(def, "shape");
+			return desc?.get ? desc.get.raw : desc?.value;
+		}
+		function sourceShape(schema) {
+			return rawShape(schema._zod.def) ?? schema._zod.def.shape;
+		}
+		function deferProp(target, key, getter) {
+			Object.defineProperty(target, key, {
+				get() {
+					const value = getter();
+					assignProp(this, key, value);
+					return value;
+				},
+				enumerable: true,
+				configurable: true
+			});
+		}
+		function putProp(target, key, value) {
+			if (key in target) assignProp(target, key, value);
+			else target[key] = value;
+		}
+		/**
+		* Copies `keys` of `source`'s shape onto `target`, each value passed through `wrap`.
+		*
+		* A key the source has resolved is copied through now, so the derived shape states it outright and nothing has to resolve it to learn what it holds. A key the source still defers stays deferred, and reads back through the source's own `shape`, so it resolves once and both shapes get that one schema.
+		*/
+		function mirrorShape(target, source, keys, wrap) {
+			const raw = sourceShape(source);
+			for (const key of keys) {
+				const desc = Object.getOwnPropertyDescriptor(raw, key);
+				if (!desc.enumerable) continue;
+				if (desc.get) deferProp(target, key, () => {
+					const value = source._zod.def.shape[key];
+					return wrap ? wrap(value, key) : value;
+				});
+				else putProp(target, key, wrap ? wrap(desc.value, key) : desc.value);
+			}
+		}
+		function mirrorProps(target, source) {
+			for (const key of Reflect.ownKeys(source)) {
+				const desc = Object.getOwnPropertyDescriptor(source, key);
+				if (!desc.enumerable) continue;
+				if (desc.get) deferProp(target, key, () => source[key]);
+				else putProp(target, key, desc.value);
+			}
 		}
 		function mergeDefs(...defs) {
 			const mergedDescriptors = {};
@@ -273,51 +259,56 @@ window.__ModuleLoader__.load({
 			};
 			return params;
 		}
+		function stringifyPrimitive(value) {
+			if (typeof value === "bigint") return value.toString() + "n";
+			if (typeof value === "string") return `"${value}"`;
+			return `${value}`;
+		}
 		function optionalKeys(shape) {
 			return Object.keys(shape).filter((k) => {
-				return shape[k]._zod.optin === "optional" && shape[k]._zod.optout === "optional";
+				return shape[k]._zod.optin !== void 0 && shape[k]._zod.optout === "optional";
 			});
 		}
-		const NUMBER_FORMAT_RANGES = {
+		const NUMBER_FORMAT_RANGES = /*@__PURE__*/ (() => ({
 			safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
 			int32: [-2147483648, 2147483647],
 			uint32: [0, 4294967295],
 			float32: [-34028234663852886e22, 34028234663852886e22],
 			float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
+		}))();
+		const BIGINT_FORMAT_RANGES = {
+			int64: [/* @__PURE__*/ BigInt("-9223372036854775808"), /* @__PURE__*/ BigInt("9223372036854775807")],
+			uint64: [/* @__PURE__*/ BigInt(0), /* @__PURE__*/ BigInt("18446744073709551615")]
 		};
 		function pick(schema, mask) {
 			const currDef = schema._zod.def;
 			const checks = currDef.checks;
 			if (checks && checks.length > 0) throw new Error(".pick() cannot be used on object schemas containing refinements");
-			return clone(schema, mergeDefs(schema._zod.def, {
-				get shape() {
-					const newShape = {};
-					for (const key in mask) {
-						if (!(key in currDef.shape)) throw new Error(`Unrecognized key: "${key}"`);
-						if (!mask[key]) continue;
-						newShape[key] = currDef.shape[key];
-					}
-					assignProp(this, "shape", newShape);
-					return newShape;
-				},
+			const newShape = {};
+			mirrorShape(newShape, schema, maskedKeys(schema, mask));
+			return clone(schema, mergeDefs(currDef, {
+				shape: newShape,
 				checks: []
 			}));
+		}
+		function maskedKeys(schema, mask) {
+			const raw = sourceShape(schema);
+			const keys = [];
+			for (const key of Reflect.ownKeys(mask)) {
+				if (!Object.getOwnPropertyDescriptor(raw, key)?.enumerable) throw new Error(`Unrecognized key: "${String(key)}"`);
+				if (mask[key]) keys.push(key);
+			}
+			return keys;
 		}
 		function omit(schema, mask) {
 			const currDef = schema._zod.def;
 			const checks = currDef.checks;
 			if (checks && checks.length > 0) throw new Error(".omit() cannot be used on object schemas containing refinements");
-			return clone(schema, mergeDefs(schema._zod.def, {
-				get shape() {
-					const newShape = { ...schema._zod.def.shape };
-					for (const key in mask) {
-						if (!(key in currDef.shape)) throw new Error(`Unrecognized key: "${key}"`);
-						if (!mask[key]) continue;
-						delete newShape[key];
-					}
-					assignProp(this, "shape", newShape);
-					return newShape;
-				},
+			const omitted = new Set(maskedKeys(schema, mask));
+			const newShape = {};
+			mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)).filter((key) => !omitted.has(key)));
+			return clone(schema, mergeDefs(currDef, {
+				shape: newShape,
 				checks: []
 			}));
 		}
@@ -325,90 +316,57 @@ window.__ModuleLoader__.load({
 			if (!isPlainObject(shape)) throw new Error("Invalid input to extend: expected a plain object");
 			const checks = schema._zod.def.checks;
 			if (checks && checks.length > 0) {
-				const existingShape = schema._zod.def.shape;
-				for (const key in shape) if (Object.getOwnPropertyDescriptor(existingShape, key) !== void 0) throw new Error("Cannot overwrite keys on object schemas containing refinements. Use `.safeExtend()` instead.");
+				const existingShape = sourceShape(schema);
+				for (const key of Reflect.ownKeys(shape)) if (Object.getOwnPropertyDescriptor(existingShape, key) !== void 0) throw new Error("Cannot overwrite keys on object schemas containing refinements. Use `.safeExtend()` instead.");
 			}
-			return clone(schema, mergeDefs(schema._zod.def, { get shape() {
-				const _shape = {
-					...schema._zod.def.shape,
-					...shape
-				};
-				assignProp(this, "shape", _shape);
-				return _shape;
-			} }));
+			return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) }));
+		}
+		function extended(schema, shape) {
+			const newShape = {};
+			mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)));
+			mirrorProps(newShape, shape);
+			return newShape;
 		}
 		function safeExtend(schema, shape) {
 			if (!isPlainObject(shape)) throw new Error("Invalid input to safeExtend: expected a plain object");
-			return clone(schema, mergeDefs(schema._zod.def, { get shape() {
-				const _shape = {
-					...schema._zod.def.shape,
-					...shape
-				};
-				assignProp(this, "shape", _shape);
-				return _shape;
-			} }));
+			return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) }));
 		}
 		function merge(a, b) {
+			if (!b?._zod?.def) throw new Error("Invalid input to merge: expected an object schema. To merge a plain shape, use `.extend()`.");
 			if (a._zod.def.checks?.length) throw new Error(".merge() cannot be used on object schemas containing refinements. Use .safeExtend() instead.");
+			const newShape = {};
+			mirrorShape(newShape, a, Reflect.ownKeys(sourceShape(a)));
+			mirrorShape(newShape, b, Reflect.ownKeys(sourceShape(b)));
 			return clone(a, mergeDefs(a._zod.def, {
-				get shape() {
-					const _shape = {
-						...a._zod.def.shape,
-						...b._zod.def.shape
-					};
-					assignProp(this, "shape", _shape);
-					return _shape;
-				},
+				shape: newShape,
 				get catchall() {
 					return b._zod.def.catchall;
 				},
 				checks: b._zod.def.checks ?? []
 			}));
 		}
-		function partial(Class, schema, mask) {
+		function partial(Class, schema, mask, name = "partial") {
 			const checks = schema._zod.def.checks;
-			if (checks && checks.length > 0) throw new Error(".partial() cannot be used on object schemas containing refinements");
+			if (checks && checks.length > 0) throw new Error(`.${name}() cannot be used on object schemas containing refinements`);
+			const selected = mask ? new Set(maskedKeys(schema, mask)) : void 0;
+			const newShape = {};
+			mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)), Class && ((value, key) => selected && !selected.has(key) ? value : new Class({
+				type: "optional",
+				innerType: value
+			})));
 			return clone(schema, mergeDefs(schema._zod.def, {
-				get shape() {
-					const oldShape = schema._zod.def.shape;
-					const shape = { ...oldShape };
-					if (mask) for (const key in mask) {
-						if (!(key in oldShape)) throw new Error(`Unrecognized key: "${key}"`);
-						if (!mask[key]) continue;
-						shape[key] = Class ? new Class({
-							type: "optional",
-							innerType: oldShape[key]
-						}) : oldShape[key];
-					}
-					else for (const key in oldShape) shape[key] = Class ? new Class({
-						type: "optional",
-						innerType: oldShape[key]
-					}) : oldShape[key];
-					assignProp(this, "shape", shape);
-					return shape;
-				},
+				shape: newShape,
 				checks: []
 			}));
 		}
 		function required(Class, schema, mask) {
-			return clone(schema, mergeDefs(schema._zod.def, { get shape() {
-				const oldShape = schema._zod.def.shape;
-				const shape = { ...oldShape };
-				if (mask) for (const key in mask) {
-					if (!(key in shape)) throw new Error(`Unrecognized key: "${key}"`);
-					if (!mask[key]) continue;
-					shape[key] = new Class({
-						type: "nonoptional",
-						innerType: oldShape[key]
-					});
-				}
-				else for (const key in oldShape) shape[key] = new Class({
-					type: "nonoptional",
-					innerType: oldShape[key]
-				});
-				assignProp(this, "shape", shape);
-				return shape;
-			} }));
+			const selected = mask ? new Set(maskedKeys(schema, mask)) : void 0;
+			const newShape = {};
+			mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)), (value, key) => selected && !selected.has(key) ? value : new Class({
+				type: "nonoptional",
+				innerType: value
+			}));
+			return clone(schema, mergeDefs(schema._zod.def, { shape: newShape }));
 		}
 		function aborted(x, startIndex = 0) {
 			if (x.aborted === true) return true;
@@ -431,18 +389,68 @@ window.__ModuleLoader__.load({
 		function unwrapMessage(message) {
 			return typeof message === "string" ? message : message?.message;
 		}
+		/** The leading size checks of `defChecks` that set an upper bound, each paired with it. */
+		function sizeCaps(defChecks) {
+			const caps = [];
+			for (const ch of defChecks ?? []) {
+				const d = ch._zod.def;
+				if (!/_(length|size)$|_equals$/.test(d.check)) break;
+				const max = d.maximum ?? d.length ?? d.size;
+				if (max >= 0) caps.push([max, ch]);
+			}
+			return caps;
+		}
+		function attachSchema(issues, start, inst) {
+			var _a;
+			for (let i = start; i < issues.length; i++) (_a = issues[i]).schema ?? (_a.schema = inst);
+		}
 		function finalizeIssue(iss, ctx, config) {
-			const message = iss.message ? iss.message : unwrapMessage(iss.inst?._zod.def?.error?.(iss)) ?? unwrapMessage(ctx?.error?.(iss)) ?? unwrapMessage(config.customError?.(iss)) ?? unwrapMessage(config.localeError?.(iss)) ?? "Invalid input";
-			const { inst: _inst, continue: _continue, input: _input, ...rest } = iss;
-			rest.path ?? (rest.path = []);
-			rest.message = message;
-			if (ctx?.reportInput) rest.input = _input;
-			return rest;
+			var _a;
+			const traits = iss.inst?._zod?.traits;
+			if (traits?.has("$ZodType")) {
+				if (traits.has("$ZodCheck")) (_a = iss).schema ?? (_a.schema = iss.inst);
+				else iss.schema = iss.inst;
+			}
+			const schemaError = iss.schema !== iss.inst ? iss.schema?._zod.def?.error : void 0;
+			const message = iss.message ? iss.message : unwrapMessage(iss.inst?._zod.def?.error?.(iss)) ?? unwrapMessage(schemaError?.(iss)) ?? unwrapMessage(ctx?.error?.(iss)) ?? unwrapMessage(config.customError?.(iss)) ?? unwrapMessage(config.localeError?.(iss)) ?? "Invalid input";
+			const full = {};
+			for (const k of Object.keys(iss)) {
+				if (k === "inst" || k === "schema" || k === "continue" || k === "input" || k === "__proto__") continue;
+				full[k] = iss[k];
+			}
+			full.path ?? (full.path = []);
+			full.message = message;
+			if (ctx?.reportInput) full.input = iss.input;
+			return full;
+		}
+		const highSurrogate = /[\uD800-\uDBFF]/;
+		function codePointLength(str) {
+			const units = str.length;
+			if (!highSurrogate.test(str)) return units;
+			let count = units;
+			for (let i = 0; i < units - 1; i++) if ((str.charCodeAt(i) & 64512) === 55296 && (str.charCodeAt(i + 1) & 64512) === 56320) {
+				count--;
+				i++;
+			}
+			return count;
 		}
 		function getLengthableOrigin(input) {
 			if (Array.isArray(input)) return "array";
 			if (typeof input === "string") return "string";
 			return "unknown";
+		}
+		function parsedType(data) {
+			const t = typeof data;
+			switch (t) {
+				case "number": return Number.isNaN(data) ? "nan" : "number";
+				case "object": {
+					if (data === null) return "null";
+					if (Array.isArray(data)) return "array";
+					const obj = data;
+					if (obj && Object.getPrototypeOf(obj) !== Object.prototype && "constructor" in obj && obj.constructor) return obj.constructor.name;
+				}
+			}
+			return t;
 		}
 		function issue(...args) {
 			const [iss, input, inst] = args;
@@ -454,33 +462,339 @@ window.__ModuleLoader__.load({
 			};
 			return { ...iss };
 		}
+		/**
+		* Installs a trait's members on its prototype. Each value builds that member for the instance on first read; the built value shadows the accessor as an own property, so a detached `const { parse } = schema` keeps working.
+		*
+		* Call this from a `proto` initializer, which runs once per prototype — never per instance.
+		*/
+		function members(proto, table) {
+			for (const key in table) {
+				const desc = Object.getOwnPropertyDescriptor(table, key);
+				if (desc.get) Object.defineProperty(proto, key, {
+					...desc,
+					enumerable: false
+				});
+				else defineBound(proto, key, desc.value);
+			}
+		}
+		/** Shadows a prototype member with an own value, so a getter that builds from the instance runs once. */
+		function own(inst, key, value, enumerable = true) {
+			Object.defineProperty(inst, key, {
+				configurable: true,
+				writable: true,
+				enumerable,
+				value
+			});
+			return value;
+		}
+		/** Like {@link own}, for a member that was never an own data property and has to stay out of `Object.keys`. */
+		function hide(inst, key, value) {
+			return own(inst, key, value, false);
+		}
+		/** Adds members a table derives from the instance: each builds on first read and shadows as own data, and assignment shadows the same way, as when these were own properties. */
+		function derived(computes, table) {
+			for (const key in computes) {
+				const compute = computes[key];
+				Object.defineProperty(table, key, {
+					configurable: true,
+					enumerable: true,
+					get() {
+						return own(this, key, compute(this));
+					},
+					set(value) {
+						own(this, key, value);
+					}
+				});
+			}
+			return table;
+		}
+		function defineBound(proto, key, fn) {
+			Object.defineProperty(proto, key, {
+				configurable: true,
+				get() {
+					return this == null ? fn : own(this, key, fn.bind(this));
+				},
+				set(value) {
+					own(this, key, value);
+				}
+			});
+		}
+		/** Returns the prototype to install on, or `undefined` if this group is already installed on it. */
+		function claim(inst, sentinel) {
+			const proto = Object.getPrototypeOf(inst);
+			return sentinel in proto ? void 0 : proto;
+		}
+		let installing;
+		let broke = false;
+		const breaker = {
+			configurable: true,
+			get() {
+				broke = true;
+			}
+		};
+		/**
+		* Installs a lazily-derived internal on the `_zod` prototype of `inst`'s
+		* constructor, computed from the internals object itself and cached there on
+		* first read. One accessor per constructor rather than one per instance.
+		*/
+		function defineLazyInternal(inst, key, compute) {
+			const proto = Object.getPrototypeOf(inst._zod);
+			if (key in proto && installing !== inst._zod) {
+				installing = void 0;
+				return;
+			}
+			installing = inst._zod;
+			Object.defineProperty(proto, key, {
+				configurable: true,
+				get() {
+					Object.defineProperty(this, key, breaker);
+					const outer = broke;
+					broke = false;
+					try {
+						const value = compute(this);
+						if (broke) delete this[key];
+						else Object.defineProperty(this, key, {
+							configurable: true,
+							writable: true,
+							value
+						});
+						broke = broke || outer;
+						return value;
+					} catch (err) {
+						delete this[key];
+						broke = broke || outer;
+						throw err;
+					}
+				},
+				set(value) {
+					Object.defineProperty(this, key, {
+						configurable: true,
+						writable: true,
+						value
+					});
+				}
+			});
+		}
+		/**
+		* Installs `key` on `inst`'s prototype, computed by `make` on first read and cached there as an own
+		* data property. One accessor per constructor rather than one per instance, because an own accessor
+		* puts every instance after the first into v8 dictionary mode. The key doubles as the sentinel.
+		*/
+		function installLazyProp(inst, key, make, enumerable) {
+			const proto = claim(inst, key);
+			if (!proto) return;
+			Object.defineProperty(proto, key, {
+				configurable: true,
+				get() {
+					const desc = {
+						configurable: true,
+						writable: true,
+						enumerable,
+						value: void 0
+					};
+					Object.defineProperty(this, key, desc);
+					desc.value = make(this);
+					Object.defineProperty(this, key, desc);
+					return desc.value;
+				},
+				set(value) {
+					Object.defineProperty(this, key, {
+						configurable: true,
+						writable: true,
+						enumerable,
+						value
+					});
+				}
+			});
+		}
+		/** Marks the thunk `_catch` synthesises for a constant catch value. `Function.length` cannot tell that thunk from a user callback — rest and defaulted parameters both report arity 0 — and a user callback reads `ctx.error`, whose issues only finalize correctly against the caller's per-parse error map. Provenance can say what arity cannot. A plain string key rather than `Symbol.for`, whose call at module scope no bundler can prove pure — the same shape that anchored `urlCanParse` into every build. */
+		const CONSTANT_CATCH = "~constantCatch";
+		/** Wraps a constant catch value in a thunk tagged with {@link CONSTANT_CATCH}. */
+		function constantCatch(value) {
+			const fn = () => value;
+			fn[CONSTANT_CATCH] = true;
+			return fn;
+		}
+		//#endregion
+		//#region node_modules/zod/v4/core/core.js
+		var _a$1;
+		const _zodDesc = {
+			value: void 0,
+			enumerable: false
+		};
+		let _E = "captureStackTrace" in Error ? Error : null;
+		function newError(Definition) {
+			const E = _E;
+			if (E) {
+				const saved = E.stackTraceLimit;
+				if (typeof saved === "number") {
+					try {
+						E.stackTraceLimit = 0;
+					} catch {
+						_E = null;
+						return new Definition();
+					}
+					try {
+						return new Definition();
+					} finally {
+						E.stackTraceLimit = saved;
+					}
+				}
+			}
+			return new Definition();
+		}
+		function $constructor(name, initializer, proto, params) {
+			const zodProto = {};
+			function Internals(def) {
+				this.def = def;
+				this.constr = _;
+				this.traits = /* @__PURE__ */ new Set();
+			}
+			Internals.prototype = zodProto;
+			const protoMembers = proto;
+			const initialized = protoMembers && /* @__PURE__ */ new WeakSet();
+			function init(inst, def) {
+				if (!inst._zod) {
+					_zodDesc.value = new Internals(def);
+					try {
+						Object.defineProperty(inst, "_zod", _zodDesc);
+					} finally {
+						_zodDesc.value = void 0;
+					}
+				} else if (inst._zod.traits.has(name)) return;
+				inst._zod.traits.add(name);
+				initializer(inst, def);
+				if (initialized) {
+					const own = Object.getPrototypeOf(inst);
+					const ctorProto = inst._zod.constr.prototype;
+					let up = own;
+					while (up && up !== ctorProto) up = Object.getPrototypeOf(up);
+					const target = up ?? own;
+					if (!initialized.has(target)) {
+						initialized.add(target);
+						members(target, protoMembers);
+					}
+				}
+				const proto = _.prototype;
+				for (const k in proto) {
+					if (!Object.prototype.hasOwnProperty.call(proto, k)) continue;
+					if (!(k in inst)) inst[k] = proto[k].bind(inst);
+				}
+			}
+			const Parent = params?.Parent ?? Object;
+			class Definition extends Parent {}
+			Object.defineProperty(Definition, "name", { value: name });
+			function _(def) {
+				const inst = params?.Parent ? newError(Definition) : this;
+				init(inst, def);
+				const deferred = inst._zod.deferred;
+				if (deferred) {
+					for (const fn of deferred) fn();
+					inst._zod.deferred = void 0;
+				}
+				const pp = globalThis.__zod_globalConfig?.postProcessor;
+				if (pp) pp(inst);
+				return inst;
+			}
+			Object.defineProperty(_, "init", { value: init });
+			Object.defineProperty(_, Symbol.hasInstance, { value: (inst) => {
+				if (params?.Parent && inst instanceof params.Parent) return true;
+				return inst?._zod?.traits?.has(name);
+			} });
+			Object.defineProperty(_, "name", { value: name });
+			return _;
+		}
+		var $ZodAsyncError = class extends Error {
+			constructor() {
+				super(`Encountered Promise during synchronous parse. Use .parseAsync() instead.`);
+			}
+		};
+		var $ZodEncodeError = class extends Error {
+			constructor(name) {
+				super(`Encountered unidirectional transform during encode: ${name}`);
+				this.name = "ZodEncodeError";
+			}
+		};
+		(_a$1 = globalThis).__zod_globalConfig ?? (_a$1.__zod_globalConfig = {});
+		const globalConfig = globalThis.__zod_globalConfig;
+		function config(newConfig) {
+			if (newConfig) Object.assign(globalConfig, newConfig);
+			return globalConfig;
+		}
 		//#endregion
 		//#region node_modules/zod/v4/core/errors.js
+		function _getMessage() {
+			const internals = this._zod;
+			internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
+			return internals.message;
+		}
+		function _setMessage(value) {
+			this._zod.message = value;
+		}
+		const _messageDesc = {
+			get: _getMessage,
+			set: _setMessage,
+			enumerable: true,
+			configurable: true
+		};
+		const _issuesDesc = {
+			value: void 0,
+			enumerable: false
+		};
+		const _installedToString = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
 		const initializer$1 = (inst, def) => {
 			inst.name = "$ZodError";
-			Object.defineProperty(inst, "_zod", {
-				value: inst._zod,
-				enumerable: false
-			});
-			Object.defineProperty(inst, "issues", {
-				value: def,
-				enumerable: false
-			});
-			inst.message = JSON.stringify(def, jsonStringifyReplacer, 2);
-			Object.defineProperty(inst, "toString", {
-				value: () => inst.message,
-				enumerable: false
-			});
+			_issuesDesc.value = def;
+			Object.defineProperty(inst, "issues", _issuesDesc);
+			_issuesDesc.value = void 0;
+			Object.defineProperty(inst, "message", _messageDesc);
+			const proto = Object.getPrototypeOf(inst);
+			if (!_installedToString.has(proto)) {
+				_installedToString.add(proto);
+				Object.defineProperty(proto, "toString", {
+					configurable: true,
+					enumerable: false,
+					get() {
+						const value = () => this.message;
+						Object.defineProperty(this, "toString", {
+							value,
+							configurable: true,
+							writable: true
+						});
+						return value;
+					},
+					set(value) {
+						Object.defineProperty(this, "toString", {
+							value,
+							configurable: true,
+							writable: true
+						});
+					}
+				});
+			}
 		};
 		const $ZodError = $constructor("$ZodError", initializer$1);
-		const $ZodRealError = $constructor("$ZodError", initializer$1, { Parent: Error });
+		$constructor("$ZodError", initializer$1, void 0, { Parent: Error });
+		/** Get-or-create `obj[key]` as an own data property. A path segment naming an inherited member
+		* ("toString", "constructor") would otherwise read through to the prototype, and assigning
+		* "__proto__" would hit the setter instead of creating a key. */
+		function node(obj, key, make) {
+			if (!Object.prototype.hasOwnProperty.call(obj, key)) {
+				if (key === "__proto__") Object.defineProperty(obj, key, {
+					value: make(),
+					writable: true,
+					enumerable: true,
+					configurable: true
+				});
+				else obj[key] = make();
+			}
+			return obj[key];
+		}
 		function flattenError(error, mapper = (issue) => issue.message) {
 			const fieldErrors = {};
 			const formErrors = [];
-			for (const sub of error.issues) if (sub.path.length > 0) {
-				fieldErrors[sub.path[0]] = fieldErrors[sub.path[0]] || [];
-				fieldErrors[sub.path[0]].push(mapper(sub));
-			} else formErrors.push(mapper(sub));
+			for (const sub of error.issues) if (sub.path.length > 0) node(fieldErrors, sub.path[0], () => []).push(mapper(sub));
+			else formErrors.push(mapper(sub));
 			return {
 				formErrors,
 				fieldErrors
@@ -500,12 +814,21 @@ window.__ModuleLoader__.load({
 						let i = 0;
 						while (i < fullpath.length) {
 							const el = fullpath[i];
-							if (!(i === fullpath.length - 1)) curr[el] = curr[el] || { _errors: [] };
-							else {
-								curr[el] = curr[el] || { _errors: [] };
-								curr[el]._errors.push(mapper(issue));
+							const terminal = i === fullpath.length - 1;
+							if (el === "_errors") {
+								if (terminal) curr._errors.push(mapper(issue));
+								i++;
+								continue;
 							}
-							curr = curr[el];
+							if (!Object.prototype.hasOwnProperty.call(curr, el)) Object.defineProperty(curr, el, {
+								value: { _errors: [] },
+								enumerable: true,
+								writable: true,
+								configurable: true
+							});
+							const node = curr[el];
+							if (terminal) node._errors.push(mapper(issue));
+							curr = node;
 							i++;
 						}
 					}
@@ -516,39 +839,51 @@ window.__ModuleLoader__.load({
 		}
 		//#endregion
 		//#region node_modules/zod/v4/core/parse.js
-		const _parse = (_Err) => (schema, value, _ctx, _params) => {
-			const ctx = _ctx ? {
-				..._ctx,
-				async: false
-			} : { async: false };
-			const result = schema._zod.run({
-				value,
-				issues: []
-			}, ctx);
-			if (result instanceof Promise) throw new $ZodAsyncError();
-			if (result.issues.length) {
-				const e = new ((_params?.Err) ?? _Err)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())));
-				captureStackTrace(e, _params?.callee);
-				throw e;
-			}
-			return result.value;
+		function finalizeParams(callee, params) {
+			return {
+				callee: params?.callee ?? callee,
+				Err: params?.Err
+			};
+		}
+		const _parse = (_Err) => {
+			const fn = (schema, value, _ctx, _params) => {
+				const ctx = _ctx ? {
+					..._ctx,
+					async: false
+				} : { async: false };
+				const result = schema._zod.run({
+					value,
+					issues: []
+				}, ctx);
+				if (result instanceof Promise) throw new $ZodAsyncError();
+				if (result.issues.length) {
+					const e = new ((_params?.Err) ?? _Err)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+					captureStackTrace(e, _params?.callee ?? fn);
+					throw e;
+				}
+				return result.value;
+			};
+			return fn;
 		};
-		const _parseAsync = (_Err) => async (schema, value, _ctx, params) => {
-			const ctx = _ctx ? {
-				..._ctx,
-				async: true
-			} : { async: true };
-			let result = schema._zod.run({
-				value,
-				issues: []
-			}, ctx);
-			if (result instanceof Promise) result = await result;
-			if (result.issues.length) {
-				const e = new ((params?.Err) ?? _Err)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())));
-				captureStackTrace(e, params?.callee);
-				throw e;
-			}
-			return result.value;
+		const _parseAsync = (_Err) => {
+			const fn = async (schema, value, _ctx, params) => {
+				const ctx = _ctx ? {
+					..._ctx,
+					async: true
+				} : { async: true };
+				let result = schema._zod.run({
+					value,
+					issues: []
+				}, ctx);
+				if (result instanceof Promise) result = await result;
+				if (result.issues.length) {
+					const e = new ((params?.Err) ?? _Err)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+					captureStackTrace(e, params?.callee ?? fn);
+					throw e;
+				}
+				return result.value;
+			};
+			return fn;
 		};
 		const _safeParse = (_Err) => (schema, value, _ctx) => {
 			const ctx = _ctx ? {
@@ -560,15 +895,30 @@ window.__ModuleLoader__.load({
 				issues: []
 			}, ctx);
 			if (result instanceof Promise) throw new $ZodAsyncError();
-			return result.issues.length ? {
-				success: false,
-				error: new (_Err ?? $ZodError)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
-			} : {
+			return result.issues.length ? failure(_Err, result.issues, ctx) : {
 				success: true,
 				data: result.value
 			};
 		};
-		const safeParse$1 = /* @__PURE__*/ _safeParse($ZodRealError);
+		function failure(Err, issues, ctx) {
+			let error;
+			return {
+				success: false,
+				get error() {
+					if (!error) {
+						error = new Err(issues.map((iss) => finalizeIssue(iss, ctx, config())));
+						issues = void 0;
+						ctx = void 0;
+					}
+					return error;
+				},
+				set error(e) {
+					error = e;
+					issues = void 0;
+					ctx = void 0;
+				}
+			};
+		}
 		const _safeParseAsync = (_Err) => async (schema, value, _ctx) => {
 			const ctx = _ctx ? {
 				..._ctx,
@@ -579,34 +929,96 @@ window.__ModuleLoader__.load({
 				issues: []
 			}, ctx);
 			if (result instanceof Promise) result = await result;
-			return result.issues.length ? {
-				success: false,
-				error: new _Err(result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
-			} : {
+			return result.issues.length ? failure(_Err, result.issues, ctx) : {
 				success: true,
 				data: result.value
 			};
 		};
-		const safeParseAsync$1 = /* @__PURE__*/ _safeParseAsync($ZodRealError);
-		const _encode = (_Err) => (schema, value, _ctx) => {
+		const COMPILE_INVALID = /* @__PURE__ */ Symbol.for("zod.compile.invalid");
+		const COMPILE_FALLBACK = /* @__PURE__ */ Symbol.for("zod.compile.fallback");
+		const validate = ((schema, value, _ctx) => {
+			const validator = schema._zod.bag.validator;
+			if (validator !== void 0) {
+				if (validator(value) !== COMPILE_INVALID) return true;
+				if (validator.definite === true && _ctx === void 0) return false;
+			}
+			return validateFallback(schema, value, _ctx);
+		});
+		function validateFallback(schema, value, _ctx) {
 			const ctx = _ctx ? {
 				..._ctx,
-				direction: "backward"
-			} : { direction: "backward" };
-			return _parse(_Err)(schema, value, ctx);
-		};
-		const _decode = (_Err) => (schema, value, _ctx) => {
-			return _parse(_Err)(schema, value, _ctx);
-		};
-		const _encodeAsync = (_Err) => async (schema, value, _ctx) => {
+				async: false,
+				abortEarly: true
+			} : {
+				async: false,
+				abortEarly: true
+			};
+			const fallbackRun = schema._zod.bag.fallbackRun;
+			let result;
+			if (fallbackRun) {
+				ctx[COMPILE_FALLBACK] = true;
+				result = fallbackRun({
+					value,
+					issues: []
+				}, ctx);
+			} else result = schema._zod.run({
+				value,
+				issues: []
+			}, ctx);
+			if (result instanceof Promise) throw new $ZodAsyncError();
+			return result.issues.length === 0;
+		}
+		const validateAsync$1 = async (schema, value, _ctx) => {
 			const ctx = _ctx ? {
 				..._ctx,
-				direction: "backward"
-			} : { direction: "backward" };
-			return _parseAsync(_Err)(schema, value, ctx);
+				async: true,
+				abortEarly: true
+			} : {
+				async: true,
+				abortEarly: true
+			};
+			let result = schema._zod.run({
+				value,
+				issues: []
+			}, ctx);
+			if (result instanceof Promise) result = await result;
+			return result.issues.length === 0;
 		};
-		const _decodeAsync = (_Err) => async (schema, value, _ctx) => {
-			return _parseAsync(_Err)(schema, value, _ctx);
+		const _encode = (_Err) => {
+			const parse = _parse(_Err);
+			const fn = (schema, value, _ctx, _params) => {
+				const ctx = _ctx ? {
+					..._ctx,
+					direction: "backward"
+				} : { direction: "backward" };
+				return parse(schema, value, ctx, finalizeParams(fn, _params));
+			};
+			return fn;
+		};
+		const _decode = (_Err) => {
+			const parse = _parse(_Err);
+			const fn = (schema, value, _ctx, _params) => {
+				return parse(schema, value, _ctx, finalizeParams(fn, _params));
+			};
+			return fn;
+		};
+		const _encodeAsync = (_Err) => {
+			const parseAsync = _parseAsync(_Err);
+			const fn = async (schema, value, _ctx, _params) => {
+				const ctx = _ctx ? {
+					..._ctx,
+					direction: "backward"
+				} : { direction: "backward" };
+				return await parseAsync(schema, value, ctx, finalizeParams(fn, _params));
+			};
+			return fn;
+		};
+		const _decodeAsync = (_Err) => {
+			const parseAsync = _parseAsync(_Err);
+			const fn = async (schema, value, _ctx, _params) => {
+				return await parseAsync(schema, value, _ctx, finalizeParams(fn, _params));
+			};
+			return fn;
 		};
 		const _safeEncode = (_Err) => (schema, value, _ctx) => {
 			const ctx = _ctx ? {
@@ -637,12 +1049,15 @@ window.__ModuleLoader__.load({
 		*/
 		const cuid = /^[cC][0-9a-z]{6,}$/;
 		const cuid2 = /^[0-9a-z]+$/;
-		const ulid = /^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}$/;
+		const ulid = /^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$/;
 		const xid = /^[0-9a-vA-V]{20}$/;
 		const ksuid = /^[A-Za-z0-9]{27}$/;
 		const nanoid = /^[a-zA-Z0-9_-]{21}$/;
+		function nanoidOfLength(length) {
+			return new RegExp(`^[a-zA-Z0-9_-]{${length}}$`);
+		}
 		/** ISO 8601-1 duration regex. Does not support the 8601-2 extensions like negative durations or fractional/negative components. */
-		const duration$1 = /^P(?:(\d+W)|(?!.*W)(?=\d|T\d)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+([.,]\d+)?S)?)?)$/;
+		const duration = /^P(?:(\d+W)|(?!.*W)(?=\d|T\d)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+([.,]\d+)?S)?)?)$/;
 		/** A regex for any UUID-like identifier: 8-4-4-4-12 hex pattern */
 		const guid = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/;
 		/** Returns a regex for validating an RFC 9562/4122 UUID.
@@ -653,40 +1068,45 @@ window.__ModuleLoader__.load({
 			return new RegExp(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-${version}[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$`);
 		};
 		/** Practical email validation */
-		const email = /^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
-		const _emoji$1 = `^(\\p{Extended_Pictographic}|\\p{Emoji_Component})+$`;
+		const email = /^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
+		const _emoji$1 = `^(?=[\\s\\S]*[\\p{Extended_Pictographic}\\p{Regional_Indicator}\\u20E3])[\\p{Extended_Pictographic}\\p{Emoji_Component}]+$`;
 		function emoji() {
 			return new RegExp(_emoji$1, "u");
 		}
 		const ipv4 = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
 		const ipv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/;
 		const cidrv4 = /^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/([0-9]|[1-2][0-9]|3[0-2])$/;
-		const cidrv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|::|([0-9a-fA-F]{1,4})?::([0-9a-fA-F]{1,4}:?){0,6})\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$/;
+		const cidrv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$/;
 		const base64 = /^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$/;
-		const base64url = /^[A-Za-z0-9_-]*$/;
+		const base64url = /^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{2,3})?$/;
 		const httpProtocol = /^https?$/;
 		const e164 = /^\+[1-9]\d{6,14}$/;
 		const dateSource = `(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))`;
-		const date$1 = /*@__PURE__*/ new RegExp(`^${dateSource}$`);
+		/** Anchors a pattern source. The interpolation lives here rather than at the call site because
+		* esbuild will not drop a `@__PURE__` call whose own argument interpolates a variable, but it
+		* will drop `anchor(dateSource)`. Keeping it inline pinned `date` into every bundle. */
+		function anchor(source) {
+			return new RegExp(`^${source}$`);
+		}
+		const date = /*@__PURE__*/ anchor(dateSource);
 		function timeSource(args) {
 			const hhmm = `(?:[01]\\d|2[0-3]):[0-5]\\d`;
-			return typeof args.precision === "number" ? args.precision === -1 ? `${hhmm}` : args.precision === 0 ? `${hhmm}:[0-5]\\d` : `${hhmm}:[0-5]\\d\\.\\d{${args.precision}}` : `${hhmm}(?::[0-5]\\d(?:\\.\\d+)?)?`;
+			return typeof args.precision === "number" ? args.precision === -1 ? `${hhmm}` : args.precision === 0 ? `${hhmm}:[0-5]\\d` : `${hhmm}:[0-5]\\d\\.\\d{${args.precision}}` : args.seconds ? `${hhmm}:[0-5]\\d(?:\\.\\d+)?` : `${hhmm}(?::[0-5]\\d(?:\\.\\d+)?)?`;
 		}
-		function time$1(args) {
+		function time(args) {
 			return new RegExp(`^${timeSource(args)}$`);
 		}
-		function datetime$1(args) {
-			const time = timeSource({ precision: args.precision });
+		function datetime(args) {
 			const opts = ["Z"];
-			if (args.local) opts.push("");
 			if (args.offset) opts.push(`([+-](?:[01]\\d|2[0-3]):[0-5]\\d)`);
-			const timeRegex = `${time}(?:${opts.join("|")})`;
+			const qualified = `${timeSource({
+				precision: args.precision,
+				seconds: true
+			})}(?:${opts.join("|")})`;
+			const timeRegex = args.local ? `${qualified}|${timeSource({ precision: args.precision })}` : qualified;
 			return new RegExp(`^${dateSource}T(?:${timeRegex})$`);
 		}
-		const string$1 = (params) => {
-			const regex = params ? `[\\s\\S]{${params?.minimum ?? 0},${params?.maximum ?? ""}}` : `[\\s\\S]*`;
-			return new RegExp(`^${regex}$`);
-		};
+		const anyString = /^[\s\S]{0,}$/;
 		const integer = /^-?\d+$/;
 		const number$1 = /^-?\d+(?:\.\d+)?$/;
 		const boolean$1 = /^(?:true|false)$/i;
@@ -700,6 +1120,11 @@ window.__ModuleLoader__.load({
 			inst._zod.def = def;
 			(_a = inst._zod).onattach ?? (_a.onattach = []);
 		});
+		/** Default `when` for length-based checks: run only on non-nullish values with a `length`. */
+		const _whenHasLength = (payload) => {
+			const val = payload.value;
+			return !nullish(val) && val.length !== void 0;
+		};
 		const numericOriginMap = {
 			number: "number",
 			bigint: "bigint",
@@ -708,18 +1133,10 @@ window.__ModuleLoader__.load({
 		const $ZodCheckLessThan = /*@__PURE__*/ $constructor("$ZodCheckLessThan", (inst, def) => {
 			$ZodCheck.init(inst, def);
 			const origin = numericOriginMap[typeof def.value];
-			inst._zod.onattach.push((inst) => {
-				const bag = inst._zod.bag;
-				const curr = (def.inclusive ? bag.maximum : bag.exclusiveMaximum) ?? Number.POSITIVE_INFINITY;
-				if (def.value < curr) {
-					if (def.inclusive) bag.maximum = def.value;
-					else bag.exclusiveMaximum = def.value;
-				}
-			});
 			inst._zod.check = (payload) => {
 				if (def.inclusive ? payload.value <= def.value : payload.value < def.value) return;
 				payload.issues.push({
-					origin,
+					origin: numericOriginMap[typeof payload.value] ?? origin,
 					code: "too_big",
 					maximum: typeof def.value === "object" ? def.value.getTime() : def.value,
 					input: payload.value,
@@ -732,18 +1149,10 @@ window.__ModuleLoader__.load({
 		const $ZodCheckGreaterThan = /*@__PURE__*/ $constructor("$ZodCheckGreaterThan", (inst, def) => {
 			$ZodCheck.init(inst, def);
 			const origin = numericOriginMap[typeof def.value];
-			inst._zod.onattach.push((inst) => {
-				const bag = inst._zod.bag;
-				const curr = (def.inclusive ? bag.minimum : bag.exclusiveMinimum) ?? Number.NEGATIVE_INFINITY;
-				if (def.value > curr) {
-					if (def.inclusive) bag.minimum = def.value;
-					else bag.exclusiveMinimum = def.value;
-				}
-			});
 			inst._zod.check = (payload) => {
 				if (def.inclusive ? payload.value >= def.value : payload.value > def.value) return;
 				payload.issues.push({
-					origin,
+					origin: numericOriginMap[typeof payload.value] ?? origin,
 					code: "too_small",
 					minimum: typeof def.value === "object" ? def.value.getTime() : def.value,
 					input: payload.value,
@@ -755,13 +1164,9 @@ window.__ModuleLoader__.load({
 		});
 		const $ZodCheckMultipleOf = /*@__PURE__*/ $constructor("$ZodCheckMultipleOf", (inst, def) => {
 			$ZodCheck.init(inst, def);
-			inst._zod.onattach.push((inst) => {
-				var _a;
-				(_a = inst._zod.bag).multipleOf ?? (_a.multipleOf = def.value);
-			});
 			inst._zod.check = (payload) => {
 				if (typeof payload.value !== typeof def.value) throw new Error("Cannot mix number and bigint in multiple_of check.");
-				if (typeof payload.value === "bigint" ? payload.value % def.value === BigInt(0) : floatSafeRemainder(payload.value, def.value) === 0) return;
+				if (typeof payload.value === "bigint" ? def.value !== BigInt(0) && payload.value % def.value === BigInt(0) : floatSafeRemainder(payload.value, def.value) === 0) return;
 				payload.issues.push({
 					origin: typeof payload.value,
 					code: "not_multiple_of",
@@ -778,13 +1183,6 @@ window.__ModuleLoader__.load({
 			const isInt = def.format?.includes("int");
 			const origin = isInt ? "int" : "number";
 			const [minimum, maximum] = NUMBER_FORMAT_RANGES[def.format];
-			inst._zod.onattach.push((inst) => {
-				const bag = inst._zod.bag;
-				bag.format = def.format;
-				bag.minimum = minimum;
-				bag.maximum = maximum;
-				if (isInt) bag.pattern = integer;
-			});
 			inst._zod.check = (payload) => {
 				const input = payload.value;
 				if (isInt) {
@@ -846,17 +1244,11 @@ window.__ModuleLoader__.load({
 		const $ZodCheckMaxLength = /*@__PURE__*/ $constructor("$ZodCheckMaxLength", (inst, def) => {
 			var _a;
 			$ZodCheck.init(inst, def);
-			(_a = inst._zod.def).when ?? (_a.when = (payload) => {
-				const val = payload.value;
-				return !nullish(val) && val.length !== void 0;
-			});
-			inst._zod.onattach.push((inst) => {
-				const curr = inst._zod.bag.maximum ?? Number.POSITIVE_INFINITY;
-				if (def.maximum < curr) inst._zod.bag.maximum = def.maximum;
-			});
+			(_a = inst._zod.def).when ?? (_a.when = _whenHasLength);
 			inst._zod.check = (payload) => {
 				const input = payload.value;
-				if (input.length <= def.maximum) return;
+				const units = input.length;
+				if ((typeof input === "string" && units > def.maximum ? codePointLength(input) : units) <= def.maximum) return;
 				const origin = getLengthableOrigin(input);
 				payload.issues.push({
 					origin,
@@ -872,17 +1264,11 @@ window.__ModuleLoader__.load({
 		const $ZodCheckMinLength = /*@__PURE__*/ $constructor("$ZodCheckMinLength", (inst, def) => {
 			var _a;
 			$ZodCheck.init(inst, def);
-			(_a = inst._zod.def).when ?? (_a.when = (payload) => {
-				const val = payload.value;
-				return !nullish(val) && val.length !== void 0;
-			});
-			inst._zod.onattach.push((inst) => {
-				const curr = inst._zod.bag.minimum ?? Number.NEGATIVE_INFINITY;
-				if (def.minimum > curr) inst._zod.bag.minimum = def.minimum;
-			});
+			(_a = inst._zod.def).when ?? (_a.when = _whenHasLength);
 			inst._zod.check = (payload) => {
 				const input = payload.value;
-				if (input.length >= def.minimum) return;
+				const units = input.length;
+				if ((typeof input === "string" && units >= def.minimum && units < def.minimum * 2 ? codePointLength(input) : units) >= def.minimum) return;
 				const origin = getLengthableOrigin(input);
 				payload.issues.push({
 					origin,
@@ -898,19 +1284,11 @@ window.__ModuleLoader__.load({
 		const $ZodCheckLengthEquals = /*@__PURE__*/ $constructor("$ZodCheckLengthEquals", (inst, def) => {
 			var _a;
 			$ZodCheck.init(inst, def);
-			(_a = inst._zod.def).when ?? (_a.when = (payload) => {
-				const val = payload.value;
-				return !nullish(val) && val.length !== void 0;
-			});
-			inst._zod.onattach.push((inst) => {
-				const bag = inst._zod.bag;
-				bag.minimum = def.length;
-				bag.maximum = def.length;
-				bag.length = def.length;
-			});
+			(_a = inst._zod.def).when ?? (_a.when = _whenHasLength);
 			inst._zod.check = (payload) => {
 				const input = payload.value;
-				const length = input.length;
+				const units = input.length;
+				const length = typeof input === "string" && units >= def.length && units <= def.length * 2 ? codePointLength(input) : units;
 				if (length === def.length) return;
 				const origin = getLengthableOrigin(input);
 				const tooBig = length > def.length;
@@ -934,14 +1312,6 @@ window.__ModuleLoader__.load({
 		const $ZodCheckStringFormat = /*@__PURE__*/ $constructor("$ZodCheckStringFormat", (inst, def) => {
 			var _a, _b;
 			$ZodCheck.init(inst, def);
-			inst._zod.onattach.push((inst) => {
-				const bag = inst._zod.bag;
-				bag.format = def.format;
-				if (def.pattern) {
-					bag.patterns ?? (bag.patterns = /* @__PURE__ */ new Set());
-					bag.patterns.add(def.pattern);
-				}
-			});
 			if (def.pattern) (_a = inst._zod).check ?? (_a.check = (payload) => {
 				def.pattern.lastIndex = 0;
 				if (def.pattern.test(payload.value)) return;
@@ -984,13 +1354,7 @@ window.__ModuleLoader__.load({
 		const $ZodCheckIncludes = /*@__PURE__*/ $constructor("$ZodCheckIncludes", (inst, def) => {
 			$ZodCheck.init(inst, def);
 			const escapedRegex = escapeRegex(def.includes);
-			const pattern = new RegExp(typeof def.position === "number" ? `^.{${def.position}}${escapedRegex}` : escapedRegex);
-			def.pattern = pattern;
-			inst._zod.onattach.push((inst) => {
-				const bag = inst._zod.bag;
-				bag.patterns ?? (bag.patterns = /* @__PURE__ */ new Set());
-				bag.patterns.add(pattern);
-			});
+			def.pattern = new RegExp(typeof def.position === "number" ? `^.{${def.position},}${escapedRegex}` : escapedRegex);
 			inst._zod.check = (payload) => {
 				if (payload.value.includes(def.includes, def.position)) return;
 				payload.issues.push({
@@ -1008,11 +1372,6 @@ window.__ModuleLoader__.load({
 			$ZodCheck.init(inst, def);
 			const pattern = new RegExp(`^${escapeRegex(def.prefix)}.*`);
 			def.pattern ?? (def.pattern = pattern);
-			inst._zod.onattach.push((inst) => {
-				const bag = inst._zod.bag;
-				bag.patterns ?? (bag.patterns = /* @__PURE__ */ new Set());
-				bag.patterns.add(pattern);
-			});
 			inst._zod.check = (payload) => {
 				if (payload.value.startsWith(def.prefix)) return;
 				payload.issues.push({
@@ -1030,11 +1389,6 @@ window.__ModuleLoader__.load({
 			$ZodCheck.init(inst, def);
 			const pattern = new RegExp(`.*${escapeRegex(def.suffix)}$`);
 			def.pattern ?? (def.pattern = pattern);
-			inst._zod.onattach.push((inst) => {
-				const bag = inst._zod.bag;
-				bag.patterns ?? (bag.patterns = /* @__PURE__ */ new Set());
-				bag.patterns.add(pattern);
-			});
 			inst._zod.check = (payload) => {
 				if (payload.value.endsWith(def.suffix)) return;
 				payload.issues.push({
@@ -1057,15 +1411,19 @@ window.__ModuleLoader__.load({
 		//#endregion
 		//#region node_modules/zod/v4/core/doc.js
 		var Doc = class {
-			constructor(args = []) {
+			constructor(args = [], closed = {}) {
 				this.content = [];
 				this.indent = 0;
-				if (this) this.args = args;
+				this.args = args;
+				this.closed = closed;
 			}
 			indented(fn) {
 				this.indent += 1;
-				fn(this);
-				this.indent -= 1;
+				try {
+					fn(this);
+				} finally {
+					this.indent -= 1;
+				}
 			}
 			write(arg) {
 				if (typeof arg === "function") {
@@ -1080,17 +1438,16 @@ window.__ModuleLoader__.load({
 			}
 			compile() {
 				const F = Function;
-				const args = this?.args;
-				const lines = [...(this?.content ?? [``]).map((x) => `  ${x}`)];
-				return new F(...args, lines.join("\n"));
+				const content = this?.content ?? [``];
+				return new F(...Object.keys(this.closed), `return function (${this.args.join(", ")}) {\n${content.join("\n")}\n};`)(...Object.values(this.closed));
 			}
 		};
 		//#endregion
 		//#region node_modules/zod/v4/core/versions.js
 		const version$1 = {
 			major: 4,
-			minor: 4,
-			patch: 3
+			minor: 6,
+			patch: 6
 		};
 		//#endregion
 		//#region node_modules/zod/v4/core/schemas.js
@@ -1100,8 +1457,8 @@ window.__ModuleLoader__.load({
 			inst._zod.def = def;
 			inst._zod.bag = inst._zod.bag || {};
 			inst._zod.version = version$1;
-			const checks = [...inst._zod.def.checks ?? []];
-			if (inst._zod.traits.has("$ZodCheck")) checks.unshift(inst);
+			const defChecks = inst._zod.def.checks;
+			const checks = inst._zod.traits.has("$ZodCheck") ? [inst, ...defChecks ?? []] : defChecks?.length ? [...defChecks] : [];
 			for (const ch of checks) for (const fn of ch._zod.onattach) fn(inst);
 			if (checks.length === 0) {
 				(_a = inst._zod).deferred ?? (_a.deferred = []);
@@ -1110,6 +1467,7 @@ window.__ModuleLoader__.load({
 				});
 			} else {
 				const runChecks = (payload, checks, ctx) => {
+					if (payload.memo) return payload;
 					let isAborted = aborted(payload);
 					let asyncResult;
 					for (const ch of checks) {
@@ -1123,10 +1481,12 @@ window.__ModuleLoader__.load({
 						if (asyncResult || _ instanceof Promise) asyncResult = (asyncResult ?? Promise.resolve()).then(async () => {
 							await _;
 							if (payload.issues.length === currLen) return;
+							attachSchema(payload.issues, currLen, inst);
 							if (!isAborted) isAborted = aborted(payload, currLen);
 						});
 						else {
 							if (payload.issues.length === currLen) continue;
+							attachSchema(payload.issues, currLen, inst);
 							if (!isAborted) isAborted = aborted(payload, currLen);
 						}
 					}
@@ -1170,22 +1530,43 @@ window.__ModuleLoader__.load({
 					return runChecks(result, checks, ctx);
 				};
 			}
-			defineLazy(inst, "~standard", () => ({
+		}, {
+			get "~standard"() {
+				return hide(this, "~standard", standardProps(this));
+			},
+			set "~standard"(value) {
+				own(this, "~standard", value);
+			}
+		});
+		/** The Standard Schema surface for `inst`. Shared so wrappers can extend it without forcing it. */
+		const toStandardResult = (r, ctx) => r.issues.length ? { issues: r.issues.map((iss) => finalizeIssue(iss, ctx, config())) } : { value: r.value };
+		async function validateAsync(inst, value) {
+			const ctx = { async: true };
+			return toStandardResult(await inst._zod.run({
+				value,
+				issues: []
+			}, ctx), ctx);
+		}
+		function standardProps(inst) {
+			return {
 				validate: (value) => {
+					const ctx = { async: false };
 					try {
-						const r = safeParse$1(inst, value);
-						return r.success ? { value: r.data } : { issues: r.error?.issues };
-					} catch (_) {
-						return safeParseAsync$1(inst, value).then((r) => r.success ? { value: r.data } : { issues: r.error?.issues });
-					}
+						const r = inst._zod.run({
+							value,
+							issues: []
+						}, ctx);
+						if (!(r instanceof Promise)) return toStandardResult(r, ctx);
+					} catch (_) {}
+					return validateAsync(inst, value);
 				},
 				vendor: "zod",
 				version: 1
-			}));
-		});
+			};
+		}
 		const $ZodString = /*@__PURE__*/ $constructor("$ZodString", (inst, def) => {
 			$ZodType.init(inst, def);
-			inst._zod.pattern = [...inst?._zod.bag?.patterns ?? []].pop() ?? string$1(inst._zod.bag);
+			inst._zod.pattern = def.pattern ?? anyString;
 			inst._zod.parse = (payload, _) => {
 				if (def.coerce) try {
 					payload.value = String(payload.value);
@@ -1229,51 +1610,95 @@ window.__ModuleLoader__.load({
 			def.pattern ?? (def.pattern = email);
 			$ZodStringFormat.init(inst, def);
 		});
+		function canParseURL(input) {
+			try {
+				if (typeof URL !== "undefined" && typeof URL.canParse === "function") return URL.canParse(input);
+				new URL(input);
+				return true;
+			} catch {
+				return false;
+			}
+		}
+		function validateURL(trimmed, def) {
+			if (!("normalize" in def) && !("hostname" in def) && !("protocol" in def)) return canParseURL(trimmed) || 2;
+			return parseURLObject(trimmed, def);
+		}
+		/** Parses a URL while preserving the non-normalizing HTTP guard. */
+		function parseURLObject(trimmed, def) {
+			if (!def.normalize && def.protocol?.source === httpProtocol.source && !/^https?:\/\//i.test(trimmed)) return 1;
+			try {
+				if (typeof URL !== "undefined") {
+					const URLStatic = URL;
+					if (typeof URLStatic.parse === "function") return URLStatic.parse(trimmed) ?? 2;
+				}
+				return new URL(trimmed);
+			} catch {
+				return 2;
+			}
+		}
+		const asciiTabOrNewline = /[\t\n\r]/g;
+		/** The URL parser deletes every ASCII tab, LF and CR from its input before it parses, so `new URL("https://exa\nmple.com")` reports on `example.com`. Applying the same deletion to the returned value closes the half of that divergence which can move the host; the parser's other rewrite, stripping C0 controls at the edges, cannot. */
+		function stripTabAndNewline(value) {
+			return value.replace(asciiTabOrNewline, "");
+		}
+		function urlHostnameOk(url, hostname) {
+			hostname.lastIndex = 0;
+			return hostname.test(url.hostname);
+		}
+		function urlProtocolOk(url, protocol) {
+			protocol.lastIndex = 0;
+			return protocol.test(url.protocol.endsWith(":") ? url.protocol.slice(0, -1) : url.protocol);
+		}
 		const $ZodURL = /*@__PURE__*/ $constructor("$ZodURL", (inst, def) => {
 			$ZodStringFormat.init(inst, def);
 			inst._zod.check = (payload) => {
 				try {
 					const trimmed = payload.value.trim();
-					if (!def.normalize && def.protocol?.source === httpProtocol.source) {
-						if (!/^https?:\/\//i.test(trimmed)) {
-							payload.issues.push({
-								code: "invalid_format",
-								format: "url",
-								note: "Invalid URL format",
-								input: payload.value,
-								inst,
-								continue: !def.abort
-							});
-							return;
-						}
-					}
-					const url = new URL(trimmed);
-					if (def.hostname) {
-						def.hostname.lastIndex = 0;
-						if (!def.hostname.test(url.hostname)) payload.issues.push({
+					const url = validateURL(trimmed, def);
+					if (url === 1) {
+						payload.issues.push({
 							code: "invalid_format",
 							format: "url",
-							note: "Invalid hostname",
-							pattern: def.hostname.source,
+							note: "Invalid URL format",
 							input: payload.value,
 							inst,
 							continue: !def.abort
 						});
+						return;
 					}
-					if (def.protocol) {
-						def.protocol.lastIndex = 0;
-						if (!def.protocol.test(url.protocol.endsWith(":") ? url.protocol.slice(0, -1) : url.protocol)) payload.issues.push({
+					if (url === 2) {
+						payload.issues.push({
 							code: "invalid_format",
 							format: "url",
-							note: "Invalid protocol",
-							pattern: def.protocol.source,
 							input: payload.value,
 							inst,
 							continue: !def.abort
 						});
+						return;
 					}
-					if (def.normalize) payload.value = url.href;
-					else payload.value = trimmed;
+					if (url === true) {
+						payload.value = stripTabAndNewline(trimmed);
+						return;
+					}
+					if (def.hostname && !urlHostnameOk(url, def.hostname)) payload.issues.push({
+						code: "invalid_format",
+						format: "url",
+						note: "Invalid hostname",
+						pattern: def.hostname.source,
+						input: payload.value,
+						inst,
+						continue: !def.abort
+					});
+					if (def.protocol && !urlProtocolOk(url, def.protocol)) payload.issues.push({
+						code: "invalid_format",
+						format: "url",
+						note: "Invalid protocol",
+						pattern: def.protocol.source,
+						input: payload.value,
+						inst,
+						continue: !def.abort
+					});
+					payload.value = def.normalize ? url.href : stripTabAndNewline(trimmed);
 					return;
 				} catch (_) {
 					payload.issues.push({
@@ -1291,7 +1716,8 @@ window.__ModuleLoader__.load({
 			$ZodStringFormat.init(inst, def);
 		});
 		const $ZodNanoID = /*@__PURE__*/ $constructor("$ZodNanoID", (inst, def) => {
-			def.pattern ?? (def.pattern = nanoid);
+			if (def.length !== void 0 && (!Number.isInteger(def.length) || def.length < 1)) throw new Error(`Invalid nanoid length: ${def.length}`);
+			def.pattern ?? (def.pattern = def.length === void 0 ? nanoid : nanoidOfLength(def.length));
 			$ZodStringFormat.init(inst, def);
 		});
 		/**
@@ -1320,70 +1746,69 @@ window.__ModuleLoader__.load({
 			$ZodStringFormat.init(inst, def);
 		});
 		const $ZodISODateTime = /*@__PURE__*/ $constructor("$ZodISODateTime", (inst, def) => {
-			def.pattern ?? (def.pattern = datetime$1(def));
+			def.pattern ?? (def.pattern = datetime(def));
 			$ZodStringFormat.init(inst, def);
 		});
 		const $ZodISODate = /*@__PURE__*/ $constructor("$ZodISODate", (inst, def) => {
-			def.pattern ?? (def.pattern = date$1);
+			def.pattern ?? (def.pattern = date);
 			$ZodStringFormat.init(inst, def);
 		});
 		const $ZodISOTime = /*@__PURE__*/ $constructor("$ZodISOTime", (inst, def) => {
-			def.pattern ?? (def.pattern = time$1(def));
+			def.pattern ?? (def.pattern = time(def));
 			$ZodStringFormat.init(inst, def);
 		});
 		const $ZodISODuration = /*@__PURE__*/ $constructor("$ZodISODuration", (inst, def) => {
-			def.pattern ?? (def.pattern = duration$1);
+			def.pattern ?? (def.pattern = duration);
 			$ZodStringFormat.init(inst, def);
 		});
 		const $ZodIPv4 = /*@__PURE__*/ $constructor("$ZodIPv4", (inst, def) => {
 			def.pattern ?? (def.pattern = ipv4);
 			$ZodStringFormat.init(inst, def);
-			inst._zod.bag.format = `ipv4`;
 		});
+		/** An IPv6 address is written with hex digits, colons and dots, and nothing else. The guard is what makes the check below an IPv6 check: `new URL("http://[...]")` parses an authority, not an address, so `@` and `\` re-delimit it and `"::@1\\"` validates against the host `0.0.0.1`. The URL parser also deletes ASCII tab, LF and CR rather than failing, which is how `"::1\n"` validated as `::1`. */
+		const ipv6Alphabet = /^[0-9a-fA-F:.]+$/;
+		function isValidIPv6(value) {
+			if (!ipv6Alphabet.test(value)) return false;
+			return canParseURL(`http://[${value}]`);
+		}
 		const $ZodIPv6 = /*@__PURE__*/ $constructor("$ZodIPv6", (inst, def) => {
 			def.pattern ?? (def.pattern = ipv6);
 			$ZodStringFormat.init(inst, def);
-			inst._zod.bag.format = `ipv6`;
 			inst._zod.check = (payload) => {
-				try {
-					new URL(`http://[${payload.value}]`);
-				} catch {
-					payload.issues.push({
-						code: "invalid_format",
-						format: "ipv6",
-						input: payload.value,
-						inst,
-						continue: !def.abort
-					});
-				}
+				if (!isValidIPv6(payload.value)) payload.issues.push({
+					code: "invalid_format",
+					format: "ipv6",
+					input: payload.value,
+					inst,
+					continue: !def.abort
+				});
 			};
 		});
 		const $ZodCIDRv4 = /*@__PURE__*/ $constructor("$ZodCIDRv4", (inst, def) => {
 			def.pattern ?? (def.pattern = cidrv4);
 			$ZodStringFormat.init(inst, def);
 		});
+		function isValidCIDRv6(value) {
+			const parts = value.split("/");
+			if (parts.length !== 2) return false;
+			const [address, prefix] = parts;
+			if (!prefix) return false;
+			const prefixNum = Number(prefix);
+			if (`${prefixNum}` !== prefix) return false;
+			if (prefixNum < 0 || prefixNum > 128) return false;
+			return isValidIPv6(address);
+		}
 		const $ZodCIDRv6 = /*@__PURE__*/ $constructor("$ZodCIDRv6", (inst, def) => {
 			def.pattern ?? (def.pattern = cidrv6);
 			$ZodStringFormat.init(inst, def);
 			inst._zod.check = (payload) => {
-				const parts = payload.value.split("/");
-				try {
-					if (parts.length !== 2) throw new Error();
-					const [address, prefix] = parts;
-					if (!prefix) throw new Error();
-					const prefixNum = Number(prefix);
-					if (`${prefixNum}` !== prefix) throw new Error();
-					if (prefixNum < 0 || prefixNum > 128) throw new Error();
-					new URL(`http://[${address}]`);
-				} catch {
-					payload.issues.push({
-						code: "invalid_format",
-						format: "cidrv6",
-						input: payload.value,
-						inst,
-						continue: !def.abort
-					});
-				}
+				if (!isValidCIDRv6(payload.value)) payload.issues.push({
+					code: "invalid_format",
+					format: "cidrv6",
+					input: payload.value,
+					inst,
+					continue: !def.abort
+				});
 			};
 		});
 		function isValidBase64(data) {
@@ -1397,10 +1822,10 @@ window.__ModuleLoader__.load({
 				return false;
 			}
 		}
+		const base64Charset = /^[0-9a-zA-Z+/]*={0,2}$/;
 		const $ZodBase64 = /*@__PURE__*/ $constructor("$ZodBase64", (inst, def) => {
-			def.pattern ?? (def.pattern = base64);
+			def.pattern ?? (def.pattern = base64Charset);
 			$ZodStringFormat.init(inst, def);
-			inst._zod.bag.contentEncoding = "base64";
 			inst._zod.check = (payload) => {
 				if (isValidBase64(payload.value)) return;
 				payload.issues.push({
@@ -1412,15 +1837,15 @@ window.__ModuleLoader__.load({
 				});
 			};
 		});
+		const base64urlCharset = /^[A-Za-z0-9_-]*$/;
 		function isValidBase64URL(data) {
-			if (!base64url.test(data)) return false;
+			if (!base64urlCharset.test(data)) return false;
 			const base64 = data.replace(/[-_]/g, (c) => c === "-" ? "+" : "/");
 			return isValidBase64(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="));
 		}
 		const $ZodBase64URL = /*@__PURE__*/ $constructor("$ZodBase64URL", (inst, def) => {
-			def.pattern ?? (def.pattern = base64url);
+			def.pattern ?? (def.pattern = base64urlCharset);
 			$ZodStringFormat.init(inst, def);
-			inst._zod.bag.contentEncoding = "base64url";
 			inst._zod.check = (payload) => {
 				if (isValidBase64URL(payload.value)) return;
 				payload.issues.push({
@@ -1466,14 +1891,14 @@ window.__ModuleLoader__.load({
 		});
 		const $ZodNumber = /*@__PURE__*/ $constructor("$ZodNumber", (inst, def) => {
 			$ZodType.init(inst, def);
-			inst._zod.pattern = inst._zod.bag.pattern ?? number$1;
+			inst._zod.pattern = number$1;
 			inst._zod.parse = (payload, _ctx) => {
 				if (def.coerce) try {
 					payload.value = Number(payload.value);
 				} catch (_) {}
 				const input = payload.value;
 				if (typeof input === "number" && !Number.isNaN(input) && Number.isFinite(input)) return payload;
-				const received = typeof input === "number" ? Number.isNaN(input) ? "NaN" : !Number.isFinite(input) ? "Infinity" : void 0 : void 0;
+				const received = typeof input === "number" ? Number.isNaN(input) ? "NaN" : !Number.isFinite(input) ? String(input) : void 0 : void 0;
 				payload.issues.push({
 					expected: "number",
 					code: "invalid_type",
@@ -1522,12 +1947,34 @@ window.__ModuleLoader__.load({
 				return payload;
 			};
 		});
+		function capSize(inst, size) {
+			const caps = sizeCaps(inst._zod.def.checks);
+			if (!caps.length) return;
+			const cap = Math.min(...caps.map((c) => c[0]));
+			const parse = inst._zod.parse;
+			inst._zod.parse = (payload, ctx) => {
+				const n = size(payload.value);
+				if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
+					for (const [max, ch] of sizeCaps(inst._zod.def.checks)) if (n > max && ch._zod.def.when(payload)) {
+						const start = payload.issues.length;
+						ch._zod.check(payload);
+						payload.issues[start].continue = false;
+						attachSchema(payload.issues, start, inst);
+						return payload;
+					}
+				}
+				return parse(payload, ctx);
+			};
+		}
+		const arraySize = (input) => Array.isArray(input) ? input.length : -1;
 		function handleArrayResult(result, final, index) {
 			if (result.issues.length) final.issues.push(...prefixIssues(index, result.issues));
 			final.value[index] = result.value;
 		}
 		const $ZodArray = /*@__PURE__*/ $constructor("$ZodArray", (inst, def) => {
 			$ZodType.init(inst, def);
+			const memo = globalConfig.memoizer;
+			memo?.attach(inst);
 			inst._zod.parse = (payload, ctx) => {
 				const input = payload.value;
 				if (!Array.isArray(input)) {
@@ -1539,8 +1986,9 @@ window.__ModuleLoader__.load({
 					});
 					return payload;
 				}
-				payload.value = Array(input.length);
+				payload.value = memo ? memo.alloc(inst, payload, Array(input.length), ctx) : Array(input.length);
 				const proms = [];
+				const abortEarly = ctx?.abortEarly;
 				for (let i = 0; i < input.length; i++) {
 					const item = input[i];
 					const result = def.element._zod.run({
@@ -1548,19 +1996,25 @@ window.__ModuleLoader__.load({
 						issues: []
 					}, ctx);
 					if (result instanceof Promise) proms.push(result.then((result) => handleArrayResult(result, payload, i)));
-					else handleArrayResult(result, payload, i);
+					else {
+						handleArrayResult(result, payload, i);
+						if (abortEarly && result.issues.length !== 0 && aborted(result)) break;
+					}
 				}
 				if (proms.length) return Promise.all(proms).then(() => payload);
 				return payload;
 			};
+			capSize(inst, arraySize);
 		});
-		function handlePropertyResult(result, final, key, input, isOptionalIn, isOptionalOut) {
+		function handlePropertyResult(result, final, key, input, optin, optout) {
 			const isPresent = key in input;
+			const isOptionalOut = optout === "optional";
+			if (!isPresent && isOptionalOut && optin === "optional") return;
 			if (result.issues.length) {
-				if (isOptionalIn && isOptionalOut && !isPresent) return;
+				if (optin !== void 0 && isOptionalOut && !isPresent) return;
 				final.issues.push(...prefixIssues(key, result.issues));
 			}
-			if (!isPresent && !isOptionalIn) {
+			if (!isPresent && optin === void 0) {
 				if (!result.issues.length) final.issues.push({
 					code: "invalid_type",
 					expected: "nonoptional",
@@ -1570,31 +2024,44 @@ window.__ModuleLoader__.load({
 				return;
 			}
 			if (result.value === void 0) {
-				if (isPresent) final.value[key] = void 0;
+				if (isPresent || optin === "defaulted" && !isOptionalOut) final.value[key] = void 0;
 			} else final.value[key] = result.value;
 		}
+		const NO_SYMBOL_KEYS = [];
 		function normalizeDef(def) {
 			const keys = Object.keys(def.shape);
-			for (const k of keys) if (!def.shape?.[k]?._zod?.traits?.has("$ZodType")) throw new Error(`Invalid element at key "${k}": expected a Zod schema`);
+			const ownSymbols = Object.getOwnPropertySymbols(def.shape);
+			const symbolKeys = ownSymbols.length ? ownSymbols : NO_SYMBOL_KEYS;
+			const allKeys = symbolKeys.length ? [...keys, ...symbolKeys] : keys;
+			for (const k of allKeys) if (!def.shape?.[k]?._zod?.traits?.has("$ZodType")) throw new Error(`Invalid element at key "${String(k)}": expected a Zod schema`);
 			const okeys = optionalKeys(def.shape);
 			return {
 				...def,
-				keys,
+				allKeys,
+				symbolKeys,
 				keySet: new Set(keys),
 				numKeys: keys.length,
 				optionalKeys: new Set(okeys)
 			};
 		}
-		function handleCatchall(proms, input, payload, ctx, def, inst) {
+		function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
 			const unrecognized = [];
 			const keySet = def.keySet;
 			const _catchall = def.catchall._zod;
 			const t = _catchall.def.type;
-			const isOptionalIn = _catchall.optin === "optional";
-			const isOptionalOut = _catchall.optout === "optional";
+			const optin = _catchall.optin;
+			const optout = _catchall.optout;
+			let seen = 0;
 			for (const key in input) {
-				if (key === "__proto__") continue;
+				if (abortEarly && payload.issues.length !== seen) {
+					if (aborted(payload, seen)) break;
+					seen = payload.issues.length;
+				}
 				if (keySet.has(key)) continue;
+				if (key === "__proto__") {
+					if (t === "never") unrecognized.push(key);
+					continue;
+				}
 				if (t === "never") {
 					unrecognized.push(key);
 					continue;
@@ -1603,14 +2070,15 @@ window.__ModuleLoader__.load({
 					value: input[key],
 					issues: []
 				}, ctx);
-				if (r instanceof Promise) proms.push(r.then((r) => handlePropertyResult(r, payload, key, input, isOptionalIn, isOptionalOut)));
-				else handlePropertyResult(r, payload, key, input, isOptionalIn, isOptionalOut);
+				if (r instanceof Promise) proms.push(r.then((r) => handlePropertyResult(r, payload, key, input, optin, optout)));
+				else handlePropertyResult(r, payload, key, input, optin, optout);
 			}
 			if (unrecognized.length) payload.issues.push({
 				code: "unrecognized_keys",
 				keys: unrecognized,
 				input,
-				inst
+				inst,
+				continue: true
 			});
 			if (!proms.length) return payload;
 			return Promise.all(proms).then(() => {
@@ -1619,23 +2087,28 @@ window.__ModuleLoader__.load({
 		}
 		const $ZodObject = /*@__PURE__*/ $constructor("$ZodObject", (inst, def) => {
 			$ZodType.init(inst, def);
-			if (!Object.getOwnPropertyDescriptor(def, "shape")?.get) {
-				const sh = def.shape;
-				Object.defineProperty(def, "shape", { get: () => {
+			const desc = Object.getOwnPropertyDescriptor(def, "shape");
+			const sh = desc?.get ? desc.get.raw : def.shape ?? {};
+			if (sh) {
+				const get = () => {
 					const newSh = { ...sh };
 					Object.defineProperty(def, "shape", { value: newSh });
+					get.raw = newSh;
 					return newSh;
-				} });
+				};
+				get.raw = sh;
+				Object.defineProperty(def, "shape", { get });
 			}
 			const _normalized = cached(() => normalizeDef(def));
-			defineLazy(inst._zod, "propValues", () => {
-				const shape = def.shape;
+			defineLazyInternal(inst, "propValues", (zod) => {
+				const shape = zod.def.shape;
 				const propValues = {};
 				for (const key in shape) {
 					const field = shape[key]._zod;
 					if (field.values) {
-						propValues[key] ?? (propValues[key] = /* @__PURE__ */ new Set());
+						if (!Object.prototype.hasOwnProperty.call(propValues, key)) assignProp(propValues, key, /* @__PURE__ */ new Set());
 						for (const v of field.values) propValues[key].add(v);
+						if (field.optin !== void 0) propValues[key].add(void 0);
 					}
 				}
 				return propValues;
@@ -1643,6 +2116,8 @@ window.__ModuleLoader__.load({
 			const isObject$1 = isObject;
 			const catchall = def.catchall;
 			let value;
+			const memo = globalConfig.memoizer;
+			memo?.attach(inst);
 			inst._zod.parse = (payload, ctx) => {
 				value ?? (value = _normalized.value);
 				const input = payload.value;
@@ -1655,77 +2130,90 @@ window.__ModuleLoader__.load({
 					});
 					return payload;
 				}
-				payload.value = {};
+				payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
 				const proms = [];
 				const shape = value.shape;
-				for (const key of value.keys) {
+				const abortEarly = ctx?.abortEarly;
+				let seen = payload.issues.length;
+				for (const key of value.allKeys) {
+					if (abortEarly && payload.issues.length !== seen) {
+						if (aborted(payload, seen)) break;
+						seen = payload.issues.length;
+					}
+					if (key === "__proto__") continue;
 					const el = shape[key];
-					const isOptionalIn = el._zod.optin === "optional";
-					const isOptionalOut = el._zod.optout === "optional";
+					const optin = el._zod.optin;
+					const optout = el._zod.optout;
 					const r = el._zod.run({
 						value: input[key],
 						issues: []
 					}, ctx);
-					if (r instanceof Promise) proms.push(r.then((r) => handlePropertyResult(r, payload, key, input, isOptionalIn, isOptionalOut)));
-					else handlePropertyResult(r, payload, key, input, isOptionalIn, isOptionalOut);
+					if (r instanceof Promise) proms.push(r.then((r) => handlePropertyResult(r, payload, key, input, optin, optout)));
+					else handlePropertyResult(r, payload, key, input, optin, optout);
 				}
 				if (!catchall) return proms.length ? Promise.all(proms).then(() => payload) : payload;
-				return handleCatchall(proms, input, payload, ctx, _normalized.value, inst);
+				return handleCatchall(proms, input, payload, ctx, _normalized.value, inst, abortEarly === true);
 			};
 		});
 		const $ZodObjectJIT = /*@__PURE__*/ $constructor("$ZodObjectJIT", (inst, def) => {
 			$ZodObject.init(inst, def);
 			const superParse = inst._zod.parse;
 			const _normalized = cached(() => normalizeDef(def));
+			const memo = globalConfig.memoizer;
 			const generateFastpass = (shape) => {
-				const doc = new Doc([
-					"shape",
-					"payload",
-					"ctx"
-				]);
 				const normalized = _normalized.value;
-				const parseStr = (key) => {
-					const k = esc(key);
-					return `shape[${k}]._zod.run({ value: input[${k}], issues: [] }, ctx)`;
-				};
+				const syms = normalized.symbolKeys;
+				const doc = new Doc(["payload", "ctx"], {
+					shape,
+					inst,
+					memo,
+					syms
+				});
+				const parseStr = (k) => `shape[${k}]._zod.run({ value: input[${k}], issues: [] }, ctx)`;
+				const prefixStr = (id, k) => `
+          let ${id}_ab = false;
+          for (let i = 0; i < ${id}.issues.length; i++) {
+            const iss = ${id}.issues[i];
+            iss.path = iss.path ? [${k}, ...iss.path] : [${k}];
+            payload.issues.push(iss);
+            if (iss.continue !== true) ${id}_ab = true;
+          }
+          if (${id}_ab && ctx && ctx.abortEarly) {
+            payload.value = newResult;
+            return payload;
+          }`;
 				doc.write(`const input = payload.value;`);
 				const ids = Object.create(null);
 				let counter = 0;
-				for (const key of normalized.keys) ids[key] = `key_${counter++}`;
-				doc.write(`const newResult = {};`);
-				for (const key of normalized.keys) {
+				for (const key of normalized.allKeys) ids[key] = `key_${counter++}`;
+				doc.write(memo ? `const newResult = memo.alloc(inst, payload, {}, ctx);` : `const newResult = {};`);
+				for (const key of normalized.allKeys) {
+					if (key === "__proto__") continue;
 					const id = ids[key];
-					const k = esc(key);
+					const k = typeof key === "symbol" ? `syms[${syms.indexOf(key)}]` : esc(key);
+					const isPresent = `${k} in input`;
 					const schema = shape[key];
-					const isOptionalIn = schema?._zod?.optin === "optional";
+					const optin = schema?._zod?.optin;
+					const isOptionalIn = optin !== void 0;
 					const isOptionalOut = schema?._zod?.optout === "optional";
-					doc.write(`const ${id} = ${parseStr(key)};`);
-					if (isOptionalIn && isOptionalOut) doc.write(`
-        if (${id}.issues.length) {
-          if (${k} in input) {
-            payload.issues = payload.issues.concat(${id}.issues.map(iss => ({
-              ...iss,
-              path: iss.path ? [${k}, ...iss.path] : [${k}]
-            })));
+					doc.write(`const ${id} = ${parseStr(k)};`);
+					if (isOptionalIn && isOptionalOut) {
+						const assign = optin === "optional" ? `${id}_present` : `${id}.value !== undefined || ${id}_present`;
+						doc.write(`
+        const ${id}_present = ${isPresent};
+        if (!${id}.issues.length || ${id}_present) {
+          if (${id}.issues.length) {${prefixStr(id, k)}
           }
-        }
 
-        if (${id}.value === undefined) {
-          if (${k} in input) {
-            newResult[${k}] = undefined;
+          if (${assign}) {
+            newResult[${k}] = ${id}.value;
           }
-        } else {
-          newResult[${k}] = ${id}.value;
         }
 
       `);
-					else if (!isOptionalIn) doc.write(`
-        const ${id}_present = ${k} in input;
-        if (${id}.issues.length) {
-          payload.issues = payload.issues.concat(${id}.issues.map(iss => ({
-            ...iss,
-            path: iss.path ? [${k}, ...iss.path] : [${k}]
-          })));
+					} else if (!isOptionalIn) doc.write(`
+        const ${id}_present = ${isPresent};
+        if (${id}.issues.length) {${prefixStr(id, k)}
         }
         if (!${id}_present && !${id}.issues.length) {
           payload.issues.push({
@@ -1734,39 +2222,33 @@ window.__ModuleLoader__.load({
             input: undefined,
             path: [${k}]
           });
+          if (ctx && ctx.abortEarly) {
+            payload.value = newResult;
+            return payload;
+          }
         }
 
         if (${id}_present) {
-          if (${id}.value === undefined) {
-            newResult[${k}] = undefined;
-          } else {
-            newResult[${k}] = ${id}.value;
-          }
-        }
-
-      `);
-					else doc.write(`
-        if (${id}.issues.length) {
-          payload.issues = payload.issues.concat(${id}.issues.map(iss => ({
-            ...iss,
-            path: iss.path ? [${k}, ...iss.path] : [${k}]
-          })));
-        }
-
-        if (${id}.value === undefined) {
-          if (${k} in input) {
-            newResult[${k}] = undefined;
-          }
-        } else {
           newResult[${k}] = ${id}.value;
         }
 
       `);
+					else {
+						doc.write(`
+        if (${id}.issues.length) {${prefixStr(id, k)}
+        }
+      `);
+						if (optin === "defaulted") doc.write(`newResult[${k}] = ${id}.value;`);
+						else doc.write(`
+        if (${id}.value !== undefined || ${isPresent}) {
+          newResult[${k}] = ${id}.value;
+        }
+      `);
+					}
 				}
 				doc.write(`payload.value = newResult;`);
 				doc.write(`return payload;`);
-				const fn = doc.compile();
-				return (payload, ctx) => fn(shape, payload, ctx);
+				return doc.compile();
 			};
 			let fastpass;
 			const isObject$2 = isObject;
@@ -1790,7 +2272,7 @@ window.__ModuleLoader__.load({
 					if (!fastpass) fastpass = generateFastpass(def.shape);
 					payload = fastpass(payload, ctx);
 					if (!catchall) return payload;
-					return handleCatchall([], input, payload, ctx, value, inst);
+					return handleCatchall([], input, payload, ctx, value, inst, ctx?.abortEarly === true);
 				}
 				return superParse(payload, ctx);
 			};
@@ -1815,14 +2297,14 @@ window.__ModuleLoader__.load({
 		}
 		const $ZodUnion = /*@__PURE__*/ $constructor("$ZodUnion", (inst, def) => {
 			$ZodType.init(inst, def);
-			defineLazy(inst._zod, "optin", () => def.options.some((o) => o._zod.optin === "optional") ? "optional" : void 0);
-			defineLazy(inst._zod, "optout", () => def.options.some((o) => o._zod.optout === "optional") ? "optional" : void 0);
-			defineLazy(inst._zod, "values", () => {
-				if (def.options.every((o) => o._zod.values)) return new Set(def.options.flatMap((option) => Array.from(option._zod.values)));
+			defineLazyInternal(inst, "optin", (zod) => zod.def.options.some((o) => o._zod.optin === "defaulted") ? "defaulted" : zod.def.options.some((o) => o._zod.optin !== void 0) ? "optional" : void 0);
+			defineLazyInternal(inst, "optout", (zod) => zod.def.options.some((o) => o._zod.optout === "optional") ? "optional" : void 0);
+			defineLazyInternal(inst, "values", (zod) => {
+				if (zod.def.options.every((o) => o._zod.values)) return new Set(zod.def.options.flatMap((option) => Array.from(option._zod.values)));
 			});
-			defineLazy(inst._zod, "pattern", () => {
-				if (def.options.every((o) => o._zod.pattern)) {
-					const patterns = def.options.map((o) => o._zod.pattern);
+			defineLazyInternal(inst, "pattern", (zod) => {
+				if (zod.def.options.every((o) => o._zod.pattern)) {
+					const patterns = zod.def.options.map((o) => o._zod.pattern);
 					return new RegExp(`^(${patterns.map((p) => cleanRegex(p.source)).join("|")})$`);
 				}
 			});
@@ -1850,35 +2332,42 @@ window.__ModuleLoader__.load({
 				});
 			};
 		});
+		function discriminatorMap(def) {
+			const map = /* @__PURE__ */ new Map();
+			for (const option of def.options) {
+				const values = option._zod.propValues?.[def.discriminator];
+				if (!values || values.size === 0) throw new Error(`Invalid discriminated union option at index "${def.options.indexOf(option)}"`);
+				for (const value of values) if (map.has(value)) {
+					if (value !== void 0) throw new Error(`Duplicate discriminator value "${String(value)}"`);
+					map.set(value, null);
+				} else map.set(value, option);
+			}
+			return map;
+		}
 		const $ZodDiscriminatedUnion = /*@__PURE__*/ $constructor("$ZodDiscriminatedUnion", (inst, def) => {
 			def.inclusive = false;
 			$ZodUnion.init(inst, def);
 			const _super = inst._zod.parse;
-			defineLazy(inst._zod, "propValues", () => {
+			defineLazyInternal(inst, "propValues", (zod) => {
 				const propValues = {};
-				for (const option of def.options) {
+				let undefinedCount = 0;
+				for (const option of zod.def.options) {
 					const pv = option._zod.propValues;
-					if (!pv || Object.keys(pv).length === 0) throw new Error(`Invalid discriminated union option at index "${def.options.indexOf(option)}"`);
+					if (!pv || Object.keys(pv).length === 0) throw new Error(`Invalid discriminated union option at index "${zod.def.options.indexOf(option)}"`);
+					if (pv[zod.def.discriminator]?.has(void 0)) undefinedCount++;
 					for (const [k, v] of Object.entries(pv)) {
-						if (!propValues[k]) propValues[k] = /* @__PURE__ */ new Set();
+						if (!Object.prototype.hasOwnProperty.call(propValues, k)) assignProp(propValues, k, /* @__PURE__ */ new Set());
 						for (const val of v) propValues[k].add(val);
 					}
 				}
+				if (!zod.def.unionFallback && undefinedCount > 1) propValues[zod.def.discriminator]?.delete(void 0);
 				return propValues;
 			});
-			const disc = cached(() => {
-				const opts = def.options;
-				const map = /* @__PURE__ */ new Map();
-				for (const o of opts) {
-					const values = o._zod.propValues?.[def.discriminator];
-					if (!values || values.size === 0) throw new Error(`Invalid discriminated union option at index "${def.options.indexOf(o)}"`);
-					for (const v of values) {
-						if (map.has(v)) throw new Error(`Duplicate discriminator value "${String(v)}"`);
-						map.set(v, o);
-					}
-				}
-				return map;
+			def.options.forEach((option, i) => {
+				const propShape = rawShape(option._zod.def);
+				if (propShape && !Object.prototype.hasOwnProperty.call(propShape, def.discriminator)) throw new Error(`Invalid discriminated union option at index "${i}"`);
 			});
+			const disc = cached(() => discriminatorMap(def));
 			inst._zod.parse = (payload, ctx) => {
 				const input = payload.value;
 				if (!isObject(input)) {
@@ -1890,15 +2379,16 @@ window.__ModuleLoader__.load({
 					});
 					return payload;
 				}
-				const opt = disc.value.get(input?.[def.discriminator]);
-				if (opt) return opt._zod.run(payload, ctx);
+				const value = input?.[def.discriminator];
+				const opt = disc.value.get(value);
+				if (opt && (value !== void 0 || ctx.direction !== "backward")) return opt._zod.run(payload, ctx);
 				if (def.unionFallback || ctx.direction === "backward") return _super(payload, ctx);
 				payload.issues.push({
 					code: "invalid_union",
 					errors: [],
 					note: "No matching discriminator",
 					discriminator: def.discriminator,
-					options: Array.from(disc.value.keys()),
+					options: Array.from(disc.value.keys()).filter((value) => disc.value.get(value) !== null),
 					input,
 					path: [def.discriminator],
 					inst
@@ -1940,7 +2430,9 @@ window.__ModuleLoader__.load({
 					...a,
 					...b
 				};
+				if (Object.prototype.hasOwnProperty.call(newObj, "__proto__")) delete newObj.__proto__;
 				for (const key of sharedKeys) {
+					if (key === "__proto__") continue;
 					const sharedValue = mergeValues(a[key], b[key]);
 					if (!sharedValue.valid) return {
 						valid: false,
@@ -1982,32 +2474,47 @@ window.__ModuleLoader__.load({
 		function handleIntersectionResults(result, left, right) {
 			const unrecKeys = /* @__PURE__ */ new Map();
 			let unrecIssue;
-			for (const iss of left.issues) if (iss.code === "unrecognized_keys") {
-				unrecIssue ?? (unrecIssue = iss);
-				for (const k of iss.keys) {
+			const keyIssues = /* @__PURE__ */ new Map();
+			const collect = (iss, side) => {
+				let keys;
+				if (iss.code === "unrecognized_keys" && !iss.path?.length) {
+					unrecIssue ?? (unrecIssue = iss);
+					keys = iss.keys;
+				} else if (iss.code === "invalid_key" && iss.origin === "record" && iss.path?.length === 1) {
+					const k = String(iss.path[0]);
+					if (!keyIssues.has(k)) keyIssues.set(k, iss);
+					keys = [k];
+				} else return false;
+				for (const k of keys) {
 					if (!unrecKeys.has(k)) unrecKeys.set(k, {});
-					unrecKeys.get(k).l = true;
+					unrecKeys.get(k)[side] = true;
 				}
-			} else result.issues.push(iss);
-			for (const iss of right.issues) if (iss.code === "unrecognized_keys") for (const k of iss.keys) {
-				if (!unrecKeys.has(k)) unrecKeys.set(k, {});
-				unrecKeys.get(k).r = true;
-			}
-			else result.issues.push(iss);
+				return true;
+			};
+			for (const iss of left.issues) if (!collect(iss, "l")) result.issues.push(iss);
+			for (const iss of right.issues) if (!collect(iss, "r")) result.issues.push(iss);
 			const bothKeys = [...unrecKeys].filter(([, f]) => f.l && f.r).map(([k]) => k);
-			if (bothKeys.length && unrecIssue) result.issues.push({
-				...unrecIssue,
-				keys: bothKeys
-			});
-			if (aborted(result)) return result;
+			if (bothKeys.length) {
+				const aggregated = unrecIssue ? bothKeys.filter((k) => unrecIssue.keys.includes(k)) : [];
+				if (aggregated.length) result.issues.push({
+					...unrecIssue,
+					keys: aggregated
+				});
+				for (const k of bothKeys) if (!aggregated.includes(k) && keyIssues.has(k)) result.issues.push(keyIssues.get(k));
+			}
 			const merged = mergeValues(left.value, right.value);
-			if (!merged.valid) throw new Error(`Unmergable intersection. Error path: ${JSON.stringify(merged.mergeErrorPath)}`);
+			if (!merged.valid) {
+				if (aborted(result)) return result;
+				throw new Error(`Unmergable intersection. Error path: ${JSON.stringify(merged.mergeErrorPath)}`);
+			}
 			result.value = merged.data;
 			return result;
 		}
 		const $ZodTuple = /*@__PURE__*/ $constructor("$ZodTuple", (inst, def) => {
 			$ZodType.init(inst, def);
 			const items = def.items;
+			const memo = globalConfig.memoizer;
+			memo?.attach(inst);
 			inst._zod.parse = (payload, ctx) => {
 				const input = payload.value;
 				if (!Array.isArray(input)) {
@@ -2019,7 +2526,7 @@ window.__ModuleLoader__.load({
 					});
 					return payload;
 				}
-				payload.value = [];
+				payload.value = memo ? memo.alloc(inst, payload, [], ctx) : [];
 				const proms = [];
 				const optinStart = getTupleOptStart(items, "optin");
 				const optoutStart = getTupleOptStart(items, "optout");
@@ -2045,6 +2552,8 @@ window.__ModuleLoader__.load({
 					});
 				}
 				const itemResults = new Array(items.length);
+				const abortEarly = def.rest ? ctx?.abortEarly : void 0;
+				let itemAborted = false;
 				for (let i = 0; i < items.length; i++) {
 					const r = items[i]._zod.run({
 						value: input[i],
@@ -2053,12 +2562,20 @@ window.__ModuleLoader__.load({
 					if (r instanceof Promise) proms.push(r.then((rr) => {
 						itemResults[i] = rr;
 					}));
-					else itemResults[i] = r;
+					else {
+						itemResults[i] = r;
+						if (abortEarly && !itemAborted && r.issues.length) itemAborted = aborted(r);
+					}
 				}
-				if (def.rest) {
+				if (def.rest && !itemAborted) {
 					let i = items.length - 1;
 					const rest = input.slice(items.length);
+					let seen = payload.issues.length;
 					for (const el of rest) {
+						if (abortEarly && payload.issues.length !== seen) {
+							if (aborted(payload, seen)) break;
+							seen = payload.issues.length;
+						}
 						i++;
 						const result = def.rest._zod.run({
 							value: el,
@@ -2073,7 +2590,7 @@ window.__ModuleLoader__.load({
 			};
 		});
 		function getTupleOptStart(items, key) {
-			for (let i = items.length - 1; i >= 0; i--) if (items[i]._zod[key] !== "optional") return i + 1;
+			for (let i = items.length - 1; i >= 0; i--) if (!(key === "optin" ? items[i]._zod.optin !== void 0 : items[i]._zod.optout === "optional")) return i + 1;
 			return 0;
 		}
 		function handleTupleResult(result, final, index) {
@@ -2084,6 +2601,10 @@ window.__ModuleLoader__.load({
 			for (let i = 0; i < items.length; i++) {
 				const r = itemResults[i];
 				const isPresent = i < input.length;
+				if (!isPresent && i >= optoutStart && items[i]._zod.optin === "optional") {
+					final.value.length = i;
+					break;
+				}
 				if (r.issues.length) {
 					if (!isPresent && i >= optoutStart) {
 						final.value.length = i;
@@ -2099,6 +2620,8 @@ window.__ModuleLoader__.load({
 		}
 		const $ZodRecord = /*@__PURE__*/ $constructor("$ZodRecord", (inst, def) => {
 			$ZodType.init(inst, def);
+			const memo = globalConfig.memoizer;
+			memo?.attach(inst);
 			inst._zod.parse = (payload, ctx) => {
 				const input = payload.value;
 				if (!isPlainObject(input)) {
@@ -2112,11 +2635,12 @@ window.__ModuleLoader__.load({
 				}
 				const proms = [];
 				const values = def.keyType._zod.values;
-				if (values) {
-					payload.value = {};
+				if (values && !def.partial) {
+					payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
 					const recordKeys = /* @__PURE__ */ new Set();
 					for (const key of values) if (typeof key === "string" || typeof key === "number" || typeof key === "symbol") {
 						recordKeys.add(typeof key === "number" ? key.toString() : key);
+						if (key === "__proto__") continue;
 						const keyResult = def.keyType._zod.run({
 							value: key,
 							issues: []
@@ -2134,6 +2658,7 @@ window.__ModuleLoader__.load({
 							continue;
 						}
 						const outKey = keyResult.value;
+						if (outKey === "__proto__") continue;
 						const result = def.valueType._zod.run({
 							value: input[key],
 							issues: []
@@ -2149,17 +2674,24 @@ window.__ModuleLoader__.load({
 					}
 					let unrecognized;
 					for (const key in input) if (!recordKeys.has(key)) {
-						unrecognized = unrecognized ?? [];
-						unrecognized.push(key);
+						if (def.mode === "loose") {
+							if (key === "__proto__") continue;
+							payload.value[key] = input[key];
+						} else {
+							unrecognized = unrecognized ?? [];
+							unrecognized.push(key);
+						}
 					}
 					if (unrecognized && unrecognized.length > 0) payload.issues.push({
 						code: "unrecognized_keys",
 						input,
 						inst,
-						keys: unrecognized
+						keys: unrecognized,
+						continue: true
 					});
 				} else {
-					payload.value = {};
+					payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+					let unrecognized;
 					for (const key of Reflect.ownKeys(input)) {
 						if (key === "__proto__") continue;
 						if (!Object.prototype.propertyIsEnumerable.call(input, key)) continue;
@@ -2178,7 +2710,10 @@ window.__ModuleLoader__.load({
 						}
 						if (keyResult.issues.length) {
 							if (def.mode === "loose") payload.value[key] = input[key];
-							else payload.issues.push({
+							else if (values) {
+								unrecognized = unrecognized ?? [];
+								unrecognized.push(key);
+							} else payload.issues.push({
 								code: "invalid_key",
 								origin: "record",
 								issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
@@ -2188,19 +2723,28 @@ window.__ModuleLoader__.load({
 							});
 							continue;
 						}
+						const outKey = keyResult.value;
+						if (outKey === "__proto__") continue;
 						const result = def.valueType._zod.run({
 							value: input[key],
 							issues: []
 						}, ctx);
 						if (result instanceof Promise) proms.push(result.then((result) => {
 							if (result.issues.length) payload.issues.push(...prefixIssues(key, result.issues));
-							payload.value[keyResult.value] = result.value;
+							payload.value[outKey] = result.value;
 						}));
 						else {
 							if (result.issues.length) payload.issues.push(...prefixIssues(key, result.issues));
-							payload.value[keyResult.value] = result.value;
+							payload.value[outKey] = result.value;
 						}
 					}
+					if (unrecognized && unrecognized.length > 0) payload.issues.push({
+						code: "unrecognized_keys",
+						input,
+						inst,
+						keys: unrecognized,
+						continue: true
+					});
 				}
 				if (proms.length) return Promise.all(proms).then(() => payload);
 				return payload;
@@ -2211,7 +2755,10 @@ window.__ModuleLoader__.load({
 			const values = getEnumValues(def.entries);
 			const valuesSet = new Set(values);
 			inst._zod.values = valuesSet;
-			inst._zod.pattern = new RegExp(`^(${values.filter((k) => propertyKeyTypes.has(typeof k)).map((o) => typeof o === "string" ? escapeRegex(o) : o.toString()).join("|")})$`);
+			defineLazyInternal(inst, "pattern", (zod) => {
+				const patternValues = getEnumValues(zod.def.entries).filter((k) => propertyKeyTypes.has(typeof k));
+				return new RegExp(patternValues.length ? `^(${patternValues.map((o) => escapeRegex(o.toString())).join("|")})$` : "^[^\\s\\S]$");
+			});
 			inst._zod.parse = (payload, _ctx) => {
 				const input = payload.value;
 				if (valuesSet.has(input)) return payload;
@@ -2226,10 +2773,12 @@ window.__ModuleLoader__.load({
 		});
 		const $ZodLiteral = /*@__PURE__*/ $constructor("$ZodLiteral", (inst, def) => {
 			$ZodType.init(inst, def);
-			if (def.values.length === 0) throw new Error("Cannot create literal schema with no valid values");
 			const values = new Set(def.values);
 			inst._zod.values = values;
-			inst._zod.pattern = new RegExp(`^(${def.values.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$`);
+			defineLazyInternal(inst, "pattern", (zod) => {
+				const vals = zod.def.values;
+				return new RegExp(vals.length ? `^(${vals.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$` : "^[^\\s\\S]$");
+			});
 			inst._zod.parse = (payload, _ctx) => {
 				const input = payload.value;
 				if (values.has(input)) return payload;
@@ -2245,67 +2794,66 @@ window.__ModuleLoader__.load({
 		const $ZodTransform = /*@__PURE__*/ $constructor("$ZodTransform", (inst, def) => {
 			$ZodType.init(inst, def);
 			inst._zod.optin = "optional";
+			globalConfig.memoizer?.guard(inst);
 			inst._zod.parse = (payload, ctx) => {
 				if (ctx.direction === "backward") throw new $ZodEncodeError(inst.constructor.name);
 				const _out = def.transform(payload.value, payload);
 				if (ctx.async) return (_out instanceof Promise ? _out : Promise.resolve(_out)).then((output) => {
 					payload.value = output;
-					payload.fallback = true;
 					return payload;
 				});
 				if (_out instanceof Promise) throw new $ZodAsyncError();
 				payload.value = _out;
-				payload.fallback = true;
 				return payload;
 			};
 		});
-		function handleOptionalResult(result, input) {
-			if (input === void 0 && (result.issues.length || result.fallback)) return {
-				issues: [],
-				value: void 0
-			};
-			return result;
+		function handleOptionalResult(payload, result) {
+			payload.value = result.issues.length ? void 0 : result.value;
+			return payload;
 		}
 		const $ZodOptional = /*@__PURE__*/ $constructor("$ZodOptional", (inst, def) => {
 			$ZodType.init(inst, def);
-			inst._zod.optin = "optional";
+			defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin === "defaulted" ? "defaulted" : "optional");
 			inst._zod.optout = "optional";
-			defineLazy(inst._zod, "values", () => {
-				return def.innerType._zod.values ? /* @__PURE__ */ new Set([...def.innerType._zod.values, void 0]) : void 0;
+			defineLazyInternal(inst, "values", (zod) => {
+				const values = zod.def.innerType._zod.values;
+				return values ? /* @__PURE__ */ new Set([...values, void 0]) : void 0;
 			});
-			defineLazy(inst._zod, "pattern", () => {
-				const pattern = def.innerType._zod.pattern;
+			defineLazyInternal(inst, "pattern", (zod) => {
+				const pattern = zod.def.innerType._zod.pattern;
 				return pattern ? new RegExp(`^(${cleanRegex(pattern.source)})?$`) : void 0;
 			});
 			inst._zod.parse = (payload, ctx) => {
-				if (def.innerType._zod.optin === "optional") {
-					const input = payload.value;
-					const result = def.innerType._zod.run(payload, ctx);
-					if (result instanceof Promise) return result.then((r) => handleOptionalResult(r, input));
-					return handleOptionalResult(result, input);
+				if (payload.value === void 0) {
+					if (def.innerType._zod.optin !== "defaulted") return payload;
+					const result = def.innerType._zod.run({
+						value: payload.value,
+						issues: []
+					}, ctx);
+					if (result instanceof Promise) return result.then((result) => handleOptionalResult(payload, result));
+					return handleOptionalResult(payload, result);
 				}
-				if (payload.value === void 0) return payload;
 				return def.innerType._zod.run(payload, ctx);
 			};
 		});
 		const $ZodExactOptional = /*@__PURE__*/ $constructor("$ZodExactOptional", (inst, def) => {
 			$ZodOptional.init(inst, def);
-			defineLazy(inst._zod, "values", () => def.innerType._zod.values);
-			defineLazy(inst._zod, "pattern", () => def.innerType._zod.pattern);
+			defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+			defineLazyInternal(inst, "pattern", (zod) => zod.def.innerType._zod.pattern);
 			inst._zod.parse = (payload, ctx) => {
 				return def.innerType._zod.run(payload, ctx);
 			};
 		});
 		const $ZodNullable = /*@__PURE__*/ $constructor("$ZodNullable", (inst, def) => {
 			$ZodType.init(inst, def);
-			defineLazy(inst._zod, "optin", () => def.innerType._zod.optin);
-			defineLazy(inst._zod, "optout", () => def.innerType._zod.optout);
-			defineLazy(inst._zod, "pattern", () => {
-				const pattern = def.innerType._zod.pattern;
+			defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin);
+			defineLazyInternal(inst, "optout", (zod) => zod.def.innerType._zod.optout);
+			defineLazyInternal(inst, "pattern", (zod) => {
+				const pattern = zod.def.innerType._zod.pattern;
 				return pattern ? new RegExp(`^(${cleanRegex(pattern.source)}|null)$`) : void 0;
 			});
-			defineLazy(inst._zod, "values", () => {
-				return def.innerType._zod.values ? /* @__PURE__ */ new Set([...def.innerType._zod.values, null]) : void 0;
+			defineLazyInternal(inst, "values", (zod) => {
+				return zod.def.innerType._zod.values ? /* @__PURE__ */ new Set([...zod.def.innerType._zod.values, null]) : void 0;
 			});
 			inst._zod.parse = (payload, ctx) => {
 				if (payload.value === null) return payload;
@@ -2314,8 +2862,8 @@ window.__ModuleLoader__.load({
 		});
 		const $ZodDefault = /*@__PURE__*/ $constructor("$ZodDefault", (inst, def) => {
 			$ZodType.init(inst, def);
-			inst._zod.optin = "optional";
-			defineLazy(inst._zod, "values", () => def.innerType._zod.values);
+			inst._zod.optin = "defaulted";
+			defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
 			inst._zod.parse = (payload, ctx) => {
 				if (ctx.direction === "backward") return def.innerType._zod.run(payload, ctx);
 				if (payload.value === void 0) {
@@ -2336,8 +2884,8 @@ window.__ModuleLoader__.load({
 		}
 		const $ZodPrefault = /*@__PURE__*/ $constructor("$ZodPrefault", (inst, def) => {
 			$ZodType.init(inst, def);
-			inst._zod.optin = "optional";
-			defineLazy(inst._zod, "values", () => def.innerType._zod.values);
+			inst._zod.optin = "defaulted";
+			defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
 			inst._zod.parse = (payload, ctx) => {
 				if (ctx.direction === "backward") return def.innerType._zod.run(payload, ctx);
 				if (payload.value === void 0) payload.value = def.defaultValue;
@@ -2346,8 +2894,8 @@ window.__ModuleLoader__.load({
 		});
 		const $ZodNonOptional = /*@__PURE__*/ $constructor("$ZodNonOptional", (inst, def) => {
 			$ZodType.init(inst, def);
-			defineLazy(inst._zod, "values", () => {
-				const v = def.innerType._zod.values;
+			defineLazyInternal(inst, "values", (zod) => {
+				const v = zod.def.innerType._zod.values;
 				return v ? new Set([...v].filter((x) => x !== void 0)) : void 0;
 			});
 			inst._zod.parse = (payload, ctx) => {
@@ -2365,46 +2913,41 @@ window.__ModuleLoader__.load({
 			});
 			return payload;
 		}
+		function handleCatchResult(payload, result, def, ctx) {
+			if (!result.issues.length) {
+				payload.value = result.value;
+				if (result.memo) payload.memo = true;
+				return payload;
+			}
+			payload.value = def.catchValue({
+				...result,
+				value: payload.value,
+				error: { issues: result.issues.map((iss) => finalizeIssue(iss, ctx, config())) },
+				input: payload.value
+			});
+			return payload;
+		}
 		const $ZodCatch = /*@__PURE__*/ $constructor("$ZodCatch", (inst, def) => {
 			$ZodType.init(inst, def);
-			inst._zod.optin = "optional";
-			defineLazy(inst._zod, "optout", () => def.innerType._zod.optout);
-			defineLazy(inst._zod, "values", () => def.innerType._zod.values);
+			defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin === "defaulted" ? "defaulted" : "optional");
+			defineLazyInternal(inst, "optout", (zod) => zod.def.innerType._zod.optout);
+			defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
 			inst._zod.parse = (payload, ctx) => {
 				if (ctx.direction === "backward") return def.innerType._zod.run(payload, ctx);
-				const result = def.innerType._zod.run(payload, ctx);
-				if (result instanceof Promise) return result.then((result) => {
-					payload.value = result.value;
-					if (result.issues.length) {
-						payload.value = def.catchValue({
-							...payload,
-							error: { issues: result.issues.map((iss) => finalizeIssue(iss, ctx, config())) },
-							input: payload.value
-						});
-						payload.issues = [];
-						payload.fallback = true;
-					}
-					return payload;
-				});
-				payload.value = result.value;
-				if (result.issues.length) {
-					payload.value = def.catchValue({
-						...payload,
-						error: { issues: result.issues.map((iss) => finalizeIssue(iss, ctx, config())) },
-						input: payload.value
-					});
-					payload.issues = [];
-					payload.fallback = true;
-				}
-				return payload;
+				const result = def.innerType._zod.run({
+					value: payload.value,
+					issues: []
+				}, ctx);
+				if (result instanceof Promise) return result.then((result) => handleCatchResult(payload, result, def, ctx));
+				return handleCatchResult(payload, result, def, ctx);
 			};
 		});
 		const $ZodPipe = /*@__PURE__*/ $constructor("$ZodPipe", (inst, def) => {
 			$ZodType.init(inst, def);
-			defineLazy(inst._zod, "values", () => def.in._zod.values);
-			defineLazy(inst._zod, "optin", () => def.in._zod.optin);
-			defineLazy(inst._zod, "optout", () => def.out._zod.optout);
-			defineLazy(inst._zod, "propValues", () => def.in._zod.propValues);
+			defineLazyInternal(inst, "values", (zod) => zod.def.in._zod.values);
+			defineLazyInternal(inst, "optin", (zod) => zod.def.in._zod.optin);
+			defineLazyInternal(inst, "optout", (zod) => zod.def.out._zod.optout);
+			defineLazyInternal(inst, "propValues", (zod) => zod.def.in._zod.propValues);
 			inst._zod.parse = (payload, ctx) => {
 				if (ctx.direction === "backward") {
 					const right = def.out._zod.run(payload, ctx);
@@ -2417,22 +2960,21 @@ window.__ModuleLoader__.load({
 			};
 		});
 		function handlePipeResult(left, next, ctx) {
-			if (left.issues.length) {
+			if (left.issues.some((iss) => iss.code !== "unrecognized_keys")) {
 				left.aborted = true;
 				return left;
 			}
 			return next._zod.run({
 				value: left.value,
-				issues: left.issues,
-				fallback: left.fallback
+				issues: left.issues
 			}, ctx);
 		}
 		const $ZodReadonly = /*@__PURE__*/ $constructor("$ZodReadonly", (inst, def) => {
 			$ZodType.init(inst, def);
-			defineLazy(inst._zod, "propValues", () => def.innerType._zod.propValues);
-			defineLazy(inst._zod, "values", () => def.innerType._zod.values);
-			defineLazy(inst._zod, "optin", () => def.innerType?._zod?.optin);
-			defineLazy(inst._zod, "optout", () => def.innerType?._zod?.optout);
+			defineLazyInternal(inst, "propValues", (zod) => zod.def.innerType._zod.propValues);
+			defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+			defineLazyInternal(inst, "optin", (zod) => zod.def.innerType?._zod?.optin);
+			defineLazyInternal(inst, "optout", (zod) => zod.def.innerType?._zod?.optout);
 			inst._zod.parse = (payload, ctx) => {
 				if (ctx.direction === "backward") return def.innerType._zod.run(payload, ctx);
 				const result = def.innerType._zod.run(payload, ctx);
@@ -2441,7 +2983,7 @@ window.__ModuleLoader__.load({
 			};
 		});
 		function handleReadonlyResult(payload) {
-			payload.value = Object.freeze(payload.value);
+			if (!payload.memo) payload.value = Object.freeze(payload.value);
 			return payload;
 		}
 		const $ZodCustom = /*@__PURE__*/ $constructor("$ZodCustom", (inst, def) => {
@@ -2469,6 +3011,367 @@ window.__ModuleLoader__.load({
 				if (inst._zod.def.params) _iss.params = inst._zod.def.params;
 				payload.issues.push(issue(_iss));
 			}
+		}
+		//#endregion
+		//#region node_modules/zod/v4/core/memoizer.js
+		var $ZodCyclicError = class extends Error {
+			constructor() {
+				super(`Cannot parse a reference cycle that closes through a transform`);
+				this.name = "ZodCyclicError";
+			}
+		};
+		/** Keyed off the context object every schema in one parse call already shares. */
+		const STATE = "~memo";
+		const NO_ISSUES = [];
+		function isRef(value) {
+			return value !== null && typeof value === "object";
+		}
+		function cloneIssues(issues) {
+			return issues.map((iss) => iss.path ? {
+				...iss,
+				path: iss.path.slice()
+			} : { ...iss });
+		}
+		const recursive = /*@__PURE__*/ new WeakMap();
+		/** What the walk established, in order of certainty: ordered so the strongest answer among children wins. */
+		const NONE = 0;
+		const ASSUMED = 1;
+		const PROVEN = 2;
+		/** Whether this schema's subtree contains a cycle, so one parse can re-enter it. */
+		function isRecursive(inst, stack, resolve) {
+			const cached = recursive.get(inst);
+			if (cached !== void 0) return cached ? PROVEN : NONE;
+			if (stack.has(inst)) return PROVEN;
+			stack.add(inst);
+			let result = NONE;
+			const check = (child) => {
+				if (result !== PROVEN && child?._zod) {
+					const answer = isRecursive(child, stack, resolve);
+					if (answer > result) result = answer;
+				}
+			};
+			const shape = (sh, spread) => {
+				let answer = NONE;
+				for (const key of Reflect.ownKeys(sh)) {
+					const desc = Object.getOwnPropertyDescriptor(sh, key);
+					if (spread && !desc.enumerable) continue;
+					const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve) : NONE;
+					if (child > answer) answer = child;
+				}
+				return answer;
+			};
+			const merge = (answer) => {
+				if (answer > result) result = answer;
+			};
+			const def = inst._zod.def;
+			switch (def.type) {
+				case "object": {
+					const raw = rawShape(def);
+					merge(raw ? shape(raw, true) : ASSUMED);
+					check(def.catchall);
+					break;
+				}
+				case "array":
+					check(def.element);
+					break;
+				case "tuple":
+					for (const el of def.items) check(el);
+					check(def.rest);
+					break;
+				case "record":
+				case "map":
+					check(def.keyType);
+					check(def.valueType);
+					break;
+				case "set":
+					check(def.valueType);
+					break;
+				case "union":
+					for (const el of def.options) check(el);
+					break;
+				case "intersection":
+					check(def.left);
+					check(def.right);
+					break;
+				case "optional":
+				case "nullable":
+				case "default":
+				case "prefault":
+				case "catch":
+				case "readonly":
+				case "nonoptional":
+				case "promise":
+				case "success":
+					check(def.innerType);
+					break;
+				case "pipe":
+					check(def.in);
+					check(def.out);
+					break;
+				case "function":
+					check(def.input);
+					check(def.output);
+					break;
+				case "lazy": {
+					const inner = def._cachedInner ?? (resolve ? inst._zod.innerType : void 0);
+					merge(inner ? isRecursive(inner, stack, false) : ASSUMED);
+					break;
+				}
+				case "template_literal":
+				case "string":
+				case "number":
+				case "int":
+				case "boolean":
+				case "bigint":
+				case "symbol":
+				case "undefined":
+				case "null":
+				case "void":
+				case "never":
+				case "any":
+				case "unknown":
+				case "date":
+				case "nan":
+				case "enum":
+				case "literal":
+				case "file":
+				case "transform":
+				case "custom": break;
+				default: for (const key in def) {
+					const desc = Object.getOwnPropertyDescriptor(def, key);
+					if (!desc || desc.get) continue;
+					const value = desc.value;
+					if (!value || typeof value !== "object") continue;
+					if (value._zod) check(value);
+					else if (Array.isArray(value)) for (const el of value) check(el);
+				}
+			}
+			stack.delete(inst);
+			return settle(inst, result);
+		}
+		/** An assumed answer must not outlive the resolution that settles it, so only a certain one is cached. */
+		function settle(inst, answer) {
+			if (answer !== ASSUMED) recursive.set(inst, answer === PROVEN);
+			return answer;
+		}
+		function bucketFor(state, inst) {
+			let bucket = state.buckets.get(inst);
+			if (!bucket) {
+				bucket = /* @__PURE__ */ new WeakMap();
+				state.buckets.set(inst, bucket);
+			}
+			return bucket;
+		}
+		let handoff;
+		const open$1 = [];
+		const memo = {
+			alloc(_inst, payload, empty) {
+				const bucket = handoff;
+				if (!bucket) return empty;
+				handoff = void 0;
+				const entry = {
+					value: empty,
+					issues: null
+				};
+				bucket.set(payload.value, entry);
+				open$1.push(entry);
+				return empty;
+			},
+			guard(inst) {
+				var _a;
+				(_a = inst._zod).deferred ?? (_a.deferred = []);
+				inst._zod.deferred.push(() => {
+					const base = inst._zod.parse;
+					const wrapped = (payload, ctx) => {
+						if (ctx.direction !== "backward" && isBackEdge(ctx, payload.value)) throw new $ZodCyclicError();
+						return base(payload, ctx);
+					};
+					inst._zod.parse = wrapped;
+					if (inst._zod.run === base) inst._zod.run = wrapped;
+				});
+			},
+			attach(inst) {
+				var _a;
+				let isRecursiveInst;
+				let rechecked = false;
+				let lastCtx;
+				let lastBucket;
+				(_a = inst._zod).deferred ?? (_a.deferred = []);
+				inst._zod.deferred.push(() => {
+					const base = inst._zod.parse;
+					const wrapped = (payload, ctx) => {
+						if (isRecursiveInst === void 0) {
+							const walked = isRecursive(inst, /* @__PURE__ */ new Set(), false);
+							if (walked === NONE) {
+								inst._zod.parse = base;
+								if (inst._zod.run === wrapped) inst._zod.run = base;
+								return base(payload, ctx);
+							}
+							if (walked === PROVEN || rechecked) isRecursiveInst = true;
+							else rechecked = true;
+						}
+						const input = payload.value;
+						if (!isRef(input)) return base(payload, ctx);
+						let state = ctx[STATE];
+						if (!state) {
+							state = {
+								buckets: /* @__PURE__ */ new WeakMap(),
+								backEdges: void 0
+							};
+							ctx[STATE] = state;
+						}
+						let bucket;
+						if (lastCtx === ctx) bucket = lastBucket;
+						else {
+							bucket = bucketFor(state, inst);
+							lastCtx = ctx;
+							lastBucket = bucket;
+						}
+						const hit = bucket.get(input);
+						if (hit) {
+							payload.value = hit.value;
+							if (hit.issues) {
+								if (hit.issues.length) payload.issues.push(...cloneIssues(hit.issues));
+							} else {
+								payload.memo = true;
+								state.backEdges ?? (state.backEdges = /* @__PURE__ */ new WeakSet());
+								state.backEdges.add(hit.value);
+							}
+							return payload;
+						}
+						handoff = bucket;
+						const depth = open$1.length;
+						const result = base(payload, ctx);
+						handoff = void 0;
+						const entry = open$1.length > depth ? open$1.pop() : void 0;
+						if (result instanceof Promise) return result.then((r) => {
+							if (entry) entry.issues = r.issues.length ? cloneIssues(r.issues) : NO_ISSUES;
+							return r;
+						});
+						if (entry) entry.issues = result.issues.length ? cloneIssues(result.issues) : NO_ISSUES;
+						return result;
+					};
+					inst._zod.parse = wrapped;
+					if (inst._zod.run === base) inst._zod.run = wrapped;
+				});
+			}
+		};
+		/** The memoizer that gives containers cycle support. `zod` installs it by default; `zod/mini` opts in with `config({ memoizer: memoizer() })`. */
+		function memoizer() {
+			return memo;
+		}
+		/** Whether this value is a node a back-edge resolved to before it finished. */
+		function isBackEdge(ctx, value) {
+			const backEdges = ctx[STATE]?.backEdges;
+			return backEdges !== void 0 && isRef(value) && backEdges.has(value);
+		}
+		//#endregion
+		//#region node_modules/zod/v4/locales/en.js
+		const error = () => {
+			const Sizable = {
+				string: {
+					unit: "characters",
+					verb: "to have"
+				},
+				file: {
+					unit: "bytes",
+					verb: "to have"
+				},
+				array: {
+					unit: "items",
+					verb: "to have"
+				},
+				set: {
+					unit: "items",
+					verb: "to have"
+				},
+				map: {
+					unit: "entries",
+					verb: "to have"
+				}
+			};
+			function getSizing(origin) {
+				return Sizable[origin] ?? null;
+			}
+			const FormatDictionary = {
+				regex: "input",
+				email: "email address",
+				url: "URL",
+				emoji: "emoji",
+				uuid: "UUID",
+				uuidv4: "UUIDv4",
+				uuidv6: "UUIDv6",
+				nanoid: "nanoid",
+				guid: "GUID",
+				cuid: "cuid",
+				cuid2: "cuid2",
+				ulid: "ULID",
+				xid: "XID",
+				ksuid: "KSUID",
+				datetime: "ISO datetime",
+				date: "ISO date",
+				time: "ISO time",
+				duration: "ISO duration",
+				ipv4: "IPv4 address",
+				ipv6: "IPv6 address",
+				mac: "MAC address",
+				cidrv4: "IPv4 range",
+				cidrv6: "IPv6 range",
+				base64: "base64-encoded string",
+				base64url: "base64url-encoded string",
+				json_string: "JSON string",
+				e164: "E.164 number",
+				currency_code: "currency code",
+				credit_card: "credit card number",
+				iban: "IBAN",
+				jwt: "JWT",
+				template_literal: "input"
+			};
+			const TypeDictionary = { nan: "NaN" };
+			function getTypeName(type, input) {
+				if (type === "number" && typeof input === "number" && !Number.isFinite(input)) return String(input);
+				return TypeDictionary[type] ?? type;
+			}
+			return (issue) => {
+				switch (issue.code) {
+					case "invalid_type": return `Invalid input: expected ${getTypeName(issue.expected)}, received ${getTypeName(parsedType(issue.input), issue.input)}`;
+					case "invalid_value":
+						if (issue.values.length === 1) return `Invalid input: expected ${stringifyPrimitive(issue.values[0])}`;
+						return `Invalid option: expected one of ${joinValues(issue.values, "|")}`;
+					case "too_big": {
+						const adj = issue.exact ? "exactly " : issue.inclusive ? "<=" : "<";
+						const sizing = getSizing(issue.origin);
+						if (sizing) return `Too big: expected ${issue.origin ?? "value"} to have ${adj}${issue.maximum.toString()} ${sizing.unit ?? "elements"}`;
+						return `Too big: expected ${issue.origin ?? "value"} to be ${adj}${issue.maximum.toString()}`;
+					}
+					case "too_small": {
+						const adj = issue.exact ? "exactly " : issue.inclusive ? ">=" : ">";
+						const sizing = getSizing(issue.origin);
+						if (sizing) return `Too small: expected ${issue.origin} to have ${adj}${issue.minimum.toString()} ${sizing.unit}`;
+						return `Too small: expected ${issue.origin} to be ${adj}${issue.minimum.toString()}`;
+					}
+					case "invalid_format": {
+						const _issue = issue;
+						if (_issue.format === "starts_with") return `Invalid string: must start with "${_issue.prefix}"`;
+						if (_issue.format === "ends_with") return `Invalid string: must end with "${_issue.suffix}"`;
+						if (_issue.format === "includes") return `Invalid string: must include "${_issue.includes}"`;
+						if (_issue.format === "regex") return `Invalid string: must match pattern ${_issue.pattern}`;
+						return `Invalid ${FormatDictionary[_issue.format] ?? issue.format}`;
+					}
+					case "not_multiple_of": return `Invalid number: must be a multiple of ${issue.divisor}`;
+					case "unrecognized_keys": return `Unrecognized key${issue.keys.length > 1 ? "s" : ""}: ${joinValues(issue.keys, ", ")}`;
+					case "invalid_key": return `Invalid key in ${issue.origin}`;
+					case "invalid_union":
+						if (issue.options && Array.isArray(issue.options) && issue.options.length > 0) return `Invalid discriminator value. Expected ${issue.options.map((o) => `'${o}'`).join(" | ")}`;
+						if (issue.inclusive === false) return "Invalid input: more than one option matched";
+						return "Invalid input";
+					case "invalid_element": return `Invalid value in ${issue.origin}`;
+					default: return `Invalid input`;
+				}
+			};
+		};
+		function en_default() {
+			return { localeError: error() };
 		}
 		//#endregion
 		//#region node_modules/zod/v4/core/registries.js
@@ -2519,12 +3422,16 @@ window.__ModuleLoader__.load({
 		const globalRegistry = globalThis.__zod_globalRegistry;
 		//#endregion
 		//#region node_modules/zod/v4/core/api.js
+		function snapshotChecks(def) {
+			if (def.checks) def.checks = [...def.checks];
+			return def;
+		}
 		// @__NO_SIDE_EFFECTS__
 		function _string(Class, params) {
-			return new Class({
+			return new Class(snapshotChecks({
 				type: "string",
 				...normalizeParams(params)
-			});
+			}));
 		}
 		// @__NO_SIDE_EFFECTS__
 		function _email(Class, params) {
@@ -2796,11 +3703,11 @@ window.__ModuleLoader__.load({
 		}
 		// @__NO_SIDE_EFFECTS__
 		function _number(Class, params) {
-			return new Class({
+			return new Class(snapshotChecks({
 				type: "number",
 				checks: [],
 				...normalizeParams(params)
-			});
+			}));
 		}
 		// @__NO_SIDE_EFFECTS__
 		function _int(Class, params) {
@@ -3003,7 +3910,7 @@ window.__ModuleLoader__.load({
 						const _issue = issue$2;
 						if (_issue.fatal) _issue.continue = false;
 						_issue.code ?? (_issue.code = "custom");
-						_issue.input ?? (_issue.input = payload.value);
+						if (!("input" in _issue)) _issue.input = payload.value;
 						_issue.inst ?? (_issue.inst = ch);
 						_issue.continue ?? (_issue.continue = !ch._zod.def.abort);
 						payload.issues.push(issue(_issue));
@@ -3024,6 +3931,10 @@ window.__ModuleLoader__.load({
 		}
 		//#endregion
 		//#region node_modules/zod/v4/core/to-json-schema.js
+		function assignProps(target, ...sources) {
+			for (const source of sources) for (const key of Reflect.ownKeys(source)) if (Object.prototype.propertyIsEnumerable.call(source, key)) assignProp(target, key, source[key]);
+			return target;
+		}
 		function initializeContext(params) {
 			let target = params?.target ?? "draft-2020-12";
 			if (target === "draft-4") target = "draft-04";
@@ -3037,12 +3948,32 @@ window.__ModuleLoader__.load({
 				io: params?.io ?? "output",
 				counter: 0,
 				seen: /* @__PURE__ */ new Map(),
+				sharedDefsExtractedFor: void 0,
+				sharedEmitDoneFor: void 0,
 				cycles: params?.cycles ?? "ref",
 				reused: params?.reused ?? "inline",
+				intersections: [],
+				deferred: [],
 				external: params?.external ?? void 0
 			};
 		}
-		function process$1(schema, ctx, _params = {
+		/**
+		* Applies the `unrepresentable` setting at a site that has no JSON Schema equivalent. Throws
+		* `message` unless the setting (or the handler's return value) says otherwise. Returns `true` if a
+		* custom JSON Schema was written into `json`, in which case the caller must not write its own.
+		*/
+		function handleUnrepresentable(schema, ctx, json, params, message) {
+			const result = typeof ctx.unrepresentable === "function" ? ctx.unrepresentable({
+				zodSchema: schema,
+				path: params.path,
+				message
+			}) : ctx.unrepresentable;
+			if (result === "any") return false;
+			if (result === void 0 || result === "throw") throw new Error(message);
+			Object.assign(json, result);
+			return true;
+		}
+		function processSchema(schema, ctx, _params = {
 			path: [],
 			schemaPath: []
 		}) {
@@ -3061,6 +3992,8 @@ window.__ModuleLoader__.load({
 				path: _params.path
 			};
 			ctx.seen.set(schema, result);
+			ctx.sharedDefsExtractedFor = void 0;
+			ctx.sharedEmitDoneFor = void 0;
 			const overrideSchema = schema._zod.toJSONSchema?.();
 			if (overrideSchema) result.schema = overrideSchema;
 			else {
@@ -3079,12 +4012,12 @@ window.__ModuleLoader__.load({
 				const parent = schema._zod.parent;
 				if (parent) {
 					if (!result.ref) result.ref = parent;
-					process$1(parent, ctx, params);
+					processSchema(parent, ctx, params);
 					ctx.seen.get(parent).isParent = true;
 				}
 			}
 			const meta = ctx.metadataRegistry.get(schema);
-			if (meta) Object.assign(result.schema, meta);
+			if (meta) assignProps(result.schema, meta);
 			if (ctx.io === "input" && isTransforming(schema)) {
 				delete result.schema.examples;
 				delete result.schema.default;
@@ -3093,9 +4026,13 @@ window.__ModuleLoader__.load({
 			delete result.schema._prefault;
 			return ctx.seen.get(schema).schema;
 		}
+		function encodeJSONPointerSegment(segment) {
+			return segment.replace(/~/g, "~0").replace(/\//g, "~1");
+		}
 		function extractDefs(ctx, schema) {
 			const root = ctx.seen.get(schema);
 			if (!root) throw new Error("Unprocessed schema. This is a bug in Zod.");
+			if (ctx.external && ctx.sharedDefsExtractedFor === ctx.external) return;
 			const idToSchema = /* @__PURE__ */ new Map();
 			for (const entry of ctx.seen.entries()) {
 				const id = ctx.metadataRegistry.get(entry[0])?.id;
@@ -3115,15 +4052,16 @@ window.__ModuleLoader__.load({
 					entry[1].defId = id;
 					return {
 						defId: id,
-						ref: `${uriGenerator("__shared")}#/${defsSegment}/${id}`
+						ref: `${uriGenerator("__shared")}#/${defsSegment}/${encodeJSONPointerSegment(id)}`
 					};
 				}
-				if (entry[1] === root) return { ref: "#" };
-				const defUriPrefix = `#/${defsSegment}/`;
+				const uriPrefix = `#`;
+				const defUriPrefix = `${uriPrefix}/${defsSegment}/`;
+				if (entry[1] === root && !entry[1].schema.id) return { ref: uriPrefix };
 				const defId = entry[1].schema.id ?? `__schema${ctx.counter++}`;
 				return {
 					defId,
-					ref: defUriPrefix + defId
+					ref: defUriPrefix + encodeJSONPointerSegment(defId)
 				};
 			};
 			const extractToDef = (entry) => {
@@ -3164,12 +4102,114 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					continue;
 				}
 				if (seen.count > 1) {
-					if (ctx.reused === "ref") {
-						extractToDef(entry);
-						continue;
-					}
+					if (ctx.reused === "ref") extractToDef(entry);
 				}
 			}
+			if (ctx.external) ctx.sharedDefsExtractedFor = ctx.external;
+		}
+		/** Rewrites `anyOf: [{type: "a"}, {type: "b"}]` to `type: ["a", "b"]`, which every JSON Schema draft treats as equivalent and most consumers render far better for the nullable case. Only branches that are a bare type assertion qualify — anything carrying a constraint, `$ref`, `const` or metadata is left alone. Runs after `flattenRef`, so a branch an override decorated or `$defs` extraction turned into a `$ref` is no longer bare and correctly stays in `anyOf`. `oneOf` is excluded: `integer` and `number` overlap, so "exactly one" and "at least one" are not the same there. OpenAPI 3.0 is excluded: its `type` must be a single string. */
+		function compactTypeUnion(schema) {
+			const options = schema.anyOf;
+			if (!Array.isArray(options) || options.length === 0 || schema.type !== void 0) return;
+			const types = [];
+			for (const option of options) {
+				if (!option || typeof option !== "object") return;
+				compactTypeUnion(option);
+				const keys = Object.keys(option);
+				if (keys.length !== 1 || keys[0] !== "type") return;
+				const type = option.type;
+				for (const member of Array.isArray(type) ? type : [type]) {
+					if (typeof member !== "string") return;
+					if (!types.includes(member)) types.push(member);
+				}
+			}
+			delete schema.anyOf;
+			schema.type = types.length === 1 ? types[0] : types;
+		}
+		/** Keywords `foldIntersection` knows how to combine. Anything else — `$ref`, `patternProperties`,
+		* an annotation like `description` — makes a member unfoldable, so a constraint this does not
+		* understand leaves the `allOf` alone instead of being silently dropped or misattributed. */
+		const FOLDABLE_KEYS = /* @__PURE__ */ new Set([
+			"type",
+			"properties",
+			"required",
+			"additionalProperties"
+		]);
+		const UNION_KEYS = ["oneOf", "anyOf"];
+		/** A member's constraint on a key it does not declare itself. A `catchall` states one; `false`, an absent `additionalProperties`, and the empty schema a loose object emits state nothing. */
+		function undeclaredConstraint(member) {
+			const extra = member.additionalProperties;
+			if (extra === void 0 || extra === false || typeof extra !== "object" || extra === null) return null;
+			return Object.keys(extra).length ? extra : null;
+		}
+		/** Combines object members into the single object they describe together, or returns `null` if any of them carries a keyword outside {@link FOLDABLE_KEYS}. */
+		function foldObjects(members) {
+			const objects = [];
+			for (const member of members) {
+				if (typeof member !== "object" || member.type !== "object") return null;
+				for (const key in member) if (!FOLDABLE_KEYS.has(key)) return null;
+				objects.push(member);
+			}
+			const properties = {};
+			const required = /* @__PURE__ */ new Set();
+			for (const object of objects) {
+				for (const key in object.properties) {
+					if (Object.prototype.hasOwnProperty.call(properties, key)) continue;
+					const parts = [];
+					for (const other of objects) {
+						const part = other.properties?.[key] ?? undeclaredConstraint(other);
+						if (part === null || part === void 0) continue;
+						if (!parts.some((seen) => JSON.stringify(seen) === JSON.stringify(part))) parts.push(part);
+					}
+					assignProp(properties, key, parts.length === 1 ? parts[0] : foldObjects(parts) ?? { allOf: parts });
+				}
+				for (const key of object.required ?? []) required.add(key);
+			}
+			const folded = {
+				type: "object",
+				properties
+			};
+			if (required.size) folded.required = [...required];
+			if (objects.every((object) => object.additionalProperties === false)) folded.additionalProperties = false;
+			else {
+				const constraints = [];
+				for (const object of objects) {
+					const constraint = undeclaredConstraint(object);
+					if (constraint && !constraints.some((seen) => JSON.stringify(seen) === JSON.stringify(constraint))) constraints.push(constraint);
+				}
+				if (constraints.length === 1) folded.additionalProperties = constraints[0];
+				else if (constraints.length > 1) folded.additionalProperties = { allOf: constraints };
+			}
+			return folded;
+		}
+		/** `additionalProperties` in an `allOf` member sees only that member's own `properties`, so two
+		* closed object members reject each other's keys and the schema validates nothing. Zod's parser
+		* pools the key sets instead — `handleIntersectionResults` reports a key as unrecognized only when
+		* *every* side rejects it — so the emitted schema has to pool them too, and folding the members
+		* into one object is the encoding that says so on every target.
+		*
+		* This runs from `finalize`, after `extractDefs`, which is what keeps it clear of the `$ref`
+		* machinery: a member extracted into `$defs` is already a `$ref` by now and declines to fold, so it
+		* keeps its reference and its own closedness rather than being inlined as a stale copy. */
+		function foldIntersection(json) {
+			const allOf = json.allOf;
+			if (!Array.isArray(allOf) || allOf.length < 2) return;
+			for (const key of FOLDABLE_KEYS) if (key in json) return;
+			const unions = allOf.filter((m) => UNION_KEYS.some((k) => Array.isArray(m[k])));
+			let folded = null;
+			if (!unions.length) folded = foldObjects(allOf);
+			else {
+				const union = unions[0];
+				const keyword = UNION_KEYS.find((k) => Array.isArray(union[k]));
+				if (Object.keys(union).length !== 1) return;
+				const rest = allOf.filter((m) => m !== union);
+				const branches = union[keyword].map((branch) => foldObjects([...rest, branch]));
+				if (branches.some((b) => !b)) return;
+				folded = { [keyword]: branches };
+			}
+			if (!folded) return;
+			delete json.allOf;
+			assignProps(json, folded);
 		}
 		function finalize(ctx, schema) {
 			const root = ctx.seen.get(schema);
@@ -3188,8 +4228,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					if (refSchema.$ref && (ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0")) {
 						schema.allOf = schema.allOf ?? [];
 						schema.allOf.push(refSchema);
-					} else Object.assign(schema, refSchema);
-					Object.assign(schema, _cached);
+					} else assignProps(schema, refSchema);
+					assignProps(schema, _cached);
 					if (zodSchema._zod.parent === ref) for (const key in schema) {
 						if (key === "$ref" || key === "allOf") continue;
 						if (!(key in _cached)) delete schema[key];
@@ -3217,7 +4257,22 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					path: seen.path ?? []
 				});
 			};
-			for (const entry of [...ctx.seen.entries()].reverse()) flattenRef(entry[0]);
+			if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) {
+				for (const entry of [...ctx.seen.entries()].reverse()) flattenRef(entry[0]);
+				if (ctx.target !== "openapi-3.0") for (const entry of ctx.seen.entries()) compactTypeUnion(entry[1].def ?? entry[1].schema);
+				for (const rewrite of ctx.deferred) rewrite();
+				if (ctx.intersections.length) {
+					const carriers = /* @__PURE__ */ new Map();
+					for (const seen of ctx.seen.values()) for (const json of [seen.schema, seen.def]) {
+						const allOf = json?.allOf;
+						if (!Array.isArray(allOf)) continue;
+						const existing = carriers.get(allOf);
+						if (existing) existing.push(json);
+						else carriers.set(allOf, [json]);
+					}
+					for (const allOf of ctx.intersections) for (const json of carriers.get(allOf) ?? []) foldIntersection(json);
+				}
+			}
 			const result = {};
 			if (ctx.target === "draft-2020-12") result.$schema = "https://json-schema.org/draft/2020-12/schema";
 			else if (ctx.target === "draft-07") result.$schema = "http://json-schema.org/draft-07/schema#";
@@ -3228,17 +4283,18 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				if (!id) throw new Error("Schema is missing an `id` property");
 				result.$id = ctx.external.uri(id);
 			}
-			Object.assign(result, root.def ?? root.schema);
+			assignProps(result, root.defId ? root.schema : root.def ?? root.schema);
 			const rootMetaId = ctx.metadataRegistry.get(schema)?.id;
 			if (rootMetaId !== void 0 && result.id === rootMetaId) delete result.id;
 			const defs = ctx.external?.defs ?? {};
-			for (const entry of ctx.seen.entries()) {
+			if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) for (const entry of ctx.seen.entries()) {
 				const seen = entry[1];
 				if (seen.def && seen.defId) {
 					if (seen.def.id === seen.defId) delete seen.def.id;
-					defs[seen.defId] = seen.def;
+					assignProp(defs, seen.defId, seen.def);
 				}
 			}
+			if (ctx.external) ctx.sharedEmitDoneFor = ctx.external;
 			if (ctx.external) {} else if (Object.keys(defs).length > 0) {
 				if (ctx.target === "draft-2020-12") result.$defs = defs;
 				else result.definitions = defs;
@@ -3270,7 +4326,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			if (def.type === "array") return isTransforming(def.element, ctx);
 			if (def.type === "set") return isTransforming(def.valueType, ctx);
 			if (def.type === "lazy") return isTransforming(def.getter(), ctx);
-			if (def.type === "promise" || def.type === "optional" || def.type === "nonoptional" || def.type === "nullable" || def.type === "readonly" || def.type === "default" || def.type === "prefault") return isTransforming(def.innerType, ctx);
+			if (def.type === "promise" || def.type === "optional" || def.type === "nonoptional" || def.type === "nullable" || def.type === "readonly" || def.type === "default" || def.type === "prefault" || def.type === "catch") return isTransforming(def.innerType, ctx);
 			if (def.type === "intersection") return isTransforming(def.left, ctx) || isTransforming(def.right, ctx);
 			if (def.type === "record" || def.type === "map") return isTransforming(def.keyType, ctx) || isTransforming(def.valueType, ctx);
 			if (def.type === "pipe") {
@@ -3301,7 +4357,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				...params,
 				processors
 			});
-			process$1(schema, ctx);
+			processSchema(schema, ctx);
 			extractDefs(ctx, schema);
 			return finalize(ctx, schema);
 		};
@@ -3313,12 +4369,84 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				io,
 				processors
 			});
-			process$1(schema, ctx);
+			processSchema(schema, ctx);
 			extractDefs(ctx, schema);
 			return finalize(ctx, schema);
 		};
 		//#endregion
 		//#region node_modules/zod/v4/core/json-schema-processors.js
+		const narrowMin = (agg, key, value) => {
+			if (agg[key] === void 0 || value > agg[key]) agg[key] = value;
+		};
+		const narrowMax = (agg, key, value) => {
+			if (agg[key] === void 0 || value < agg[key]) agg[key] = value;
+		};
+		const narrowBoth = (agg, value) => {
+			narrowMin(agg, "minimum", value);
+			narrowMax(agg, "maximum", value);
+		};
+		const addDivisor = (agg, value) => {
+			agg.multipleOf ?? (agg.multipleOf = []);
+			if (!agg.multipleOf.includes(value)) agg.multipleOf.push(value);
+		};
+		const addPattern = (agg, pattern) => {
+			agg.patterns ?? (agg.patterns = /* @__PURE__ */ new Set());
+			agg.patterns.add(pattern);
+		};
+		const intersectMime = (agg, mime) => {
+			agg.mime = agg.mime ? agg.mime.filter((m) => mime.includes(m)) : [...mime];
+		};
+		const setFormat = (agg, format) => {
+			agg.format = format;
+			if (format.includes("int")) agg.isInt = true;
+		};
+		const minContributor = (agg, def) => narrowMin(agg, "minimum", def.minimum);
+		const maxContributor = (agg, def) => narrowMax(agg, "maximum", def.maximum);
+		const formatContributor = (ranges) => (agg, def) => {
+			setFormat(agg, def.format);
+			const [minimum, maximum] = ranges[def.format];
+			narrowMin(agg, "minimum", minimum);
+			narrowMax(agg, "maximum", maximum);
+		};
+		const contributors = {
+			greater_than: (agg, def) => narrowMin(agg, def.inclusive ? "minimum" : "exclusiveMinimum", def.value),
+			less_than: (agg, def) => narrowMax(agg, def.inclusive ? "maximum" : "exclusiveMaximum", def.value),
+			multiple_of: (agg, def) => addDivisor(agg, def.value),
+			number_format: formatContributor(NUMBER_FORMAT_RANGES),
+			bigint_format: formatContributor(BIGINT_FORMAT_RANGES),
+			min_length: minContributor,
+			max_length: maxContributor,
+			length_equals: (agg, def) => narrowBoth(agg, def.length),
+			min_size: minContributor,
+			max_size: maxContributor,
+			size_equals: (agg, def) => narrowBoth(agg, def.size),
+			string_format: (agg, def) => {
+				setFormat(agg, def.format);
+				if (def.pattern) addPattern(agg, def.pattern);
+				if (def.format === "base64" || def.format === "base64url") agg.contentEncoding = def.format;
+				if (def.local || def.precision === -1) agg.laxFormat = true;
+			},
+			mime_type: (agg, def) => intersectMime(agg, def.mime)
+		};
+		function aggregateChecks(schema) {
+			const agg = {};
+			const def = schema._zod.def;
+			const list = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
+			for (const ch of list) contributors[ch._zod.def.check]?.(agg, ch._zod.def);
+			const bag = schema._zod.bag;
+			if (bag.minimum !== void 0) narrowMin(agg, "minimum", bag.minimum);
+			if (bag.exclusiveMinimum !== void 0) narrowMin(agg, "exclusiveMinimum", bag.exclusiveMinimum);
+			if (bag.maximum !== void 0) narrowMax(agg, "maximum", bag.maximum);
+			if (bag.exclusiveMaximum !== void 0) narrowMax(agg, "exclusiveMaximum", bag.exclusiveMaximum);
+			if (bag.multipleOf !== void 0) addDivisor(agg, bag.multipleOf);
+			if (bag.format !== void 0) {
+				agg.format ?? (agg.format = bag.format);
+				if (bag.format.includes("int")) agg.isInt = true;
+			}
+			if (bag.mime) intersectMime(agg, bag.mime);
+			for (const pattern of bag.patterns ?? []) addPattern(agg, pattern);
+			return agg;
+		}
 		const formatMap = {
 			guid: "uuid",
 			url: "uri",
@@ -3326,32 +4454,33 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			json_string: "json-string",
 			regex: ""
 		};
+		const exactPatterns = /* @__PURE__ */ new Map([[base64Charset, base64], [base64urlCharset, base64url]]);
+		const exactPattern = (p) => exactPatterns.get(p) ?? p;
 		const stringProcessor = (schema, ctx, _json, _params) => {
 			const json = _json;
 			json.type = "string";
-			const { minimum, maximum, format, patterns, contentEncoding } = schema._zod.bag;
+			const { minimum, maximum, format, patterns, contentEncoding, laxFormat } = aggregateChecks(schema);
 			if (typeof minimum === "number") json.minLength = minimum;
 			if (typeof maximum === "number") json.maxLength = maximum;
 			if (format) {
 				json.format = formatMap[format] ?? format;
 				if (json.format === "") delete json.format;
-				if (format === "time") delete json.format;
+				if (format === "time" || laxFormat) delete json.format;
 			}
 			if (contentEncoding) json.contentEncoding = contentEncoding;
 			if (patterns && patterns.size > 0) {
-				const regexes = [...patterns];
-				if (regexes.length === 1) json.pattern = regexes[0].source;
-				else if (regexes.length > 1) json.allOf = [...regexes.map((regex) => ({
+				const patternList = [...patterns].map(exactPattern);
+				if (patternList.length === 1) json.pattern = patternList[0].source;
+				else if (patternList.length > 1) json.allOf = [...patternList.map((regex) => ({
 					...ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0" ? { type: "string" } : {},
 					pattern: regex.source
 				}))];
 			}
 		};
-		const numberProcessor = (schema, ctx, _json, _params) => {
+		const numberProcessor = (schema, ctx, _json, params) => {
 			const json = _json;
-			const { minimum, maximum, format, multipleOf, exclusiveMaximum, exclusiveMinimum } = schema._zod.bag;
-			if (typeof format === "string" && format.includes("int")) json.type = "integer";
-			else json.type = "number";
+			const { minimum, maximum, multipleOf, exclusiveMaximum, exclusiveMinimum, isInt } = aggregateChecks(schema);
+			json.type = isInt ? "integer" : "number";
 			const exMin = typeof exclusiveMinimum === "number" && exclusiveMinimum >= (minimum ?? Number.NEGATIVE_INFINITY);
 			const exMax = typeof exclusiveMaximum === "number" && exclusiveMaximum <= (maximum ?? Number.POSITIVE_INFINITY);
 			const legacy = ctx.target === "draft-04" || ctx.target === "openapi-3.0";
@@ -3367,7 +4496,14 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					json.exclusiveMaximum = true;
 				} else json.exclusiveMaximum = exclusiveMaximum;
 			} else if (typeof maximum === "number") json.maximum = maximum;
-			if (typeof multipleOf === "number") json.multipleOf = multipleOf;
+			if (multipleOf) {
+				const divisors = /* @__PURE__ */ new Set();
+				for (const divisor of multipleOf) if (Number.isFinite(divisor) && divisor !== 0) divisors.add(Math.abs(divisor));
+				else handleUnrepresentable(schema, ctx, json, params, `A multipleOf divisor of ${divisor} cannot be represented in JSON Schema`);
+				const [first, ...rest] = divisors;
+				if (first !== void 0) json.multipleOf = first;
+				if (rest.length) json.allOf = [...json.allOf ?? [], ...rest.map((m) => ({ multipleOf: m }))];
+			}
 		};
 		const booleanProcessor = (_schema, _ctx, json, _params) => {
 			json.type = "boolean";
@@ -3378,18 +4514,26 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		const enumProcessor = (schema, _ctx, json, _params) => {
 			const def = schema._zod.def;
 			const values = getEnumValues(def.entries);
+			if (values.length === 0) {
+				json.not = {};
+				return;
+			}
 			if (values.every((v) => typeof v === "number")) json.type = "number";
 			if (values.every((v) => typeof v === "string")) json.type = "string";
 			json.enum = values;
 		};
-		const literalProcessor = (schema, ctx, json, _params) => {
+		const literalProcessor = (schema, ctx, json, params) => {
 			const def = schema._zod.def;
+			if (def.values.length === 0) {
+				json.not = {};
+				return;
+			}
 			const vals = [];
 			for (const val of def.values) if (val === void 0) {
-				if (ctx.unrepresentable === "throw") throw new Error("Literal `undefined` cannot be represented in JSON Schema");
+				if (handleUnrepresentable(schema, ctx, json, params, "Literal `undefined` cannot be represented in JSON Schema")) return;
 			} else if (typeof val === "bigint") {
-				if (ctx.unrepresentable === "throw") throw new Error("BigInt literals cannot be represented in JSON Schema");
-				else vals.push(Number(val));
+				if (handleUnrepresentable(schema, ctx, json, params, "BigInt literals cannot be represented in JSON Schema")) return;
+				vals.push(Number(val));
 			} else vals.push(val);
 			if (vals.length === 0) {} else if (vals.length === 1) {
 				const val = vals[0];
@@ -3404,49 +4548,55 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				json.enum = vals;
 			}
 		};
-		const customProcessor = (_schema, ctx, _json, _params) => {
-			if (ctx.unrepresentable === "throw") throw new Error("Custom types cannot be represented in JSON Schema");
+		const customProcessor = (schema, ctx, json, params) => {
+			handleUnrepresentable(schema, ctx, json, params, "Custom types cannot be represented in JSON Schema");
 		};
-		const transformProcessor = (_schema, ctx, _json, _params) => {
-			if (ctx.unrepresentable === "throw") throw new Error("Transforms cannot be represented in JSON Schema");
+		const transformProcessor = (schema, ctx, json, params) => {
+			handleUnrepresentable(schema, ctx, json, params, "Transforms cannot be represented in JSON Schema");
 		};
 		const arrayProcessor = (schema, ctx, _json, params) => {
 			const json = _json;
 			const def = schema._zod.def;
-			const { minimum, maximum } = schema._zod.bag;
+			const { minimum, maximum } = aggregateChecks(schema);
 			if (typeof minimum === "number") json.minItems = minimum;
 			if (typeof maximum === "number") json.maxItems = maximum;
 			json.type = "array";
-			json.items = process$1(def.element, ctx, {
+			json.items = processSchema(def.element, ctx, {
 				...params,
 				path: [...params.path, "items"]
 			});
 		};
+		function inputOptin(schema) {
+			const def = schema._zod.def;
+			if (def.type === "pipe" && def.in._zod.traits.has("$ZodTransform")) return inputOptin(def.out);
+			if (def.type === "catch") return inputOptin(def.innerType);
+			return schema._zod.optin;
+		}
 		const objectProcessor = (schema, ctx, _json, params) => {
 			const json = _json;
 			const def = schema._zod.def;
+			const shape = def.shape;
+			if (Object.getOwnPropertySymbols(shape).length && handleUnrepresentable(schema, ctx, json, params, "Symbol keys cannot be represented in JSON Schema")) return;
 			json.type = "object";
 			json.properties = {};
-			const shape = def.shape;
-			for (const key in shape) json.properties[key] = process$1(shape[key], ctx, {
+			for (const key in shape) assignProp(json.properties, key, processSchema(shape[key], ctx, {
 				...params,
 				path: [
 					...params.path,
 					"properties",
 					key
 				]
-			});
-			const allKeys = new Set(Object.keys(shape));
-			const requiredKeys = new Set([...allKeys].filter((key) => {
-				const v = def.shape[key]._zod;
-				if (ctx.io === "input") return v.optin === void 0;
-				else return v.optout === void 0;
 			}));
-			if (requiredKeys.size > 0) json.required = Array.from(requiredKeys);
+			const requiredKeys = [];
+			for (const key of Object.keys(shape)) {
+				const field = def.shape[key];
+				if (ctx.io === "input" ? inputOptin(field) === void 0 : field._zod.optout === void 0) requiredKeys.push(key);
+			}
+			if (requiredKeys.length > 0) json.required = requiredKeys;
 			if (def.catchall?._zod.def.type === "never") json.additionalProperties = false;
 			else if (!def.catchall) {
 				if (ctx.io === "output") json.additionalProperties = false;
-			} else if (def.catchall) json.additionalProperties = process$1(def.catchall, ctx, {
+			} else if (def.catchall) json.additionalProperties = processSchema(def.catchall, ctx, {
 				...params,
 				path: [...params.path, "additionalProperties"]
 			});
@@ -3454,7 +4604,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		const unionProcessor = (schema, ctx, json, params) => {
 			const def = schema._zod.def;
 			const isExclusive = def.inclusive === false;
-			const options = def.options.map((x, i) => process$1(x, ctx, {
+			const options = def.options.map((x, i) => processSchema(x, ctx, {
 				...params,
 				path: [
 					...params.path,
@@ -3467,7 +4617,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		};
 		const intersectionProcessor = (schema, ctx, json, params) => {
 			const def = schema._zod.def;
-			const a = process$1(def.left, ctx, {
+			const a = processSchema(def.left, ctx, {
 				...params,
 				path: [
 					...params.path,
@@ -3475,7 +4625,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					0
 				]
 			});
-			const b = process$1(def.right, ctx, {
+			const b = processSchema(def.right, ctx, {
 				...params,
 				path: [
 					...params.path,
@@ -3484,7 +4634,9 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				]
 			});
 			const isSimpleIntersection = (val) => "allOf" in val && Object.keys(val).length === 1;
-			json.allOf = [...isSimpleIntersection(a) ? a.allOf : [a], ...isSimpleIntersection(b) ? b.allOf : [b]];
+			const allOf = [...isSimpleIntersection(a) ? a.allOf : [a], ...isSimpleIntersection(b) ? b.allOf : [b]];
+			json.allOf = allOf;
+			ctx.intersections.push(allOf);
 		};
 		const tupleProcessor = (schema, ctx, _json, params) => {
 			const json = _json;
@@ -3492,7 +4644,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			json.type = "array";
 			const prefixPath = ctx.target === "draft-2020-12" ? "prefixItems" : "items";
 			const restPath = ctx.target === "draft-2020-12" ? "items" : ctx.target === "openapi-3.0" ? "items" : "additionalItems";
-			const prefixItems = def.items.map((x, i) => process$1(x, ctx, {
+			const prefixItems = def.items.map((x, i) => processSchema(x, ctx, {
 				...params,
 				path: [
 					...params.path,
@@ -3500,7 +4652,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					i
 				]
 			}));
-			const rest = def.rest ? process$1(def.rest, ctx, {
+			const rest = def.rest ? processSchema(def.rest, ctx, {
 				...params,
 				path: [
 					...params.path,
@@ -3508,30 +4660,102 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					...ctx.target === "openapi-3.0" ? [def.items.length] : []
 				]
 			}) : null;
+			let minItems = def.items.length;
+			while (minItems > 0) {
+				const item = def.items[minItems - 1];
+				if (!(ctx.io === "input" ? inputOptin(item) !== void 0 : item._zod.optout === "optional")) break;
+				minItems--;
+			}
+			const maxItems = def.items.length;
+			const isClosed = !def.rest;
 			if (ctx.target === "draft-2020-12") {
 				json.prefixItems = prefixItems;
-				if (rest) json.items = rest;
+				if (isClosed) json.items = false;
+				else if (rest) json.items = rest;
+				if (minItems > 0) json.minItems = minItems;
+				if (isClosed) json.maxItems = maxItems;
 			} else if (ctx.target === "openapi-3.0") {
 				json.items = { anyOf: prefixItems };
 				if (rest) json.items.anyOf.push(rest);
-				json.minItems = prefixItems.length;
-				if (!rest) json.maxItems = prefixItems.length;
+				if (minItems > 0) json.minItems = minItems;
+				if (isClosed) json.maxItems = maxItems;
 			} else {
 				json.items = prefixItems;
-				if (rest) json.additionalItems = rest;
+				if (isClosed) json.additionalItems = false;
+				else if (rest) json.additionalItems = rest;
+				if (minItems > 0) json.minItems = minItems;
+				if (isClosed) json.maxItems = maxItems;
 			}
-			const { minimum, maximum } = schema._zod.bag;
+			const { minimum, maximum } = aggregateChecks(schema);
 			if (typeof minimum === "number") json.minItems = minimum;
 			if (typeof maximum === "number") json.maxItems = maximum;
 		};
+		/** JSON object keys are always strings, so a numeric record key schema is re-expressed over the
+		* numeric-string form the record parser matches. Deferred to `finalize`, after the flatten: a key
+		* behind a wrapper only carries its own `type` before then, and a union key only has its branches.
+		*
+		* A numeric bound cannot apply to a property name, so `minimum` and its siblings are dropped rather
+		* than carried over: keeping them beside `type: "string"` reproduces the match-nothing schema this
+		* exists to fix. A key that carries one therefore emits wider than the record parses — `z.record(z.number().min(5), V)`
+		* accepts `"3"` — which is the deliberate trade, since throwing on it would reject an ordinary schema
+		* outright. */
+		function stringifyKeyNames(bySchema, json, visited) {
+			if (json.$ref) {
+				if (visited.has(json)) return json;
+				visited.add(json);
+				const def = bySchema.get(json)?.def;
+				if (!def) return json;
+				const inlined = stringifyKeyNames(bySchema, def, visited);
+				return inlined === def ? json : inlined;
+			}
+			for (const keyword of ["anyOf", "oneOf"]) {
+				const branches = json[keyword];
+				if (!Array.isArray(branches)) continue;
+				const mapped = branches.map((branch) => stringifyKeyNames(bySchema, branch, visited));
+				if (mapped.some((branch, i) => branch !== branches[i])) json = {
+					...json,
+					[keyword]: mapped
+				};
+			}
+			const types = Array.isArray(json.type) ? json.type : [json.type];
+			const numericType = !types.includes("string") && types.some((t) => t === "number" || t === "integer");
+			const values = json.enum ?? (json.const !== void 0 ? [json.const] : void 0);
+			if (!numericType && !values?.some((v) => typeof v === "number")) return json;
+			const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, format, id, ...rest } = json;
+			if (rest.enum) rest.enum = rest.enum.map((v) => typeof v === "number" ? String(v) : v);
+			else if (typeof rest.const === "number") rest.const = String(rest.const);
+			if (!numericType) return rest;
+			rest.type = "string";
+			if (!values) rest.pattern = (types.includes("number") ? number$1 : integer).source;
+			return rest;
+		}
+		/** Every record of one conversion, so the carriers are found in a single pass rather than once per record. */
+		const pendingRecords = /* @__PURE__ */ new WeakMap();
+		function rewriteKeyNames(ctx) {
+			const bySchema = /* @__PURE__ */ new Map();
+			for (const entry of ctx.seen.values()) if (entry.def && !bySchema.has(entry.schema)) bySchema.set(entry.schema, entry);
+			const rewrites = /* @__PURE__ */ new Map();
+			for (const record of pendingRecords.get(ctx) ?? []) {
+				const seen = ctx.seen.get(record);
+				const names = (seen?.def ?? seen?.schema)?.propertyNames;
+				if (!names || names === true || rewrites.has(names)) continue;
+				const rewritten = stringifyKeyNames(bySchema, names, /* @__PURE__ */ new Set());
+				if (rewritten !== names) rewrites.set(names, rewritten);
+			}
+			if (!rewrites.size) return;
+			for (const entry of ctx.seen.values()) for (const carrier of [entry.schema, entry.def]) {
+				const rewritten = carrier && rewrites.get(carrier.propertyNames);
+				if (rewritten) carrier.propertyNames = rewritten;
+			}
+		}
 		const recordProcessor = (schema, ctx, _json, params) => {
 			const json = _json;
 			const def = schema._zod.def;
 			json.type = "object";
 			const keyType = def.keyType;
-			const patterns = keyType._zod.bag?.patterns;
+			const patterns = aggregateChecks(keyType).patterns;
 			if (def.mode === "loose" && patterns && patterns.size > 0) {
-				const valueSchema = process$1(def.valueType, ctx, {
+				const valueSchema = processSchema(def.valueType, ctx, {
 					...params,
 					path: [
 						...params.path,
@@ -3540,26 +4764,36 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					]
 				});
 				json.patternProperties = {};
-				for (const pattern of patterns) json.patternProperties[pattern.source] = valueSchema;
+				for (const pattern of patterns) assignProp(json.patternProperties, exactPattern(pattern).source, valueSchema);
 			} else {
-				if (ctx.target === "draft-07" || ctx.target === "draft-2020-12") json.propertyNames = process$1(def.keyType, ctx, {
-					...params,
-					path: [...params.path, "propertyNames"]
-				});
-				json.additionalProperties = process$1(def.valueType, ctx, {
+				if (ctx.target === "draft-07" || ctx.target === "draft-2020-12") {
+					json.propertyNames = processSchema(def.keyType, ctx, {
+						...params,
+						path: [...params.path, "propertyNames"]
+					});
+					let pending = pendingRecords.get(ctx);
+					if (!pending) {
+						pending = [];
+						pendingRecords.set(ctx, pending);
+						ctx.deferred.push(() => rewriteKeyNames(ctx));
+					}
+					pending.push(schema);
+				}
+				json.additionalProperties = processSchema(def.valueType, ctx, {
 					...params,
 					path: [...params.path, "additionalProperties"]
 				});
 			}
 			const keyValues = keyType._zod.values;
-			if (keyValues) {
+			const omittableOnInput = ctx.io === "input" && inputOptin(def.valueType) !== void 0;
+			if (keyValues && !def.partial && !omittableOnInput) {
 				const validKeyValues = [...keyValues].filter((v) => typeof v === "string" || typeof v === "number");
-				if (validKeyValues.length > 0) json.required = validKeyValues;
+				if (validKeyValues.length > 0) json.required = validKeyValues.map(String);
 			}
 		};
 		const nullableProcessor = (schema, ctx, json, params) => {
 			const def = schema._zod.def;
-			const inner = process$1(def.innerType, ctx, params);
+			const inner = processSchema(def.innerType, ctx, params);
 			const seen = ctx.seen.get(schema);
 			if (ctx.target === "openapi-3.0") {
 				seen.ref = def.innerType;
@@ -3568,34 +4802,53 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		};
 		const nonoptionalProcessor = (schema, ctx, _json, params) => {
 			const def = schema._zod.def;
-			process$1(def.innerType, ctx, params);
+			processSchema(def.innerType, ctx, params);
 			const seen = ctx.seen.get(schema);
 			seen.ref = def.innerType;
 		};
+		/** Round-trips a default value through JSON so the emitted schema is guaranteed to be valid JSON.
+		* A BigInt has no reliable encoding, so it goes through `unrepresentable` like any other
+		* unrepresentable value. Returns a sentinel when the caller must not write a default of its own. */
+		const UNREPRESENTABLE_DEFAULT = Symbol();
+		function serializeDefaultValue(value, schema, ctx, json, params) {
+			let unrepresentable = false;
+			const serialized = JSON.stringify(value, (_, val) => {
+				if (typeof val !== "bigint") return val;
+				unrepresentable = true;
+				return null;
+			});
+			if (!unrepresentable) return JSON.parse(serialized);
+			handleUnrepresentable(schema, ctx, json, params, "BigInt defaults cannot be represented in JSON Schema");
+			return UNREPRESENTABLE_DEFAULT;
+		}
 		const defaultProcessor = (schema, ctx, json, params) => {
 			const def = schema._zod.def;
-			process$1(def.innerType, ctx, params);
+			processSchema(def.innerType, ctx, params);
 			const seen = ctx.seen.get(schema);
 			seen.ref = def.innerType;
-			json.default = JSON.parse(JSON.stringify(def.defaultValue));
+			const value = serializeDefaultValue(def.defaultValue, schema, ctx, json, params);
+			if (value !== UNREPRESENTABLE_DEFAULT) json.default = value;
 		};
 		const prefaultProcessor = (schema, ctx, json, params) => {
 			const def = schema._zod.def;
-			process$1(def.innerType, ctx, params);
+			processSchema(def.innerType, ctx, params);
 			const seen = ctx.seen.get(schema);
 			seen.ref = def.innerType;
-			if (ctx.io === "input") json._prefault = JSON.parse(JSON.stringify(def.defaultValue));
+			if (ctx.io !== "input") return;
+			const value = serializeDefaultValue(def.defaultValue, schema, ctx, json, params);
+			if (value !== UNREPRESENTABLE_DEFAULT) json._prefault = value;
 		};
 		const catchProcessor = (schema, ctx, json, params) => {
 			const def = schema._zod.def;
-			process$1(def.innerType, ctx, params);
+			processSchema(def.innerType, ctx, params);
 			const seen = ctx.seen.get(schema);
 			seen.ref = def.innerType;
 			let catchValue;
 			try {
 				catchValue = def.catchValue(void 0);
 			} catch {
-				throw new Error("Dynamic catch values are not supported in JSON Schema");
+				handleUnrepresentable(schema, ctx, json, params, "Dynamic catch values are not supported in JSON Schema");
+				return;
 			}
 			json.default = catchValue;
 		};
@@ -3603,75 +4856,73 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			const def = schema._zod.def;
 			const inIsTransform = def.in._zod.traits.has("$ZodTransform");
 			const innerType = ctx.io === "input" ? inIsTransform ? def.out : def.in : def.out;
-			process$1(innerType, ctx, params);
+			processSchema(innerType, ctx, params);
 			const seen = ctx.seen.get(schema);
 			seen.ref = innerType;
 		};
 		const readonlyProcessor = (schema, ctx, json, params) => {
 			const def = schema._zod.def;
-			process$1(def.innerType, ctx, params);
+			processSchema(def.innerType, ctx, params);
 			const seen = ctx.seen.get(schema);
 			seen.ref = def.innerType;
 			json.readOnly = true;
 		};
 		const optionalProcessor = (schema, ctx, _json, params) => {
 			const def = schema._zod.def;
-			process$1(def.innerType, ctx, params);
+			processSchema(def.innerType, ctx, params);
 			const seen = ctx.seen.get(schema);
 			seen.ref = def.innerType;
 		};
 		//#endregion
-		//#region node_modules/zod/v4/classic/iso.js
-		const ZodISODateTime = /*@__PURE__*/ $constructor("ZodISODateTime", (inst, def) => {
-			$ZodISODateTime.init(inst, def);
-			ZodStringFormat.init(inst, def);
-		});
-		function datetime(params) {
-			return /* @__PURE__ */ _isoDateTime(ZodISODateTime, params);
-		}
-		const ZodISODate = /*@__PURE__*/ $constructor("ZodISODate", (inst, def) => {
-			$ZodISODate.init(inst, def);
-			ZodStringFormat.init(inst, def);
-		});
-		function date(params) {
-			return /* @__PURE__ */ _isoDate(ZodISODate, params);
-		}
-		const ZodISOTime = /*@__PURE__*/ $constructor("ZodISOTime", (inst, def) => {
-			$ZodISOTime.init(inst, def);
-			ZodStringFormat.init(inst, def);
-		});
-		function time(params) {
-			return /* @__PURE__ */ _isoTime(ZodISOTime, params);
-		}
-		const ZodISODuration = /*@__PURE__*/ $constructor("ZodISODuration", (inst, def) => {
-			$ZodISODuration.init(inst, def);
-			ZodStringFormat.init(inst, def);
-		});
-		function duration(params) {
-			return /* @__PURE__ */ _isoDuration(ZodISODuration, params);
-		}
-		//#endregion
 		//#region node_modules/zod/v4/classic/errors.js
+		const _installedErrorProtos = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
+		function _lazyMethod(proto, key, make) {
+			Object.defineProperty(proto, key, {
+				configurable: true,
+				enumerable: false,
+				get() {
+					const value = make(this);
+					Object.defineProperty(this, key, {
+						value,
+						configurable: true,
+						writable: true
+					});
+					return value;
+				},
+				set(value) {
+					Object.defineProperty(this, key, {
+						value,
+						configurable: true,
+						writable: true
+					});
+				}
+			});
+		}
 		const initializer = (inst, issues) => {
 			$ZodError.init(inst, issues);
 			inst.name = "ZodError";
-			Object.defineProperties(inst, {
-				format: { value: (mapper) => formatError(inst, mapper) },
-				flatten: { value: (mapper) => flattenError(inst, mapper) },
-				addIssue: { value: (issue) => {
-					inst.issues.push(issue);
-					inst.message = JSON.stringify(inst.issues, jsonStringifyReplacer, 2);
-				} },
-				addIssues: { value: (issues) => {
-					inst.issues.push(...issues);
-					inst.message = JSON.stringify(inst.issues, jsonStringifyReplacer, 2);
-				} },
-				isEmpty: { get() {
-					return inst.issues.length === 0;
-				} }
+			const proto = Object.getPrototypeOf(inst);
+			if (_installedErrorProtos.has(proto)) return;
+			_installedErrorProtos.add(proto);
+			_lazyMethod(proto, "format", (self) => (mapper) => formatError(self, mapper));
+			_lazyMethod(proto, "flatten", (self) => (mapper) => flattenError(self, mapper));
+			_lazyMethod(proto, "addIssue", (self) => (issue) => {
+				self.issues.push(issue);
+				self.message = JSON.stringify(self.issues, jsonStringifyReplacer, 2);
+			});
+			_lazyMethod(proto, "addIssues", (self) => (issues) => {
+				self.issues.push(...issues);
+				self.message = JSON.stringify(self.issues, jsonStringifyReplacer, 2);
+			});
+			Object.defineProperty(proto, "isEmpty", {
+				configurable: true,
+				enumerable: false,
+				get() {
+					return this.issues.length === 0;
+				}
 			});
 		};
-		const ZodRealError = /*@__PURE__*/ $constructor("ZodError", initializer, { Parent: Error });
+		const ZodRealError = /*@__PURE__*/ $constructor("ZodError", initializer, void 0, { Parent: Error });
 		//#endregion
 		//#region node_modules/zod/v4/classic/parse.js
 		const parse$2 = /* @__PURE__ */ _parse(ZodRealError);
@@ -3688,254 +4939,319 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		const safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 		//#endregion
 		//#region node_modules/zod/v4/classic/schemas.js
-		const _installedGroups = /* @__PURE__ */ new WeakMap();
-		function _installLazyMethods(inst, group, methods) {
-			const proto = Object.getPrototypeOf(inst);
-			let installed = _installedGroups.get(proto);
-			if (!installed) {
-				installed = /* @__PURE__ */ new Set();
-				_installedGroups.set(proto, installed);
-			}
-			if (installed.has(group)) return;
-			installed.add(group);
-			for (const key in methods) {
-				const fn = methods[key];
-				Object.defineProperty(proto, key, {
-					configurable: true,
-					enumerable: false,
-					get() {
-						const bound = fn.bind(this);
-						Object.defineProperty(this, key, {
-							configurable: true,
-							writable: true,
-							enumerable: true,
-							value: bound
-						});
-						return bound;
-					},
-					set(v) {
-						Object.defineProperty(this, key, {
-							configurable: true,
-							writable: true,
-							enumerable: true,
-							value: v
-						});
-					}
-				});
-			}
+		function _ensureDefaultLocale() {
+			if (!globalConfig.localeError) config(en_default());
+		}
+		function _ensureDefaultMemoizer() {
+			if (!globalConfig.memoizer) config({ memoizer: memoizer() });
 		}
 		const ZodType = /*@__PURE__*/ $constructor("ZodType", (inst, def) => {
+			_ensureDefaultLocale();
 			$ZodType.init(inst, def);
-			Object.assign(inst["~standard"], { jsonSchema: {
-				input: createStandardJSONSchemaMethod(inst, "input"),
-				output: createStandardJSONSchemaMethod(inst, "output")
-			} });
-			inst.toJSONSchema = createToJSONSchemaMethod(inst, {});
 			inst.def = def;
 			inst.type = def.type;
-			Object.defineProperty(inst, "_def", { value: def });
-			inst.parse = (data, params) => parse$2(inst, data, params, { callee: inst.parse });
-			inst.safeParse = (data, params) => safeParse(inst, data, params);
-			inst.parseAsync = async (data, params) => parseAsync(inst, data, params, { callee: inst.parseAsync });
-			inst.safeParseAsync = async (data, params) => safeParseAsync(inst, data, params);
-			inst.spa = inst.safeParseAsync;
-			inst.encode = (data, params) => encode(inst, data, params);
-			inst.decode = (data, params) => decode(inst, data, params);
-			inst.encodeAsync = async (data, params) => encodeAsync(inst, data, params);
-			inst.decodeAsync = async (data, params) => decodeAsync(inst, data, params);
-			inst.safeEncode = (data, params) => safeEncode(inst, data, params);
-			inst.safeDecode = (data, params) => safeDecode(inst, data, params);
-			inst.safeEncodeAsync = async (data, params) => safeEncodeAsync(inst, data, params);
-			inst.safeDecodeAsync = async (data, params) => safeDecodeAsync(inst, data, params);
-			_installLazyMethods(inst, "ZodType", {
-				check(...chks) {
-					const def = this.def;
-					return this.clone(mergeDefs(def, { checks: [...def.checks ?? [], ...chks.map((ch) => typeof ch === "function" ? { _zod: {
-						check: ch,
-						def: { check: "custom" },
-						onattach: []
-					} } : ch)] }), { parent: true });
-				},
-				with(...chks) {
-					return this.check(...chks);
-				},
-				clone(def, params) {
-					return clone(this, def, params);
-				},
-				brand() {
-					return this;
-				},
-				register(reg, meta) {
-					reg.add(this, meta);
-					return this;
-				},
-				refine(check, params) {
-					return this.check(refine(check, params));
-				},
-				superRefine(refinement, params) {
-					return this.check(superRefine(refinement, params));
-				},
-				overwrite(fn) {
-					return this.check(/* @__PURE__ */ _overwrite(fn));
-				},
-				optional() {
-					return optional(this);
-				},
-				exactOptional() {
-					return exactOptional(this);
-				},
-				nullable() {
-					return nullable(this);
-				},
-				nullish() {
-					return optional(nullable(this));
-				},
-				nonoptional(params) {
-					return nonoptional(this, params);
-				},
-				array() {
-					return array(this);
-				},
-				or(arg) {
-					return union([this, arg]);
-				},
-				and(arg) {
-					return intersection(this, arg);
-				},
-				transform(tx) {
-					return pipe(this, transform(tx));
-				},
-				default(d) {
-					return _default(this, d);
-				},
-				prefault(d) {
-					return prefault(this, d);
-				},
-				catch(params) {
-					return _catch(this, params);
-				},
-				pipe(target) {
-					return pipe(this, target);
-				},
-				readonly() {
-					return readonly(this);
-				},
-				describe(description) {
-					const cl = this.clone();
-					globalRegistry.add(cl, { description });
-					return cl;
-				},
-				meta(...args) {
-					if (args.length === 0) return globalRegistry.get(this);
-					const cl = this.clone();
-					globalRegistry.add(cl, args[0]);
-					return cl;
-				},
-				isOptional() {
-					return this.safeParse(void 0).success;
-				},
-				isNullable() {
-					return this.safeParse(null).success;
-				},
-				apply(fn) {
-					return fn(this);
-				}
-			});
-			Object.defineProperty(inst, "description", {
-				get() {
-					return globalRegistry.get(inst)?.description;
-				},
-				configurable: true
-			});
 			return inst;
+		}, {
+			check(...chks) {
+				const def = this.def;
+				return this.clone(mergeDefs(def, { checks: [...def.checks ?? [], ...chks.map((ch) => typeof ch === "function" ? { _zod: {
+					check: ch,
+					def: { check: "custom" },
+					onattach: []
+				} } : ch)] }), { parent: true });
+			},
+			with(...chks) {
+				return this.check(...chks);
+			},
+			clone(def, params) {
+				return clone(this, def, params);
+			},
+			brand() {
+				return this;
+			},
+			register(reg, meta) {
+				reg.add(this, meta);
+				return this;
+			},
+			refine(check, params) {
+				return this.check(refine(check, params));
+			},
+			superRefine(refinement, params) {
+				return this.check(superRefine(refinement, params));
+			},
+			overwrite(fn) {
+				return this.check(/* @__PURE__ */ _overwrite(fn));
+			},
+			optional() {
+				return optional(this);
+			},
+			exactOptional() {
+				return exactOptional(this);
+			},
+			nullable() {
+				return nullable(this);
+			},
+			nullish() {
+				return optional(nullable(this));
+			},
+			nonoptional(params) {
+				return nonoptional(this, params);
+			},
+			array() {
+				return array(this);
+			},
+			or(arg) {
+				return union([this, arg]);
+			},
+			and(arg) {
+				return intersection(this, arg);
+			},
+			transform(tx) {
+				return pipe(this, transform(tx));
+			},
+			default(d) {
+				return _default(this, d);
+			},
+			prefault(d) {
+				return prefault(this, d);
+			},
+			catch(params) {
+				return _catch(this, params);
+			},
+			pipe(target) {
+				return pipe(this, target);
+			},
+			readonly() {
+				return readonly(this);
+			},
+			describe(description) {
+				const cl = this.clone();
+				globalRegistry.add(cl, { description });
+				return cl;
+			},
+			meta(...args) {
+				if (args.length === 0) return globalRegistry.get(this);
+				const cl = this.clone();
+				globalRegistry.add(cl, args[0]);
+				return cl;
+			},
+			isOptional() {
+				return this.safeParse(void 0).success;
+			},
+			isNullable() {
+				return this.safeParse(null).success;
+			},
+			apply(fn, ...args) {
+				return args.length === 0 ? fn(this) : fn(this, ...args);
+			},
+			get "~standard"() {
+				return hide(this, "~standard", {
+					...standardProps(this),
+					jsonSchema: {
+						input: createStandardJSONSchemaMethod(this, "input"),
+						output: createStandardJSONSchemaMethod(this, "output")
+					}
+				});
+			},
+			set "~standard"(value) {
+				own(this, "~standard", value);
+			},
+			parse: function _parse(data, params) {
+				return parse$2(this, data, params, { callee: _parse });
+			},
+			parseAsync: async function _parseAsync(data, params) {
+				return await parseAsync(this, data, params, { callee: _parseAsync });
+			},
+			safeParse(data, params) {
+				return safeParse(this, data, params);
+			},
+			async safeParseAsync(data, params) {
+				return safeParseAsync(this, data, params);
+			},
+			get spa() {
+				return this?.safeParseAsync;
+			},
+			set spa(value) {
+				own(this, "spa", value);
+			},
+			validate(data, params) {
+				return validate(this, data, params);
+			},
+			validateAsync(data, params) {
+				return validateAsync$1(this, data, params);
+			},
+			encode: function _encode(data, params) {
+				return encode(this, data, params, { callee: _encode });
+			},
+			decode: function _decode(data, params) {
+				return decode(this, data, params, { callee: _decode });
+			},
+			encodeAsync: async function _encodeAsync(data, params) {
+				return await encodeAsync(this, data, params, { callee: _encodeAsync });
+			},
+			decodeAsync: async function _decodeAsync(data, params) {
+				return await decodeAsync(this, data, params, { callee: _decodeAsync });
+			},
+			safeEncode(data, params) {
+				return safeEncode(this, data, params);
+			},
+			safeDecode(data, params) {
+				return safeDecode(this, data, params);
+			},
+			async safeEncodeAsync(data, params) {
+				return safeEncodeAsync(this, data, params);
+			},
+			async safeDecodeAsync(data, params) {
+				return safeDecodeAsync(this, data, params);
+			},
+			toJSONSchema(params) {
+				return createToJSONSchemaMethod(this, {})(params);
+			},
+			get description() {
+				return globalRegistry.get(this)?.description;
+			},
+			get _def() {
+				return this._zod.def;
+			}
 		});
 		/** @internal */
 		const _ZodString = /*@__PURE__*/ $constructor("_ZodString", (inst, def) => {
 			$ZodString.init(inst, def);
 			ZodType.init(inst, def);
 			inst._zod.processJSONSchema = (ctx, json, params) => stringProcessor(inst, ctx, json, params);
-			const bag = inst._zod.bag;
-			inst.format = bag.format ?? null;
-			inst.minLength = bag.minimum ?? null;
-			inst.maxLength = bag.maximum ?? null;
-			_installLazyMethods(inst, "_ZodString", {
-				regex(...args) {
-					return this.check(/* @__PURE__ */ _regex(...args));
-				},
-				includes(...args) {
-					return this.check(/* @__PURE__ */ _includes(...args));
-				},
-				startsWith(...args) {
-					return this.check(/* @__PURE__ */ _startsWith(...args));
-				},
-				endsWith(...args) {
-					return this.check(/* @__PURE__ */ _endsWith(...args));
-				},
-				min(...args) {
-					return this.check(/* @__PURE__ */ _minLength(...args));
-				},
-				max(...args) {
-					return this.check(/* @__PURE__ */ _maxLength(...args));
-				},
-				length(...args) {
-					return this.check(/* @__PURE__ */ _length(...args));
-				},
-				nonempty(...args) {
-					return this.check(/* @__PURE__ */ _minLength(1, ...args));
-				},
-				lowercase(params) {
-					return this.check(/* @__PURE__ */ _lowercase(params));
-				},
-				uppercase(params) {
-					return this.check(/* @__PURE__ */ _uppercase(params));
-				},
-				trim() {
-					return this.check(/* @__PURE__ */ _trim());
-				},
-				normalize(...args) {
-					return this.check(/* @__PURE__ */ _normalize(...args));
-				},
-				toLowerCase() {
-					return this.check(/* @__PURE__ */ _toLowerCase());
-				},
-				toUpperCase() {
-					return this.check(/* @__PURE__ */ _toUpperCase());
-				},
-				slugify() {
-					return this.check(/* @__PURE__ */ _slugify());
-				}
-			});
-		});
+		}, /*@__PURE__*/ derived({
+			format: (inst) => aggregateChecks(inst).format ?? null,
+			minLength: (inst) => aggregateChecks(inst).minimum ?? null,
+			maxLength: (inst) => aggregateChecks(inst).maximum ?? null
+		}, {
+			regex(...args) {
+				return this.check(/* @__PURE__ */ _regex(...args));
+			},
+			includes(...args) {
+				return this.check(/* @__PURE__ */ _includes(...args));
+			},
+			startsWith(...args) {
+				return this.check(/* @__PURE__ */ _startsWith(...args));
+			},
+			endsWith(...args) {
+				return this.check(/* @__PURE__ */ _endsWith(...args));
+			},
+			min(...args) {
+				return this.check(/* @__PURE__ */ _minLength(...args));
+			},
+			max(...args) {
+				return this.check(/* @__PURE__ */ _maxLength(...args));
+			},
+			length(...args) {
+				return this.check(/* @__PURE__ */ _length(...args));
+			},
+			nonempty(...args) {
+				return this.check(/* @__PURE__ */ _minLength(1, ...args));
+			},
+			lowercase(params) {
+				return this.check(/* @__PURE__ */ _lowercase(params));
+			},
+			uppercase(params) {
+				return this.check(/* @__PURE__ */ _uppercase(params));
+			},
+			trim() {
+				return this.check(/* @__PURE__ */ _trim());
+			},
+			normalize(...args) {
+				return this.check(/* @__PURE__ */ _normalize(...args));
+			},
+			toLowerCase() {
+				return this.check(/* @__PURE__ */ _toLowerCase());
+			},
+			toUpperCase() {
+				return this.check(/* @__PURE__ */ _toUpperCase());
+			},
+			slugify() {
+				return this.check(/* @__PURE__ */ _slugify());
+			}
+		}));
 		const ZodString = /*@__PURE__*/ $constructor("ZodString", (inst, def) => {
 			$ZodString.init(inst, def);
 			_ZodString.init(inst, def);
-			inst.email = (params) => inst.check(/* @__PURE__ */ _email(ZodEmail, params));
-			inst.url = (params) => inst.check(/* @__PURE__ */ _url(ZodURL, params));
-			inst.jwt = (params) => inst.check(/* @__PURE__ */ _jwt(ZodJWT, params));
-			inst.emoji = (params) => inst.check(/* @__PURE__ */ _emoji(ZodEmoji, params));
-			inst.guid = (params) => inst.check(/* @__PURE__ */ _guid(ZodGUID, params));
-			inst.uuid = (params) => inst.check(/* @__PURE__ */ _uuid(ZodUUID, params));
-			inst.uuidv4 = (params) => inst.check(/* @__PURE__ */ _uuidv4(ZodUUID, params));
-			inst.uuidv6 = (params) => inst.check(/* @__PURE__ */ _uuidv6(ZodUUID, params));
-			inst.uuidv7 = (params) => inst.check(/* @__PURE__ */ _uuidv7(ZodUUID, params));
-			inst.nanoid = (params) => inst.check(/* @__PURE__ */ _nanoid(ZodNanoID, params));
-			inst.guid = (params) => inst.check(/* @__PURE__ */ _guid(ZodGUID, params));
-			inst.cuid = (params) => inst.check(/* @__PURE__ */ _cuid(ZodCUID, params));
-			inst.cuid2 = (params) => inst.check(/* @__PURE__ */ _cuid2(ZodCUID2, params));
-			inst.ulid = (params) => inst.check(/* @__PURE__ */ _ulid(ZodULID, params));
-			inst.base64 = (params) => inst.check(/* @__PURE__ */ _base64(ZodBase64, params));
-			inst.base64url = (params) => inst.check(/* @__PURE__ */ _base64url(ZodBase64URL, params));
-			inst.xid = (params) => inst.check(/* @__PURE__ */ _xid(ZodXID, params));
-			inst.ksuid = (params) => inst.check(/* @__PURE__ */ _ksuid(ZodKSUID, params));
-			inst.ipv4 = (params) => inst.check(/* @__PURE__ */ _ipv4(ZodIPv4, params));
-			inst.ipv6 = (params) => inst.check(/* @__PURE__ */ _ipv6(ZodIPv6, params));
-			inst.cidrv4 = (params) => inst.check(/* @__PURE__ */ _cidrv4(ZodCIDRv4, params));
-			inst.cidrv6 = (params) => inst.check(/* @__PURE__ */ _cidrv6(ZodCIDRv6, params));
-			inst.e164 = (params) => inst.check(/* @__PURE__ */ _e164(ZodE164, params));
-			inst.datetime = (params) => inst.check(datetime(params));
-			inst.date = (params) => inst.check(date(params));
-			inst.time = (params) => inst.check(time(params));
-			inst.duration = (params) => inst.check(duration(params));
+		}, {
+			email(params) {
+				return this.check(/* @__PURE__ */ _email(ZodEmail, params));
+			},
+			url(params) {
+				return this.check(/* @__PURE__ */ _url(ZodURL, params));
+			},
+			jwt(params) {
+				return this.check(/* @__PURE__ */ _jwt(ZodJWT, params));
+			},
+			emoji(params) {
+				return this.check(/* @__PURE__ */ _emoji(ZodEmoji, params));
+			},
+			guid(params) {
+				return this.check(/* @__PURE__ */ _guid(ZodGUID, params));
+			},
+			uuid(params) {
+				return this.check(/* @__PURE__ */ _uuid(ZodUUID, params));
+			},
+			uuidv4(params) {
+				return this.check(/* @__PURE__ */ _uuidv4(ZodUUID, params));
+			},
+			uuidv6(params) {
+				return this.check(/* @__PURE__ */ _uuidv6(ZodUUID, params));
+			},
+			uuidv7(params) {
+				return this.check(/* @__PURE__ */ _uuidv7(ZodUUID, params));
+			},
+			nanoid(params) {
+				return this.check(/* @__PURE__ */ _nanoid(ZodNanoID, params));
+			},
+			cuid(params) {
+				return this.check(/* @__PURE__ */ _cuid(ZodCUID, params));
+			},
+			cuid2(params) {
+				return this.check(/* @__PURE__ */ _cuid2(ZodCUID2, params));
+			},
+			ulid(params) {
+				return this.check(/* @__PURE__ */ _ulid(ZodULID, params));
+			},
+			base64(params) {
+				return this.check(/* @__PURE__ */ _base64(ZodBase64, params));
+			},
+			base64url(params) {
+				return this.check(/* @__PURE__ */ _base64url(ZodBase64URL, params));
+			},
+			xid(params) {
+				return this.check(/* @__PURE__ */ _xid(ZodXID, params));
+			},
+			ksuid(params) {
+				return this.check(/* @__PURE__ */ _ksuid(ZodKSUID, params));
+			},
+			ipv4(params) {
+				return this.check(/* @__PURE__ */ _ipv4(ZodIPv4, params));
+			},
+			ipv6(params) {
+				return this.check(/* @__PURE__ */ _ipv6(ZodIPv6, params));
+			},
+			cidrv4(params) {
+				return this.check(/* @__PURE__ */ _cidrv4(ZodCIDRv4, params));
+			},
+			cidrv6(params) {
+				return this.check(/* @__PURE__ */ _cidrv6(ZodCIDRv6, params));
+			},
+			e164(params) {
+				return this.check(/* @__PURE__ */ _e164(ZodE164, params));
+			},
+			datetime(params) {
+				return this.check(/* @__PURE__ */ _isoDateTime(ZodISODateTime, params));
+			},
+			date(params) {
+				return this.check(/* @__PURE__ */ _isoDate(ZodISODate, params));
+			},
+			time(params) {
+				return this.check(/* @__PURE__ */ _isoTime(ZodISOTime, params));
+			},
+			duration(params) {
+				return this.check(/* @__PURE__ */ _isoDuration(ZodISODuration, params));
+			}
 		});
 		function string(params) {
 			return /* @__PURE__ */ _string(ZodString, params);
@@ -3943,6 +5259,22 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		const ZodStringFormat = /*@__PURE__*/ $constructor("ZodStringFormat", (inst, def) => {
 			$ZodStringFormat.init(inst, def);
 			_ZodString.init(inst, def);
+		});
+		const ZodISODateTime = /*@__PURE__*/ $constructor("ZodISODateTime", (inst, def) => {
+			$ZodISODateTime.init(inst, def);
+			ZodStringFormat.init(inst, def);
+		});
+		const ZodISODate = /*@__PURE__*/ $constructor("ZodISODate", (inst, def) => {
+			$ZodISODate.init(inst, def);
+			ZodStringFormat.init(inst, def);
+		});
+		const ZodISOTime = /*@__PURE__*/ $constructor("ZodISOTime", (inst, def) => {
+			$ZodISOTime.init(inst, def);
+			ZodStringFormat.init(inst, def);
+		});
+		const ZodISODuration = /*@__PURE__*/ $constructor("ZodISODuration", (inst, def) => {
+			$ZodISODuration.init(inst, def);
+			ZodStringFormat.init(inst, def);
 		});
 		const ZodEmail = /*@__PURE__*/ $constructor("ZodEmail", (inst, def) => {
 			$ZodEmail.init(inst, def);
@@ -4032,60 +5364,68 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			$ZodNumber.init(inst, def);
 			ZodType.init(inst, def);
 			inst._zod.processJSONSchema = (ctx, json, params) => numberProcessor(inst, ctx, json, params);
-			_installLazyMethods(inst, "ZodNumber", {
-				gt(value, params) {
-					return this.check(/* @__PURE__ */ _gt(value, params));
-				},
-				gte(value, params) {
-					return this.check(/* @__PURE__ */ _gte(value, params));
-				},
-				min(value, params) {
-					return this.check(/* @__PURE__ */ _gte(value, params));
-				},
-				lt(value, params) {
-					return this.check(/* @__PURE__ */ _lt(value, params));
-				},
-				lte(value, params) {
-					return this.check(/* @__PURE__ */ _lte(value, params));
-				},
-				max(value, params) {
-					return this.check(/* @__PURE__ */ _lte(value, params));
-				},
-				int(params) {
-					return this.check(int(params));
-				},
-				safe(params) {
-					return this.check(int(params));
-				},
-				positive(params) {
-					return this.check(/* @__PURE__ */ _gt(0, params));
-				},
-				nonnegative(params) {
-					return this.check(/* @__PURE__ */ _gte(0, params));
-				},
-				negative(params) {
-					return this.check(/* @__PURE__ */ _lt(0, params));
-				},
-				nonpositive(params) {
-					return this.check(/* @__PURE__ */ _lte(0, params));
-				},
-				multipleOf(value, params) {
-					return this.check(/* @__PURE__ */ _multipleOf(value, params));
-				},
-				step(value, params) {
-					return this.check(/* @__PURE__ */ _multipleOf(value, params));
-				},
-				finite() {
-					return this;
-				}
-			});
-			const bag = inst._zod.bag;
-			inst.minValue = Math.max(bag.minimum ?? Number.NEGATIVE_INFINITY, bag.exclusiveMinimum ?? Number.NEGATIVE_INFINITY) ?? null;
-			inst.maxValue = Math.min(bag.maximum ?? Number.POSITIVE_INFINITY, bag.exclusiveMaximum ?? Number.POSITIVE_INFINITY) ?? null;
-			inst.isInt = (bag.format ?? "").includes("int") || Number.isSafeInteger(bag.multipleOf ?? .5);
 			inst.isFinite = true;
-			inst.format = bag.format ?? null;
-		});
+		}, /*@__PURE__*/ derived({
+			minValue: (inst) => {
+				const { minimum, exclusiveMinimum } = aggregateChecks(inst);
+				return Math.max(minimum ?? Number.NEGATIVE_INFINITY, exclusiveMinimum ?? Number.NEGATIVE_INFINITY);
+			},
+			maxValue: (inst) => {
+				const { maximum, exclusiveMaximum } = aggregateChecks(inst);
+				return Math.min(maximum ?? Number.POSITIVE_INFINITY, exclusiveMaximum ?? Number.POSITIVE_INFINITY);
+			},
+			isInt: (inst) => {
+				const { isInt, multipleOf } = aggregateChecks(inst);
+				return !!isInt || !!multipleOf?.some(Number.isSafeInteger);
+			},
+			format: (inst) => aggregateChecks(inst).format ?? null
+		}, {
+			gt(value, params) {
+				return this.check(/* @__PURE__ */ _gt(value, params));
+			},
+			gte(value, params) {
+				return this.check(/* @__PURE__ */ _gte(value, params));
+			},
+			min(value, params) {
+				return this.check(/* @__PURE__ */ _gte(value, params));
+			},
+			lt(value, params) {
+				return this.check(/* @__PURE__ */ _lt(value, params));
+			},
+			lte(value, params) {
+				return this.check(/* @__PURE__ */ _lte(value, params));
+			},
+			max(value, params) {
+				return this.check(/* @__PURE__ */ _lte(value, params));
+			},
+			int(params) {
+				return this.check(int(params));
+			},
+			safe(params) {
+				return this.check(int(params));
+			},
+			positive(params) {
+				return this.check(/* @__PURE__ */ _gt(0, params));
+			},
+			nonnegative(params) {
+				return this.check(/* @__PURE__ */ _gte(0, params));
+			},
+			negative(params) {
+				return this.check(/* @__PURE__ */ _lt(0, params));
+			},
+			nonpositive(params) {
+				return this.check(/* @__PURE__ */ _lte(0, params));
+			},
+			multipleOf(value, params) {
+				return this.check(/* @__PURE__ */ _multipleOf(value, params));
+			},
+			step(value, params) {
+				return this.check(/* @__PURE__ */ _multipleOf(value, params));
+			},
+			finite() {
+				return this;
+			}
+		}));
 		function number(params) {
 			return /* @__PURE__ */ _number(ZodNumber, params);
 		}
@@ -4121,94 +5461,80 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			return /* @__PURE__ */ _never(ZodNever, params);
 		}
 		const ZodArray = /*@__PURE__*/ $constructor("ZodArray", (inst, def) => {
+			_ensureDefaultMemoizer();
 			$ZodArray.init(inst, def);
 			ZodType.init(inst, def);
 			inst._zod.processJSONSchema = (ctx, json, params) => arrayProcessor(inst, ctx, json, params);
 			inst.element = def.element;
-			_installLazyMethods(inst, "ZodArray", {
-				min(n, params) {
-					return this.check(/* @__PURE__ */ _minLength(n, params));
-				},
-				nonempty(params) {
-					return this.check(/* @__PURE__ */ _minLength(1, params));
-				},
-				max(n, params) {
-					return this.check(/* @__PURE__ */ _maxLength(n, params));
-				},
-				length(n, params) {
-					return this.check(/* @__PURE__ */ _length(n, params));
-				},
-				unwrap() {
-					return this.element;
-				}
-			});
+		}, {
+			min(n, params) {
+				return this.check(/* @__PURE__ */ _minLength(n, params));
+			},
+			nonempty(params) {
+				return this.check(/* @__PURE__ */ _minLength(1, params));
+			},
+			max(n, params) {
+				return this.check(/* @__PURE__ */ _maxLength(n, params));
+			},
+			length(n, params) {
+				return this.check(/* @__PURE__ */ _length(n, params));
+			},
+			unwrap() {
+				return this.element;
+			}
 		});
 		function array(element, params) {
 			return /* @__PURE__ */ _array(ZodArray, element, params);
 		}
 		const ZodObject = /*@__PURE__*/ $constructor("ZodObject", (inst, def) => {
+			_ensureDefaultMemoizer();
 			$ZodObjectJIT.init(inst, def);
 			ZodType.init(inst, def);
 			inst._zod.processJSONSchema = (ctx, json, params) => objectProcessor(inst, ctx, json, params);
-			defineLazy(inst, "shape", () => {
-				return def.shape;
-			});
-			_installLazyMethods(inst, "ZodObject", {
-				keyof() {
-					return _enum(Object.keys(this._zod.def.shape));
-				},
-				catchall(catchall) {
-					return this.clone({
-						...this._zod.def,
-						catchall
-					});
-				},
-				passthrough() {
-					return this.clone({
-						...this._zod.def,
-						catchall: unknown()
-					});
-				},
-				loose() {
-					return this.clone({
-						...this._zod.def,
-						catchall: unknown()
-					});
-				},
-				strict() {
-					return this.clone({
-						...this._zod.def,
-						catchall: never()
-					});
-				},
-				strip() {
-					return this.clone({
-						...this._zod.def,
-						catchall: void 0
-					});
-				},
-				extend(incoming) {
-					return extend(this, incoming);
-				},
-				safeExtend(incoming) {
-					return safeExtend(this, incoming);
-				},
-				merge(other) {
-					return merge(this, other);
-				},
-				pick(mask) {
-					return pick(this, mask);
-				},
-				omit(mask) {
-					return omit(this, mask);
-				},
-				partial(...args) {
-					return partial(ZodOptional, this, args[0]);
-				},
-				required(...args) {
-					return required(ZodNonOptional, this, args[0]);
-				}
-			});
+			installLazyProp(inst, "shape", (self) => self._zod.def.shape, false);
+		}, {
+			keyof() {
+				return _enum(Object.keys(this._zod.def.shape));
+			},
+			catchall(catchall) {
+				return this.clone(mergeDefs(this._zod.def, { catchall }));
+			},
+			passthrough() {
+				return this.clone(mergeDefs(this._zod.def, { catchall: unknown() }));
+			},
+			loose() {
+				return this.clone(mergeDefs(this._zod.def, { catchall: unknown() }));
+			},
+			strict() {
+				return this.clone(mergeDefs(this._zod.def, { catchall: never() }));
+			},
+			strip() {
+				return this.clone(mergeDefs(this._zod.def, { catchall: void 0 }));
+			},
+			extend(incoming) {
+				return extend(this, incoming);
+			},
+			safeExtend(incoming) {
+				return safeExtend(this, incoming);
+			},
+			merge(other) {
+				return merge(this, other);
+			},
+			pick(mask) {
+				return pick(this, mask);
+			},
+			omit(mask) {
+				return omit(this, mask);
+			},
+			partial(...args) {
+				return partial(ZodOptional, this, args[0]);
+			},
+			exactPartial(...args) {
+				return partial(ZodExactOptional, this, args[0], "exactPartial");
+			},
+			required(...args) {
+				return required(ZodNonOptional, this, args[0]);
+			}
 		});
 		function object(shape, params) {
 			const def = {
@@ -4256,13 +5582,28 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			});
 		}
 		const ZodTuple = /*@__PURE__*/ $constructor("ZodTuple", (inst, def) => {
+			_ensureDefaultMemoizer();
 			$ZodTuple.init(inst, def);
 			ZodType.init(inst, def);
 			inst._zod.processJSONSchema = (ctx, json, params) => tupleProcessor(inst, ctx, json, params);
-			inst.rest = (rest) => inst.clone({
-				...inst._zod.def,
-				rest
-			});
+		}, {
+			rest(rest) {
+				return this.clone({
+					...this._zod.def,
+					rest
+				});
+			},
+			partial() {
+				const def = this._zod.def;
+				if (def.checks?.length) throw new Error(".partial() cannot be used on tuple schemas containing refinements");
+				return this.clone({
+					...def,
+					items: def.items.map((item) => new ZodOptional({
+						type: "optional",
+						innerType: item
+					}))
+				});
+			}
 		});
 		function tuple(items, _paramsOrRest, _params) {
 			const hasRest = _paramsOrRest instanceof $ZodType;
@@ -4274,6 +5615,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			});
 		}
 		const ZodRecord = /*@__PURE__*/ $constructor("ZodRecord", (inst, def) => {
+			_ensureDefaultMemoizer();
 			$ZodRecord.init(inst, def);
 			ZodType.init(inst, def);
 			inst._zod.processJSONSchema = (ctx, json, params) => recordProcessor(inst, ctx, json, params);
@@ -4299,7 +5641,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			ZodType.init(inst, def);
 			inst._zod.processJSONSchema = (ctx, json, params) => enumProcessor(inst, ctx, json, params);
 			inst.enum = def.entries;
-			inst.options = Object.values(def.entries);
+			inst.options = [...inst._zod.values];
 			const keys = new Set(Object.keys(def.entries));
 			inst.extract = (values, params) => {
 				const newEntries = {};
@@ -4350,6 +5692,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			});
 		}
 		const ZodTransform = /*@__PURE__*/ $constructor("ZodTransform", (inst, def) => {
+			_ensureDefaultMemoizer();
 			$ZodTransform.init(inst, def);
 			ZodType.init(inst, def);
 			inst._zod.processJSONSchema = (ctx, json, params) => transformProcessor(inst, ctx, json, params);
@@ -4361,7 +5704,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						const _issue = issue$1;
 						if (_issue.fatal) _issue.continue = false;
 						_issue.code ?? (_issue.code = "custom");
-						_issue.input ?? (_issue.input = payload.value);
+						if (!("input" in _issue)) _issue.input = payload.value;
 						_issue.inst ?? (_issue.inst = inst);
 						payload.issues.push(issue(_issue));
 					}
@@ -4369,11 +5712,9 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				const output = def.transform(payload.value, payload);
 				if (output instanceof Promise) return output.then((output) => {
 					payload.value = output;
-					payload.fallback = true;
 					return payload;
 				});
 				payload.value = output;
-				payload.fallback = true;
 				return payload;
 			};
 		});
@@ -4474,7 +5815,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			return new ZodCatch({
 				type: "catch",
 				innerType,
-				catchValue: typeof catchValue === "function" ? catchValue : () => catchValue
+				catchValue: typeof catchValue === "function" ? catchValue : constantCatch(catchValue)
 			});
 		}
 		const ZodPipe = /*@__PURE__*/ $constructor("ZodPipe", (inst, def) => {
@@ -5769,6 +7110,15 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		function actionDelivery(action, preference) {
 			return action.ask ? "draft" : preference ?? "send";
 		}
+		/** A reference-only action must not inherit a preset's prompt or delivery preference. */
+		function draftAction(label) {
+			return {
+				label,
+				prompt: "",
+				ask: true,
+				presentation: "side"
+			};
+		}
 		/** Combine a mode and optional user question without hidden system state. */
 		function actionQuestion(action, question) {
 			return [action.prompt.trim(), question.trim() === "" ? "" : `我的问题：${question.trim()}`].filter(Boolean).join("\n\n");
@@ -7034,12 +8384,14 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		/** The Citer workspace shell: header, Topic list and menu, empty state, composer, questions, notices and dialogs. */
 		const zh$3 = {
 			"panel.placeholder": "继续提问",
+			"panel.placeholder.excerpt": "针对选中的文段提问…",
+			"panel.placeholder.new": "写下你的问题…",
 			"panel.phase.creating": "正在准备…",
 			"panel.phase.running": "正在回答…",
 			"panel.phase.stopping": "正在停止…",
 			"panel.phase.stopped": "已停止",
 			"panel.phase.error": "出错了",
-			"panel.error.noSourceModel": "当前主会话还没有可复用的模型。请先在主对话发送一条消息，再创建 Topic。",
+			"panel.error.noSourceModel": "请先在主对话发一条消息，或在 Citer 设置中为新 Topic 指定模型。",
 			"panel.error.modelAddress": "模型服务地址",
 			"panel.error.requestFailed": "请求失败",
 			"panel.error.separator": "：",
@@ -7053,8 +8405,17 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"panel.error.sourceUnavailable": "Citer 来源存储不可用",
 			"panel.error.sourceDirectoryUnavailable": "Citer 来源目录不可用",
 			"panel.nextQuestions": "接下来可能想问",
-			"panel.empty.title": "把没懂的地方，慢慢讲明白",
-			"panel.empty.description": "在主对话里选中文字，用工具条提问；或者新建一个 Topic。",
+			"panel.empty.title": "想读懂哪一段？",
+			"panel.empty.description": "在主对话或文档中选中文字，就能带着原文提问。",
+			"panel.empty.firstStep": "先在主对话发一条消息，再选中回答，点「问 Citer」。也可以先打开文档阅读。",
+			"panel.empty.showQuote": "查看完整引文",
+			"panel.empty.write": "写下问题",
+			"panel.empty.library": "文档库",
+			"panel.empty.recent": "最近的 Topic",
+			"panel.empty.all": "查看全部",
+			"panel.empty.draft": "添加到草稿",
+			"panel.empty.explain": "用通俗的话解释这段内容。",
+			"panel.empty.example": "能举个具体的例子吗？",
 			"panel.newTopic": "新建 Topic",
 			"panel.quote": "引用 · ",
 			"panel.sourceUnavailable": "来源对话暂时不可用，Citer 读不到它的内容。",
@@ -7085,7 +8446,9 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"panel.title.saveFailed": "保存失败，可重试或按 Escape 取消",
 			"panel.title.renameHint": "双击重命名 · F2",
 			"panel.nav.list": "Topic 列表",
-			"panel.nav.search": "搜索 Topic",
+			"panel.nav.search": "搜索标题或引文",
+			"panel.nav.archived": "已归档",
+			"panel.nav.noDocuments": "没有匹配的文档",
 			"panel.nav.showActive": "查看活动",
 			"panel.nav.showArchived": "查看归档",
 			"panel.nav.noMatches": "没有匹配的 Topic",
@@ -7104,7 +8467,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"panel.menu.delete": "永久删除…",
 			"panel.composer.addQuestion": "补充问题",
 			"panel.composer.editDraft": "编辑草稿",
-			"panel.composer.ask": "继续向 Citer 提问",
+			"panel.composer.ask": "向 Citer 提问",
 			"panel.composer.attach": "添加图片或文件",
 			"panel.composer.stop": "停止回答",
 			"panel.composer.queueHint": "当前：排队发送；点击切换为插话",
@@ -7252,12 +8615,14 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		};
 		const en$3 = {
 			"panel.placeholder": "Ask a follow-up",
+			"panel.placeholder.excerpt": "Ask about this passage…",
+			"panel.placeholder.new": "Write your question…",
 			"panel.phase.creating": "Preparing…",
 			"panel.phase.running": "Responding…",
 			"panel.phase.stopping": "Stopping…",
 			"panel.phase.stopped": "Stopped",
 			"panel.phase.error": "Something went wrong",
-			"panel.error.noSourceModel": "The source session has no model to reuse yet. Send a message in the main conversation before creating a Topic.",
+			"panel.error.noSourceModel": "Send a message in the main chat first, or choose a model for new Topics in Citer settings.",
 			"panel.error.modelAddress": "model service address",
 			"panel.error.requestFailed": "Request failed",
 			"panel.error.separator": ": ",
@@ -7271,8 +8636,17 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"panel.error.sourceUnavailable": "Citer source storage is unavailable",
 			"panel.error.sourceDirectoryUnavailable": "Citer source directory is unavailable",
 			"panel.nextQuestions": "You might ask next",
-			"panel.empty.title": "Take your time to understand what is unclear",
-			"panel.empty.description": "Select text in the main conversation and ask with the toolbar, or create a new Topic.",
+			"panel.empty.title": "What would you like to explore?",
+			"panel.empty.description": "Select text in a conversation or document to ask about that passage.",
+			"panel.empty.firstStep": "Send a message in the main chat, select part of the reply, then choose “Ask Citer”. You can also open a document to start reading.",
+			"panel.empty.showQuote": "Show full passage",
+			"panel.empty.write": "Write a question",
+			"panel.empty.library": "Library",
+			"panel.empty.recent": "Recent Topics",
+			"panel.empty.all": "View all",
+			"panel.empty.draft": "Add to draft",
+			"panel.empty.explain": "Explain this passage in plain language.",
+			"panel.empty.example": "Can you give a concrete example?",
 			"panel.newTopic": "New Topic",
 			"panel.quote": "Quote · ",
 			"panel.sourceUnavailable": "The source conversation is temporarily unavailable. Citer cannot read it.",
@@ -7303,7 +8677,9 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"panel.title.saveFailed": "Save failed. Try again or press Escape to cancel",
 			"panel.title.renameHint": "Double-click to rename · F2",
 			"panel.nav.list": "Topic list",
-			"panel.nav.search": "Search Topics",
+			"panel.nav.search": "Search titles or quotes",
+			"panel.nav.archived": "Archived",
+			"panel.nav.noDocuments": "No matching documents",
 			"panel.nav.showActive": "Show active",
 			"panel.nav.showArchived": "Show archived",
 			"panel.nav.noMatches": "No matching Topics",
@@ -7322,7 +8698,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"panel.menu.delete": "Delete permanently…",
 			"panel.composer.addQuestion": "Add a question",
 			"panel.composer.editDraft": "Edit draft",
-			"panel.composer.ask": "Ask Citer a follow-up",
+			"panel.composer.ask": "Ask Citer",
 			"panel.composer.attach": "Add image or file",
 			"panel.composer.stop": "Stop response",
 			"panel.composer.queueHint": "Currently queued; click to interrupt",
@@ -9385,6 +10761,27 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			};
 		}
 		//#endregion
+		//#region lib/types/client/topic-presentation.js
+		/** A blank source may have a model selected but no saved route yet. Do not infer this from its title. */
+		function sourceSetupHint(message) {
+			if (message.includes("Citation source has no model route")) return "panel.error.noSourceModel";
+			if (message === "来源 Session 尚未保存，请先在主对话发送消息") return "panel.error.sourceSessionUnsaved";
+		}
+		/**
+		* Decide whether one Topic event belongs in the user-facing transcript. Like DSH's chat, ordinary
+		* context (runtime, time, skill catalogs, prompt injections) stays out of the transcript unless the
+		* reader asks to see all context; notices with a summary and recalled material, such as Citer's
+		* codebase notices and source excerpts, are always listed. Failures and stops stay in the history.
+		* @param message - candidate projected Topic event.
+		* @param options - `allContext` lists every logged context message.
+		* @returns whether the event should remain visible.
+		*/
+		function isTopicMessageVisible(message, options = {}) {
+			if (message.role === "assistant") return message.text.trim() !== "" || (message.reasoning ?? "").trim() !== "" || (message.attachments?.length ?? 0) > 0;
+			if (message.role === "context") return options.allContext === true || message.summary !== void 0 || message.contextRole === "recall";
+			return true;
+		}
+		//#endregion
 		//#region lib/types/client/prompt.js
 		/** Maximum genuine user-question length admitted by the Citation Thread UI. */
 		const MAX_QUESTION_CHARS = 12e3;
@@ -9862,6 +11259,19 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					draft.error = message;
 				});
 			};
+			const recoverSourceSetup = (error, generation, owner) => {
+				const hint = sourceSetupHint(error instanceof Error ? error.message : String(error));
+				const current = store.getSnapshot();
+				if (hint === void 0 || generation !== activeGeneration || current.active !== null || current.phase !== "creating") return void 0;
+				const message = t(hint);
+				update((draft) => {
+					draft.phase = "idle";
+					draft.draftQuote = null;
+					draft.sourceAnchorKey = null;
+					draft.notice = owner === "panel" ? message : null;
+				});
+				return new Error(message, { cause: error });
+			};
 			const withPendingModelConfig = (topic) => {
 				if (pendingRoute?.sessionId !== topic.topic.sessionId && pendingEffort?.sessionId !== topic.topic.sessionId) return topic;
 				const modelConfig = { ...topic.topic.modelConfig };
@@ -10297,6 +11707,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					await startTopic(response.topic, question, intent.requestId, delivery, operationGeneration);
 					await refreshTopics();
 				} catch (error) {
+					const setup = recoverSourceSetup(error, operationGeneration, "selection");
+					if (setup !== void 0) throw setup;
 					fail(error, operationGeneration);
 				}
 			}
@@ -10346,7 +11758,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						await refreshTopics();
 						return operationGeneration === activeGeneration;
 					} catch (error) {
-						fail(error, operationGeneration);
+						if (recoverSourceSetup(error, operationGeneration, "panel") === void 0) fail(error, operationGeneration);
 						return false;
 					}
 				})();
@@ -10401,6 +11813,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					await startTopic(response.topic, question, intent.requestId, delivery, operationGeneration);
 					await refreshTopics();
 				} catch (error) {
+					const setup = recoverSourceSetup(error, operationGeneration, "selection");
+					if (setup !== void 0) throw setup;
 					fail(error, operationGeneration);
 					throw error;
 				}
@@ -38406,7 +39820,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		* and release the owned object URL without cancelling the host's shared reader.
 		*/
 		function useFileDownload(sessionId, id, name, load) {
-			const requestRef = (0, react.useRef)();
+			const requestRef = (0, react.useRef)(void 0);
 			const [busy, setBusy] = (0, react.useState)(false);
 			const [error, setError] = (0, react.useState)();
 			(0, react.useEffect)(() => {
@@ -38657,7 +40071,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		}
 		//#endregion
 		//#region \0dsh-css:src/client/components/CiteCiter.module.css.mjs
-		const css$26 = "body:has([role=dialog][aria-modal=true]) .p2EjMq_dock{visibility:hidden;pointer-events:none}[data-rightbar-fullscreen] .p2EjMq_dock{visibility:hidden;pointer-events:none}[data-citeciter-layout=columns]{grid-template-columns:var(--citeciter-host-columns) var(--citeciter-dock-width)!important;transition:none!important}[data-citeciter-layout=columns]>[data-side=rightbar]{translate:calc(-1 * var(--citeciter-dock-width)) 0}[data-citeciter-covered]{visibility:hidden;pointer-events:none}.p2EjMq_dock{-webkit-app-region:no-drag;z-index:1;box-sizing:border-box;width:clamp(360px, var(--citeciter-panel-width), calc(100vw - 24px));min-width:0;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,system-ui, -apple-system, \"Segoe UI\", \"Microsoft YaHei\", sans-serif);background:var(--dsw-alias-bg-base,#fff);border-left:.5px solid var(--dsw-alias-border-l3,#e4e7ec);pointer-events:auto;display:block;position:absolute;top:0;bottom:0;right:0;overflow:visible;container-type:inline-size}.p2EjMq_dock[data-arrangement=page]{border-top:.5px solid var(--dsw-alias-border-l3,#e4e7ec);border-left:0}.p2EjMq_dock[data-arrangement=suspended]{visibility:hidden;pointer-events:none}.p2EjMq_dock.p2EjMq_floating{z-index:500;border-radius:var(--dsw-radius-panel,12px);width:min(520px,100vw - 32px);height:min(720px,100vh - 100px);box-shadow:var(--dsw-elevation-prominent,0 0 0 .5px #0000001f, 0 3px 8px #0000000a, 0 0 20px #0000000d);border:0;animation:.16s ease-out p2EjMq_citerFloatIn;position:fixed;top:72px;bottom:auto;right:24px;overflow:hidden}@keyframes p2EjMq_citerFloatIn{0%{opacity:0;translate:0 6px}to{opacity:1;translate:0}}.p2EjMq_dock[data-arrangement=unsupported]{border-radius:var(--dsw-radius-lg,10px);width:min(360px,100% - 24px);height:auto;box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);border:0;padding:12px 16px;top:auto;bottom:12px;right:12px}.p2EjMq_dock[data-arrangement=unsupported] .p2EjMq_dockBody,.p2EjMq_fullscreenNotice{display:none}body:has([data-rightbar-fullscreen]) .p2EjMq_fullscreenNotice{z-index:501;box-sizing:border-box;max-width:calc(100vw - 32px);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,#fff));border-radius:var(--dsw-radius-lg,10px);box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);pointer-events:auto;padding:8px 12px;display:block;position:fixed;bottom:16px;left:16px}.p2EjMq_fullscreenNotice button{color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary));font:inherit;cursor:pointer;background:0 0;border:0;padding:0}[data-rightbar-fullscreen] .p2EjMq_floating{visibility:visible;pointer-events:auto}body:has([role=dialog][aria-modal=true]) .p2EjMq_floating,body:has([role=dialog][aria-modal=true]) .p2EjMq_fullscreenNotice{visibility:hidden;pointer-events:none}.p2EjMq_layoutNotice{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:0}.p2EjMq_usageBar{flex:none;justify-content:center;min-width:0;padding:0 16px 8px;display:flex;overflow:hidden}.p2EjMq_tabPanel{box-sizing:border-box;width:100%;min-width:0;height:100%;min-height:0;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,system-ui, -apple-system, \"Segoe UI\", \"Microsoft YaHei\", sans-serif);background:var(--dsw-alias-bg-base,#fff);grid-template-columns:minmax(0,1fr);display:grid;position:relative;overflow:hidden;container:p2EjMq_citer-tab/size}@container p2EjMq_citer-tab (height<=440px){.p2EjMq_contextBar,.p2EjMq_contextSource,.p2EjMq_usageBar{display:none}}.p2EjMq_dockBody{grid-template-columns:minmax(0,1fr);width:100%;min-width:0;height:100%;min-height:0;display:grid;overflow:hidden}.p2EjMq_resizeHandle{z-index:3;cursor:col-resize;touch-action:none;width:10px;position:absolute;top:0;bottom:0;left:-5px}.p2EjMq_resizeHandle:after{content:\"\";background:0 0;border-radius:2px;width:2px;height:40px;transition:background .12s;position:absolute;top:50%;left:4px;transform:translateY(-50%)}.p2EjMq_resizeHandle:hover:after,.p2EjMq_resizeHandle:focus-visible:after{background:var(--dsw-alias-scrollbar-hover-l2,var(--dsw-alias-border-l3,#c9ced8))}.p2EjMq_dockTarget{z-index:9999;background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#3478f6) 10%, transparent);border:2px dashed var(--dsw-alias-state-business-primary,#3478f6);border-radius:var(--dsw-radius-xl,16px);pointer-events:none;width:72px;position:fixed;top:48px;bottom:16px;right:8px}.p2EjMq_learningWorkspace{background:var(--dsw-alias-bg-base,#fff);flex-direction:column;min-width:0;min-height:0;display:flex;overflow:hidden}.p2EjMq_emptyState{box-sizing:border-box;text-align:center;flex-direction:column;flex:1;justify-content:safe center;align-items:center;gap:8px;min-height:0;padding:32px 24px;display:flex;overflow-y:auto}.p2EjMq_emptyMascot{corner-shape:round;border-radius:50%;width:72px;height:72px;margin-bottom:4px}.p2EjMq_emptyState h2{color:var(--dsw-alias-label-primary);margin:0;font-size:15px;font-weight:500;line-height:22px}.p2EjMq_emptyState>p{max-width:360px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:0 0 8px}.p2EjMq_emptyActions{flex-wrap:wrap;justify-content:center;gap:8px;display:flex}.p2EjMq_contextBar{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;padding:6px 16px}.p2EjMq_contextBar summary{cursor:pointer;align-items:center;gap:12px;min-width:0;display:flex}.p2EjMq_contextBar summary::-webkit-details-marker{display:none}.p2EjMq_contextBar summary:before{content:\"\";border-bottom:1.5px solid;border-right:1.5px solid;flex:none;width:5px;height:5px;margin:0 1px 0 2px;transition:transform .12s;transform:rotate(-45deg)}.p2EjMq_contextBar[open] summary:before{transform:rotate(45deg)}.p2EjMq_contextQuote{white-space:nowrap;text-overflow:ellipsis;flex:1;min-width:0;overflow:hidden}.p2EjMq_contextBar blockquote{max-height:120px;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;border-left:2px solid var(--dsw-alias-border-l3,#d9dde5);margin:6px 0 2px;padding-left:10px;overflow:auto}.p2EjMq_dock[data-arrangement=page] .p2EjMq_contextBar blockquote{max-height:60px}.p2EjMq_panelNotice{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-label-secondary));font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);background:var(--dsw-alias-state-warn-tertiary,transparent);border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;margin:0;padding:6px 16px}.p2EjMq_views{border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;gap:24px;padding:8px 16px 0;display:flex}.p2EjMq_views button{color:var(--dsw-alias-label-tertiary);cursor:pointer;background:0 0;border:0;padding:0 0 8px;font-size:13px;font-weight:500;line-height:16px;position:relative}.p2EjMq_views button:after{content:\"\";border-radius:2px;height:2px;position:absolute;bottom:-1px;left:0;right:0}.p2EjMq_views button[aria-selected=true]{color:var(--dsw-alias-state-business-primary)}.p2EjMq_views button[aria-selected=true]:after{background:var(--dsw-alias-state-business-primary)}.p2EjMq_documentTab{gap:4px;min-width:0;max-width:50%;display:inline-flex}.p2EjMq_documentTab>button[role=tab]{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.p2EjMq_views .p2EjMq_documentClose{color:var(--dsw-alias-label-tertiary);padding:0 2px 8px;font-size:15px;font-weight:400}.p2EjMq_views .p2EjMq_documentClose:after{display:none}.p2EjMq_views .p2EjMq_documentClose:hover{color:var(--dsw-alias-label-primary)}.p2EjMq_documentPane{flex:1;min-height:0;overflow:hidden}.p2EjMq_contextSource{min-width:0;max-width:55%;color:var(--dsw-alias-label-tertiary);flex:0 auto;align-items:center;gap:8px;display:flex}.p2EjMq_contextSource>span{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}.p2EjMq_contextSource>button{color:var(--dsw-alias-state-business-primary);font:inherit;cursor:pointer;background:0 0;border:0;flex:none;padding:0}.p2EjMq_contextSource>button:hover{text-decoration:underline}.p2EjMq_contextSource>button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}.p2EjMq_transcript{overflow-anchor:none;flex-direction:column;flex:1;gap:16px;min-height:0;padding:16px clamp(12px,4%,24px) 24px;display:flex;position:relative;overflow:hidden auto}.p2EjMq_transcript>[data-row=process]+[data-row=process]{margin-top:-12px}.p2EjMq_assistantTurn,.p2EjMq_userTurn,.p2EjMq_errorTurn{overflow-wrap:anywhere;min-width:0;font-size:var(--dsh-content-font-size,14px);line-height:calc(22px + var(--dsh-content-font-delta,0px))}.p2EjMq_userTurn{box-sizing:border-box;max-width:86%;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-bubble,#f1f3f7);border-radius:var(--dsw-radius-xl,16px);align-self:flex-end;padding:10px 16px}.p2EjMq_assistantTurn p,.p2EjMq_userTurn p,.p2EjMq_errorTurn p{margin-top:0;margin-bottom:8px}.p2EjMq_errorTurn,.p2EjMq_panelError{color:var(--dsw-alias-state-error-primary,#c93f3f);background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#c93f3f) 6%, transparent);border-radius:var(--dsw-radius-md,8px)}.p2EjMq_errorTurn{padding:8px 12px}.p2EjMq_errorTurn>p:last-child{margin-bottom:0}.p2EjMq_errorTurn strong{font-weight:500}.p2EjMq_errorTurn[data-status=stopped]{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);background:0 0;padding:0}.p2EjMq_errorNote{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px)}.p2EjMq_errorTurn details{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-top:4px}.p2EjMq_errorTurn pre{white-space:pre-wrap;max-height:160px;margin:4px 0 0;overflow:auto}.p2EjMq_panelError{overflow-wrap:anywhere;font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:0;padding:8px 12px}.p2EjMq_flowDisclosure{min-width:0;color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px)}.p2EjMq_flowRow,.p2EjMq_flowRowRunning{min-width:0;height:calc(24px + var(--dsh-content-font-delta,0px));align-items:center;display:flex;position:relative;overflow:hidden}.p2EjMq_flowRowRunning:after{content:\"\";pointer-events:none;background:linear-gradient(90deg, transparent 20%, color-mix(in srgb, var(--dsw-alias-bg-base,#fff) 60%, transparent) 48%, transparent 76%);animation:1.7s linear infinite p2EjMq_citeciterSweep;position:absolute;inset:0;transform:translate(-100%)}@keyframes p2EjMq_citeciterSweep{to{transform:translate(100%)}}.p2EjMq_flowDot{color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary));flex:none;margin:0 6px}.p2EjMq_flowSummary{min-width:0;color:var(--dsw-alias-label-tertiary);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.p2EjMq_toolPreview{background:var(--dsw-alias-markdown-code-block,var(--dsw-specific-bubble,#f5f6f8));border-radius:var(--dsw-radius-md,8px);gap:6px;max-height:360px;margin:4px 0 4px 22px;padding:8px 10px;display:grid;overflow:auto}.p2EjMq_toolPreview>strong{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);font-weight:500}.p2EjMq_toolPreview pre{overflow-wrap:anywhere;font:12px/18px var(--dsw-font-mono,ui-monospace, SFMono-Regular, Menlo, monospace);white-space:pre-wrap;margin:0}.p2EjMq_loadingCard{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);align-self:flex-start}.p2EjMq_nextQuestions{border:0;flex-wrap:wrap;gap:6px;margin:10px 0 0;padding:0;display:flex}.p2EjMq_nextQuestions legend{width:100%;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-bottom:6px;padding:0}.p2EjMq_nextQuestions button{color:var(--dsw-alias-label-secondary);text-align:left;border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);cursor:pointer;background:0 0;padding:4px 10px}.p2EjMq_nextQuestions button:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_nextQuestions button:disabled{cursor:default;opacity:.4}.p2EjMq_questionFrame{color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-layer-1,#fff));border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-panel,12px);box-shadow:var(--dsw-elevation-soft,0 1px 4px #0000000f);flex:none;margin:0 12px 12px;padding:12px}.p2EjMq_questionHeader{color:var(--dsw-alias-label-secondary);grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:8px;display:grid}.p2EjMq_questionHeader>div{flex-direction:column;gap:2px;min-width:0;display:flex}.p2EjMq_questionHeader span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif)}.p2EjMq_questionHeader strong{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:500;line-height:22px}.p2EjMq_questionOptions{gap:6px;margin-top:10px;display:grid}.p2EjMq_questionOptions>button{color:inherit;text-align:left;border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-md,8px);cursor:pointer;background:0 0;grid-template-columns:20px minmax(0,1fr);align-items:start;gap:8px;padding:8px 10px;display:grid}.p2EjMq_questionOptions>button:hover{background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_questionOptions>button[data-selected]{background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#3478f6) 8%, transparent);border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_questionOptions>button>span:first-child{width:20px;height:20px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-xs,4px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);place-items:center;display:grid}.p2EjMq_questionOptions>button>span:last-child{flex-direction:column;min-width:0;display:flex}.p2EjMq_questionOptions strong{font:var(--dsw-font-xs-strong-13,500 13px/20px system-ui, sans-serif)}.p2EjMq_questionOptions small{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-top:2px}.p2EjMq_questionCustom{box-sizing:border-box;resize:vertical;width:100%;color:inherit;background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);outline:0;margin-top:8px;padding:8px 10px}.p2EjMq_questionCustom:focus{border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_questionFooter{align-items:center;gap:6px;margin-top:10px;display:flex}.p2EjMq_questionFooter span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);flex:1}.p2EjMq_questionFooter button{height:28px;color:var(--dsw-alias-label-secondary);border-radius:var(--dsw-radius-sm,6px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);cursor:pointer;background:0 0;border:0;padding:0 10px}.p2EjMq_questionFooter button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_questionFooter button:last-child{color:var(--dsw-alias-label-primary-foreground,#fff);background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-state-business-primary,#3478f6))}.p2EjMq_questionFooter button:last-child:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-state-business-primary,#3478f6))}.p2EjMq_questionFooter button:disabled{cursor:default;opacity:.4}.p2EjMq_richAnswer{min-width:0}.p2EjMq_richFigure{background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);margin:10px 0;overflow:hidden}.p2EjMq_richSvg{width:auto;max-width:100%;height:auto;display:block}.p2EjMq_richHtml{border:0;width:100%;min-height:240px;display:block}.p2EjMq_deleteForm{flex-direction:column;gap:12px;width:100%;min-width:0;display:flex}.p2EjMq_deleteForm input{box-sizing:border-box;width:100%;height:36px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-base,#fff));border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);outline:none;padding:0 10px}.p2EjMq_deleteForm input:focus{border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_deleteForm code{overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-markdown-code-block,var(--dsw-specific-bubble,#f5f7fa));border-radius:var(--dsw-radius-md,8px);font:12px/18px var(--dsw-font-mono,ui-monospace, monospace);user-select:all;padding:8px 10px}.p2EjMq_modalError{color:var(--dsw-alias-state-error-primary,#c93f3f);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif)}.p2EjMq_deleteAction{color:var(--dsw-alias-state-error-primary,#c93f3f)!important}@media (prefers-reduced-motion:reduce){.p2EjMq_dock.p2EjMq_floating,.p2EjMq_flowRowRunning:after{animation:none}}";
+		const css$26 = "body:has([role=dialog][aria-modal=true]) .p2EjMq_dock{visibility:hidden;pointer-events:none}[data-rightbar-fullscreen] .p2EjMq_dock{visibility:hidden;pointer-events:none}[data-citeciter-layout=columns]{grid-template-columns:var(--citeciter-host-columns) var(--citeciter-dock-width)!important;transition:none!important}[data-citeciter-layout=columns]>[data-side=rightbar]{translate:calc(-1 * var(--citeciter-dock-width)) 0}[data-citeciter-covered]{visibility:hidden;pointer-events:none}.p2EjMq_dock{-webkit-app-region:no-drag;z-index:1;box-sizing:border-box;width:clamp(360px, var(--citeciter-panel-width), calc(100vw - 24px));min-width:0;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,system-ui, -apple-system, \"Segoe UI\", \"Microsoft YaHei\", sans-serif);background:var(--dsw-alias-bg-base,#fff);border-left:.5px solid var(--dsw-alias-border-l3,#e4e7ec);pointer-events:auto;display:block;position:absolute;top:0;bottom:0;right:0;overflow:visible;container-type:inline-size}.p2EjMq_dock[data-arrangement=page]{border-top:.5px solid var(--dsw-alias-border-l3,#e4e7ec);border-left:0}.p2EjMq_dock[data-arrangement=suspended]{visibility:hidden;pointer-events:none}.p2EjMq_dock.p2EjMq_floating{z-index:500;border-radius:var(--dsw-radius-panel,12px);width:min(520px,100vw - 32px);height:min(720px,100vh - 100px);box-shadow:var(--dsw-elevation-prominent,0 0 0 .5px #0000001f, 0 3px 8px #0000000a, 0 0 20px #0000000d);border:0;animation:.16s ease-out p2EjMq_citerFloatIn;position:fixed;top:72px;bottom:auto;right:24px;overflow:hidden}@keyframes p2EjMq_citerFloatIn{0%{opacity:0;translate:0 6px}to{opacity:1;translate:0}}.p2EjMq_dock[data-arrangement=unsupported]{border-radius:var(--dsw-radius-lg,10px);width:min(360px,100% - 24px);height:auto;box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);border:0;padding:12px 16px;top:auto;bottom:12px;right:12px}.p2EjMq_dock[data-arrangement=unsupported] .p2EjMq_dockBody,.p2EjMq_fullscreenNotice{display:none}body:has([data-rightbar-fullscreen]) .p2EjMq_fullscreenNotice{z-index:501;box-sizing:border-box;max-width:calc(100vw - 32px);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,#fff));border-radius:var(--dsw-radius-lg,10px);box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);pointer-events:auto;padding:8px 12px;display:block;position:fixed;bottom:16px;left:16px}.p2EjMq_fullscreenNotice button{color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary));font:inherit;cursor:pointer;background:0 0;border:0;padding:0}[data-rightbar-fullscreen] .p2EjMq_floating{visibility:visible;pointer-events:auto}body:has([role=dialog][aria-modal=true]) .p2EjMq_floating,body:has([role=dialog][aria-modal=true]) .p2EjMq_fullscreenNotice{visibility:hidden;pointer-events:none}.p2EjMq_layoutNotice{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:0}.p2EjMq_usageBar{flex:none;justify-content:center;min-width:0;padding:0 16px 8px;display:flex;overflow:hidden}.p2EjMq_tabPanel{box-sizing:border-box;width:100%;min-width:0;height:100%;min-height:0;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,system-ui, -apple-system, \"Segoe UI\", \"Microsoft YaHei\", sans-serif);background:var(--dsw-alias-bg-base,#fff);grid-template-columns:minmax(0,1fr);display:grid;position:relative;overflow:hidden;container:p2EjMq_citer-tab/size}@container p2EjMq_citer-tab (height<=440px){.p2EjMq_contextBar,.p2EjMq_contextSource,.p2EjMq_usageBar{display:none}}.p2EjMq_dockBody{grid-template-columns:minmax(0,1fr);width:100%;min-width:0;height:100%;min-height:0;display:grid;overflow:hidden}.p2EjMq_resizeHandle{z-index:3;cursor:col-resize;touch-action:none;width:10px;position:absolute;top:0;bottom:0;left:-5px}.p2EjMq_resizeHandle:after{content:\"\";background:0 0;border-radius:2px;width:2px;height:40px;transition:background .12s;position:absolute;top:50%;left:4px;transform:translateY(-50%)}.p2EjMq_resizeHandle:hover:after,.p2EjMq_resizeHandle:focus-visible:after{background:var(--dsw-alias-scrollbar-hover-l2,var(--dsw-alias-border-l3,#c9ced8))}.p2EjMq_dockTarget{z-index:9999;background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#3478f6) 10%, transparent);border:2px dashed var(--dsw-alias-state-business-primary,#3478f6);border-radius:var(--dsw-radius-xl,16px);pointer-events:none;width:72px;position:fixed;top:48px;bottom:16px;right:8px}.p2EjMq_learningWorkspace{background:var(--dsw-alias-bg-base,#fff);flex-direction:column;min-width:0;min-height:0;display:flex;overflow:hidden}.p2EjMq_emptyState{box-sizing:border-box;flex-direction:column;flex:1;justify-content:safe center;align-items:center;gap:8px;min-height:0;padding:24px clamp(12px,5%,32px);display:flex;overflow-y:auto}.p2EjMq_startPage{overflow-wrap:anywhere;width:min(100%,440px);margin-block:auto}.p2EjMq_emptyMascot{corner-shape:round;border-radius:50%;width:52px;height:52px;margin-bottom:12px}.p2EjMq_emptyState h2{color:var(--dsw-alias-label-primary);text-wrap:balance;margin:0;font-size:20px;font-weight:600;line-height:1.35}.p2EjMq_startPage>p{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:6px 0 18px}.p2EjMq_emptyActions{flex-wrap:wrap;gap:8px;display:flex}.p2EjMq_recent{border-top:.5px solid var(--dsw-alias-border-l3);margin-top:26px;padding-top:12px}.p2EjMq_recentHeading{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);flex-wrap:wrap;justify-content:space-between;align-items:center;padding:0 10px 4px;display:flex}.p2EjMq_recentHeading button{color:inherit;font:inherit;cursor:pointer;background:0 0;border:none;padding:5px 0}.p2EjMq_recentHeading button:hover{color:var(--dsw-alias-state-business-primary)}.p2EjMq_startPage>[role=alert]{margin-top:8px}.p2EjMq_contextBar{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;padding:6px 16px}.p2EjMq_contextBar summary{cursor:pointer;align-items:center;gap:12px;min-width:0;display:flex}.p2EjMq_contextBar summary::-webkit-details-marker{display:none}.p2EjMq_contextBar summary:before{content:\"\";border-bottom:1.5px solid;border-right:1.5px solid;flex:none;width:5px;height:5px;margin:0 1px 0 2px;transition:transform .12s;transform:rotate(-45deg)}.p2EjMq_contextBar[open] summary:before{transform:rotate(45deg)}.p2EjMq_contextQuote{white-space:nowrap;text-overflow:ellipsis;flex:1;min-width:0;overflow:hidden}.p2EjMq_contextBar blockquote{max-height:120px;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;border-left:2px solid var(--dsw-alias-border-l3,#d9dde5);margin:6px 0 2px;padding-left:10px;overflow:auto}.p2EjMq_dock[data-arrangement=page] .p2EjMq_contextBar blockquote{max-height:60px}.p2EjMq_panelNotice{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-label-secondary));font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);background:var(--dsw-alias-state-warn-tertiary,transparent);border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;margin:0;padding:6px 16px}.p2EjMq_views{border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;gap:24px;padding:8px 16px 0;display:flex}.p2EjMq_views button{color:var(--dsw-alias-label-tertiary);cursor:pointer;background:0 0;border:0;padding:0 0 8px;font-size:13px;font-weight:500;line-height:16px;position:relative}.p2EjMq_views button:after{content:\"\";border-radius:2px;height:2px;position:absolute;bottom:-1px;left:0;right:0}.p2EjMq_views button[aria-selected=true]{color:var(--dsw-alias-state-business-primary)}.p2EjMq_views button[aria-selected=true]:after{background:var(--dsw-alias-state-business-primary)}.p2EjMq_documentTab{gap:4px;min-width:0;max-width:50%;display:inline-flex}.p2EjMq_documentTab>button[role=tab]{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.p2EjMq_views .p2EjMq_documentClose{color:var(--dsw-alias-label-tertiary);padding:0 2px 8px;font-size:15px;font-weight:400}.p2EjMq_views .p2EjMq_documentClose:after{display:none}.p2EjMq_views .p2EjMq_documentClose:hover{color:var(--dsw-alias-label-primary)}.p2EjMq_documentPane{flex:1;min-height:0;overflow:hidden}.p2EjMq_contextSource{min-width:0;max-width:55%;color:var(--dsw-alias-label-tertiary);flex:0 auto;align-items:center;gap:8px;display:flex}.p2EjMq_contextSource>span{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}.p2EjMq_contextSource>button{color:var(--dsw-alias-state-business-primary);font:inherit;cursor:pointer;background:0 0;border:0;flex:none;padding:0}.p2EjMq_contextSource>button:hover{text-decoration:underline}.p2EjMq_contextSource>button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}.p2EjMq_transcript{overflow-anchor:none;flex-direction:column;flex:1;gap:16px;min-height:0;padding:16px clamp(12px,4%,24px) 24px;display:flex;position:relative;overflow:hidden auto}.p2EjMq_transcript>[data-row=process]+[data-row=process]{margin-top:-12px}.p2EjMq_assistantTurn,.p2EjMq_userTurn,.p2EjMq_errorTurn{overflow-wrap:anywhere;min-width:0;font-size:var(--dsh-content-font-size,14px);line-height:calc(22px + var(--dsh-content-font-delta,0px))}.p2EjMq_userTurn{box-sizing:border-box;max-width:86%;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-bubble,#f1f3f7);border-radius:var(--dsw-radius-xl,16px);align-self:flex-end;padding:10px 16px}.p2EjMq_assistantTurn p,.p2EjMq_userTurn p,.p2EjMq_errorTurn p{margin-top:0;margin-bottom:8px}.p2EjMq_errorTurn,.p2EjMq_panelError{color:var(--dsw-alias-state-error-primary,#c93f3f);background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#c93f3f) 6%, transparent);border-radius:var(--dsw-radius-md,8px)}.p2EjMq_errorTurn{padding:8px 12px}.p2EjMq_errorTurn>p:last-child{margin-bottom:0}.p2EjMq_errorTurn strong{font-weight:500}.p2EjMq_errorTurn[data-status=stopped]{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);background:0 0;padding:0}.p2EjMq_errorNote{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px)}.p2EjMq_errorTurn details{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-top:4px}.p2EjMq_errorTurn pre{white-space:pre-wrap;max-height:160px;margin:4px 0 0;overflow:auto}.p2EjMq_panelError{overflow-wrap:anywhere;font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:0;padding:8px 12px}.p2EjMq_flowDisclosure{min-width:0;color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px)}.p2EjMq_flowRow,.p2EjMq_flowRowRunning{min-width:0;height:calc(24px + var(--dsh-content-font-delta,0px));align-items:center;display:flex;position:relative;overflow:hidden}.p2EjMq_flowRowRunning:after{content:\"\";pointer-events:none;background:linear-gradient(90deg, transparent 20%, color-mix(in srgb, var(--dsw-alias-bg-base,#fff) 60%, transparent) 48%, transparent 76%);animation:1.7s linear infinite p2EjMq_citeciterSweep;position:absolute;inset:0;transform:translate(-100%)}@keyframes p2EjMq_citeciterSweep{to{transform:translate(100%)}}.p2EjMq_flowDot{color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary));flex:none;margin:0 6px}.p2EjMq_flowSummary{min-width:0;color:var(--dsw-alias-label-tertiary);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.p2EjMq_toolPreview{background:var(--dsw-alias-markdown-code-block,var(--dsw-specific-bubble,#f5f6f8));border-radius:var(--dsw-radius-md,8px);gap:6px;max-height:360px;margin:4px 0 4px 22px;padding:8px 10px;display:grid;overflow:auto}.p2EjMq_toolPreview>strong{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);font-weight:500}.p2EjMq_toolPreview pre{overflow-wrap:anywhere;font:12px/18px var(--dsw-font-mono,ui-monospace, SFMono-Regular, Menlo, monospace);white-space:pre-wrap;margin:0}.p2EjMq_loadingCard{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);align-self:flex-start}.p2EjMq_nextQuestions{border:0;flex-wrap:wrap;gap:6px;min-width:0;margin:10px 0 0;padding:0;display:flex}.p2EjMq_transcript>.p2EjMq_nextQuestions{margin-top:auto}.p2EjMq_nextQuestions legend{width:100%;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-bottom:6px;padding:0}.p2EjMq_nextQuestions button{color:var(--dsw-alias-label-secondary);text-align:left;border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);cursor:pointer;background:0 0;padding:4px 10px}.p2EjMq_nextQuestions button:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_nextQuestions button:disabled{cursor:default;opacity:.4}.p2EjMq_questionFrame{color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-layer-1,#fff));border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-panel,12px);box-shadow:var(--dsw-elevation-soft,0 1px 4px #0000000f);flex:none;margin:0 12px 12px;padding:12px}.p2EjMq_questionHeader{color:var(--dsw-alias-label-secondary);grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:8px;display:grid}.p2EjMq_questionHeader>div{flex-direction:column;gap:2px;min-width:0;display:flex}.p2EjMq_questionHeader span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif)}.p2EjMq_questionHeader strong{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:500;line-height:22px}.p2EjMq_questionOptions{gap:6px;margin-top:10px;display:grid}.p2EjMq_questionOptions>button{color:inherit;text-align:left;border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-md,8px);cursor:pointer;background:0 0;grid-template-columns:20px minmax(0,1fr);align-items:start;gap:8px;padding:8px 10px;display:grid}.p2EjMq_questionOptions>button:hover{background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_questionOptions>button[data-selected]{background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#3478f6) 8%, transparent);border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_questionOptions>button>span:first-child{width:20px;height:20px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-xs,4px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);place-items:center;display:grid}.p2EjMq_questionOptions>button>span:last-child{flex-direction:column;min-width:0;display:flex}.p2EjMq_questionOptions strong{font:var(--dsw-font-xs-strong-13,500 13px/20px system-ui, sans-serif)}.p2EjMq_questionOptions small{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-top:2px}.p2EjMq_questionCustom{box-sizing:border-box;resize:vertical;width:100%;color:inherit;background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);outline:0;margin-top:8px;padding:8px 10px}.p2EjMq_questionCustom:focus{border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_questionFooter{align-items:center;gap:6px;margin-top:10px;display:flex}.p2EjMq_questionFooter span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);flex:1}.p2EjMq_questionFooter button{height:28px;color:var(--dsw-alias-label-secondary);border-radius:var(--dsw-radius-sm,6px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);cursor:pointer;background:0 0;border:0;padding:0 10px}.p2EjMq_questionFooter button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_questionFooter button:last-child{color:var(--dsw-alias-label-primary-foreground,#fff);background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-state-business-primary,#3478f6))}.p2EjMq_questionFooter button:last-child:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-state-business-primary,#3478f6))}.p2EjMq_questionFooter button:disabled{cursor:default;opacity:.4}.p2EjMq_richAnswer{min-width:0}.p2EjMq_richFigure{background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);margin:10px 0;overflow:hidden}.p2EjMq_richSvg{width:auto;max-width:100%;height:auto;display:block}.p2EjMq_richHtml{border:0;width:100%;min-height:240px;display:block}.p2EjMq_deleteForm{flex-direction:column;gap:12px;width:100%;min-width:0;display:flex}.p2EjMq_deleteForm input{box-sizing:border-box;width:100%;height:36px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-base,#fff));border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);outline:none;padding:0 10px}.p2EjMq_deleteForm input:focus{border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_deleteForm code{overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-markdown-code-block,var(--dsw-specific-bubble,#f5f7fa));border-radius:var(--dsw-radius-md,8px);font:12px/18px var(--dsw-font-mono,ui-monospace, monospace);user-select:all;padding:8px 10px}.p2EjMq_modalError{color:var(--dsw-alias-state-error-primary,#c93f3f);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif)}.p2EjMq_deleteAction{color:var(--dsw-alias-state-error-primary,#c93f3f)!important}@media (prefers-reduced-motion:reduce){.p2EjMq_dock.p2EjMq_floating,.p2EjMq_flowRowRunning:after{animation:none}}";
 		const tagId$26 = "@kirkchinese/dsh-citeciter/CiteCiter.module.css";
 		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=" + JSON.stringify(tagId$26) + "]") === null) {
 			const tag = document.createElement("style");
@@ -38706,11 +40120,14 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"questionFrame": "p2EjMq_questionFrame",
 			"questionHeader": "p2EjMq_questionHeader",
 			"questionOptions": "p2EjMq_questionOptions",
+			"recent": "p2EjMq_recent",
+			"recentHeading": "p2EjMq_recentHeading",
 			"resizeHandle": "p2EjMq_resizeHandle",
 			"richAnswer": "p2EjMq_richAnswer",
 			"richFigure": "p2EjMq_richFigure",
 			"richHtml": "p2EjMq_richHtml",
 			"richSvg": "p2EjMq_richSvg",
+			"startPage": "p2EjMq_startPage",
 			"tabPanel": "p2EjMq_tabPanel",
 			"toolPreview": "p2EjMq_toolPreview",
 			"transcript": "p2EjMq_transcript",
@@ -39690,7 +41107,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		}
 		//#endregion
 		//#region \0dsh-css:src/client/components/ReferenceAttachments.module.css.mjs
-		const css$19 = ".vK_PyG_attachments{min-width:0}.vK_PyG_rail{flex-wrap:wrap;gap:6px;padding:0 8px 8px;display:flex}.vK_PyG_rail:empty{display:none}.vK_PyG_chip{max-width:100%;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-module-platform,var(--dsw-alias-interactive-bg-hover));border-radius:var(--dsw-radius-sm,6px);align-items:center;display:flex}.vK_PyG_chip button{height:24px;color:inherit;border-radius:var(--dsw-radius-sm,6px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);cursor:pointer;background:0 0;border:0;align-items:center;gap:4px;padding:0 8px;display:inline-flex}.vK_PyG_chip button:first-child{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}.vK_PyG_chip button:first-child>span{color:var(--dsw-alias-label-tertiary);flex:none}.vK_PyG_chip button:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.vK_PyG_chip button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}.vK_PyG_chip>span,.vK_PyG_chip>small{min-width:0;font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);white-space:nowrap;text-overflow:ellipsis;padding:0 4px 0 8px;overflow:hidden}.vK_PyG_chip>small{color:var(--dsw-alias-label-tertiary)}.vK_PyG_chip>img{margin-left:4px}.vK_PyG_unavailable{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);white-space:nowrap;margin-inline:6px}.vK_PyG_remove{flex:none;color:var(--dsw-alias-label-tertiary)!important;padding:0 6px!important}.vK_PyG_preview{max-height:180px;color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px);background:var(--dsw-alias-markdown-code-block,var(--dsw-specific-bubble,#f5f6f8));border-radius:var(--dsw-radius-md,8px);margin:0 8px 8px;padding:8px 10px;overflow:auto}.vK_PyG_preview p{margin:0}";
+		const css$19 = ".vK_PyG_attachments{min-width:0}.vK_PyG_rail{flex-wrap:wrap;gap:6px;padding:0 8px 8px;display:flex}.vK_PyG_rail:empty{display:none}.vK_PyG_chip{max-width:100%;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-module-platform,var(--dsw-alias-interactive-bg-hover));border-radius:var(--dsw-radius-sm,6px);align-items:center;display:flex}.vK_PyG_chip button{height:24px;color:inherit;border-radius:var(--dsw-radius-sm,6px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);cursor:pointer;background:0 0;border:0;align-items:center;gap:4px;padding:0 8px;display:inline-flex}.vK_PyG_chip button:first-child{min-width:0}.vK_PyG_title{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}.vK_PyG_kind{color:var(--dsw-alias-label-tertiary);flex:none;margin-inline-end:2px}.vK_PyG_chip button:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.vK_PyG_chip button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}.vK_PyG_chip>span,.vK_PyG_chip>small{min-width:0;font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);white-space:nowrap;text-overflow:ellipsis;padding:0 4px 0 8px;overflow:hidden}.vK_PyG_chip>small{color:var(--dsw-alias-label-tertiary)}.vK_PyG_chip>img{margin-left:4px}.vK_PyG_unavailable{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);white-space:nowrap;margin-inline:6px}.vK_PyG_remove{flex:none;color:var(--dsw-alias-label-tertiary)!important;padding:0 6px!important}.vK_PyG_preview{max-height:180px;color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px);background:var(--dsw-alias-markdown-code-block,var(--dsw-specific-bubble,#f5f6f8));border-radius:var(--dsw-radius-md,8px);margin:0 8px 8px;padding:8px 10px;overflow:auto}.vK_PyG_preview p{margin:0}";
 		const tagId$19 = "@kirkchinese/dsh-citeciter/ReferenceAttachments.module.css";
 		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=" + JSON.stringify(tagId$19) + "]") === null) {
 			const tag = document.createElement("style");
@@ -39702,9 +41119,11 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		var ReferenceAttachments_module_css_default = {
 			"attachments": "vK_PyG_attachments",
 			"chip": "vK_PyG_chip",
+			"kind": "vK_PyG_kind",
 			"preview": "vK_PyG_preview",
 			"rail": "vK_PyG_rail",
 			"remove": "vK_PyG_remove",
+			"title": "vK_PyG_title",
 			"unavailable": "vK_PyG_unavailable"
 		};
 		//#endregion
@@ -39725,22 +41144,26 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					children: references.map((reference) => {
 						const title = draftReferenceTitle(reference, sourceTitle);
 						const kind = draftReferenceLabel(reference);
+						const label = kind === title ? kind : t("transcript.reference.chip", {
+							kind,
+							title
+						});
 						return (0, react_jsx_runtime.jsxs)("div", {
 							className: ReferenceAttachments_module_css_default.chip,
 							"data-kind": reference.kind,
 							children: [(0, react_jsx_runtime.jsxs)("button", {
 								type: "button",
-								title: reference.kind === "source" ? title : kind,
-								"aria-label": t("transcript.reference.chip", {
-									kind,
-									title
-								}),
+								title: label,
+								"aria-label": label,
 								"aria-expanded": expanded === reference.id,
 								onClick: () => setExpanded(expanded === reference.id ? null : reference.id),
-								children: [(0, react_jsx_runtime.jsx)("span", {
-									"aria-hidden": "true",
-									children: reference.kind === "source" ? "↳" : reference.kind === "board" ? "▧" : "❝"
-								}), title]
+								children: [kind !== title && reference.kind !== "board" && (0, react_jsx_runtime.jsx)("span", {
+									className: ReferenceAttachments_module_css_default.kind,
+									children: kind
+								}), (0, react_jsx_runtime.jsx)("span", {
+									className: ReferenceAttachments_module_css_default.title,
+									children: title
+								})]
 							}), onRemove !== void 0 && (0, react_jsx_runtime.jsx)("button", {
 								type: "button",
 								className: ReferenceAttachments_module_css_default.remove,
@@ -41328,22 +42751,6 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			});
 		}
 		//#endregion
-		//#region lib/types/client/topic-presentation.js
-		/**
-		* Decide whether one Topic event belongs in the user-facing transcript. Like DSH's chat, ordinary
-		* context (runtime, time, skill catalogs, prompt injections) stays out of the transcript unless the
-		* reader asks to see all context; notices with a summary and recalled material, such as Citer's
-		* codebase notices and source excerpts, are always listed. Failures and stops stay in the history.
-		* @param message - candidate projected Topic event.
-		* @param options - `allContext` lists every logged context message.
-		* @returns whether the event should remain visible.
-		*/
-		function isTopicMessageVisible(message, options = {}) {
-			if (message.role === "assistant") return message.text.trim() !== "" || (message.reasoning ?? "").trim() !== "" || (message.attachments?.length ?? 0) > 0;
-			if (message.role === "context") return options.allContext === true || message.summary !== void 0 || message.contextRole === "recall";
-			return true;
-		}
-		//#endregion
 		//#region \0citeciter-png:src/client/assets/citer-pet-peek.png
 		var citer_pet_peek_default = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGwAAACoCAMAAAAywftdAAADAFBMVEUkL2QeXptbHRIiISlYLCWjX0glGiMmLDIlDhZrnO2Mn9QnS2taXFyPXyQmhewIJGJcEw+blrUbWqYQZ9S0rcx/AH9PQTL//wBhYGSJf5YcQY1lYowadMRGcqaeh06PNChKirEUOIHE6P8iP4DIvOJ9TED/f//jcl9VVQBFPm8URHUVP4o0NUJFHxvNzfhAfesAAAAzVK8tTKb8+PQZOIn86dsSKWw4aMcoRZZRZLTy6elFW60WJFIpNmtNdc0LGksXMnfPx9QOFjb42MgiPIstM1YbQpbFutAjLFT3yLUDAQTi2+aRiLFPa8M9cM1ydLRPVpMAAH5keMdma673q5S2qccIBAYDCi3c1OM1YbxPg9uup7FrZ3JVVmwBAQilmLTZ1NgAAFRRiOSLhpFLRlO7s8sAADcBAAVvZ40DBRMrJzNKSWyZlaoABC7SuK8xXcF3dok1Q3X///+Ee68VNXrUpZSKaG3907yWlZgLJ2dwhdPTyuERFzC2l4+4tLerd2vru6cEF0wBFEpqWnDMmYlXlvMuBwWQZFh2dHoIGEsOKWg1U5Sriol/f38PKms4oupsSUqRdHKJeI4GGEsYOoQOFTBvVFUAAP+MWk1VVlwwmuP5sptHTooAPXqshHUaITioyvgLGkkeR6N/f/8EBhTsm4QBCS5NNDdqp/qmmcQUNHgKEzUuktkA//8RWZcmidADCyzHqaXrlHxWZJTRw7n/8N1HOE7JiHEAPz8jLGTrzMElGi4Sd8oTExQAf38QFTQWExNlNC4AVVW01v9hW5EKHE4UI1CQisFJpvMAVaoLKGkTGDAzFxQFDCoLKmuwopyJvPoEHWIAf/8VI00BF1JTKiYUNXlSGRIHCyQDCCkKJnANFxI9QlrqeWUHIFoADEYMWK6uaVYkRYwJCxoLJmVHsvhpRC/riXIKIFcOaboJETKMg3E0NDjOaFl8iaxNJxYSLoB6hYo8FBDLeWUWOIUjK1LakXsADUMACUVDRE6bxv3/AAA3eOsQM3EpKjYAKlW81ek3AAABAHRSTlMZ7fHVofekF1z7/fMP/f1hCCQI/SUC/QH3JrEpJf39/f2U/c39vwL9A/0lGNt5Kf0A/Pz8/P38/Pz9/fz8/Pz7+/37/Pz8+/z8/Cz8/Pz8/f0C/fz9/P38/P39/fz6bvz9A/38+f0HT/yM/Pz9K/38/fwB/c/9/Pz9kPz8r/39/f1wT/38/f38/Sut+/0C0Pz7/f2P0M/9Aff6/P39BPz6/dH9ArD9Tv39/bWQ+gH8+4z9/f38/f38BP39/fwqAin5/AP9/bTT/fwDbw/9ri79/f0CrxP9jvzTaxIL/f14/f391c5O/f39kyN1/fb9/f39/XP9us/9SyjU/QH9LswGVmrlMgAAIaRJREFUeNq9mwdg21aa5+20mZQpO7P9bnfvdq9XgABBgASIwk5RFtVMSSRVTMmqVrGKi2zJ3Y7tuNfEcUmz0ye9bibZ9J7cpPc25abPTt9p9/8eAIqUGCeTbO4llmhZwo9f/957n+ZxH72SWNy/xpr3UaDWVSfUeCSu7u9Nfsaw1v1xOaBUV1crCi+rVyQ/Q1ivKtsghfd4PDwv662fFazVknmeDyhKNWMxnNr62cCuMHgwQFICnuLi1e7PAJbMyEx11cFgUIGAjmwe2frXh3VbHp7UVh2QZU2SjLDs4ozeWd+6ePGnhLWqPGPJ0v6vtXYnk92tT+uGjAXRMuw7ltKHi4o/cNEnh7VGAoQK66Wh1WqJYTHs8ajdB51It7/c29va/Skk644rYDl+PqOl5BUSaLJEemw9M79l+C9XLf16Z9Y0p5bnV3V/UtgxBWJJV1RwUEkUw+FVXOvhKb+AtfyK902BLf+W3gucb1r6x8A+dwWFVaXwPfjkflEU5f1XLLcJQlXWhjJw78fIn3NgremgR96f/BAnDYtypuAC/Fjua/P7ucPv957T2XlO64f7yyzYUk5dycv7537fBXhCa74TZlOLgKqmJve138Qr08rjVTbS+nEl61WCFVjsrXZvEW7Vw2LEBuBjU7vpd2VkxjOrbJWu+pgwdaVSKUkkr/31r99vF/wR8cedfvvxeHaT/XR/lb+q3XkDtk5//7FgrelztblunFw1jIdl8eS8JOWr6JlV+EvMjJlMhVV+RvU3uQpu//1Hw5Zy++uU3rmsTvt944FbJKnQZNLrKsHfaMZiTHl+f8xf1KUt25ndHylZMnKuWh4pX+aWJjtdJ2gCTJ2abPQLVTHT7Eo1NrZBlTGwAAM/VoQJhcyq5EfAurcpc4O5133DZpc/p7/RbrZlu7pik01NVVVVQMUaY41tBMNrNyLwMWJYva+fFtaqjLT+xeIya+XPOTPmeIQZa8q/nY+ZoLSbU88uX758ddZsp2gzG7sgqg2DuxAsJ8nSK8nTwtLqVVwJrDXfLnS1kUeQkSBSRI21Ty3PRSxd1yVaqhrJb8nCpk2NjbEu8hy/nzlLRJLCYav7dDC5rPC3DtuxSx7R1NTe2Gjqb2whkBT28M5C1REl9Y0CvseENquq/CzSzZwVsSRZ7T2NzUaMr81IZrPIMWASM2s2DeYt/XmII3tKFkPKktq/3A/xuqoYK2bCNc2I5CmjzYozVdY5l9adcx3DNBtjsapsp55RRXEWi2gM6JHiW7yC2WiSSk0WjNClXZIqw3ql8NNuzH2/mHC7GrNNU526JDKWRy6hMZDLlNQtfj/e19WxKjtxhVSjlDYL9vrTknjiu1c9SdypYnLvaoQJUMxoGUQiHF/UYbEdAi6y3D/Z1tXkJs2sLpe4wZwS0/3wI6tefRKC5d2Q8ceanu3Tw3I4DFaY+hC4oq5Kst2oOCvg4jpNf2NjMXEd/rEs690f0Tcu7V7upNiqWCyny/abh0SyJ2x7vaqr4RJcoNoRNawu93eZbmxP6XJYtJIfBuvAf5SnWJJqajIbsxHD1ZOHyQWHNAxDNCRdDzvegU9KneL2zTk/vLHJrqwRURaNV04vWXd3hOm9ySxEbJvw0CPZSpKYLiGlHDZ0VXb1qKCd9djtptTZHmu0Y0A4LMnwqt7TwJL/IzuMSDGRiPZEAjbLIEtJZY6IJaqGI5wSrHZoHl7sQ+5iLDMukVPZZqsMo2rsb/fHGrtykWr77UpkKFGWZ4UY7zEk8npPIEhLYSEg82HQ8FabzLwuSqIhyq+8Xhl2wX85s92O5aZYLhK0n0os0SU5SEd/soE9XIB2BUHsrxyafGwqFot1maYqGZIhSlbrh0jWm3ViOZaL13kcHSKvzogly/xMcuR5w4BcoAXsv3tsGmK7qakpB5qhzr/uWEXY0mTe7Z6G43XMOdAeSwZ5vWfGK8tookH7HcVOW0y5MuwWo7rjN1VDn//YzvnJipKtcpuA7LE6JcDeKVToKWUhmoos2pciEfPVihsE7HMY4Z07/5bhrDCcOf+bFz924++4++bCkjm3K4wowYBCrLAanpN7wzMuX+3QiiHHPooe/YZvXnzj/OFC5rpvPvbYdf+X+z/zKnYBVH39+SMrA3XsJ0kuj6NGN+vKToApbL/IaKUL32eIgO187Mbzr5t/4707K8GWcuc7fcRAZCXilB4clpiZ+BK5yE5MgOq66mA102R4huZxao503c6dF1/8zo03Ru+9rrJkTIuIkEhdnWLbgSKZLxOLiWbQzpRnPsgiUSyh2TGh3wDY/HduuPcGMP9tBVjSLs9CLr2yTgnSj8ki7wrGl5ZLKcwjH/JKURrDKBeND1s37tx543U33HDDxRffWFEyu0ucioClMJOJtrMHbJjzrj2KElaZK5YApHCJaPR9qrETK5pRb7j33kqSYatnomvpVFbW8XV1doASQnaiyK1eOB2RJPehbgWV5HLReHX+xTsvRla1VOO/cbVzN4Ov96HxHD6ysi6gMJhtLNmjFN8vPgQ9pOKMUcJnjZbkKafJ6hcvvheFVlKtr8+FLeZas37ssVbWBT3BEpjoUYr6wfEIMks1z8fvEWfRRMlVs/OutPPvVZF+NEOaV0Gy7v3QYo6UyNcF6xTb0wCzMwX+h/PZqQlf3NwZ5UubA4gWLnVIsqOlU3bUKsFaC+1VTamRlXXVKL3BumBQtsuZBBhLEZ5gSS3pbIh4ymhob+RS78dHFEGwNOnCOTCWhP39daTAOlpKOMiEI1hdEEBPdZ19xERP0660afIMzZBmiSZbkqZVhJ1DO5ZCemWw2gNfhGgBvq4aR3MOLBiEdvGh2hFHnF525WzZpHLRqDxBMM2YC/s1bRspxALQImBB+gTTyaoLUzyokK4LeHYt8zZ0woywZwCLRbI6C8brakVYcgtgeWUlRKFuScFunhB1vKjygQCodRA5UF20Bx9ZI3iPqiirskG1lX1d0pRyGlPkXFj3APb66fMURLAnSM1HUK4my9l5D9ZTcNjpKTGKtmFAlvO3y4E0zu9IMognS4FAKQz+D0VWhJlQokxebpcnmToLxSOrcJJqVkiL9qHP2yLyQLs3kZOhhUCA/mBpmhIIlEiGM1G9goOgcOaVOkpNiCe7vFMuVjxhq7zrcD4H5LyX6lFid79SoyhHAowmq4xZLKXwGEufG2d/dk5neiUfTttRxBIvOw3kxYxcVhntT3j/65d52dqwXqmpUdIQDuIx0UinThlF+xPvn5uukurKgCes8O4mpbgZ6pNL0hJ7hafh0fmEQCy/N7E7XV9Tkz5CykzfxUTjbf9EXQUt8vVZDU/HX6yihn1EcTlOYgRs80gpjN40PQ6aWyPYovm9DRMP1dfUP5SGeNqIMgMDyUC0LZmzzU3X4ctpfg5MvaOfL0MxVkCpT487MK/gD41PrK/pSafT9WnN8RWiISLQxMi/K1fj5Vx8JRiSMlORw053E29Y7wk4oOLC82rSqxlMELyhEH3Y3benp7//IS1dBpMtI1zuIB1cbw04hlbtKW4lw7ZfRG9P7HbDqAjCn3RNYDtgfiGUCAneqe8dPnz/mUdXj0+fPNBf78hmO38kr87yxmR/EF/PpPkZmOj0gAeWjWuOFZipAiyu6tM1CmB+7yUNXqHQt9BZffcfTRxg38R+hFxfS6X+DXf5vJIzxf01eH48UtRiERYQDyS8/Y6Z7AVz4U+6pp4ka7hEuBWo+13awpOrp9N1ihPkBDP2xMpg8I5q2aNuSSslna8L27xMKMjsZxV3wfOUdA/B1jQIg4yRsTLf35JjEr54e74IQ6su52N/UgK7iDsTSpQKhTTvKVEjs1nAmPYKWU2x1UcgLARxTTr9EBzkEu+tTz11//0ZlElV7xtoautcuGnTpttnYMg+I+afcv9pXolgQPRV5RVPSTg7MG2Dd1gbmSHV0KpntJvIQU5uWng4riMB6oa+cHmVmdv08lP19WnFphloFdTC/5qR7CJuFWx14vfZfjuina2/AxsZT8vtt8o1kIdJZK+emlQqPSh4hcEHNu3ektFvEUxs63VryjQ7N+16qD5dbzskFW/JuqDEG5NIEVLy8/YO2knviLMwi6z+yC3CbUIOHDigLVfNaKomXfPooylT8A6+vKu9TxdRnwzshTOHharCGUfz9cyHYGVJhztaM+kKHRy8Bnt6K2hvxNy6J7ILOykt+L3CsnQdFHfLaP3o6GiK1ugRCFeTar/pjGzMkmXph3mJDiwy7YL5wJr1ZFdmNgbLXFiELeV+rvCP4NMISmbYM9OtGCw5xVkGFLLpR0dTR3oerUnZ69HR9J7tqdTA9ukq7C8l6XldF4eGopkBwX/Iy2CKDcOO3pqBcUltKNxNXgKTGTOtERodaFHuT/hZUtpd/2gq1d/z6KhDu7p+O+WPxGCVeQznaDgYUH2+34o5ITR+W45iw4GFUaxLSkyrzJ8A+VrF3gu5DS0vsa50vQ3zevfUn3deav2elLuuHm0TSOiQP6KLtGuUWhYteicPpXt7HJgSUFUNLVbRZv/EreLFVvzl58iL5DxFGI4dYOL1ywhG50OFmquvHt2+nURro3V1KhVix1Q9b/NDv23WjY0bT7X8kMFQTBlNViUN0hU38Eu5R3h2xk5JWC+FhcMMFvKzdLumoWG6B+KsTmzfQ05CuNRolt6G+TbvW/RYy6nnTj12HhzUG+oZhTtSOoaDhrHjKTkt+Dn/NFwySf6RKYXJBmWoHGAoxgmy290Do1enst7Q4E1tEG+grdEMMZnz4hc3bvyXB48ff443/SGv2TOaZi6SVkUJXblaAtPk3t8spizCy5mizZjRcHyjTITILkL7s1tyue2DgwOp0dEur3Cb17nT8vup7VE3njp1/PjxB8+tQW3zto32pCkJKBoMCdOUwcJf457kXoV/GGzX5cICBoN5UUhCOTutb9oV8g9m29pMr7vsi7T2ro3PPfhg0/EfJkKhUGK05r/WEyxAh0k4tCmFSSLBrlXYKVVJuxYIa4F6ZSIx1Y4iQjDLshY+MHgbyeOdRTP5BecdN+8OLUskQtmeiYeQb9Bp4cTQMMphj4ir8JryI05kS/ez24x0fWDCm/0+CXW4D/9qSNYub9nyEw0O5G/LMlRi2WDPhglKa4oMVliK6iUOcj23ytDRg3wDwxF6Ri9pntHfykp6IiTkwCoUUEa6/LdI1rDgnc2zFxSItSa7Zs1Do2BpUCJdMuDnigdlSI2S9CpHsLDFYDNHU3I4nd59261g5fyRjIRbyB8i2WaFSjAbhRXyFiDXLbTnDHvu6tx+0+rN53DXF9OVLiLsADMWqrrHPshz2kMtnZ44+hRaC9OMq7I0MqzCvyyv/7SwtnoUBVUKE2u3QFlm/CzXZuisDPlEEjDJkqyZ7pciWpOPTAz+5cKFW5roDFaCA6m+r0qF2YoswpYlQncX6kfT6/uwUxLlcCf5Ekx5VkmTul8Mqzodbqj6zBE6iroia/KE98DCTbhsf4POU8GL/tY3Yrfd/lkWY+umnp49e1Y39BlhQ+al1d7E+Paj0w90l3bE16qimibPL+Yrp8fWwpuXdW56airm/0kGBy0L1OeljaeUdtYwCkWYv4SWSFySWHYoI2uoVnetDt0NyRIbziprv5PffTo9RFpSWYfuaDGgHJFONvRteiprCu0ZSVywqMVQTp1qoQRYDDZ6IRSls/c1m3CBhrd8e4IyjHeZd/zzJbBautKqppNnFDv7AMBpSLV7frRp0xkFnLDmM/z/3njq3OPH/2UBwYqo0Pj0GdNlVlx2Utc0PEND+4W3gpZ5dSmMu/PJ97VqOnq2wu7hJesTA+l7Nm3evOkBOn+3xEUbNz6HDLgy5OpOEO7e8IP//Oabf2eW0G57N6Nq9IgI9lSJ8Q3T04fOKd/FXDESCcgkmWSfy7o9aUBb+K3Ehpen6fxdDz6H3P7gczHXWkJow5vfvrKhoeGnq2dgwvhCqs+06x70roFeQ4nxs5OlsF6NhwLpssDi7SNnl5ZW9R8lvJtvooML82++eOq4GSo+9tkfvEmohksaNhRhwpoH+i2Vtj2+u44KzJrLlpXZrDWe1uAbdIQWJz2SaGxXjoIrq/qLISHhpYIycIvS5XqBVzj6d0wsWhv8jlsKoXd3deVlHM0085lnBbZ3S6zZXCJZq4q9sKbyhqrn21SenTC7GxalHm/jgZD9zgXbve3Xg2f84GaH1TBu9w74hpu/vb4rj1G0Zp/ceSvCY83qo0e/1TpjM7BG6IhJ4vV8Y2O/zI5lXRoa7hFJ3yWwOEqw/22aEDrjB1de0mCrkfo9xvr2zT/taeyvxnm2b9vu1egmErDZmv9YhPXCNeg8S9OxG6xJDUOscMZD57L2dgLN9khmgnoLVkMSRdGOnu0KdiUpkVh33NzwbiqFM/iVLUMj5gG0Xvg5BLkDS76vpRlKk9SIrGp5iBbgWWErbsdW1tX3F7JtNzmZtmi06TcvuYTJZmtZGHz35isbNjf2ANYS5MXCxCAZzbtm+p9tGMbiZJeVSmna8H9obMMVHY7T2LAco6XlI/U16Z7Vd5ezoLcNvyBUgkooHGj72Tff3HBlzrwFB19BHECN7KaoHjz0Yiv35Xk0V6jZKDST/W2xrpRmDExOFqRqNHxSdXH7dwTHr9bq21hiD83AyG5Uv1hKFryHzm648sqG6bbYLez2rpnf1r4rISTu+MUD/7iUm5d8BShJxX+R9EBjbNI0J7N5fdjMW3I13EVSqt1tmXJEk/oGBweXlbMohQg2Snj2xZdvhqfcnJuMpQ2C+XijPbZrAxLzZtYWWFp/f39PagAk3K3h+tD0VxUiqMmgUczh+sjB4XQqne5JhGaxHHUiQR7obOt8cfroHWf3xGKyHghW+3y+y/L+WG7zLxomGCz5SmcXJh2aJmOTGDdqMifZMEKcspbmoZqs4ZYkQPObLJXsvm0uippH700HNmX6Y13oXAfW7+nZokrbAANOxN1u2/qzD9gNz7zW/TmMk9B0DBoy/MGLXEbE9aGFy3owVToCwfnlCKnV2uwVZnGQaVfn+k7mc2/k2hoxqZFNmY15jEzgrguiyQWhyrx6enOxu0q29t5vz7NkczQmkW99RESzZ2EYgu7a8UcLa3Q+j7tS/eT3bvUWx2fQhm+fuN3S34bmYilidcW6CpNd6y3dCAabh3w+fsSLm9q2/tKbweSZhamp5Z29vZ35yKrk12mS4EQvdpPIXjCc5EwWoAmUJf2e23dN7MaaONDZd4+OWYqIGofFGwcw1WNOxrK5gc1f+Na3+vhgtQzR+PwgPKFnBkbDft2tmGUkLLUIeK50LSfJhkj61F0WZuWAQxeSeRu31s+zi3+1gDmeFCZ5MD+UirV19lnWPWefd922L6i4FVChySG1UNVUSFa4sWDopIprc7SVj/AMhi4TF9uyKxtmGiDvj6FoEllfP9lFYnUB1pjqwwWFqv/5T/7+3K/mfiQFgyrszhs5f9VA+QVrhzt2spjrxVG2dBVHW0QGEyEBtQoYShDpqBtAdklOhwN6FhM3JuSKxcxhi07V49afL//iO+/8zRkZlV9gWFZmoVXwFyrf5nLXJ1UM5tB8zdfo6aRCerS9ZZNFduste9A/iCSaM6hX1WiabZamRSJx3cr87b/76r3f+xE2IYbMxgQycesfK8I6uFV45Cqug2AYeSCYQddSzpWEaH/CqIZEsIi/OAi4XAVLUy0cKn3he3/7hfwxi02O4PpMtyrDOrircJLwNJqtxdx38WjmG2zsyblAkj3NqMAUeJRgJLXdHQT0C3nQtDhmxfWFZx7YAwvqcVWNx1VAK8MOciovr8InwK7lwyKNWJB4JTS+ubmZ98F62MEaOhsOqDJpcK49TjaDJmGo/lhjU6wff4/fdRe8piKsAwTPCfbyPu5h3L6JHiYZ/VHDQ/b5iM/X3Ozj2fiQ9PxhdvuLSUAMJsUiKlAQJaNbjVU9w5M9wIOtVoZxScOHXSKbduF20ACGx5aMzsDQ4/mIhlD1NVfLOimSRKN0iv+hSDNCD4eJVGvYr6qYHoJqNewg1QowOAUv24NeHeDKdEftSMbkwNGKj/c0+9jClkhFsFnL3TlKDJxk4ZEq3DCudvq7sjTo0Rax7um7J1MBtpTb4ZPWMhhMFpbojlq03d9VpgjvCAIV9OHLNM2jZzq3ODBMyy2HUPDHeDxie05T9kA2FBo8dFYlNWqyA7sPu3o2KlQCM9hHBkPrRFqUKGHrGdP2fhoEhCSwWkTTMeoiDGjZXXZzMn5WRZh4gjYZi7m9hsi2oK4WHRiSlwPjKSCQXiBLgRRJE0nQ5ACZDYYqCKZQUE8OsgHWUGj8n+fCDET0q2Sxz9NcFV0SiWEnD9ssPH0bYC0EY29DRTa0TGcC1t/Y3n+X3dLg/rSrkJ1ANzy4esN4Yi7sn7itONw09nLcEto4sROlsKNFw839UnPQFySY7uQy1Dqr0N7OgLG2uN2pacgtw017JiCUN3T36s1nvD5vbv5Afkd47T0hOxdyqGAOQzQcKJq0lhYUYZ39EzoHCJeBB7IJmWHkfZWAaruZ899+q8DOSLxrDiXnqLEWtYzmFiR+yLlwdzIWjU/ZMEleFFwEwXySHLYTJ6UoEKwpSlup4T0DA+s7I/Fj2cPZtpNe+3wrlLjkrLk2q4VjyIZYvGmke26H4UgmQaxFEIwXmyVbUlVDBoxHVAuBNZVlfok52bb1h4WeCS/Z7KZx2KwCjLuUu0otmcbBwIrHlox3tMkvwnEpBON9tpeiL0EGjGiU8CN5y/LbA9SCecwU4Ph+thvZMH3GlyuMQnGvakrJdaOhOzUalqS6LSlQ4qLgAiQsw21N1Lgcj2DB3xEGne3+bN70D/RF4C6IMnt3nzhUqZ7t3RZ0awl9OIFRTZsFAY1tfLDFt4hZjORy4k+0ZIRWnGhxcpU+K2Mdy+U1TI2eDLFU5l0Wmp7tIAjmhxWH5SG7eU6sDdswO5VgeMsgVtDXTGI5RiQ9opBhqWzBH61j7SOa6U+9iE1MaM34hjumz/rcHMlOBF0W6wMkbq9N8difyGQbF8H1F9gV3HZTUSUYxGIw9tHqm9IiqDm7NpNUoVDDoc/PUmMH97DDQsBK8H3xKk6yKbwLM1pIsKDP8Q3HaNrMgu0Q4wuXZ7V4DKNiEwnS422hNf9z1m0utze4yGZ5Hn6YBHuYu8rWnz3sxAJgYwuyRws/00rOgVHx7BSmNC2HEmceQpMeGt+wK3n9vDJW97ZzbZa8lxvDJ2PJwb22/vgibNvG4IIWvKcPg8WpmlmZnwixOERrqhJO/jTRcMehl2e1ctdzjyyqtllruatoYGYvFWuC2YeCUVsyBmsuhUWLMBRpmkWKZ3Io2lq8B0Vg+7uH7rhjYiK5tLxJXcIvorJPrNq1Mu+LLvnNEttYziEuezLiGWpssauNm5rjIxGHBd+wKLpNfx7pMYUg21MoHGjr+VyZZHdye1vIO4Y8a7kXuO94+KExjlvHru1E5wzXSVbNlK+aJTszR0US2CJYhNwQgsXjVkRdjloG+7Wj8YpVta8f/ivuonmlqWOr7R3f4Gov5bbixQqOW8FG16Ksz3H0uG2j7FsEXBD9HBMvKkOPqubEGHpUNOAq6kuIhO3Mxuj3FLKpPymDcdwYYEOYAjgI2ArbZGM+dqfr8zmiRama+SQkESyf4/kespoVcWhWnMHo4EmlU4HcgClMTrb91SzYP8BkPs930BEs5tZCf3v/jJN9TIs+m+aTGY2mgpp9zShm0WKGjhqsyYYf6tTuR+I0JplTKc71/oFUziq32UXcNUG+2SdeCFep5eAZ/A64jI+aEILZNBbIPxbtGWkgiBZlnoOXEiUqiwG0eCcNf+Z1MiS9Cf1zZfuzO7m18A/fPidJwmjRL60NEsyw20RfM9GMqLMrlPH4KNGitjFtV7nMQMsIlqZ2Yg7OP+wYUrfKZwtquaSMGjXGflcFohk+j6ESLGr4hhycj2nSrSxRRzTmpwwVpb0ctaioADqZzZ/tZ4KpuT8tu+6H9r7DuzDQ1iHERHQ1yPNgBG0YMrCP1bUo/Vqfo0jbUUlKplVUbotUySYlq2KNA8M9hbbG2d5Yu3iHB5FMhYY7iBjfKoZbABsbIxhrghfA5SkNL2BahV4ZjXdpYpSsdxl+2Q+yxalJwKS6v2oSJwix2TCOe2EH3/wNNMOP29veX2oE23GNjx/yUQ0jFOJ5IyuezXw0yjeTf8pufomKtq9g+MlSWXtnmhgiR6M8OTlLjax27vDxWzFu88IHfyDae0GE8zUrfEMQDTWzxZbLFoxa4qhItKiTYC6j6kAfoyQbaBlkyXbaJ3bmcxfMOS2A7pDto/t+tuMDkJd2jFHk/WwtiD5HrKCvZAWpw5qBkS49dqKJXiaxcwMd7UEhF89cUWmEHrKtHZOj+z5w2uNF8MPoEjpbpme3UFO1AItI7BPNgOHJJTTnQj16GbmlTg1CJpP57ul/N7fWiTwfH2xe94SPrMZUx2i+BUGbhpcIvRLRfJ4oXzJ+yMLZwLao9kNgd1Jp63Aib1sLrPVecp+P+uOi+gBxaWS46GUltBLykL0rFp843W+P1B50XtzHbW0hmfatfY+lqyGXAB9Z4Ii2gFQXnRkA8xlS1DOjV4/xHXfT/BG/KV77myUyVQJfdIdBBYEfKhWO4o5Eo3nEy4jWTMvn2/HLJ1asGKPijnS5zg6ij/M78LXcL7dREiEnR88K5xsbG6O8jGcWRYvqHh+1KHSGwGjX0I+u20rhF13H/eFj/8I9tlDvOdt1mM2zg97okreiRd+HfMHoWsMpriytYI0tYTgRXzUWf/zf7icV7B2TbUNvXed8ccmOGdiCoPyrt1gRauaLThRdceHi176yLgqJ1838jtlHwpjTLln31ltr1zlsahoWiyWSyUu+IrmykhqpEqFibH0G5d6H3uLSjw+j2Had07X0H7i1vM+Nu+A2dA+iQ2fhLu946d+/9ME87uCFOEndyj3+x8Agy52XXnpnx8ESaX8VdWGy7z3qi5CofCzgKQDlxY4WRF/zHylZxSW6MKP5Jeg5iugYk4uBseLxrzB97PPx64qe/ylgTubn9/EXcqzzExfD2x0Y6y06LsJ7GEOj/Slg8Jjai34lB+20v+Kvx7j7amsXG+QK3LroAtsbbcda4ZNLBPtEkl0Oi291nPFn84wLD9biyRciqN6CPu03IS/hOjpeeIJHI9/BfWLYQe6ZZ+gt8wsYa1/HimeYDCiE1/D8vi/9bmszFXF4SO0zK8ZesluMTyzZwdd2zP9ruZlYC/it3H9/zXkcPq57af7YigshWrB5X2mUfnIYUxjrC/h9a0sfV+s4whjd0dn+fv2ltdyngtH60jX79l2zYh1X4mjM+x6//L7XHr8GLmq8UC7Sp/LGmbw5K5GipxkjF53JOp9asjsfX8pdfmlHxX8jd7ymMuuTB3Wl9doTz3wpGrTL2WcNq619Arc885/g/n/AqKP+4KrT/Ov/A+CPFO3vbIh4AAAAAElFTkSuQmCC";
 		//#endregion
@@ -42290,8 +43697,20 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			});
 		}
 		//#endregion
+		//#region lib/types/client/topic-search.js
+		/** Match every word across the title and the displayed quote, preserving recency order. */
+		function searchTopics(topics, query) {
+			const needle = query.trim().toLowerCase();
+			if (!needle) return topics;
+			const terms = needle.split(/\s+/u);
+			return topics.filter((topic) => {
+				const text = `${topic.title}\n${topic.citation?.displayText ?? ""}`.toLowerCase();
+				return terms.every((term) => text.includes(term));
+			});
+		}
+		//#endregion
 		//#region \0dsh-css:src/client/components/TopicNavigation.module.css.mjs
-		const css$6 = ".hyscqa_title{white-space:nowrap;text-overflow:ellipsis;cursor:text;min-width:0;font-weight:500;display:block;overflow:hidden}.hyscqa_title:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);border-radius:var(--dsw-radius-xs,4px)}.hyscqa_rename{box-sizing:border-box;width:100%;min-width:60px;color:inherit;background:var(--dsw-specific-input-major,transparent);border:1px solid var(--dsw-alias-state-business-primary);border-radius:var(--dsw-radius-sm,6px);font:inherit;padding:2px 6px}.hyscqa_navigation{flex:none}.hyscqa_actions{gap:2px;display:flex}.hyscqa_actions button{width:28px;height:28px;color:var(--dsw-alias-label-secondary);border-radius:var(--dsw-radius-md,8px);cursor:pointer;background:0 0;border:0;place-items:center;padding:0;display:grid}.hyscqa_actions button:hover,.hyscqa_actions button[aria-expanded=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.hyscqa_actions button:focus-visible,.hyscqa_search button:focus-visible,.hyscqa_row:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}.hyscqa_actions svg.hyscqa_drawn{fill:none;stroke:currentColor;stroke-width:1.6px;stroke-linecap:round;stroke-linejoin:round;width:16px;height:16px}.hyscqa_list{z-index:50;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,#fff));backdrop-filter:var(--dsw-menu-backdrop-filter);border-radius:var(--dsw-radius-lg,10px);box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);padding:8px;animation:.12s ease-out hyscqa_show;position:absolute;inset:52px 10px auto}.hyscqa_search{align-items:center;gap:6px;margin-bottom:6px;display:flex}.hyscqa_search input{box-sizing:border-box;width:100%;min-width:0;height:32px;color:inherit;background:var(--dsw-alias-bg-module-platform,var(--dsw-alias-interactive-bg-hover));border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);border:0;padding:0 10px}.hyscqa_archiveToggle{height:32px;color:var(--dsw-alias-label-secondary);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);cursor:pointer;background:0 0;border:0;flex:none;padding:0 10px}.hyscqa_archiveToggle:hover,.hyscqa_archiveToggle[aria-pressed=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.hyscqa_rows{max-height:min(55vh,440px);overflow:auto}.hyscqa_rows>p{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:8px 10px}.hyscqa_row{width:100%;color:inherit;text-align:left;border-radius:var(--dsw-radius-md,8px);font:inherit;cursor:pointer;background:0 0;border:0;align-items:center;gap:8px;padding:6px 10px;display:flex}.hyscqa_row:hover{background:var(--dsw-alias-interactive-bg-hover)}.hyscqa_row[aria-current]{background:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover))}.hyscqa_rowText{flex:1;min-width:0;display:grid}.hyscqa_rowText strong{font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.hyscqa_rowText small{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif)}.hyscqa_pages{border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);gap:16px;margin:0 4px 8px;display:flex}.hyscqa_pages button{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);cursor:pointer;background:0 0;border:0;border-bottom:2px solid #0000;padding:4px 0 7px;font-weight:500}.hyscqa_pages button[aria-selected=true]{color:var(--dsw-alias-state-business-primary);border-bottom-color:currentColor}.hyscqa_pages button:focus-visible,.hyscqa_remove:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}.hyscqa_documentRow{align-items:center;gap:4px;display:flex}.hyscqa_remove{height:26px;color:var(--dsw-alias-label-tertiary);border-radius:var(--dsw-radius-sm,6px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);cursor:pointer;opacity:0;background:0 0;border:0;flex:none;padding:0 8px}.hyscqa_documentRow:hover .hyscqa_remove,.hyscqa_remove:focus-visible,.hyscqa_remove[data-confirming]{opacity:1}.hyscqa_remove:hover{background:var(--dsw-alias-interactive-bg-hover)}.hyscqa_remove[data-confirming]{color:var(--dsw-alias-state-danger-label,#d92d20)}.hyscqa_running{background:var(--dsw-alias-state-business-primary);corner-shape:round;border-radius:50%;flex:none;width:6px;height:6px}@keyframes hyscqa_show{0%{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.hyscqa_list{animation:none}}";
+		const css$6 = ".hyscqa_title{white-space:nowrap;text-overflow:ellipsis;cursor:text;min-width:0;font-weight:500;display:block;overflow:hidden}.hyscqa_title:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);border-radius:var(--dsw-radius-xs,4px)}.hyscqa_rename{box-sizing:border-box;width:100%;min-width:60px;color:inherit;background:var(--dsw-specific-input-major,transparent);border:1px solid var(--dsw-alias-state-business-primary);border-radius:var(--dsw-radius-sm,6px);font:inherit;padding:2px 6px}.hyscqa_navigation{flex:none}.hyscqa_actions{gap:2px;display:flex}.hyscqa_actions button{width:28px;height:28px;color:var(--dsw-alias-label-secondary);border-radius:var(--dsw-radius-md,8px);cursor:pointer;background:0 0;border:0;place-items:center;padding:0;display:grid}.hyscqa_actions button:hover,.hyscqa_actions button[aria-expanded=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.hyscqa_actions button:focus-visible,.hyscqa_search button:focus-visible,.hyscqa_row:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}.hyscqa_actions svg.hyscqa_drawn{fill:none;stroke:currentColor;stroke-width:1.6px;stroke-linecap:round;stroke-linejoin:round;width:16px;height:16px}.hyscqa_list{cursor:default;z-index:50;max-height:calc(100% - 80px);color:var(--dsw-alias-label-primary);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,#fff));backdrop-filter:var(--dsw-menu-backdrop-filter);border-radius:var(--dsw-radius-lg,10px);box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);flex-direction:column;padding:8px;animation:.12s ease-out hyscqa_show;display:flex;position:absolute;inset:52px 10px auto;overflow:auto}.hyscqa_search{flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px;display:flex}.hyscqa_search input{box-sizing:border-box;min-width:0;height:32px;color:inherit;background:var(--dsw-alias-bg-module-platform,var(--dsw-alias-interactive-bg-hover));border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);border:0;flex:140px;padding:0 10px}.hyscqa_archiveToggle{height:32px;color:var(--dsw-alias-label-secondary);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);cursor:pointer;background:0 0;border:0;flex:none;padding:0 10px}.hyscqa_archiveToggle:hover,.hyscqa_archiveToggle[aria-pressed=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.hyscqa_rows{overscroll-behavior:contain;min-height:48px;max-height:min(55vh,440px);overflow:auto}.hyscqa_rows>p{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:8px 10px}.hyscqa_row{box-sizing:border-box;width:100%;min-width:0;min-height:40px;color:inherit;text-align:left;border-radius:var(--dsw-radius-md,8px);font:inherit;cursor:pointer;background:0 0;border:0;align-items:center;gap:8px;padding:6px 10px;display:flex}.hyscqa_row:hover{background:var(--dsw-alias-interactive-bg-hover)}.hyscqa_row[aria-current]{background:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover))}.hyscqa_rowText{flex:1;min-width:0;display:grid}.hyscqa_rowText strong{font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.hyscqa_rowText small,.hyscqa_date{text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);overflow:hidden}.hyscqa_date{font-variant-numeric:tabular-nums;max-width:40%}.hyscqa_row[aria-current] strong{color:var(--dsw-alias-state-business-primary);font-weight:500}@media (hover:none){.hyscqa_documentRow .hyscqa_remove{opacity:1}}.hyscqa_pages{border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);gap:16px;margin:0 4px 8px;display:flex}.hyscqa_pages button{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);cursor:pointer;background:0 0;border:0;border-bottom:2px solid #0000;padding:4px 0 7px;font-weight:500}.hyscqa_pages button[aria-selected=true]{color:var(--dsw-alias-state-business-primary);border-bottom-color:currentColor}.hyscqa_pages button:focus-visible,.hyscqa_remove:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}.hyscqa_documentRow{align-items:center;gap:4px;display:flex}.hyscqa_remove{height:26px;color:var(--dsw-alias-label-tertiary);border-radius:var(--dsw-radius-sm,6px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);cursor:pointer;opacity:0;background:0 0;border:0;flex:none;padding:0 8px}.hyscqa_documentRow:hover .hyscqa_remove,.hyscqa_remove:focus-visible,.hyscqa_remove[data-confirming]{opacity:1}.hyscqa_remove:hover{background:var(--dsw-alias-interactive-bg-hover)}.hyscqa_remove[data-confirming]{color:var(--dsw-alias-state-danger-label,#d92d20)}.hyscqa_running{background:var(--dsw-alias-state-business-primary);corner-shape:round;border-radius:50%;flex:none;width:6px;height:6px}@keyframes hyscqa_show{0%{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.hyscqa_list{animation:none}}";
 		const tagId$6 = "@kirkchinese/dsh-citeciter/TopicNavigation.module.css";
 		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=" + JSON.stringify(tagId$6) + "]") === null) {
 			const tag = document.createElement("style");
@@ -42303,6 +43722,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		var TopicNavigation_module_css_default = {
 			"actions": "hyscqa_actions",
 			"archiveToggle": "hyscqa_archiveToggle",
+			"date": "hyscqa_date",
 			"documentRow": "hyscqa_documentRow",
 			"drawn": "hyscqa_drawn",
 			"list": "hyscqa_list",
@@ -42391,6 +43811,31 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			hour: "2-digit",
 			minute: "2-digit"
 		});
+		/** Shared by the reading start page and full history. */
+		function TopicRow({ topic, current, onOpen }) {
+			const quote = topic.citation?.displayText.trim();
+			return (0, react_jsx_runtime.jsxs)("button", {
+				className: TopicNavigation_module_css_default.row,
+				type: "button",
+				title: topic.title,
+				"aria-current": current ? "page" : void 0,
+				onClick: () => onOpen(topic.sessionId),
+				children: [
+					(0, react_jsx_runtime.jsxs)("span", {
+						className: TopicNavigation_module_css_default.rowText,
+						children: [(0, react_jsx_runtime.jsx)("strong", { children: topic.title }), quote && quote !== topic.title && (0, react_jsx_runtime.jsx)("small", { children: quote })]
+					}),
+					topic.running && (0, react_jsx_runtime.jsx)("span", {
+						className: TopicNavigation_module_css_default.running,
+						"aria-label": t("panel.phase.running")
+					}),
+					(0, react_jsx_runtime.jsx)("time", {
+						className: TopicNavigation_module_css_default.date,
+						children: dateFormat(topic.updatedAt)
+					})
+				]
+			});
+		}
 		/** One library document: open on click; deleting asks for a second click. */
 		function DocumentRow({ document, onOpen, onRemove }) {
 			const [confirming, setConfirming] = (0, react.useState)(false);
@@ -42431,13 +43876,15 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			});
 		}
 		/** Topic list and Citer's documents, with the new-Topic button and the Topic menu. Receives rows and callbacks, without service discovery. */
-		function TopicNavigation({ topics, activeId, archived, onOpen, onNew, onArchiveView, menu, useLibrary, documents, listRequest }) {
+		function TopicNavigation({ topics, activeId, archived, onOpen, onNew, newDisabled, onArchiveView, menu, useLibrary, documents, listRequest }) {
 			useLocale();
 			const library = useLibrary((value) => value);
 			const [open, setOpen] = (0, react.useState)(false);
 			const [page, setPage] = (0, react.useState)("topics");
 			const [query, setQuery] = (0, react.useState)("");
 			const ref = (0, react.useRef)(null);
+			const trigger = (0, react.useRef)(null);
+			const search = (0, react.useRef)(null);
 			const fileInput = (0, react.useRef)(null);
 			(0, react.useEffect)(() => {
 				if (!open) return;
@@ -42459,9 +43906,17 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				page,
 				documents
 			]);
-			const needle = query.toLocaleLowerCase();
-			const rows = topics.filter((topic) => topic.title.toLocaleLowerCase().includes(needle));
-			const documentRows = library.documents.filter((document) => document.title.toLocaleLowerCase().includes(needle));
+			(0, react.useEffect)(() => {
+				setQuery("");
+			}, [open, page]);
+			const needle = query.trim().toLowerCase();
+			const rows = (0, react.useMemo)(() => open && page === "topics" ? searchTopics(topics, query) : topics, [
+				open,
+				page,
+				topics,
+				query
+			]);
+			const documentRows = library.documents.filter((document) => document.title.toLowerCase().includes(needle));
 			return (0, react_jsx_runtime.jsxs)("div", {
 				ref,
 				className: TopicNavigation_module_css_default.navigation,
@@ -42469,11 +43924,15 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					className: TopicNavigation_module_css_default.actions,
 					children: [
 						(0, react_jsx_runtime.jsx)("button", {
+							ref: trigger,
 							type: "button",
 							title: t("panel.nav.list"),
 							"aria-label": t("panel.nav.list"),
 							"aria-expanded": open,
-							onClick: () => setOpen(!open),
+							onClick: () => {
+								setPage("topics");
+								setOpen(!open);
+							},
 							children: (0, react_jsx_runtime.jsx)("svg", {
 								className: TopicNavigation_module_css_default.drawn,
 								viewBox: "0 0 20 20",
@@ -42483,6 +43942,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						}),
 						(0, react_jsx_runtime.jsx)("button", {
 							type: "button",
+							disabled: newDisabled,
 							title: t("panel.newTopic"),
 							"aria-label": t("panel.newTopic"),
 							onClick: () => {
@@ -42496,8 +43956,33 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				}), open && (0, react_jsx_runtime.jsxs)("section", {
 					className: TopicNavigation_module_css_default.list,
 					"aria-label": t("panel.nav.list"),
+					onBlur: (event) => {
+						const next = event.relatedTarget;
+						if (next instanceof Node && next !== trigger.current && !event.currentTarget.contains(next)) setOpen(false);
+					},
 					onKeyDown: (event) => {
-						if (event.key === "Escape") setOpen(false);
+						if (event.nativeEvent.isComposing) return;
+						if (event.key === "Escape") {
+							event.preventDefault();
+							event.stopPropagation();
+							setOpen(false);
+							trigger.current?.focus();
+							return;
+						}
+						if (![
+							"ArrowUp",
+							"ArrowDown",
+							"Enter"
+						].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+						const buttons = [...event.currentTarget.querySelectorAll(`button.${TopicNavigation_module_css_default.row}`)];
+						const index = buttons.findIndex((button) => button === event.target);
+						if (index < 0 && event.target !== search.current) return;
+						if (event.key === "Enter" && index >= 0) return;
+						event.preventDefault();
+						if (event.key === "Enter") buttons[0]?.click();
+						else if (event.key === "ArrowDown") (buttons[index + 1] ?? search.current)?.focus();
+						else if (index === 0) search.current?.focus();
+						else buttons.at(index < 0 ? -1 : index - 1)?.focus();
 					},
 					children: [
 						(0, react_jsx_runtime.jsxs)("div", {
@@ -42508,7 +43993,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 								role: "tab",
 								"aria-selected": page === "topics",
 								onClick: () => setPage("topics"),
-								children: t("settings.reader.topics")
+								children: archived ? t("panel.nav.archived") : t("settings.reader.topics")
 							}), (0, react_jsx_runtime.jsx)("button", {
 								type: "button",
 								role: "tab",
@@ -42521,12 +44006,14 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 							className: TopicNavigation_module_css_default.search,
 							children: [
 								(0, react_jsx_runtime.jsx)("input", {
+									ref: search,
+									type: "search",
 									autoFocus: true,
 									placeholder: page === "topics" ? t("panel.nav.search") : t("settings.reader.search"),
 									"aria-label": page === "topics" ? t("panel.nav.search") : t("settings.reader.search"),
 									value: query,
 									onChange: (event) => setQuery(event.currentTarget.value)
-								}),
+								}, page),
 								page === "topics" ? (0, react_jsx_runtime.jsx)("button", {
 									type: "button",
 									className: TopicNavigation_module_css_default.archiveToggle,
@@ -42556,21 +44043,13 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						}),
 						page === "topics" ? (0, react_jsx_runtime.jsxs)("div", {
 							className: TopicNavigation_module_css_default.rows,
-							children: [rows.length === 0 && (0, react_jsx_runtime.jsx)("p", { children: query ? t("panel.nav.noMatches") : archived ? t("panel.nav.noArchived") : t("panel.nav.empty") }), rows.map((topic) => (0, react_jsx_runtime.jsxs)("button", {
-								className: TopicNavigation_module_css_default.row,
-								type: "button",
-								"aria-current": activeId === topic.sessionId ? "page" : void 0,
-								onClick: () => {
-									onOpen(topic.sessionId);
+							children: [rows.length === 0 && (0, react_jsx_runtime.jsx)("p", { children: needle ? t("panel.nav.noMatches") : archived ? t("panel.nav.noArchived") : t("panel.nav.empty") }), rows.map((topic) => (0, react_jsx_runtime.jsx)(TopicRow, {
+								topic,
+								current: activeId === topic.sessionId,
+								onOpen: (id) => {
+									onOpen(id);
 									setOpen(false);
-								},
-								children: [(0, react_jsx_runtime.jsxs)("span", {
-									className: TopicNavigation_module_css_default.rowText,
-									children: [(0, react_jsx_runtime.jsx)("strong", { children: topic.title }), (0, react_jsx_runtime.jsx)("small", { children: dateFormat(topic.updatedAt) })]
-								}), topic.running && (0, react_jsx_runtime.jsx)("span", {
-									className: TopicNavigation_module_css_default.running,
-									"aria-label": t("panel.phase.running")
-								})]
+								}
 							}, topic.sessionId))]
 						}) : (0, react_jsx_runtime.jsxs)("div", {
 							className: TopicNavigation_module_css_default.rows,
@@ -42579,7 +44058,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 									role: "alert",
 									children: library.error
 								}),
-								documentRows.length === 0 && (0, react_jsx_runtime.jsx)("p", { children: query ? t("panel.nav.noMatches") : t("settings.reader.importHint") }),
+								documentRows.length === 0 && (0, react_jsx_runtime.jsx)("p", { children: needle ? t("panel.nav.noDocuments") : t("settings.reader.importHint") }),
 								documentRows.map((document) => (0, react_jsx_runtime.jsx)(DocumentRow, {
 									document,
 									onOpen: () => {
@@ -42713,15 +44192,17 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				"panel.notice.deletedElsewhere",
 				"panel.notice.deleted",
 				"panel.notice.cleanup",
-				"panel.notice.stopRequested"
+				"panel.notice.stopRequested",
+				"panel.error.noSourceModel",
+				"panel.error.sourceSessionUnsaved"
 			]) if (text === zh$3[key] || text === en$3[key]) return t(key);
 			return text;
 		}
 		function friendlyFailure(text) {
-			if (text.includes("Citation source has no model route")) return t("panel.error.noSourceModel");
+			const hint = sourceSetupHint(text);
+			if (hint !== void 0) return t(hint);
 			const key = {
 				"这个 Topic 的模型在当前 DSH 中不可用。草稿已保留，请在模型菜单中选择可用模型后发送。": "panel.error.modelSelectionRequired",
-				"来源 Session 尚未保存，请先在主对话发送消息": "panel.error.sourceSessionUnsaved",
 				"Citer 来源存储不可用": "panel.error.sourceUnavailable",
 				"Citer 来源目录不可用": "panel.error.sourceDirectoryUnavailable"
 			}[text];
@@ -42825,6 +44306,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			};
 			const [listRequest, setListRequest] = (0, react.useState)(void 0);
 			const documentInput = (0, react.useRef)(null);
+			const importing = useLibrary((value) => value.importing);
+			const libraryError = useLibrary((value) => value.error);
 			const [renameRequest, setRenameRequest] = (0, react.useState)(0);
 			const [allContext, setAllContext] = (0, react.useState)(true);
 			const [deleteTarget, setDeleteTarget] = (0, react.useState)(null);
@@ -43030,8 +44513,23 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					if (sent) transcript.followLatest();
 				}));
 			};
+			const newTopicDisabled = snapshot.phase === "creating" || snapshot.sourceSessionId === null;
+			const blankSource = snapshot.sourceSessionId === null || sessionRows?.[snapshot.sourceSessionId]?.blank === true;
 			const openNewTopic = () => {
+				setDocumentShown(false);
 				companion.createFree("");
+			};
+			const openTopic = (id) => {
+				setDocumentShown(false);
+				companion.openTopic(id);
+			};
+			const openList = (page) => setListRequest((current) => ({
+				page,
+				revision: (current?.revision ?? 0) + 1
+			}));
+			const addQuestion = (value) => {
+				setQuestion((current) => current.trim() === "" ? value : `${current}\n${value}`);
+				composerRef.current?.focus();
 			};
 			const requestDelete = () => {
 				if (active === null) return;
@@ -43080,6 +44578,84 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				event.preventDefault();
 				updateWidth(widthPercent + (event.key === "ArrowLeft" ? 1 : -1));
 			};
+			const recent = snapshot.topics.slice(0, 4).filter((topic) => topic.sessionId !== activeTopicId).slice(0, 3);
+			const start = () => (0, react_jsx_runtime.jsx)("div", {
+				className: CiteCiter_module_css_default.emptyState,
+				children: (0, react_jsx_runtime.jsxs)("div", {
+					className: CiteCiter_module_css_default.startPage,
+					children: [
+						(0, react_jsx_runtime.jsx)("img", {
+							className: CiteCiter_module_css_default.emptyMascot,
+							src: citeciter_mascot_default,
+							alt: ""
+						}),
+						(0, react_jsx_runtime.jsx)("h2", { children: t("panel.empty.title") }),
+						(0, react_jsx_runtime.jsx)("p", { children: t(active === null && blankSource && snapshot.settings.defaultCiterModel == null ? "panel.empty.firstStep" : "panel.empty.description") }),
+						(0, react_jsx_runtime.jsxs)("div", {
+							className: CiteCiter_module_css_default.emptyActions,
+							children: [
+								active === null ? (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									variant: "primary",
+									size: "sm",
+									disabled: newTopicDisabled,
+									onClick: openNewTopic,
+									children: t("panel.newTopic")
+								}) : (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									variant: "primary",
+									size: "sm",
+									onClick: () => composerRef.current?.focus(),
+									children: t("panel.empty.write")
+								}),
+								(0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									variant: "outline",
+									size: "sm",
+									disabled: importing,
+									onClick: () => documentInput.current?.click(),
+									children: importing ? t("settings.reader.importing") : t("settings.reader.openFile")
+								}),
+								(0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									variant: "outline",
+									size: "sm",
+									onClick: () => openList("documents"),
+									children: t("panel.empty.library")
+								})
+							]
+						}),
+						libraryError !== null && (0, react_jsx_runtime.jsx)("div", {
+							className: CiteCiter_module_css_default.panelError,
+							role: "alert",
+							children: libraryError
+						}),
+						snapshot.phase === "creating" && (0, react_jsx_runtime.jsx)("div", {
+							className: CiteCiter_module_css_default.loadingCard,
+							children: t("panel.phase.creating")
+						}),
+						snapshot.error !== null && (0, react_jsx_runtime.jsx)("div", {
+							className: CiteCiter_module_css_default.panelError,
+							role: "alert",
+							children: friendlyFailure(snapshot.error)
+						}),
+						recent.length > 0 && (0, react_jsx_runtime.jsxs)("div", {
+							className: CiteCiter_module_css_default.recent,
+							children: [(0, react_jsx_runtime.jsxs)("div", {
+								className: CiteCiter_module_css_default.recentHeading,
+								children: [(0, react_jsx_runtime.jsx)("strong", { children: snapshot.includeArchived ? t("panel.nav.archived") : t("panel.empty.recent") }), (0, react_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => openList("topics"),
+									children: [t("panel.empty.all"), " ›"]
+								})]
+							}), recent.map((topic) => (0, react_jsx_runtime.jsx)(TopicRow, {
+								topic,
+								onOpen: openTopic
+							}, topic.sessionId))]
+						})
+					]
+				})
+			});
+			const firstTurn = active !== null && active.messages.length === 0;
+			const hasExcerpt = draft.content.references.some((reference) => reference.kind === "excerpt");
+			const blankTopic = firstTurn && !active.topic.archived && snapshot.phase === "ready" && active.topic.citation === null && snapshot.draftQuote === null;
+			const quote = active?.topic.citation?.displayText ?? snapshot.draftQuote;
 			const body = (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				snapshot.topicsStatus === "error" && (0, react_jsx_runtime.jsxs)("p", {
 					className: CiteCiter_module_css_default.panelError,
@@ -43108,47 +44684,12 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						if (file !== void 0) documents.importFile(file);
 					}
 				}),
-				active === null && snapshot.draftQuote === null && view !== "document" ? (0, react_jsx_runtime.jsxs)("div", {
-					className: CiteCiter_module_css_default.emptyState,
-					children: [
-						(0, react_jsx_runtime.jsx)("img", {
-							className: CiteCiter_module_css_default.emptyMascot,
-							src: citeciter_mascot_default,
-							alt: "",
-							"aria-hidden": "true"
-						}),
-						(0, react_jsx_runtime.jsx)("h2", { children: t("panel.empty.title") }),
-						(0, react_jsx_runtime.jsx)("p", { children: t("panel.empty.description") }),
-						(0, react_jsx_runtime.jsxs)("div", {
-							className: CiteCiter_module_css_default.emptyActions,
-							children: [(0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								variant: "outline",
-								size: "sm",
-								onClick: openNewTopic,
-								children: t("panel.newTopic")
-							}), (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								variant: "outline",
-								size: "sm",
-								onClick: () => documentInput.current?.click(),
-								children: t("settings.reader.openFile")
-							})]
-						}),
-						snapshot.phase === "creating" && (0, react_jsx_runtime.jsx)("div", {
-							className: CiteCiter_module_css_default.loadingCard,
-							children: t("panel.phase.creating")
-						}),
-						snapshot.error !== null && (0, react_jsx_runtime.jsx)("p", {
-							className: CiteCiter_module_css_default.panelError,
-							role: "alert",
-							children: friendlyFailure(snapshot.error)
-						})
-					]
-				}) : (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-					(active?.topic.citation != null || snapshot.draftQuote !== null) && (0, react_jsx_runtime.jsxs)("details", {
+				active === null && snapshot.draftQuote === null && view !== "document" ? start() : (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+					quote !== null && (0, react_jsx_runtime.jsxs)("details", {
 						className: CiteCiter_module_css_default.contextBar,
-						children: [(0, react_jsx_runtime.jsxs)("summary", { children: [(0, react_jsx_runtime.jsxs)("span", {
+						children: [(0, react_jsx_runtime.jsxs)("summary", { children: [(0, react_jsx_runtime.jsx)("span", {
 							className: CiteCiter_module_css_default.contextQuote,
-							children: [t("panel.quote"), compactPreview(active?.topic.citation?.displayText ?? snapshot.draftQuote ?? "", 70)]
+							children: firstTurn && quote === active.topic.title ? t("panel.empty.showQuote") : t("panel.quote") + compactPreview(quote, 70)
 						}), citedDocument !== null && (0, react_jsx_runtime.jsxs)("span", {
 							className: CiteCiter_module_css_default.contextSource,
 							children: [(0, react_jsx_runtime.jsx)("span", { children: citedDocument.line === void 0 ? citedDocument.title : t("settings.reader.citedAt", {
@@ -43162,7 +44703,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 								},
 								children: t("settings.reader.open")
 							})]
-						})] }), (0, react_jsx_runtime.jsx)("blockquote", { children: active?.topic.citation?.displayText ?? snapshot.draftQuote })]
+						})] }), (0, react_jsx_runtime.jsx)("blockquote", { children: quote })]
 					}),
 					active !== null && !active.topic.sourceAvailable && (0, react_jsx_runtime.jsx)("p", {
 						className: CiteCiter_module_css_default.panelNotice,
@@ -43228,12 +44769,20 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 							sourceSessionId: () => snapshot.sourceSessionId
 						})
 					}),
-					view === "explain" && (0, react_jsx_runtime.jsxs)("div", {
+					view === "explain" && (blankTopic ? start() : (0, react_jsx_runtime.jsxs)("div", {
 						ref: transcriptRef,
 						className: CiteCiter_module_css_default.transcript,
 						"aria-live": "polite",
 						onScroll: transcript.onScroll,
 						children: [
+							firstTurn && !active.topic.archived && hasExcerpt && snapshot.phase === "ready" && draft.ready && !draft.pending && !draft.sending && question.trim() === "" && (0, react_jsx_runtime.jsxs)("fieldset", {
+								className: CiteCiter_module_css_default.nextQuestions,
+								children: [(0, react_jsx_runtime.jsx)("legend", { children: t("panel.empty.draft") }), ["panel.empty.explain", "panel.empty.example"].map((key) => (0, react_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => addQuestion(t(key)),
+									children: t(key)
+								}, key))]
+							}),
 							visibleMessages.map((message) => {
 								if (message.role === "tool") {
 									if (message.parentCallId !== void 0 && toolIds.has(message.parentCallId)) return null;
@@ -43272,10 +44821,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 								return (0, react_jsx_runtime.jsx)(AssistantTurn, {
 									message,
 									disabled: !canAsk,
-									onQuestion: (value) => {
-										setQuestion((current) => current.trim() === "" ? value : `${current}\n${value}`);
-										requestAnimationFrame(() => composerRef.current?.focus());
-									},
+									onQuestion: addQuestion,
 									reportParseError
 								}, message.renderKey ?? message.id);
 							}),
@@ -43290,7 +44836,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 								children: friendlyFailure(transcriptError)
 							})
 						]
-					}),
+					})),
 					view === "cards" && active !== null && (0, react_jsx_runtime.jsx)("div", {
 						className: LearningWorkspace_module_css_default.content,
 						children: (0, react_jsx_runtime.jsx)(LearningCards, {
@@ -43346,7 +44892,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 							onQuestion: setQuestion,
 							onSubmit: submit,
 							onComposition: (value) => drafts.setComposing(draftKey, value),
-							placeholder: t("panel.placeholder"),
+							placeholder: t(firstTurn ? hasExcerpt ? "panel.placeholder.excerpt" : "panel.placeholder.new" : "panel.placeholder"),
 							attachments: (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 								active?.topic.modelSelectionRequired === true && (0, react_jsx_runtime.jsx)("p", {
 									role: "status",
@@ -43477,10 +45023,9 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						useLibrary,
 						documents,
 						listRequest,
-						onOpen: (id) => {
-							companion.openTopic(id);
-						},
+						onOpen: openTopic,
 						onNew: openNewTopic,
+						newDisabled: newTopicDisabled,
 						onArchiveView: companion.setIncludeArchived,
 						menu: {
 							topic: active === null ? void 0 : { archived: active.topic.archived },
@@ -43492,10 +45037,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 							onLearningRoute: (value) => {
 								companion.setSetting("learningRoute", value);
 							},
-							onReader: () => setListRequest((current) => ({
-								page: "documents",
-								revision: (current?.revision ?? 0) + 1
-							})),
+							onReader: () => openList("documents"),
 							onArchive: (archived) => {
 								companion.archive(archived);
 							},
@@ -44048,7 +45590,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			if (target === null || typeof target !== "object") return false;
 			const element = target;
 			if (typeof element.closest !== "function") return false;
-			return element.closest("input, textarea, [contenteditable=\"true\"]") !== null;
+			return element.closest("input, textarea, [contenteditable]:not([contenteditable=\"false\"]), [role=\"textbox\"]") !== null;
 		}
 		/**
 		* Install a window-level keydown listener that reads the accelerator fresh on
@@ -44059,11 +45601,11 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		*/
 		function installDynamicAccelerator(accelerator, handler) {
 			const onKeyDown = (event) => {
+				if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
 				const configured = accelerator();
 				if (configured === void 0 || configured === "") return;
 				const parsed = parseAccelerator(configured);
 				if (parsed === null) return;
-				if (event.isComposing || event.keyCode === 229) return;
 				if (targetIsEditable(event.target)) return;
 				if (event.ctrlKey !== parsed.modifiers.has("Control")) return;
 				if (event.altKey !== parsed.modifiers.has("Alt")) return;
@@ -44907,7 +46449,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				imports.set(source, imported.documentId);
 				return imported.documentId;
 			};
-			const run = async (source, action, question, modelRoute, options = {}) => {
+			return async (source, action, question, modelRoute, options = {}) => {
 				const sourceId = actionSourceSession$1(source);
 				const assertSource = () => {
 					if (companion.getSnapshot().sourceSessionId !== sourceId) throw new Error(t("settings.error.sourceFileChanged"));
@@ -44934,7 +46476,10 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						await companion.create(source.selection, question, modelRoute, delivery);
 						if (companion.getSnapshot().phase === "error" && companion.getSnapshot().active === null) throw new Error(companion.getSnapshot().error ?? t("settings.error.create"));
 					} else {
-						if (!await companion.createFree("")) throw new Error(companion.getSnapshot().error ?? t("settings.error.create"));
+						if (!await companion.createFree("")) {
+							const { error, notice } = companion.getSnapshot();
+							throw new Error(error ?? notice ?? t("settings.error.create"));
+						}
 						const topicId = companion.getSnapshot().active?.topic.sessionId;
 						if (topicId === void 0) throw new Error(t("settings.error.topicNotReady"));
 						await companion.appendSelection(sourceId, topicId, question, selectionReferences(source), delivery);
@@ -44948,43 +46493,6 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				else await companion.createFromDocument(documentClaim(source, documentId), question, sourceId, modelRoute, delivery);
 				assertSource();
 			};
-			const quote = async (source) => {
-				const sourceId = actionSourceSession$1(source);
-				const assertSource = () => {
-					if (companion.getSnapshot().sourceSessionId !== sourceId) throw new Error(t("settings.error.sourceChanged"));
-				};
-				assertSource();
-				open("side");
-				const releaseVisible = companion.retainVisible();
-				let target;
-				try {
-					await companion.settle();
-					target = source.kind === "topic" ? source.topicSessionId : await companion.resolveDraftTopic(sourceId);
-				} finally {
-					releaseVisible();
-				}
-				assertSource();
-				if (source.kind === "topic") await companion.appendSelection(sourceId, source.topicSessionId, "", selectionReferences(source));
-				else if (target !== null) {
-					const documentId = source.kind === "document" ? await importDocument(source) : void 0;
-					assertSource();
-					await companion.appendSelection(sourceId, target, "", selectionReferences(source, documentId));
-				} else if (source.kind === "conversation") {
-					await companion.create(source.selection, "");
-					if (companion.getSnapshot().phase === "error" && companion.getSnapshot().active === null) throw new Error(companion.getSnapshot().error ?? t("settings.error.create"));
-				} else if (source.kind === "document") {
-					const documentId = await importDocument(source);
-					assertSource();
-					await companion.createFromDocument(documentClaim(source, documentId), "", sourceId);
-				} else {
-					if (!await companion.createFree("")) throw new Error(companion.getSnapshot().error ?? t("settings.error.create"));
-					const topicId = companion.getSnapshot().active?.topic.sessionId;
-					if (topicId === void 0) throw new Error(t("settings.error.topicNotReady"));
-					await companion.appendSelection(sourceId, topicId, "", selectionReferences(source));
-				}
-				assertSource();
-			};
-			return Object.assign(run, { quote });
 		}
 		//#endregion
 		//#region lib/types/client/wheel-gesture.js
@@ -45020,7 +46528,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			const enabled = () => preferences().wheelEnabled === true;
 			const blocked = (target) => target instanceof Element && target.closest("[data-citeciter-menu], [role=\"dialog\"][aria-modal=\"true\"]") !== null;
 			const capture = (event, key) => {
-				if (!enabled() || blocked(event.target) || controller.getSnapshot().pending !== null) return;
+				if (event.defaultPrevented || !enabled() || blocked(event.target) || controller.getSnapshot().pending !== null) return;
 				const source = read(event);
 				if (source === null) return;
 				event.preventDefault();
@@ -45046,24 +46554,25 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				if (held?.key !== key) return;
 				const quick = Date.now() - held.time < 220;
 				held = null;
-				suppressContextUntil = Date.now() + 800;
+				if (key === "right-button") suppressContextUntil = Date.now() + 800;
 				controller.release(quick);
 			};
 			const up = (event) => {
 				if (event.button === 2) release("right-button");
 			};
 			const menu = (event) => {
-				if (held !== null || Date.now() < suppressContextUntil) {
+				if (event.defaultPrevented || !enabled() || (preferences().wheelTrigger ?? "right-button") !== "right-button" || event.shiftKey || blocked(event.target)) return;
+				if (held?.key === "right-button" || Date.now() < suppressContextUntil) {
 					event.preventDefault();
 					return;
 				}
-				if (!enabled() || (preferences().wheelTrigger ?? "right-button") !== "right-button" || event.shiftKey || blocked(event.target)) return;
 				const source = read(event);
 				if (source === null) return;
 				event.preventDefault();
 				controller.open(source, event.clientX, event.clientY, preferences().wheelSlots ?? DEFAULT_WHEEL_SLOTS, false);
 			};
 			const keydown = (event) => {
+				if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
 				if (event.key === "Escape") {
 					held = null;
 					controller.cancel();
@@ -45074,9 +46583,9 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					controller.cancel();
 					return;
 				}
-				if (event.repeat || event.isComposing || held !== null || !enabled()) return;
+				if (event.repeat || held !== null || !enabled()) return;
 				if (event.key !== preferences().wheelTrigger) return;
-				if (event.target instanceof Element && event.target.closest("input, textarea:not([readonly]), [contenteditable=\"true\"]")) return;
+				if (event.target instanceof Element && event.target.closest("input, textarea:not([readonly]), [contenteditable]:not([contenteditable=\"false\"]), [role=\"textbox\"]")) return;
 				const synthetic = {
 					target: document.elementFromPoint(pointer.x, pointer.y) ?? pointer.target,
 					clientX: pointer.x,
@@ -45404,7 +46913,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		}
 		//#endregion
 		//#region \0dsh-css:src/client/components/SelectionToolbar.module.css.mjs
-		const css$3 = ".k91x4a_toolbar{z-index:10020;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,#fff));backdrop-filter:var(--dsw-menu-backdrop-filter);border-radius:var(--dsw-radius-lg,10px);box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);pointer-events:auto;user-select:none;align-items:center;gap:2px;padding:4px;animation:.12s ease-out k91x4a_toolbarIn;display:flex;position:fixed}.k91x4a_mark{corner-shape:round;border-radius:50%;width:18px;height:18px;margin:0 4px 0 2px}.k91x4a_toolbar button{height:28px;color:inherit;font:inherit;white-space:nowrap;border-radius:var(--dsw-radius-sm,6px);cursor:pointer;background:0 0;border:0;align-items:center;padding:0 8px;display:inline-flex}.k91x4a_toolbar button:hover,.k91x4a_toolbar button[aria-expanded=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.k91x4a_toolbar button:disabled{opacity:.55;cursor:default}.k91x4a_error{text-overflow:ellipsis;white-space:nowrap;max-width:220px;color:var(--dsw-alias-label-danger,var(--dsw-alias-label-primary));overflow:hidden}.k91x4a_toolbar button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}.k91x4a_more{justify-content:center;width:28px;padding:0}.k91x4a_more svg{fill:none;stroke:currentColor;stroke-width:2.4px;stroke-linecap:round;width:16px;height:16px}.k91x4a_menu{background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,#fff));min-width:148px;backdrop-filter:var(--dsw-menu-backdrop-filter);border-radius:var(--dsw-radius-lg,10px);box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);padding:4px;display:grid;position:absolute;top:calc(100% + 4px);right:0}.k91x4a_menu button{justify-content:flex-start;width:100%}.k91x4a_menu hr{border:0;border-top:1px solid var(--dsw-alias-border-l1);width:100%;margin:4px 0}body:has([role=dialog][aria-modal=true]) .k91x4a_toolbar{visibility:hidden;pointer-events:none}@keyframes k91x4a_toolbarIn{0%{opacity:0;translate:0 2px}to{opacity:1;translate:0}}@media (prefers-reduced-motion:reduce){.k91x4a_toolbar{animation:none}}";
+		const css$3 = ".k91x4a_toolbar{z-index:10020;box-sizing:border-box;max-width:calc(100vw - 16px);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,#fff));backdrop-filter:var(--dsw-menu-backdrop-filter);border-radius:var(--dsw-radius-lg,10px);box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);pointer-events:auto;user-select:none;flex-wrap:wrap;align-items:center;gap:2px;padding:4px;animation:.12s ease-out k91x4a_toolbarIn;display:flex;position:fixed}.k91x4a_mark{corner-shape:round;border-radius:50%;width:18px;height:18px;margin:0 4px 0 2px}.k91x4a_toolbar button{height:28px;color:inherit;font:inherit;white-space:nowrap;border-radius:var(--dsw-radius-sm,6px);cursor:pointer;background:0 0;border:0;align-items:center;padding:0 8px;display:inline-flex}.k91x4a_toolbar button:hover,.k91x4a_toolbar button[aria-expanded=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.k91x4a_toolbar button:disabled{opacity:.55;cursor:default}.k91x4a_send{color:var(--dsw-alias-label-tertiary);margin-inline-start:2px;font-size:12px}.k91x4a_error{text-overflow:ellipsis;white-space:nowrap;max-width:220px;color:var(--dsw-alias-label-danger,var(--dsw-alias-label-primary));overflow:hidden}.k91x4a_toolbar button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}.k91x4a_more{justify-content:center;width:28px;padding:0}.k91x4a_more svg{fill:none;stroke:currentColor;stroke-width:2.4px;stroke-linecap:round;width:16px;height:16px}.k91x4a_menu{background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,#fff));min-width:148px;backdrop-filter:var(--dsw-menu-backdrop-filter);border-radius:var(--dsw-radius-lg,10px);box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);padding:4px;display:grid;position:absolute;top:calc(100% + 4px);right:0}.k91x4a_menu button{justify-content:flex-start;width:100%}.k91x4a_menu hr{border:0;border-top:1px solid var(--dsw-alias-border-l1);width:100%;margin:4px 0}body:has([role=dialog][aria-modal=true]) .k91x4a_toolbar{visibility:hidden;pointer-events:none}@keyframes k91x4a_toolbarIn{0%{opacity:0;translate:0 2px}to{opacity:1;translate:0}}@media (prefers-reduced-motion:reduce){.k91x4a_toolbar{animation:none}}";
 		const tagId$3 = "@kirkchinese/dsh-citeciter/SelectionToolbar.module.css";
 		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=" + JSON.stringify(tagId$3) + "]") === null) {
 			const tag = document.createElement("style");
@@ -45418,6 +46927,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"mark": "k91x4a_mark",
 			"menu": "k91x4a_menu",
 			"more": "k91x4a_more",
+			"send": "k91x4a_send",
 			"toolbar": "k91x4a_toolbar",
 			"toolbarIn": "k91x4a_toolbarIn"
 		};
@@ -45449,18 +46959,13 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		function SelectionToolbar({ useToolbar, useCompanion, toolbar }) {
 			useLocale();
 			const current = useToolbar((value) => value.current);
-			const slots = localizedWheelSlots(useCompanion((value) => value.settings.wheelSlots), isChinese());
-			const newTopicAction = {
-				label: t("settings.toolbar.newTopic"),
-				prompt: "",
-				ask: true,
-				presentation: "side"
-			};
+			const savedSlots = useCompanion((value) => value.settings.wheelSlots);
+			const preference = useCompanion((value) => value.settings.actionDelivery);
+			const slots = localizedWheelSlots(savedSlots, isChinese());
 			const ref = (0, react.useRef)(null);
 			const [position, setPosition] = (0, react.useState)(null);
 			const [menuOpen, setMenuOpen] = (0, react.useState)(false);
 			const [quoteError, setQuoteError] = (0, react.useState)(null);
-			const [quoting, setQuoting] = (0, react.useState)(false);
 			(0, react.useEffect)(() => {
 				setMenuOpen(false);
 				setQuoteError(null);
@@ -45472,7 +46977,12 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					return;
 				}
 				setPosition(place(current.anchor, element.offsetWidth, element.offsetHeight, element.parentElement));
-			}, [current]);
+			}, [
+				current,
+				preference,
+				savedSlots,
+				quoteError
+			]);
 			if (current === null) return null;
 			const actions = slots.filter((slot) => slot !== null);
 			const inline = actions.slice(0, INLINE_ACTIONS);
@@ -45482,18 +46992,34 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				toolbar.dismiss();
 				if (current.source.kind !== "document") window.getSelection()?.removeAllRanges();
 			};
-			const quote = async () => {
-				if (quoting) return;
-				setQuoting(true);
+			const actionButton = (action, index, menu = false) => {
+				const send = actionDelivery(action, preference) === "send";
+				const outcome = action.ask ? t("settings.toolbar.ask") : send ? t("settings.actions.send") : t("settings.actions.draft");
+				return (0, react_jsx_runtime.jsxs)("button", {
+					type: "button",
+					role: menu ? "menuitem" : void 0,
+					"aria-description": outcome,
+					title: action.ask ? outcome : `${outcome} · ${action.prompt}`,
+					onClick: () => choose(action),
+					children: [action.label, send && (0, react_jsx_runtime.jsx)("span", {
+						className: SelectionToolbar_module_css_default.send,
+						"aria-hidden": "true",
+						children: "↗"
+					})]
+				}, index);
+			};
+			const quote = () => {
+				if (current.source.kind === "document" || current.source.kind === "topic") {
+					choose(draftAction(t("settings.toolbar.quote")));
+					return;
+				}
 				setQuoteError(null);
 				try {
-					await toolbar.quote(current.source);
+					toolbar.quote(current.source);
 					toolbar.dismiss();
-					if (current.source.kind !== "document") window.getSelection()?.removeAllRanges();
+					window.getSelection()?.removeAllRanges();
 				} catch (error) {
 					setQuoteError(error instanceof Error ? error.message : String(error));
-				} finally {
-					setQuoting(false);
 				}
 			};
 			const inTopic = current.source.kind === "topic";
@@ -45518,19 +47044,11 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						alt: "",
 						"aria-hidden": "true"
 					}),
-					inline.slice(0, 1).map((action) => (0, react_jsx_runtime.jsx)("button", {
-						type: "button",
-						title: action.ask ? t("settings.toolbar.ask") : action.prompt,
-						onClick: () => choose(action),
-						children: action.label
-					}, 0)),
+					inline[0] && actionButton(inline[0], 0),
 					(0, react_jsx_runtime.jsx)("button", {
 						type: "button",
-						disabled: quoting,
 						title: inTopic ? t("settings.toolbar.quoteTopic") : current.source.kind === "document" ? t("settings.toolbar.quoteCiter") : t("settings.toolbar.quoteMain"),
-						onClick: () => {
-							quote();
-						},
+						onClick: quote,
 						children: t("settings.toolbar.quote")
 					}),
 					quoteError !== null && (0, react_jsx_runtime.jsx)("span", {
@@ -45539,12 +47057,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						title: quoteError,
 						children: quoteError
 					}),
-					inline.slice(1).map((action, index) => (0, react_jsx_runtime.jsx)("button", {
-						type: "button",
-						title: action.ask ? t("settings.toolbar.ask") : action.prompt,
-						onClick: () => choose(action),
-						children: action.label
-					}, index + 1)),
+					inline.slice(1).map((action, index) => actionButton(action, index + 1)),
 					(more.length > 0 || !inTopic) && (0, react_jsx_runtime.jsx)("button", {
 						type: "button",
 						className: SelectionToolbar_module_css_default.more,
@@ -45563,18 +47076,12 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						role: "menu",
 						"aria-label": t("settings.toolbar.more"),
 						children: [
-							more.map((action, index) => (0, react_jsx_runtime.jsx)("button", {
-								type: "button",
-								role: "menuitem",
-								title: action.ask ? t("settings.toolbar.ask") : action.prompt,
-								onClick: () => choose(action),
-								children: action.label
-							}, index)),
+							more.map((action, index) => actionButton(action, index, true)),
 							more.length > 0 && !inTopic && (0, react_jsx_runtime.jsx)("hr", {}),
 							!inTopic && (0, react_jsx_runtime.jsx)("button", {
 								type: "button",
 								role: "menuitem",
-								onClick: () => choose(actions.find((action) => action.ask) ?? newTopicAction, true),
+								onClick: () => choose(actions.find((action) => action.ask) ?? draftAction(t("settings.toolbar.newTopic")), true),
 								children: t("settings.toolbar.askNewTopic")
 							})
 						]
@@ -46913,9 +48420,10 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				draftRev: state.draftRev
 			})) throw new Error(t("settings.error.mainSubmitting"));
 			composer.focus();
+			const root = document.activeElement;
+			if (!(root instanceof HTMLElement) || !root.isContentEditable) return;
 			requestAnimationFrame(() => {
-				const root = document.activeElement;
-				if (!(root instanceof HTMLElement) || !root.isContentEditable) return;
+				if (document.activeElement !== root || ctx.uiSession.adapter.current.getSnapshot().key !== sessionId) return;
 				const selection = root.ownerDocument.getSelection();
 				selection?.selectAllChildren(root);
 				selection?.collapseToEnd();
@@ -47283,40 +48791,11 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			if (forms === void 0) throw new Error(t("panel.error.settingsUnavailable"));
 			return forms;
 		}
-		/**
-		* DSH's per-Session UI status table. Until 0.2.2 it is the `sessionStatus` property of `uiSession`; from 0.2.3 it
-		* is the separate `uiSession.sessionStatus` service, which a property read only reaches when the plugin injects it
-		* (otherwise Cordis throws). `ctx.get` reads either form without injecting.
-		* @returns the table, or undefined when this DSH has none yet.
-		*/
-		function hostSessionStatus(ctx) {
-			const service = ctx.get("uiSession.sessionStatus");
-			if (service !== void 0) return service;
-			try {
-				return ctx.get("uiSession")?.sessionStatus;
-			} catch (error) {
-				return;
-			}
-		}
-		/** Project native UI status without creating another approval authority. */
+		/** Native pending interactions are available independently of the optional status plugin. */
 		function hostInteractions(ctx) {
-			const direct = ctx.get("uiSession")?.pendingInteractions;
-			if (direct !== void 0) return direct;
-			const source = hostSessionStatus(ctx);
-			if (source === void 0) throw new Error(t("panel.error.approvalUnavailable"));
-			let previous;
-			let current = /* @__PURE__ */ new Map();
-			return {
-				subscribe: (listener) => source.subscribe(listener),
-				getSnapshot: () => {
-					const next = source.getSnapshot();
-					if (next !== previous) {
-						previous = next;
-						current = new Map([...next].flatMap(([id, value]) => value.pendingInteraction === void 0 ? [] : [[id, value.pendingInteraction]]));
-					}
-					return current;
-				}
-			};
+			const interactions = ctx.uiSession.pendingInteractions;
+			if (interactions === void 0) throw new Error(t("panel.error.approvalUnavailable"));
+			return interactions;
 		}
 		//#endregion
 		//#region lib/types/client/submission-preference.js
@@ -49843,11 +51322,10 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					}
 				};
 				const surfaces = createSelectionSurfaces();
-				const execute = createActionExecutor(companion, library, (presentation) => {
+				const actions = createActionController(createActionExecutor(companion, library, (presentation) => {
 					bus.setPresentation(presentation);
 					openPanel();
-				});
-				const actions = createActionController(execute, () => companion.getSnapshot().settings.defaultCiterModel ?? void 0);
+				}), () => companion.getSnapshot().settings.defaultCiterModel ?? void 0);
 				const openActions = (source, x, y) => actions.open(source, x, y, localizedWheelSlots(companion.getSnapshot().settings.wheelSlots, isChinese()), false);
 				const reportedParseErrors = /* @__PURE__ */ new Set();
 				const reportParseError = (messageId) => {
@@ -49908,21 +51386,22 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				};
 				syncSource();
 				const unsubscribeSessions = currentSession.subscribe(syncSource);
-				const sessionStatus = hostSessionStatus(remoteCtx);
-				const stopTeacher = sessionStatus === void 0 ? () => {} : watchTeacherTurns({
-					status: sessionStatus,
-					current: readSource,
-					enabled: () => companion.getSnapshot().settings.teacherMode === true,
-					check: async (sessionId) => {
-						const result = await remoteCtx.remote.citeciter.request({
-							action: "teacher-check",
-							sourceSessionId: sessionId
-						}, new AbortController().signal);
-						if (!result.ok) throw new Error(result.error.message);
-						return result.value.kind === "teacher" ? result.value.suggestion : null;
-					},
-					offer: (suggestion) => bus.offerTeacher(suggestion),
-					warn: (message, error) => remoteCtx.logger.warn(message, error)
+				remoteCtx.inject(["uiSession.sessionStatus"], (statusCtx) => {
+					statusCtx.effect(() => watchTeacherTurns({
+						status: statusCtx.uiSession.sessionStatus,
+						current: readSource,
+						enabled: () => companion.getSnapshot().settings.teacherMode === true,
+						check: async (sessionId) => {
+							const result = await remoteCtx.remote.citeciter.request({
+								action: "teacher-check",
+								sourceSessionId: sessionId
+							}, new AbortController().signal);
+							if (!result.ok) throw new Error(result.error.message);
+							return result.value.kind === "teacher" ? result.value.suggestion : null;
+						},
+						offer: (suggestion) => bus.offerTeacher(suggestion),
+						warn: (message, error) => remoteCtx.logger.warn(message, error)
+					}), "citeciter: teacher turn watcher");
 				});
 				const teacherActions = {
 					explain: (suggestion) => {
@@ -49979,6 +51458,16 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						}
 					})
 				}, ActionWheel));
+				const quote = (source) => {
+					if (source.kind === "conversation") insertMainQuote(remoteCtx, source.selection.sourceSessionId, {
+						from: source.selection.kind === "tool-result" ? "tool" : "assistant",
+						text: source.quoteText ?? source.selection.displayText
+					});
+					else insertMainQuote(remoteCtx, source.sourceSessionId, {
+						from: source.from === "tool-call" ? "tool" : "user",
+						text: source.displayText
+					});
+				};
 				remoteCtx.slots.inject("shell.overlay", () => remoteCtx.slots.register({
 					name: "shell.overlay",
 					id: "citeciter.selection-toolbar",
@@ -49986,17 +51475,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						toolbar: {
 							dismiss: toolbar.dismiss,
 							run: actions.run,
-							quote: async (source) => {
-								if (source.kind === "conversation") insertMainQuote(remoteCtx, source.selection.sourceSessionId, {
-									from: source.selection.kind === "tool-result" ? "tool" : "assistant",
-									text: source.quoteText ?? source.selection.displayText
-								});
-								else if (source.kind === "quote") insertMainQuote(remoteCtx, source.sourceSessionId, {
-									from: source.from === "tool-call" ? "tool" : "user",
-									text: source.displayText
-								});
-								else await execute.quote(source);
-							}
+							quote
 						},
 						hooks: {
 							toolbar,
@@ -50178,7 +51657,6 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				}, CiterPluginConfig));
 				remoteCtx.effect(() => async () => {
 					unsubscribeSessions();
-					stopTeacher();
 					disposeHotkey();
 					closePanel();
 					await Promise.all([

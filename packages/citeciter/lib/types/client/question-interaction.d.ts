@@ -29,5 +29,5 @@ export declare function useNativeQuestionInteraction(pending: Pick<PendingQuesti
     readonly interrupted?: boolean;
 }): {
     readonly interaction: QuestionInteraction;
-    readonly surface: RefObject<HTMLFormElement>;
+    readonly surface: RefObject<HTMLFormElement | null>;
 };

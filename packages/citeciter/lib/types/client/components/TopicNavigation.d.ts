@@ -10,13 +10,20 @@ export interface ListRequest {
     readonly page: ListPage;
     readonly revision: number;
 }
+/** Shared by the reading start page and full history. */
+export declare function TopicRow({ topic, current, onOpen }: {
+    topic: TopicSummary;
+    current?: boolean;
+    onOpen: (id: string) => void;
+}): import("react").JSX.Element;
 /** Topic list and Citer's documents, with the new-Topic button and the Topic menu. Receives rows and callbacks, without service discovery. */
-export declare function TopicNavigation({ topics, activeId, archived, onOpen, onNew, onArchiveView, menu, useLibrary, documents, listRequest }: {
+export declare function TopicNavigation({ topics, activeId, archived, onOpen, onNew, newDisabled, onArchiveView, menu, useLibrary, documents, listRequest }: {
     readonly topics: readonly TopicSummary[];
     readonly activeId: string | undefined;
     readonly archived: boolean;
     readonly onOpen: (id: string) => void;
     readonly onNew: () => void;
+    readonly newDisabled: boolean;
     readonly onArchiveView: (archived: boolean) => void;
     readonly menu: TopicMenu;
     readonly useLibrary: SnapshotSelectorHook<DocumentLibrarySnapshot>;

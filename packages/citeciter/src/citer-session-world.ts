@@ -3,7 +3,7 @@ import type { AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-title'
 import { CiterAgentRegistry } from './citer-agent-registry.ts'
-import { createCiterSessionStore } from './citer-session-store.ts'
+import { createCiterSessionData, createCiterSessionStore } from './citer-session-store.ts'
 import { loadHostAgentModules } from './host-agent-modules.ts'
 import type { CiterSessionAccess } from './citer-session-access.ts'
 
@@ -65,7 +65,8 @@ export class CiterSessionWorld {
   private async start(host: Context, root: string, access: CiterSessionAccess): Promise<Context> {
     const modules = await loadHostAgentModules()
     const ready = Promise.withResolvers<Context>()
-    const base = host.isolate('agents').isolate('sessions').isolate('sessionTitle').isolate('agentLoop').isolate('sessionPersistence').isolate('settings').isolate('typert')
+    const base = host.isolate('agents').isolate('sessions').isolate('sessionTitle').isolate('agentLoop')
+      .isolate('sessionPersistence').isolate('sessionData').isolate('settings').isolate('typert')
     const world = this
     this.release = host.effect(function* () {
       const fiber = world.fiber = base.plugin({
@@ -74,6 +75,7 @@ export class CiterSessionWorld {
           await ctx.plugin(CiterAgentRegistry, { registry: host.agents })
           await ctx.plugin(createCiterSessionStore(modules.SessionStore, access), { store: host.sessions })
           await ctx.plugin(modules.SessionPersistence, { root, compression: 'none' })
+          await ctx.plugin(createCiterSessionData(modules.SessionData, host.sessionData))
           // Title writes require membership in the service's own SessionStore.
           // Resolve the class from this host so shared projection definitions
           // have exactly the installed official host's schema versions.
@@ -94,7 +96,7 @@ export class CiterSessionWorld {
           await ctx.plugin(requestTopicTitles)
           await ctx.plugin({
             name: 'citeciter-session-factory',
-            inject: ['agents', 'sessionPersistence', 'llm', 'sessions', 'sessionTitle', 'systemPrompt', 'tools', 'sessionProjections'],
+            inject: ['agents', 'sessionPersistence', 'sessionData', 'llm', 'sessions', 'sessionTitle', 'systemPrompt', 'tools', 'sessionProjections'],
             apply: async (services: Context) => {
               // Factory variables receive their own registration scope. Agents still
               // join the Host's standing preset and inherit its global variables.
@@ -115,7 +117,7 @@ export class CiterSessionWorld {
                 configurable: true,
                 get(this: Context) { return this.reflect.trace(store) },
               })
-              await loopCtx.plugin(modules.AgentLoop, { agents: [] })
+              await loopCtx.plugin(modules.AgentLoop, {})
               ready.resolve(services)
             },
           })

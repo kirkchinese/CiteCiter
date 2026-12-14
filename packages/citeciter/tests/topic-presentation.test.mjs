@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { isTopicMessageVisible } from '../lib/types/client/topic-presentation.js'
+import { isTopicMessageVisible, sourceSetupHint } from '../lib/types/client/topic-presentation.js'
+
+test('only source setup failures get a first-use hint; real action failures stay visible', () => {
+  assert.equal(sourceSetupHint('Citation source has no model route: select a model'), 'panel.error.noSourceModel')
+  assert.equal(sourceSetupHint('来源 Session 尚未保存，请先在主对话发送消息'), 'panel.error.sourceSessionUnsaved')
+  assert.equal(sourceSetupHint('Provider unavailable'), undefined)
+  assert.equal(sourceSetupHint('Topic log could not be saved'), undefined)
+})
 
 const tool = (id, seq, overrides = {}) => ({
   id, seq, role: 'tool', name: 'blackboard_apply',

@@ -22,7 +22,7 @@ import {
 /** Cordis/Typert package identity. */
 export const name = '@kirkchinese/dsh-citeciter'
 /** Host services used to compose native Topic sessions. */
-export const inject = ['llm', 'sessionQuery', 'agents', 'agentPresets', 'sessionController', 'systemPrompt', 'tools', 'sandboxPolicy', 'sessions', 'sessionPersistence', 'sessionTitle', 'attachments'] as const
+export const inject = ['llm', 'sessionQuery', 'agents', 'agentPresets', 'sessionController', 'systemPrompt', 'tools', 'sandboxPolicy', 'sessions', 'sessionData', 'sessionPersistence', 'sessionTitle', 'attachments'] as const
 
 /** Host settings identity shared with the browser settings scope. */
 export const CITECITER_SETTINGS_NS = CITECITER_SETTINGS_NAMESPACE

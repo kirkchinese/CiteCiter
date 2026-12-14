@@ -34,13 +34,18 @@
 
 .chip button:first-child {
   min-width: 0;
+}
+
+.title {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.chip button:first-child > span {
+.kind {
   flex: none;
+  margin-inline-end: 2px;
   color: var(--dsw-alias-label-tertiary);
 }
 

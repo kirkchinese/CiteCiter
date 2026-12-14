@@ -6,7 +6,7 @@ import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import type { LlmCallConfig, LlmModelInfo, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
-import { SESSION_FORMAT_VERSION, SessionId, foldRequestHeader, type SessionHeader } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionId, type SessionHeader } from '@deepseek-ai/dsh-session'
 import {
   UserQuestionError,
   type AskUserQuestionAnswer,
@@ -99,33 +99,20 @@ interface RuntimePendingQuestion {
   readonly onAbort: () => void
 }
 
-function modelConfigFromSource(source: ObserverSourceSnapshot, anchorSeq: number): LlmCallConfig {
-  const header = foldRequestHeader(source.events.filter((event) => event.seq <= anchorSeq))
-  if (header !== undefined) return header.config
-  const anchor = source.events.find((event) => event.seq === anchorSeq)
-  if (anchor?.type === 'assistant/message') {
-    return {
-      provider: anchor.data.message.source.provider,
-      model: anchor.data.message.source.model,
-    }
-  }
+/** Request headers are full snapshots. Prefer the last one at the citation, not a subsequent model change. */
+function modelConfigFromSource(source: ObserverSourceSnapshot, anchorSeq = Number.MAX_SAFE_INTEGER): LlmCallConfig {
+  let fallback: LlmCallConfig | undefined
   for (let index = source.events.length - 1; index >= 0; index -= 1) {
     const event = source.events[index]
-    if (event !== undefined && event.seq <= anchorSeq && event.type === 'assistant/message') {
-      return {
-        provider: event.data.message.source.provider,
-        model: event.data.message.source.model,
-      }
+    if (event === undefined || event.seq > anchorSeq) continue
+    if (event.type === 'request/header') return event.data.header.config
+    if (fallback === undefined && event.type === 'assistant/message') {
+      const { provider, model } = event.data.message.source
+      fallback = { provider, model }
     }
   }
+  if (fallback !== undefined) return fallback
   throw new Error('Citation source has no model route')
-}
-
-/** Resolve the origin session's latest committed model route for free and document Topics. */
-function modelConfigFromLatest(source: ObserverSourceSnapshot): LlmCallConfig {
-  const header = foldRequestHeader(source.events)
-  if (header !== undefined) return header.config
-  return modelConfigFromSource(source, Number.MAX_SAFE_INTEGER)
 }
 
 function createSourceSessionId(request: CreateRequest): string {
@@ -179,7 +166,7 @@ export class TopicRuntime {
       // Its own model first, then the Citer model, then the model the source conversation uses.
       route: source => {
         const settings = this.settings()
-        return settings.teacherModel ?? settings.defaultCiterModel ?? selectedSourceModel(source.events) ?? modelConfigFromLatest(source)
+        return settings.teacherModel ?? settings.defaultCiterModel ?? selectedSourceModel(source.events) ?? modelConfigFromSource(source)
       },
       call: (route, system, input, signal) => callTeacherModel(this.host.llm, route, system, input, signal),
     })
@@ -498,7 +485,7 @@ export class TopicRuntime {
     }
     const selected = request.modelRoute === undefined ? selectedSourceModel(source.events) : undefined
     const route: LlmCallConfig = request.modelRoute ?? selected ?? (evidence === undefined || documentClaim !== undefined
-      ? modelConfigFromLatest(source)
+      ? modelConfigFromSource(source)
       : modelConfigFromSource(source, evidence.anchorSeq))
     // An unavailable explicit or inherited route still creates a Topic awaiting model selection. A provider
     // that cannot be reached right now (network, timeout) keeps the route: the first send retries it.

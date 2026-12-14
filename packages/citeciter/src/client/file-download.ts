@@ -12,7 +12,7 @@ import type { NativeComposer } from './native-composer.ts'
  * and release the owned object URL without cancelling the host's shared reader.
  */
 export function useFileDownload(sessionId: string, id: string, name: string, load: NativeComposer['attachment']) {
-  const requestRef = useRef<{ active: boolean, pending: boolean, url?: string }>()
+  const requestRef = useRef<{ active: boolean, pending: boolean, url?: string }>(undefined)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   useEffect(() => {

@@ -1,7 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
-import type SessionStore from '@deepseek-ai/dsh-session';
-import type { Session } from '@deepseek-ai/dsh-session';
+import type { Session, SessionStore } from '@deepseek-ai/dsh-session';
 /**
  * Route durability checkpoints to owned stores, and answer the Host store's id lookups for a Topic while its
  * Agent prepares a model request, without publishing Topic identities to the rest of the Host.

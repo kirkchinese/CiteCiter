@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.14/assets/hero/citeciter-hero.png" alt="CiteCiter" width="100%" />
+<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.15/assets/hero/citeciter-hero.png" alt="CiteCiter" width="100%" />
 
 # CiteCiter
 
 **AI 已经完成了任务，我还想弄明白它是怎么做的。**<br /><sub><i>Your agent finished the job. Now understand how it did it.</i></sub>
 
-[![npm](https://img.shields.io/npm/v/%40kirkchinese%2Fdsh-citeciter?label=npm&color=2f6feb)](https://www.npmjs.com/package/@kirkchinese/dsh-citeciter) [![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.2%20%E2%80%93%200.2.2-0b2a5b)](#安装-install) [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.14/LICENSE)
+[![npm](https://img.shields.io/npm/v/%40kirkchinese%2Fdsh-citeciter?label=npm&color=2f6feb)](https://www.npmjs.com/package/@kirkchinese/dsh-citeciter) [![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.1-0b2a5b)](#安装-install) [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.15/LICENSE)
 
-**中文** · [English](README.md) · [更新记录 <sub>Changelog</sub>](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.14/CHANGELOG.md) · [问题反馈 <sub>Issues</sub>](https://github.com/kirkchinese/CiteCiter/issues)
+**中文** · [English](README.md) · [更新记录 <sub>Changelog</sub>](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.15/CHANGELOG.md) · [问题反馈 <sub>Issues</sub>](https://github.com/kirkchinese/CiteCiter/issues)
 
 </div>
 
@@ -20,8 +20,8 @@ CiteCiter 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepsee
 
 <table>
 <tr>
-<td width="50%"><a href="https://www.bilibili.com/video/BV1H7no6SEjE/"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.14/assets/docs/video.zh.webp" alt="中文演示视频：AI 干完活，你看懂了吗？" /></a></td>
-<td width="50%"><a href="https://www.bilibili.com/video/BV1Epno6jESr/"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.14/assets/docs/video.en.webp" alt="English demo video: Your agent finished. Did you follow?" /></a></td>
+<td width="50%"><a href="https://www.bilibili.com/video/BV1H7no6SEjE/"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.15/assets/docs/video.zh.webp" alt="中文演示视频：AI 干完活，你看懂了吗？" /></a></td>
+<td width="50%"><a href="https://www.bilibili.com/video/BV1Epno6jESr/"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.15/assets/docs/video.en.webp" alt="English demo video: Your agent finished. Did you follow?" /></a></td>
 </tr>
 <tr>
 <td align="center"><b>中文版</b> · 56 秒 · <a href="https://www.bilibili.com/video/BV1H7no6SEjE/">在 B 站观看</a></td>
@@ -33,11 +33,11 @@ CiteCiter 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepsee
 
 ### ① 选中，提问 <sub>Select and ask</sub>
 
-在主对话的回答、你自己的消息、工具结果、命令卡片或文档里选中一段，旁边就会出现 Citer 工具条。“解释”“找错误”“翻译”直接发送；“问 Citer”让你先写下自己的问题；“引用”把这句话作为引用胶囊放进主对话的输入框，方便和主 Agent 讨论或反驳。
+在主对话的回答、你自己的消息、工具结果、命令卡片或文档里选中一段，旁边就会出现 Citer 工具条。带 ↗ 的动作会直接发送；“问 Citer”让你先写下自己的问题。“引用”不会发送消息：主对话中的选段放进主对话输入框，文档或 Topic 中的选段放进 Topic 输入框。
 
-<sub>Select text in an answer, your own message, a tool result, a command card or a document and the Citer toolbar appears. Explain, Find errors and Translate send at once; Ask Citer lets you write your own question; Quote drops the passage into the main composer as a quote chip, so you can discuss or dispute it with the main agent.</sub>
+<sub>Select text in an answer, your own message, a tool result, a command card or a document to open the Citer toolbar. Actions marked ↗ send immediately. Ask Citer lets you write your own question. Quote never sends a message. It adds text from the main conversation to the main draft and text from a document or Topic to the Topic draft.</sub>
 
-<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.14/assets/docs/select.zh.webp" alt="在主对话中选中一句话，旁边出现 Citer 工具条" />
+<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.15/assets/docs/select.zh.webp" alt="在主对话中选中一句话，旁边出现 Citer 工具条" />
 
 ### ② 在 Topic 里弄懂 <sub>Understand it in a Topic</sub>
 
@@ -45,7 +45,9 @@ Citer 在右侧栏打开一个 Topic。它知道这段话出自哪个主对话�
 
 <sub>Citer opens a Topic in the right sidebar. It knows which conversation the passage came from and reads it when needed, draws diagrams, derivations and animations on the blackboard, and takes as many follow-ups as you like. Topics are read-only by default and never write to the main conversation.</sub>
 
-<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.14/assets/docs/topic.zh.webp" alt="Citer 在右侧栏作答，小黑板上是两次保存请求的时间线动画" />
+在右侧栏打开 Citer 阅读工作台，可以新建 Topic、打开文档库或继续最近的 Topic。忘了标题？在 Topic 列表里也能用引文搜索。点“添加到草稿”下的示例问题只会填入草稿，不会自动发送。
+
+<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.15/assets/docs/topic.zh.webp" alt="Citer 在右侧栏作答，小黑板上是两次保存请求的时间线动画" />
 
 ### ③ 教师模式提醒你 <sub>Teacher mode nudges you</sub>
 
@@ -53,7 +55,7 @@ Citer 在右侧栏打开一个 Topic。它知道这段话出自哪个主对话�
 
 <sub>When on, Citer has a cheap model of your choice look at each completed turn of the main conversation. If there is a point worth stopping for, a note appears beside the desktop pet: Explain opens a Topic that teaches it, Dismiss puts it away. Off by default.</sub>
 
-<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.14/assets/docs/teacher.zh.webp" alt="教师模式在桌宠旁提醒一个值得注意的知识点" />
+<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.15/assets/docs/teacher.zh.webp" alt="教师模式在桌宠旁提醒一个值得注意的知识点" />
 
 > 解释和板书仍可能出错。它们帮助你理解和检查，不代替事实证据。<br /><sub>Explanations and boards can still be wrong; they help you understand and check, not replace evidence.</sub>
 
@@ -71,30 +73,27 @@ Citer 在右侧栏打开一个 Topic。它知道这段话出自哪个主对话�
 
 ## 安装 <sub>Install</sub>
 
-CiteCiter 需要 DSH 和一个可用的模型。插件只声明经过验证的 DSH 版本范围，范围外的 DSH 会拒绝加载它，而不是装上之后才出错；CiteCiter 每天都会对 DSH 的最新版本做兼容检查。DSH 0.2.3 的预发布版改了 Citer 用到的接口，适配版正在开发，在此之前请使用 0.2.2 及更早的 DSH。请按 DSH 版本选择：
+CiteCiter 需要 DSH 和一个可用的模型。用 `dsh --version` 查看宿主版本，再按下表安装对应的精确版本。以下示例以 DSH `0.3.0-rc.1` 为例。
 
-<sub>CiteCiter needs DSH and a working model. It declares the DSH versions it has been verified on, so DSH outside that range refuses to load it instead of loading it and failing; Citer is checked against the newest DSH every day. DSH 0.2.3 prereleases changed APIs Citer uses and an adapted release is in progress; until it ships, use DSH 0.2.2 or earlier. Pick the release for your DSH:</sub>
+<sub>CiteCiter needs DSH and a working model. Check the host version with `dsh --version` and choose the exact plugin version below. The examples use DSH `0.3.0-rc.1`.</sub>
 
 | DSH 版本 <sub>DSH version</sub> | 插件版本 <sub>Plugin</sub> |
 | --- | --- |
-| `0.2.3` 的预发布版<br /><sub>`0.2.3` prereleases</sub> | 暂不支持，适配中<br /><sub>Not yet supported; adaptation in progress</sub> |
-| `0.2.0-rc.2` 到 `0.2.2` 的各个版本（含官方桌面版）<br /><sub>`0.2.0-rc.2` through `0.2.2`, including the official Desktop</sub> | `0.9.0-beta.14` |
-| `0.1.7-rc.2` | `0.9.0-alpha.3` |
-| `0.1.5-rc.1` | `0.8.2` |
-| `0.1.2-rc.1` | `0.6.0` |
+| `>=0.3.0-alpha.1 <0.3.1-0` | `0.9.0-beta.15` |
+| `>=0.2.0-rc.2 <0.2.3-0` | `0.9.0-beta.14` |
 
-**官方桌面版** <sub>Desktop app</sub>　在插件页安装 npm 包 `@kirkchinese/dsh-citeciter`，或在 Git 地址一栏填写 `https://github.com/kirkchinese/CiteCiter.git`，然后按提示重启。<br /><sub>Install the npm package from the Plugins page, or enter the Git URL, then restart when prompted.</sub>
+**官方桌面版** <sub>Desktop app</sub>　在插件页从 npm 安装 `@kirkchinese/dsh-citeciter@0.9.0-beta.15`。使用表中的旧版宿主时，把版本号换成 `0.9.0-beta.14`。<br /><sub>On the Plugins page, install `@kirkchinese/dsh-citeciter@0.9.0-beta.15` from npm. For an older host in the table, replace the version with `0.9.0-beta.14`.</sub>
 
 **命令行与 Web** <sub>CLI and Web</sub>
 
 ```sh
-dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.14
+dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.15
 ```
 
 也可以从仓库安装发布标签；仓库已包含构建好的插件，安装时无需构建。<br /><sub>Or install a release tag from the repository, which ships the built plugin:</sub>
 
 ```sh
-dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v0.9.0-beta.14"
+dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v0.9.0-beta.15"
 ```
 
 安装或升级后重启 DSH 并刷新页面。不要用 `dsh plugin allow-version` 强行加载与宿主版本不匹配的插件；同一个 DSH 主目录不要同时运行两个宿主进程。<br /><sub>Restart DSH and reload the page after installing or upgrading. Do not force a mismatched plugin with `allow-version`, and do not run two hosts on one DSH home.</sub>
@@ -110,8 +109,8 @@ dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v
 
 选中文字后，工具条依次是第一个动作（默认“问 Citer”）、“引用”和其余前三个动作，剩下的动作和“在新 Topic 中提问”在“⋯”里。动作默认加入当前打开的 Topic，没有或已归档时新建。
 
-- **引用**：把选中的句子作为引用胶囊放进主对话的输入框，和 `@文件` 的样子一样，已有的文字和附件都保留。发送时主 Agent 收到这段原文和它出自谁（它的回复、你的消息或工具结果），就知道你接下来的话针对哪一句。DSH `0.2.1-rc.2` 起，已发送的消息里也显示为引用胶囊。
-- **问 Citer**：打开输入框让你写问题；“解释”“找错误”“翻译”等预设动作直接发送，不会改动输入框里已有的草稿。
+- **引用**：在主对话中选文，引用胶囊会追加到主对话输入框，已有的文字和附件都保留。发送时主 Agent 会收到原文和出处（它的回复、你的消息或工具结果）。在文档中选文，引用会加入当前 Topic 的草稿；没有可用的 Topic 时会新建一个。
+- **问 Citer**：打开输入框让你写问题。带 ↗ 的预设动作会直接发送，不改动已有草稿；在设置中切换为“放进输入框”后，箭头消失，预设动作也只会填入草稿。
 - **命令卡片**：工具卡片里的命令和参数也能选中提问，Citer 会知道这是工具调用的输入。
 - **Citer 自己的回答**：同样能选中，动作在这个 Topic 中继续，“引用”把选段加到这个 Topic 的输入框。
 - **自定义**：动作的名称、提示词和顺序都可以在设置中修改。喜欢手势的话，可以开启轮盘：选中文字后按住右键（或设定的键）移向动作，松开即执行。
@@ -134,7 +133,7 @@ Citer 收起时，桌宠会扒在窗口边缘探头；鼠标靠近时她会站�
 
 <br />
 
-在 Citer 的空状态点“打开文档”，或在 Topic 列表的“文档”页导入 `.md` / `.txt` 文件，文档会在右侧栏的标签页里打开：Markdown 正常排版（标题、列表、代码块、公式），文本和代码带行号，长文档边滚动边显示。选中文字就会出现同样的工具条。从文档提问的 Topic 在引用旁显示“文档名 · 第 N 行”，点“打开原文”回到那一段并短暂高亮。
+在 Citer 阅读工作台首页点“打开文档”，或在 Topic 列表的“文档”页导入 `.md` / `.txt` 文件，文档会在右侧栏的标签页里打开：Markdown 正常排版（标题、列表、代码块、公式），文本和代码带行号，长文档边滚动边显示。选中文字就会出现同样的工具条。从文档提问的 Topic 在引用旁显示“文档名 · 第 N 行”，点“打开原文”回到那一段并短暂高亮。
 
 工作区里的文件（包括按绝对路径打开的文件，以及常见的代码、配置、数据和 ROS 文件）用 DSH 自己的文件预览打开，在视图菜单中选“Citer 阅读”即可同样选文提问，提问时会把文件快照存入 Citer 的文档。选中公式时，引用的是它的 Markdown 原文。文档列表可以搜索和删除；删除只移除文档本身，相关 Topic 的对话保留。
 
@@ -243,8 +242,8 @@ CiteCiter 尝试把真实的 AI 工作过程变成可引用、可追问、可检
 
 欢迎带着“Agent 已经完成了，但我还讲不清”的任务来[反馈](https://github.com/kirkchinese/CiteCiter/issues)。请写明 DSH 和插件版本，以及卡在安装、引用追问还是理解回答。贴材料前请移除密钥和私人内容。
 
-开发说明见 [CONTRIBUTING.zh.md](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.14/CONTRIBUTING.zh.md)，产品规则见 [docs/product.zh.md](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.14/docs/product.zh.md)。同作者的 [Claude2DSH](https://github.com/kirkchinese/claude2dsh) 用于在 Claude Code 与 DSH 之间迁移会话和资产。
+开发说明见 [CONTRIBUTING.zh.md](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.15/CONTRIBUTING.zh.md)，产品规则见 [docs/product.zh.md](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.15/docs/product.zh.md)。同作者的 [Claude2DSH](https://github.com/kirkchinese/claude2dsh) 用于在 Claude Code 与 DSH 之间迁移会话和资产。
 
-<sub>Issues and ideas are welcome in English or Chinese. Developer notes: [CONTRIBUTING.md](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.14/CONTRIBUTING.md).</sub>
+<sub>Issues and ideas are welcome in English or Chinese. Developer notes: [CONTRIBUTING.md](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.15/CONTRIBUTING.md).</sub>
 
 MIT License.

@@ -5,7 +5,7 @@ import z$1 from "@deepseek-ai/schemastery";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { setSandboxMode } from "@deepseek-ai/dsh-sandbox-policy";
-import SessionStore, { SESSION_FORMAT_VERSION, SessionId, foldRequestHeader } from "@deepseek-ai/dsh-session";
+import { SESSION_FORMAT_VERSION, SessionId } from "@deepseek-ai/dsh-session";
 import { UserQuestionError } from "@deepseek-ai/dsh-user-questions";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { BlockAssembler, assembleAssistantStream, createUserMessage, lastAssistantStreamChunk } from "@deepseek-ai/dsh-llm";
@@ -173,7 +173,8 @@ function openQuestion(key, questions, wait, callId) {
 * @returns the answerable questions in ask order, or none when the projection is absent or unreadable.
 */
 function projectedQuestions(agent) {
-	const state = agent.ctx.get("sessionProjections")?.stateOf(agent.session, "userQuestions");
+	const entry = agent.session.readonlyView().getState("userQuestions");
+	const state = entry?.error === void 0 ? entry?.value : void 0;
 	if (typeof state !== "object" || state === null || !("questions" in state)) return [];
 	const { questions } = state;
 	if (typeof questions !== "object" || questions === null || !("active" in questions)) return [];
@@ -2396,6 +2397,17 @@ var CiterAgentRegistry = class extends AgentRegistry {
 };
 //#endregion
 //#region lib/types/citer-session-store.js
+/** Open and fork only in the Topic backend, but evaluate the host's registered states on the Topic's own log. */
+function createCiterSessionData(Base, states) {
+	return class CiterSessionData extends Base {
+		getState(...args) {
+			return states.getState(...args);
+		}
+		getStates(...args) {
+			return states.getStates(...args);
+		}
+	};
+}
 /** Own live Topic membership without advertising it as a root Host conversation. */
 function createCiterSessionStore(Base, access) {
 	return class CiterSessionStore extends Base {
@@ -2469,10 +2481,11 @@ function modulePlugin(module) {
 * @returns the host's AgentLoop, SessionStore, session persistence, title service and provider, and scope factory.
 */
 async function loadHostAgentModules() {
-	const [loop, scope, session, persistence, title, titleProvider] = await Promise.all([
+	const [loop, scope, session, data, persistence, title, titleProvider] = await Promise.all([
 		import("@deepseek-ai/dsh-agent-loop"),
 		import("@deepseek-ai/dsh-scope"),
-		import("@deepseek-ai/dsh-session"),
+		import("@deepseek-ai/dsh-session-store"),
+		import("@deepseek-ai/dsh-session-data-persisted"),
 		import("@deepseek-ai/dsh-session-persistence-jsonl"),
 		import("@deepseek-ai/dsh-session-title"),
 		import("@deepseek-ai/dsh-session-title-first-prompt-llm")
@@ -2480,6 +2493,7 @@ async function loadHostAgentModules() {
 	return {
 		AgentLoop: loop.AgentLoop,
 		SessionStore: session.SessionStore,
+		SessionData: data.PersistedSessionDataService,
 		SessionPersistence: modulePlugin(persistence),
 		SessionTitleService: title.SessionTitleService,
 		SessionTitleProvider: modulePlugin(titleProvider),
@@ -2545,7 +2559,7 @@ var CiterSessionWorld = class {
 	async start(host, root, access) {
 		const modules = await loadHostAgentModules();
 		const ready = Promise.withResolvers();
-		const base = host.isolate("agents").isolate("sessions").isolate("sessionTitle").isolate("agentLoop").isolate("sessionPersistence").isolate("settings").isolate("typert");
+		const base = host.isolate("agents").isolate("sessions").isolate("sessionTitle").isolate("agentLoop").isolate("sessionPersistence").isolate("sessionData").isolate("settings").isolate("typert");
 		const world = this;
 		this.release = host.effect(function* () {
 			const fiber = world.fiber = base.plugin({
@@ -2557,6 +2571,7 @@ var CiterSessionWorld = class {
 						root,
 						compression: "none"
 					});
+					await ctx.plugin(createCiterSessionData(modules.SessionData, host.sessionData));
 					await ctx.plugin(modules.SessionTitleService, {
 						fallbackMaxWords: 5,
 						fallbackMaxBytes: 40,
@@ -2575,6 +2590,7 @@ var CiterSessionWorld = class {
 						inject: [
 							"agents",
 							"sessionPersistence",
+							"sessionData",
 							"llm",
 							"sessions",
 							"sessionTitle",
@@ -2593,7 +2609,7 @@ var CiterSessionWorld = class {
 									return this.reflect.trace(store);
 								}
 							});
-							await loopCtx.plugin(modules.AgentLoop, { agents: [] });
+							await loopCtx.plugin(modules.AgentLoop, {});
 							ready.resolve(services);
 						}
 					});
@@ -2824,13 +2840,15 @@ var HostSessionAdapter = class {
 	*/
 	async create(metadata, signal) {
 		this.remember(metadata);
-		const handle = await (await this.context(metadata)).agents.create({
+		const owner = await this.context(metadata);
+		const agentPreset = this.ctx.agentPresets.defaultId;
+		const handle = await owner.agents.create({
 			sessionId: SessionId(metadata.sessionId),
 			meta: {
 				...metadata.sourceCwd === "" ? {} : { cwd: metadata.sourceCwd },
 				parentSession: SessionId(metadata.sourceSessionId),
 				isSeeded: false,
-				agentPreset: this.ctx.agentPresets.defaultId
+				...agentPreset === void 0 ? {} : { agentPreset }
 			},
 			agentOptions: {
 				provider: metadata.modelConfig.provider,
@@ -2974,7 +2992,7 @@ async function copySessionHistory(source, target, sessionId) {
 const LEGACY_SESSION_ROOT = dshHomePath("citeciter", "sessions");
 /** Open the old private log root read-only for copying; it is never written. */
 async function openLegacyPersistence() {
-	const { SessionPersistence } = await loadHostAgentModules();
+	const { SessionStore, SessionPersistence } = await loadHostAgentModules();
 	const ctx = new Context();
 	const fibers = [await ctx.plugin(SessionStore)];
 	try {
@@ -19316,7 +19334,10 @@ function git(args, options) {
 			...args
 		], {
 			cwd: options.cwd,
-			env: options.env ?? process.env,
+			env: {
+				...options.env ?? process.env,
+				LC_ALL: "C"
+			},
 			encoding: "utf8",
 			maxBuffer: GIT_MAX_BUFFER,
 			timeout: GIT_TIMEOUT_MS,
@@ -20472,28 +20493,23 @@ const CITECITER_SHUTTING_DOWN = "CiteCiter is shutting down";
 function citeCiterShuttingDownError() {
 	return /* @__PURE__ */ new Error(CITECITER_SHUTTING_DOWN);
 }
-function modelConfigFromSource(source, anchorSeq) {
-	const header = foldRequestHeader(source.events.filter((event) => event.seq <= anchorSeq));
-	if (header !== void 0) return header.config;
-	const anchor = source.events.find((event) => event.seq === anchorSeq);
-	if (anchor?.type === "assistant/message") return {
-		provider: anchor.data.message.source.provider,
-		model: anchor.data.message.source.model
-	};
+/** Request headers are full snapshots. Prefer the last one at the citation, not a subsequent model change. */
+function modelConfigFromSource(source, anchorSeq = Number.MAX_SAFE_INTEGER) {
+	let fallback;
 	for (let index = source.events.length - 1; index >= 0; index -= 1) {
 		const event = source.events[index];
-		if (event !== void 0 && event.seq <= anchorSeq && event.type === "assistant/message") return {
-			provider: event.data.message.source.provider,
-			model: event.data.message.source.model
-		};
+		if (event === void 0 || event.seq > anchorSeq) continue;
+		if (event.type === "request/header") return event.data.header.config;
+		if (fallback === void 0 && event.type === "assistant/message") {
+			const { provider, model } = event.data.message.source;
+			fallback = {
+				provider,
+				model
+			};
+		}
 	}
+	if (fallback !== void 0) return fallback;
 	throw new Error("Citation source has no model route");
-}
-/** Resolve the origin session's latest committed model route for free and document Topics. */
-function modelConfigFromLatest(source) {
-	const header = foldRequestHeader(source.events);
-	if (header !== void 0) return header.config;
-	return modelConfigFromSource(source, Number.MAX_SAFE_INTEGER);
 }
 function createSourceSessionId(request) {
 	if ("sourceSessionId" in request) return request.sourceSessionId;
@@ -20544,7 +20560,7 @@ var TopicRuntime = class {
 			},
 			route: (source) => {
 				const settings = this.settings();
-				return settings.teacherModel ?? settings.defaultCiterModel ?? selectedSourceModel(source.events) ?? modelConfigFromLatest(source);
+				return settings.teacherModel ?? settings.defaultCiterModel ?? selectedSourceModel(source.events) ?? modelConfigFromSource(source);
 			},
 			call: (route, system, input, signal) => callTeacherModel(this.host.llm, route, system, input, signal)
 		});
@@ -20879,7 +20895,7 @@ var TopicRuntime = class {
 			};
 		} else if ("toolClaim" in request) evidence = resolveToolEvidence(source, request.toolClaim).evidence;
 		const selected = request.modelRoute === void 0 ? selectedSourceModel(source.events) : void 0;
-		const route = request.modelRoute ?? selected ?? (evidence === void 0 || documentClaim !== void 0 ? modelConfigFromLatest(source) : modelConfigFromSource(source, evidence.anchorSeq));
+		const route = request.modelRoute ?? selected ?? (evidence === void 0 || documentClaim !== void 0 ? modelConfigFromSource(source) : modelConfigFromSource(source, evidence.anchorSeq));
 		let routeUnavailable = false;
 		try {
 			await this.host.llm.resolveModelInfo(route.provider, route.model, signal);
@@ -21796,6 +21812,7 @@ const inject = [
 	"tools",
 	"sandboxPolicy",
 	"sessions",
+	"sessionData",
 	"sessionPersistence",
 	"sessionTitle",
 	"attachments"

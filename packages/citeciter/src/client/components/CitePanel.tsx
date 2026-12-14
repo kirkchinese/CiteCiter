@@ -27,7 +27,7 @@ import type { CompanionActions, DocumentActions, OverlayActions, TeacherActions 
 import { TeacherNotice } from './TeacherNotice.tsx'
 import type { DocumentLibrarySnapshot } from '../document-library.ts'
 import { LibraryDocument } from './LibraryDocument.tsx'
-import type { ListRequest } from './TopicNavigation.tsx'
+import type { ListPage, ListRequest } from './TopicNavigation.tsx'
 import {
   type CSSProperties,
   type FormEvent,
@@ -46,7 +46,7 @@ import {
 import type { CompanionPhase } from '../companion-controller.ts'
 import type { PendingQuestion, TopicMessage } from '../../topic.ts'
 import { parseNextQuestions } from '../prompt.ts'
-import { isTopicMessageVisible } from '../topic-presentation.ts'
+import { isTopicMessageVisible, sourceSetupHint } from '../topic-presentation.ts'
 import mascotUrl from '../assets/citeciter-mascot.png'
 import { CiterPet } from './CiterPet.tsx'
 import { TopicQuestions } from './TopicQuestions.tsx'
@@ -64,7 +64,7 @@ import { ReferenceAttachments } from './ReferenceAttachments.tsx'
 import { LearningRoute } from './LearningRoute.tsx'
 import { LearningCards } from './LearningCards.tsx'
 import { TopicComposer } from './TopicComposer.tsx'
-import { TopicNavigation } from './TopicNavigation.tsx'
+import { TopicNavigation, TopicRow } from './TopicNavigation.tsx'
 import { TopicTitle } from './TopicTitle.tsx'
 import learningCss from './LearningWorkspace.module.css'
 import { headOf } from '../../text-units.ts'
@@ -89,18 +89,16 @@ function compactPreview(text: string, limit = 120): string {
 }
 
 function localizedNotice(text: string): string {
-  const keys = ['panel.notice.deletedElsewhere', 'panel.notice.deleted', 'panel.notice.cleanup', 'panel.notice.stopRequested'] as const
+  const keys = ['panel.notice.deletedElsewhere', 'panel.notice.deleted', 'panel.notice.cleanup', 'panel.notice.stopRequested', 'panel.error.noSourceModel', 'panel.error.sourceSessionUnsaved'] as const
   for (const key of keys) if (text === panelZh[key] || text === panelEn[key]) return t(key)
   return text
 }
 
 function friendlyFailure(text: string): string {
-  if (text.includes('Citation source has no model route')) {
-    return t('panel.error.noSourceModel')
-  }
+  const hint = sourceSetupHint(text)
+  if (hint !== undefined) return t(hint)
   const known: Readonly<Record<string, Parameters<typeof t>[0]>> = {
     '这个 Topic 的模型在当前 DSH 中不可用。草稿已保留，请在模型菜单中选择可用模型后发送。': 'panel.error.modelSelectionRequired',
-    '来源 Session 尚未保存，请先在主对话发送消息': 'panel.error.sourceSessionUnsaved',
     'Citer 来源存储不可用': 'panel.error.sourceUnavailable',
     'Citer 来源目录不可用': 'panel.error.sourceDirectoryUnavailable',
   }
@@ -231,6 +229,8 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
   const setView = (next: 'explain' | 'cards') => { setDocumentShown(false); setViews(current => ({ ...current, [draftKey]: next })) }
   const [listRequest, setListRequest] = useState<ListRequest | undefined>(undefined)
   const documentInput = useRef<HTMLInputElement>(null)
+  const importing = useLibrary(value => value.importing)
+  const libraryError = useLibrary(value => value.error)
   const [renameRequest, setRenameRequest] = useState(0)
   // Every logged context row is listed by default; the Topic menu can narrow the list to notices.
   const [allContext, setAllContext] = useState(true)
@@ -404,7 +404,15 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
       files.map(file => file.id), mode, requestId, draftKey,
     ), retry).then(sent => { if (sent) transcript.followLatest() }))
   }
-  const openNewTopic = () => { void companion.createFree('') }
+  const newTopicDisabled = snapshot.phase === 'creating' || snapshot.sourceSessionId === null
+  const blankSource = snapshot.sourceSessionId === null || sessionRows?.[snapshot.sourceSessionId as SessionId]?.blank === true
+  const openNewTopic = () => { setDocumentShown(false); void companion.createFree('') }
+  const openTopic = (id: string) => { setDocumentShown(false); void companion.openTopic(id) }
+  const openList = (page: ListPage) => setListRequest(current => ({ page, revision: (current?.revision ?? 0) + 1 }))
+  const addQuestion = (value: string) => {
+    setQuestion(current => current.trim() === '' ? value : `${current}\n${value}`)
+    composerRef.current?.focus()
+  }
   const requestDelete = () => {
     if (active === null) return
     modalReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -457,6 +465,35 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
     updateWidth(widthPercent + (event.key === 'ArrowLeft' ? 1 : -1))
   }
 
+  const recent = snapshot.topics.slice(0, 4).filter(topic => topic.sessionId !== activeTopicId).slice(0, 3)
+  const start = () => <div className={css.emptyState}>
+    <div className={css.startPage}>
+      <img className={css.emptyMascot} src={mascotUrl} alt="" />
+      <h2>{t('panel.empty.title')}</h2>
+      <p>{t(active === null && blankSource && snapshot.settings.defaultCiterModel == null ? 'panel.empty.firstStep' : 'panel.empty.description')}</p>
+      <div className={css.emptyActions}>
+        {active === null
+          ? <Button variant="primary" size="sm" disabled={newTopicDisabled} onClick={openNewTopic}>{t('panel.newTopic')}</Button>
+          : <Button variant="primary" size="sm" onClick={() => composerRef.current?.focus()}>{t('panel.empty.write')}</Button>}
+        <Button variant="outline" size="sm" disabled={importing} onClick={() => documentInput.current?.click()}>{importing ? t('settings.reader.importing') : t('settings.reader.openFile')}</Button>
+        <Button variant="outline" size="sm" onClick={() => openList('documents')}>{t('panel.empty.library')}</Button>
+      </div>
+      {libraryError !== null && <div className={css.panelError} role="alert">{libraryError}</div>}
+      {snapshot.phase === 'creating' && <div className={css.loadingCard}>{t('panel.phase.creating')}</div>}
+      {snapshot.error !== null && <div className={css.panelError} role="alert">{friendlyFailure(snapshot.error)}</div>}
+      {recent.length > 0 && <div className={css.recent}>
+        <div className={css.recentHeading}>
+          <strong>{snapshot.includeArchived ? t('panel.nav.archived') : t('panel.empty.recent')}</strong>
+          <button type="button" onClick={() => openList('topics')}>{t('panel.empty.all')} ›</button>
+        </div>
+        {recent.map(topic => <TopicRow key={topic.sessionId} topic={topic} onOpen={openTopic} />)}
+      </div>}
+    </div>
+  </div>
+  const firstTurn = active !== null && active.messages.length === 0
+  const hasExcerpt = draft.content.references.some(reference => reference.kind === 'excerpt')
+  const blankTopic = firstTurn && !active.topic.archived && snapshot.phase === 'ready' && active.topic.citation === null && snapshot.draftQuote === null
+  const quote = active?.topic.citation?.displayText ?? snapshot.draftQuote
   const body = (
     <>
     {snapshot.topicsStatus === 'error' && <p className={css.panelError} role="alert">{t('panel.error.topics')}{snapshot.topicsError === null ? null : friendlyFailure(snapshot.topicsError)}</p>}
@@ -470,29 +507,19 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
       if (file !== undefined) void documents.importFile(file)
     }} />
     {active === null && snapshot.draftQuote === null && view !== 'document' ? (
-      <div className={css.emptyState}>
-        <img className={css.emptyMascot} src={mascotUrl} alt="" aria-hidden="true" />
-        <h2>{t('panel.empty.title')}</h2>
-        <p>{t('panel.empty.description')}</p>
-        <div className={css.emptyActions}>
-          <Button variant="outline" size="sm" onClick={openNewTopic}>{t('panel.newTopic')}</Button>
-          <Button variant="outline" size="sm" onClick={() => documentInput.current?.click()}>{t('settings.reader.openFile')}</Button>
-        </div>
-        {snapshot.phase === 'creating' && <div className={css.loadingCard}>{t('panel.phase.creating')}</div>}
-        {snapshot.error !== null && <p className={css.panelError} role="alert">{friendlyFailure(snapshot.error)}</p>}
-      </div>
+      start()
     ) : (
       <>
         {/* One line: what the Topic cites, and for a document where it comes from. */}
-        {(active?.topic.citation != null || snapshot.draftQuote !== null) && <details className={css.contextBar}>
+        {quote !== null && <details className={css.contextBar}>
           <summary>
-            <span className={css.contextQuote}>{t('panel.quote')}{compactPreview(active?.topic.citation?.displayText ?? snapshot.draftQuote ?? '', 70)}</span>
+            <span className={css.contextQuote}>{firstTurn && quote === active.topic.title ? t('panel.empty.showQuote') : t('panel.quote') + compactPreview(quote, 70)}</span>
             {citedDocument !== null && <span className={css.contextSource}>
               <span>{citedDocument.line === undefined ? citedDocument.title : t('settings.reader.citedAt', { title: citedDocument.title, line: citedDocument.line })}</span>
               <button type="button" onClick={(event) => { event.preventDefault(); documents.open(citedDocument.documentId, citedDocument.offset) }}>{t('settings.reader.open')}</button>
             </span>}
           </summary>
-          <blockquote>{active?.topic.citation?.displayText ?? snapshot.draftQuote}</blockquote>
+          <blockquote>{quote}</blockquote>
         </details>}
         {active !== null && !active.topic.sourceAvailable && <p className={css.panelNotice} role="status">{t('panel.sourceUnavailable')}</p>}
 
@@ -511,7 +538,11 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
             library={documents} registerSurface={registerSurface ?? (() => () => {})} sourceSessionId={() => snapshot.sourceSessionId} />
         </div>}
 
-        {view === 'explain' && <div ref={transcriptRef} className={css.transcript} aria-live="polite" onScroll={transcript.onScroll}>
+        {view === 'explain' && (blankTopic ? start() : <div ref={transcriptRef} className={css.transcript} aria-live="polite" onScroll={transcript.onScroll}>
+          {firstTurn && !active.topic.archived && hasExcerpt && snapshot.phase === 'ready' && draft.ready && !draft.pending && !draft.sending && question.trim() === '' && <fieldset className={css.nextQuestions}>
+            <legend>{t('panel.empty.draft')}</legend>
+            {(['panel.empty.explain', 'panel.empty.example'] as const).map(key => <button type="button" key={key} onClick={() => addQuestion(t(key))}>{t(key)}</button>)}
+          </fieldset>}
           {visibleMessages.map((message) => {
             if (message.role === 'tool') {
               if (message.parentCallId !== undefined && toolIds.has(message.parentCallId)) return null
@@ -531,10 +562,7 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
                 key={message.renderKey ?? message.id}
                 message={message}
                 disabled={!canAsk}
-                onQuestion={(value) => {
-                  setQuestion(current => current.trim() === '' ? value : `${current}\n${value}`)
-                  requestAnimationFrame(() => composerRef.current?.focus())
-                }}
+                onQuestion={addQuestion}
                 reportParseError={reportParseError}
               />
             )
@@ -543,7 +571,7 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
           {transcriptError !== null && (
             <p className={css.panelError} data-citeciter-error role="alert">{friendlyFailure(transcriptError)}</p>
           )}
-        </div>}
+        </div>)}
         {view === 'cards' && active !== null && <div className={learningCss.content}><LearningCards key={active.topic.sessionId}
           projection={cards} recall={snapshot.settings.activeRecall ?? false}
           setRecall={value => { void companion.setSetting('activeRecall', value) }} disabled={snapshot.settingsSaveStatus === 'saving'}
@@ -567,7 +595,7 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
               routeSaving={snapshot.modelRouteSaving || snapshot.reasoningEffortSaving}
               folded={composerFolded} inputRef={composerRef} onQuestion={setQuestion} onSubmit={submit}
               onComposition={value => drafts.setComposing(draftKey, value)}
-              placeholder={t('panel.placeholder')}
+              placeholder={t(firstTurn ? hasExcerpt ? 'panel.placeholder.excerpt' : 'panel.placeholder.new' : 'panel.placeholder')}
               attachments={<>
                 {active?.topic.modelSelectionRequired === true && <p role="status">{t('panel.error.modelSelectionRequired')}</p>}
                 {(attachmentError || draft.error) && <p role="alert">{attachmentError || draft.error}</p>}
@@ -639,7 +667,7 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
         title={active === null ? <strong>Citer</strong> : <TopicTitle id={active.topic.sessionId} title={active.topic.title} onRename={companion.rename} renameRequest={renameRequest} />}>
         <TopicNavigation topics={snapshot.topics} activeId={active?.topic.sessionId} archived={snapshot.includeArchived}
           useLibrary={useLibrary} documents={documents} listRequest={listRequest}
-          onOpen={id => { void companion.openTopic(id) }} onNew={openNewTopic} onArchiveView={companion.setIncludeArchived}
+          onOpen={openTopic} onNew={openNewTopic} newDisabled={newTopicDisabled} onArchiveView={companion.setIncludeArchived}
           menu={{
             topic: active === null ? undefined : { archived: active.topic.archived },
             busy: snapshot.archiving || snapshot.deleting,
@@ -648,7 +676,7 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
             onAllContext: setAllContext,
             onRename: () => setRenameRequest(value => value + 1),
             onLearningRoute: value => { void companion.setSetting('learningRoute', value) },
-            onReader: () => setListRequest(current => ({ page: 'documents', revision: (current?.revision ?? 0) + 1 })),
+            onReader: () => openList('documents'),
             onArchive: archived => { void companion.archive(archived) },
             onDelete: requestDelete,
           }}

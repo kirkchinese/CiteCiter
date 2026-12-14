@@ -1,10 +1,22 @@
 import { Context } from '@deepseek-ai/cordis'
-import type SessionStore from '@deepseek-ai/dsh-session'
-import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId, SessionStore } from '@deepseek-ai/dsh-session'
+import type { SessionDataService } from '@deepseek-ai/dsh-session-data'
+import type PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import type Store from '@deepseek-ai/dsh-session-store'
 import type { CiterSessionAccess } from './citer-session-access.ts'
 
+/** Open and fork only in the Topic backend, but evaluate the host's registered states on the Topic's own log. */
+export function createCiterSessionData(Base: typeof PersistedSessionDataService, states: SessionDataService): typeof PersistedSessionDataService {
+  // A separate provider alone has no host projections (inbox, titles, pending questions or plugin states).
+  // Only delegate reads by data view, never create/open by id: the host must not store or discover Topics.
+  return class CiterSessionData extends Base {
+    override getState(...args: Parameters<SessionDataService['getState']>) { return states.getState(...args) }
+    override getStates(...args: Parameters<SessionDataService['getStates']>) { return states.getStates(...args) }
+  }
+}
+
 /** Own live Topic membership without advertising it as a root Host conversation. */
-export function createCiterSessionStore(Base: typeof SessionStore, access: CiterSessionAccess): new (ctx: Context, fallback: { readonly store: SessionStore }) => SessionStore {
+export function createCiterSessionStore(Base: typeof Store, access: CiterSessionAccess): new (ctx: Context, fallback: { readonly store: SessionStore }) => Store {
   return class CiterSessionStore extends Base {
     private readonly publishing = new Set<Session>()
 

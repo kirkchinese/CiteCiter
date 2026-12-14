@@ -4,7 +4,9 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { SESSION_FORMAT_VERSION, Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session } from '@deepseek-ai/dsh-session-store'
+import { createCiterSessionData } from '../lib/types/citer-session-store.js'
 import { loadHostAgentModules } from '../lib/types/host-agent-modules.js'
 import { topicMessages } from '../lib/types/topic-log.js'
 
@@ -13,18 +15,61 @@ const userEvent = (seq, text) => ({
   data: { id: `message-${seq}`, role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } },
 })
 
-test('a Topic restored with an inherited prefix shows only its own messages', () => {
-  const events = [userEvent(0, 'Parent question'), userEvent(1, 'Topic question')]
-  const session = Session.fromRestore(SessionId('boundary-topic'), events, {
+test('a Topic restored with an inherited prefix shows only its own messages', async t => {
+  const ctx = new Context()
+  const { SessionData } = await loadHostAgentModules()
+  const provider = await ctx.plugin(SessionData)
+  t.after(() => provider.dispose())
+  const events = [
+    userEvent(0, 'Parent question'),
+    { type: 'session/end-seed', seq: 1, time: 1, data: { inherited: true } },
+    userEvent(2, 'Topic question'),
+  ]
+  const data = await ctx.sessionData.create({
     version: SESSION_FORMAT_VERSION, id: SessionId('boundary-topic'), createdAt: 1,
     isSeeded: true, parentSession: SessionId('parent'),
-  }, SessionLogOffset(1), 'independent')
-  assert.equal(session.firstLiveSeq, 2)
+  }, { seed: events, inheritedEventCount: SessionLogOffset(1) })
+  t.after(() => data.close())
+  const session = Session.fromData(data, { mode: 'restore' })
+  assert.equal(session.firstLiveSeq, 3)
   const log = {
     header: session.header, events: session.snapshotEvents(),
     inheritedEventCount: session.inheritedEventCount,
   }
   assert.deepEqual(topicMessages(log).messages.map(message => message.text), ['Topic question'])
+})
+
+test('Topic data replays host plugin states without opening or storing a root conversation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'citeciter-isolated-data-'))
+  const host = new Context()
+  const { SessionData, SessionPersistence } = await loadHostAgentModules()
+  const topic = host.isolate('sessions').isolate('sessionPersistence').isolate('sessionData')
+  const providers = []
+  try {
+    for (const ctx of [host, topic]) {
+      providers.push(await ctx.plugin(SessionStore))
+      providers.push(await ctx.plugin(SessionPersistence, { root: join(root, ctx === host ? 'host' : 'topics'), compression: 'none' }))
+      providers.push(await ctx.plugin(ctx === host ? SessionData : createCiterSessionData(SessionData, host.sessionData)))
+    }
+    const id = SessionId('isolated-topic')
+    const data = await topic.sessionData.create(id)
+    try {
+      data.append([userEvent(0, 'Topic question')])
+      await host.sessionData.register({
+        key: 'communityExample', init: () => [],
+        apply: (state, event) => event.type === 'user/message' ? [...state, event.data.content[0].text] : state,
+      })
+      assert.deepEqual(data.getState('communityExample').value, ['Topic question'])
+      await data.flush()
+    } finally { await data.close() }
+    const restored = await topic.sessionData.open(id, { mode: 'read' })
+    assert.deepEqual(restored.getStates(['communityExample']).states.communityExample, ['Topic question'])
+    assert.equal(host.sessions.get(id), undefined)
+    await assert.rejects(host.sessionData.open(id, { mode: 'read' }), { name: 'SessionPersistenceNotFoundError' })
+  } finally {
+    for (const provider of providers.reverse()) await provider.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('reading a version-0 Topic log for migration restores its prefix without writing a generation', async () => {

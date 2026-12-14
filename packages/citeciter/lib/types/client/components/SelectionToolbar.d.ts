@@ -7,7 +7,9 @@ import type { SelectionToolbarSnapshot } from '../selection-toolbar.ts';
 export interface SelectionToolbarActions {
     readonly dismiss: () => void;
     readonly run: (source: ActionSource, action: CiteAction, x: number, y: number, newTopic?: boolean) => void;
-    readonly quote: (source: ActionSource) => Promise<void>;
+    readonly quote: (source: Extract<ActionSource, {
+        kind: 'conversation' | 'quote';
+    }>) => void;
 }
 /**
  * Actions for the current selection: the first configured actions inline with Quote second, the

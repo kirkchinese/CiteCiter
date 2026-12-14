@@ -158,11 +158,12 @@ export function insertMainQuote(ctx: Context, sessionId: SessionId, quote: MainQ
   }, { start: end, end, draftRev: state.draftRev })
   if (!inserted) throw new Error(t('settings.error.mainSubmitting'))
   composer.focus()
+  const root = document.activeElement
+  if (!(root instanceof HTMLElement) || !root.isContentEditable) return
   // Focus restores the caret from before the user selected text elsewhere, often the start; the
   // comment belongs after the quote. The composer adopts a DOM caret move like a click.
   requestAnimationFrame(() => {
-    const root = document.activeElement
-    if (!(root instanceof HTMLElement) || !root.isContentEditable) return
+    if (document.activeElement !== root || ctx.uiSession.adapter.current.getSnapshot().key !== sessionId) return
     const selection = root.ownerDocument.getSelection()
     selection?.selectAllChildren(root)
     selection?.collapseToEnd()

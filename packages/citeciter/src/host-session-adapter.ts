@@ -104,13 +104,14 @@ export class HostSessionAdapter {
   async create(metadata: TopicMetadata, signal?: AbortSignal): Promise<AgentHandle> {
     this.remember(metadata)
     const owner = await this.context(metadata)
+    const agentPreset = this.ctx.agentPresets.defaultId
     const handle = await owner.agents.create({
       sessionId: SessionId(metadata.sessionId),
       meta: {
         ...(metadata.sourceCwd === '' ? {} : { cwd: metadata.sourceCwd }),
         parentSession: SessionId(metadata.sourceSessionId),
         isSeeded: false,
-        agentPreset: this.ctx.agentPresets.defaultId,
+        ...(agentPreset === undefined ? {} : { agentPreset }),
       },
       agentOptions: { provider: metadata.modelConfig.provider, model: metadata.modelConfig.model },
       setup: async (agentCtx, agent) => {

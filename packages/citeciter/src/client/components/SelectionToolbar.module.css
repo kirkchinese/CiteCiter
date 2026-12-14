@@ -2,6 +2,9 @@
   position: fixed;
   z-index: 10020;
   display: flex;
+  flex-wrap: wrap;
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
   align-items: center;
   gap: 2px;
   padding: 4px;
@@ -45,6 +48,12 @@
 }
 
 .toolbar button:disabled { opacity: .55; cursor: default; }
+
+.send {
+  margin-inline-start: 2px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
 
 .error {
   max-width: 220px;

@@ -31,7 +31,7 @@ function targetIsEditable(target: EventTarget | null): boolean {
   if (target === null || typeof target !== 'object') return false
   const element = target as { closest?: unknown }
   if (typeof element.closest !== 'function') return false
-  return (element.closest as (selector: string) => Element | null)('input, textarea, [contenteditable="true"]') !== null
+  return (element.closest as (selector: string) => Element | null)('input, textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"]') !== null
 }
 
 /**
@@ -46,11 +46,11 @@ export function installDynamicAccelerator(
   handler: () => void,
 ): () => void {
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return
     const configured = accelerator()
     if (configured === undefined || configured === '') return
     const parsed = parseAccelerator(configured)
     if (parsed === null) return
-    if (event.isComposing || event.keyCode === 229) return
     if (targetIsEditable(event.target)) return
     if (event.ctrlKey !== parsed.modifiers.has('Control')) return
     if (event.altKey !== parsed.modifiers.has('Alt')) return

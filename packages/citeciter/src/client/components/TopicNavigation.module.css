@@ -71,6 +71,11 @@
 
 .list {
   position: absolute;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 80px);
+  overflow: auto;
+  cursor: default;
   z-index: 50;
   inset: 52px 10px auto;
   padding: 8px;
@@ -84,6 +89,7 @@
 
 .search {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-bottom: 6px;
@@ -91,7 +97,7 @@
 
 .search input {
   box-sizing: border-box;
-  width: 100%;
+  flex: 1 1 140px;
   min-width: 0;
   height: 32px;
   padding: 0 10px;
@@ -122,6 +128,8 @@
 
 .rows {
   max-height: min(55vh, 440px);
+  min-height: 48px;
+  overscroll-behavior: contain;
   overflow: auto;
 }
 
@@ -133,6 +141,9 @@
 
 .row {
   display: flex;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 40px;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -162,10 +173,18 @@
   text-overflow: ellipsis;
 }
 
-.rowText small {
+.rowText small,
+.date {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--dsw-alias-label-tertiary);
   font: var(--dsw-font-xxs-12, 12px/18px system-ui, sans-serif);
 }
+
+.date { max-width: 40%; font-variant-numeric: tabular-nums; }
+.row[aria-current] strong { color: var(--dsw-alias-state-business-primary); font-weight: 500; }
+@media (hover: none) { .documentRow .remove { opacity: 1; } }
 
 /* Topics | Documents, in the host's tab style. */
 .pages {

@@ -100,6 +100,11 @@ export function actionDelivery(action: CiteAction, preference: ActionDelivery | 
   return action.ask ? 'draft' : preference ?? 'send'
 }
 
+/** A reference-only action must not inherit a preset's prompt or delivery preference. */
+export function draftAction(label: string): CiteAction {
+  return { label, prompt: '', ask: true, presentation: 'side' }
+}
+
 /** Combine a mode and optional user question without hidden system state. */
 export function actionQuestion(action: CiteAction, question: string): string {
   return [action.prompt.trim(), question.trim() === '' ? '' : `我的问题：${question.trim()}`].filter(Boolean).join('\n\n')

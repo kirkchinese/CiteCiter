@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { installDynamicAccelerator, parseAccelerator } from '../lib/types/client/hotkeys.js'
+import { installWheelGesture } from '../lib/types/client/wheel-gesture.js'
 
 test('accelerator parsing accepts modifier+key and rejects bare keys', () => {
   assert.deepEqual(parseAccelerator('Control+Shift+C'), {
@@ -31,6 +32,10 @@ test('the dynamic accelerator reads settings fresh and skips editable and IME ta
   const dispose = installDynamicAccelerator(() => accelerator, () => { calls += 1 })
 
   const keydown = listeners.get('keydown')
+  for (const flags of [{ defaultPrevented: true }, { repeat: true }]) {
+    keydown({ key: 'c', ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, ...flags, preventDefault: assert.fail })
+  }
+  assert.equal(calls, 0, 'leave claimed and repeating shortcuts to the host')
   keydown({ key: 'c', ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, isComposing: false, keyCode: 67, target: { closest: () => null }, preventDefault() {} })
   assert.equal(calls, 1)
 
@@ -46,4 +51,31 @@ test('the dynamic accelerator reads settings fresh and skips editable and IME ta
   dispose()
   assert.equal(listeners.has('keydown'), false)
   delete globalThis.window
+})
+
+test('modifier wheel leaves claimed events and subsequent context menus alone', () => {
+  const listeners = new Map()
+  globalThis.Element = class { closest() { return null } }
+  globalThis.window = globalThis.document = {
+    addEventListener: (name, listener) => listeners.set(name, listener),
+    removeEventListener: name => listeners.delete(name),
+    elementFromPoint: () => new Element(),
+  }
+  let opens = 0
+  const dispose = installWheelGesture({
+    getSnapshot: () => ({ pending: null }),
+    open: () => { opens++ }, release() {}, cancel() {},
+  }, () => ({}), () => ({ wheelEnabled: true, wheelTrigger: 'Alt' }))
+  try {
+    listeners.get('keydown')({ key: 'Alt', defaultPrevented: true, preventDefault: assert.fail })
+    listeners.get('keydown')({ key: 'Alt', preventDefault() {} })
+    assert.equal(opens, 1)
+    listeners.get('keyup')({ key: 'Alt' })
+    listeners.get('contextmenu')({ preventDefault: assert.fail })
+  } finally {
+    dispose()
+    delete globalThis.document
+    delete globalThis.window
+    delete globalThis.Element
+  }
 })

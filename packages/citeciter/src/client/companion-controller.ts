@@ -18,6 +18,7 @@ import {
   type TopicSummary,
 } from '../topic.ts'
 import { readAssistantAnswer } from './answer.ts'
+import { sourceSetupHint } from './topic-presentation.ts'
 import { normalizeDraftQuestion } from './prompt.ts'
 import {
   claimCreateFreeTopicIntent,
@@ -275,6 +276,21 @@ export function createCompanionController(
       draft.phase = 'error'
       draft.error = message
     })
+  }
+  // The action retry prompt owns a captured selection. Do not also leave a failed, empty Topic
+  // behind it when the source has not yet acquired a model. A plain New Topic uses a notice instead.
+  const recoverSourceSetup = (error: unknown, generation: number, owner: 'selection' | 'panel') => {
+    const hint = sourceSetupHint(error instanceof Error ? error.message : String(error))
+    const current = store.getSnapshot()
+    if (hint === undefined || generation !== activeGeneration || current.active !== null || current.phase !== 'creating') return undefined
+    const message = t(hint)
+    update(draft => {
+      draft.phase = 'idle'
+      draft.draftQuote = null
+      draft.sourceAnchorKey = null
+      draft.notice = owner === 'panel' ? message : null
+    })
+    return new Error(message, { cause: error })
   }
   const withPendingModelConfig = (topic: TopicSnapshot): TopicSnapshot => {
     if (pendingRoute?.sessionId !== topic.topic.sessionId && pendingEffort?.sessionId !== topic.topic.sessionId) return topic
@@ -742,6 +758,8 @@ export function createCompanionController(
       await startTopic(response.topic, question, intent.requestId, delivery, operationGeneration)
       await refreshTopics()
     } catch (error) {
+      const setup = recoverSourceSetup(error, operationGeneration, 'selection')
+      if (setup !== undefined) throw setup
       fail(error, operationGeneration)
     }
   }
@@ -794,7 +812,7 @@ export function createCompanionController(
         await refreshTopics()
         return operationGeneration === activeGeneration
       } catch (error) {
-        fail(error, operationGeneration)
+        if (recoverSourceSetup(error, operationGeneration, 'panel') === undefined) fail(error, operationGeneration)
         return false
       }
     })()
@@ -847,6 +865,8 @@ export function createCompanionController(
       await startTopic(response.topic, question, intent.requestId, delivery, operationGeneration)
       await refreshTopics()
     } catch (error) {
+      const setup = recoverSourceSetup(error, operationGeneration, 'selection')
+      if (setup !== undefined) throw setup
       fail(error, operationGeneration)
       throw error
     }

@@ -245,16 +245,21 @@
   gap: 8px;
   box-sizing: border-box;
   min-height: 0;
-  padding: 32px 24px;
+  padding: 24px clamp(12px, 5%, 32px);
   /* A short floating sidebar panel scrolls instead of hiding the New Topic button. */
   overflow-y: auto;
-  text-align: center;
+}
+
+.startPage {
+  width: min(100%, 440px);
+  margin-block: auto;
+  overflow-wrap: anywhere;
 }
 
 .emptyMascot {
-  width: 72px;
-  height: 72px;
-  margin-bottom: 4px;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 12px;
   border-radius: 50%;
   corner-shape: round;
 }
@@ -262,24 +267,52 @@
 .emptyState h2 {
   margin: 0;
   color: var(--dsw-alias-label-primary);
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 22px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
 }
 
-.emptyState > p {
-  max-width: 360px;
-  margin: 0 0 8px;
-  color: var(--dsw-alias-label-tertiary);
+.startPage > p {
+  margin: 6px 0 18px;
+  color: var(--dsw-alias-label-secondary);
   font: var(--dsw-font-xs-13, 13px/20px system-ui, sans-serif);
 }
 
 .emptyActions {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
   gap: 8px;
 }
+
+.recent {
+  margin-top: 26px;
+  padding-top: 12px;
+  border-top: .5px solid var(--dsw-alias-border-l3);
+}
+
+.recentHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 0 10px 4px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12, 12px/18px system-ui, sans-serif);
+}
+
+.recentHeading button {
+  padding: 5px 0;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.recentHeading button:hover { color: var(--dsw-alias-state-business-primary); }
+
+.startPage > [role='alert'] { margin-top: 8px; }
 
 /* A quiet, collapsible reminder of what the Topic cites. */
 .contextBar {
@@ -612,11 +645,15 @@
 .nextQuestions {
   display: flex;
   flex-wrap: wrap;
+  min-width: 0;
   gap: 6px;
   margin: 10px 0 0;
   padding: 0;
   border: 0;
 }
+
+/* Draft starters sit next to the composer, not at the far end of an empty transcript. */
+.transcript > .nextQuestions { margin-top: auto; }
 
 .nextQuestions legend {
   width: 100%;

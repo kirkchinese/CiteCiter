@@ -27,7 +27,7 @@ import { createActionController } from './action-controller.ts'
 import { createSelectionSurfaces, installWheelGesture } from './wheel-gesture.ts'
 import { installSelectionToolbar } from './selection-toolbar.ts'
 import { ActionWheel } from './components/ActionWheel.tsx'
-import { SelectionToolbar } from './components/SelectionToolbar.tsx'
+import { SelectionToolbar, type SelectionToolbarActions } from './components/SelectionToolbar.tsx'
 import { NativeLearningDocument } from './components/NativeLearningDocument.tsx'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client'
 import { CiteLauncher } from './components/CiteLauncher.tsx'
@@ -41,12 +41,13 @@ import { CiteBus } from './types.ts'
 import { createNativeComposer } from './native-composer.ts'
 import { bindSubmissionPreference } from './submission-preference.ts'
 import { viewActions, type TeacherActions } from './view-actions.ts'
-import { teacherQuestion, watchTeacherTurns, type RunningStatus } from './teacher-watch.ts'
+import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
+import { teacherQuestion, watchTeacherTurns } from './teacher-watch.ts'
 import { createUpdateController, INITIAL_UPDATE_SNAPSHOT } from './update-controller.ts'
 import { createBoardCaptureController } from './board-capture-controller.ts'
 import { BoardCaptureWorker } from './components/BoardCaptureWorker.tsx'
 import { createDraftController } from './draft-controller.ts'
-import { hostSettings, hostInteractions, hostSessionStatus } from './host-ui-adapter.ts'
+import { hostSettings, hostInteractions } from './host-ui-adapter.ts'
 import { createSourceChatReader } from './host-source-chat.ts'
 import { createFileOpener } from './native-file-link.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -253,19 +254,20 @@ export async function apply(ctx: Context): Promise<void> {
     syncSource()
     const unsubscribeSessions = currentSession.subscribe(syncSource)
 
-    // Teacher mode watches the conversation on screen; DSH hosts without per-Session status have no trigger.
-    const sessionStatus: import('@deepseek-ai/dsh-client-store').ObservableSnapshot<RunningStatus> | undefined = hostSessionStatus(remoteCtx)
-    const stopTeacher = sessionStatus === undefined ? () => {} : watchTeacherTurns({
-      status: sessionStatus,
-      current: readSource,
-      enabled: () => companion.getSnapshot().settings.teacherMode === true,
-      check: async sessionId => {
-        const result = await remoteCtx.remote.citeciter.request({ action: 'teacher-check', sourceSessionId: sessionId }, new AbortController().signal)
-        if (!result.ok) throw new Error(result.error.message)
-        return result.value.kind === 'teacher' ? result.value.suggestion : null
-      },
-      offer: suggestion => bus.offerTeacher(suggestion),
-      warn: (message, error) => remoteCtx.logger.warn(message, error),
+    // The optional status plugin can mount or reload independently of Citer.
+    remoteCtx.inject(['uiSession.sessionStatus'], statusCtx => {
+      statusCtx.effect(() => watchTeacherTurns({
+        status: statusCtx.uiSession.sessionStatus,
+        current: readSource,
+        enabled: () => companion.getSnapshot().settings.teacherMode === true,
+        check: async sessionId => {
+          const result = await remoteCtx.remote.citeciter.request({ action: 'teacher-check', sourceSessionId: sessionId }, new AbortController().signal)
+          if (!result.ok) throw new Error(result.error.message)
+          return result.value.kind === 'teacher' ? result.value.suggestion : null
+        },
+        offer: suggestion => bus.offerTeacher(suggestion),
+        warn: (message, error) => remoteCtx.logger.warn(message, error),
+      }), 'citeciter: teacher turn watcher')
     })
     const teacherActions: TeacherActions = {
       explain: suggestion => {
@@ -313,16 +315,16 @@ export async function apply(ctx: Context): Promise<void> {
       name: 'shell.overlay', id: 'citeciter.wheel',
       inject: () => ({ actions: viewActions(actions), hooks: { actions, companion } }),
     }, ActionWheel))
+    const quote: SelectionToolbarActions['quote'] = source => {
+      if (source.kind === 'conversation') insertMainQuote(remoteCtx, source.selection.sourceSessionId, {
+        from: source.selection.kind === 'tool-result' ? 'tool' : 'assistant',
+        text: source.quoteText ?? source.selection.displayText,
+      })
+      else insertMainQuote(remoteCtx, source.sourceSessionId, { from: source.from === 'tool-call' ? 'tool' : 'user', text: source.displayText })
+    }
     remoteCtx.slots.inject('shell.overlay', () => remoteCtx.slots.register({
       name: 'shell.overlay', id: 'citeciter.selection-toolbar',
-      inject: () => ({ toolbar: { dismiss: toolbar.dismiss, run: actions.run, quote: async (source: import('./action-controller.ts').ActionSource) => {
-        if (source.kind === 'conversation') insertMainQuote(remoteCtx, source.selection.sourceSessionId, {
-          from: source.selection.kind === 'tool-result' ? 'tool' : 'assistant',
-          text: source.quoteText ?? source.selection.displayText,
-        })
-        else if (source.kind === 'quote') insertMainQuote(remoteCtx, source.sourceSessionId, { from: source.from === 'tool-call' ? 'tool' : 'user', text: source.displayText })
-        else await execute.quote(source)
-      } }, hooks: { toolbar, companion } }),
+      inject: () => ({ toolbar: { dismiss: toolbar.dismiss, run: actions.run, quote }, hooks: { toolbar, companion } }),
     }, SelectionToolbar))
     remoteCtx.inject(['documentPreviews'], previewCtx => {
       const id = '@kirkchinese/dsh-citeciter/learning-document'
@@ -441,7 +443,6 @@ export async function apply(ctx: Context): Promise<void> {
 
     remoteCtx.effect(() => async () => {
       unsubscribeSessions()
-      stopTeacher()
       disposeHotkey()
       closePanel()
       await Promise.all([actions.dispose(), companion.dispose(), library.dispose(), settingsDocument.dispose(), updateController.dispose()])
