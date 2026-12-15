@@ -69,21 +69,21 @@ CiteCiter needs DSH and a working model. Check the host version with `dsh --vers
 
 | DSH version | CiteCiter version |
 | --- | --- |
-| `>=0.3.0-alpha.1 <0.3.1-0` | `0.9.0-beta.16` |
+| `>=0.3.0-alpha.1 <0.3.1-0` | `0.9.0-beta.17` |
 | `>=0.2.0-rc.2 <0.2.3-0` | `0.9.0-beta.14` |
 
-**Desktop app.** On the Plugins page, install `@kirkchinese/dsh-citeciter@0.9.0-beta.16` from npm. For an older host in the table, replace the version with `0.9.0-beta.14`.
+**Desktop app.** On the Plugins page, install `@kirkchinese/dsh-citeciter@0.9.0-beta.17` from npm. For an older host in the table, replace the version with `0.9.0-beta.14`.
 
 **CLI and Web.**
 
 ```sh
-dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.16
+dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.17
 ```
 
 You can also install a release tag straight from the repository, which ships the built plugin, so nothing is built at install time:
 
 ```sh
-dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v0.9.0-beta.16"
+dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v0.9.0-beta.17"
 ```
 
 Restart DSH and reload the page after installing or upgrading. Do not use `dsh plugin allow-version` to force a plugin that does not match your host version, and do not run two host processes on the same DSH home.

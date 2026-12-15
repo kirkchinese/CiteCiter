@@ -12,6 +12,19 @@ export function findContainingFrame(panel: HTMLElement | null): HTMLElement | nu
 }
 
 /**
+ * Use the tab's settled content box. A height query can hide and restore the
+ * citation summary during grid sizing, repeatedly invalidating lists in Chromium.
+ * Only descendants change visibility; the host owns the tab's size.
+ */
+export function observeTabHeight(tab: HTMLElement): () => void {
+  const observer = new ResizeObserver(([entry]) => {
+    if (entry !== undefined) tab.toggleAttribute('data-short', entry.contentRect.height <= 440)
+  })
+  observer.observe(tab)
+  return () => observer.disconnect()
+}
+
+/**
  * Measure the host's real content row instead of reconstructing its grid rows.
  * Official Desktop reserves Windows chrome with frame padding; newer hosts also
  * own a shell.bottom row. The right column keeps the row's height even at zero

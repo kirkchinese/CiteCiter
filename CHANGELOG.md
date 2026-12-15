@@ -2,6 +2,12 @@
 
 All notable changes to CiteCiter. Detailed notes for each published version are on [GitHub Releases](https://github.com/kirkchinese/CiteCiter/releases). Versions are listed with the DSH host line they target.
 
+## 0.9.0-beta.17 — 2026-12-15
+
+Targets DSH `>=0.3.0-alpha.1 <0.3.1-0`. On DSH `>=0.2.0-rc.2 <0.2.3-0`, stay on `0.9.0-beta.14`.
+
+- Opening a saved Topic with a citation and numbered lists no longer traps Chromium in continuous layout. Short sidebar tabs still hide the citation and usage bars to leave room for the conversation and composer.
+
 ## 0.9.0-beta.16 — 2026-12-14
 
 Targets DSH `>=0.3.0-alpha.1 <0.3.1-0`. On DSH `>=0.2.0-rc.2 <0.2.3-0`, stay on `0.9.0-beta.14`.

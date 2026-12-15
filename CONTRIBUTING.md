@@ -82,6 +82,8 @@ Unit tests in `packages/citeciter/tests/` use `node:test` against the compiled `
 
 Static checks and unit tests do not establish that a feature works. Verify user-visible changes in a real DSH with a real model: install the packed or Git build into a profile, exercise the flow in the actual UI, and check the Topic files it writes. Never run two host processes on the same DSH home.
 
+For sidebar layout changes, open a saved Topic with a citation, a numbered list and token usage in an isolated DSH Web profile. Once the reply is idle, call `await checkTabLayout(page)` from [the browser regression check](packages/citeciter/tests/browser/tab-layout.mjs) with the Playwright Chromium page. It checks both sides of the compact height boundary and samples native layout and main-thread time, without sending a message.
+
 ## Releasing
 
 1. Update `version` in `packages/citeciter/package.json`, then run `pnpm sync:git-entry` and `pnpm sync:readme`.

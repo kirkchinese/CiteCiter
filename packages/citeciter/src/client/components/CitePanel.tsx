@@ -56,7 +56,7 @@ import { ReasoningDisclosure } from './ReasoningDisclosure.tsx'
 import css from './CiteCiter.module.css'
 import { en as panelEn, zh as panelZh } from '../locales/panel.ts'
 import { usePanelDrag } from '../panel-drag.ts'
-import { findContainingFrame, useHostDock } from '../host-dock.ts'
+import { findContainingFrame, observeTabHeight, useHostDock } from '../host-dock.ts'
 import { projectLearningCards } from '../../learning.ts'
 import { serializeDraftReferences } from '../draft-references.ts'
 import { withLearningRoute } from '../learning-route.ts'
@@ -288,6 +288,9 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
   const composerVisible = open && (inTab || floating || docked || compact)
   const composerFolded = false
 
+  useEffect(() => {
+    if (inTab && open && panelRef.current !== null) return observeTabHeight(panelRef.current)
+  }, [inTab, open])
   useEffect(() => open ? companion.retainVisible() : undefined, [companion, open])
   useEffect(() => { if (active !== null) void drafts.ensure(active.topic.sessionId).catch(() => { /* Draft controller exposes the load error. */ }) }, [drafts, active?.topic.sessionId])
 
