@@ -8,6 +8,12 @@ import { type DockGeometry } from './dock-geometry.ts';
  */
 export declare function findContainingFrame(panel: HTMLElement | null): HTMLElement | null;
 /**
+ * Use the tab's settled content box. A height query can hide and restore the
+ * citation summary during grid sizing, repeatedly invalidating lists in Chromium.
+ * Only descendants change visibility; the host owns the tab's size.
+ */
+export declare function observeTabHeight(tab: HTMLElement): () => void;
+/**
  * Reserve host space without rewriting the host's saved columns or hiding details.
  * Unknown frame structures receive no DOM changes. All owned styles disappear on close.
  * @param panel - mounted panel reference.

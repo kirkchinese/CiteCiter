@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { beatAt, compileTimeline, sampleTimeline } from '../../board-animation.ts'
 import { frameStyle, useTimelinePlayer } from '../board-timeline.ts'
 import { IconPauseOutlineRegular, IconPlayOutlineRegular, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -36,7 +36,8 @@ function MathElement({ content }: { readonly content: string }) {
   return <div ref={ref} className={css.math} />
 }
 
-function ElementBody({ kind, content }: { readonly kind: BoardElementKind, readonly content: string }) {
+// Timeline frames move the wrapper, not its Markdown, SVG or sandboxed document.
+const ElementBody = memo(function ElementBody({ kind, content }: { readonly kind: BoardElementKind, readonly content: string }) {
   useLocale()
   const markdownLabels = useMarkdownLabels()
   if (kind === 'math') return <MathElement content={content} />
@@ -71,7 +72,7 @@ function ElementBody({ kind, content }: { readonly kind: BoardElementKind, reado
     return <img className={css.image} src={content} alt={t('board.image.alt')} />
   }
   return <div className={css.text}>{content}</div>
-}
+})
 
 function animationClass(name: 'fade-in' | 'slide-in' | 'pulse' | 'highlight'): string | undefined {
   if (name === 'fade-in') return css.animFadeIn
@@ -120,15 +121,15 @@ export function BoardView({
     return () => observer.disconnect()
   }, [notes])
   const elements = notes ? [...board.elements].sort((a, b) => a.y - b.y || a.x - b.x) : board.elements
-  const timeline = board.timeline ?? null
+  const timeline = notes ? null : board.timeline ?? null
   const compiled = useMemo(() => {
     if (timeline === null) return null
     try { return compileTimeline(timeline.spec, board.elements) }
     catch { return null } // A timeline whose targets were later removed or changed simply stops playing.
   }, [timeline, board.elements])
-  const player = useTimelinePlayer(compiled, timeline?.id ?? null, { autoplay: animations, frozenAt: frameAtMs })
-  const frames = compiled === null || notes ? null : sampleTimeline(compiled, player.t)
-  const caption = compiled === null || notes ? null : beatAt(compiled, player.t)
+  const player = useTimelinePlayer(compiled, timeline?.id ?? null, { autoplay: animations && !notes, frozenAt: frameAtMs })
+  const frames = compiled === null ? null : sampleTimeline(compiled, player.t)
+  const caption = compiled === null ? null : beatAt(compiled, player.t)
   return (
     <section className={css.board} data-citeciter-board={sessionId ?? ''} data-board-revision={board.revision} data-compact={compact || undefined} data-notes={notes || undefined} data-capture={capture || undefined} data-animations={player.canPlay || undefined} aria-label={t('board.label')}>
       <header className={css.boardHeader}>

@@ -43,7 +43,7 @@ import {
   Button,
   Modal,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { CompanionPhase } from '../companion-controller.ts'
+import { INITIAL_COMPANION_SNAPSHOT, type CompanionPhase } from '../companion-controller.ts'
 import type { PendingQuestion, TopicMessage } from '../../topic.ts'
 import { parseNextQuestions } from '../prompt.ts'
 import { isTopicMessageVisible, sourceSetupHint } from '../topic-presentation.ts'
@@ -56,7 +56,7 @@ import { ReasoningDisclosure } from './ReasoningDisclosure.tsx'
 import css from './CiteCiter.module.css'
 import { en as panelEn, zh as panelZh } from '../locales/panel.ts'
 import { usePanelDrag } from '../panel-drag.ts'
-import { findContainingFrame, useHostDock } from '../host-dock.ts'
+import { findContainingFrame, observeTabHeight, useHostDock } from '../host-dock.ts'
 import { projectLearningCards } from '../../learning.ts'
 import { serializeDraftReferences } from '../draft-references.ts'
 import { withLearningRoute } from '../learning-route.ts'
@@ -200,8 +200,11 @@ function transcriptSelection(transcript: HTMLElement): string | null {
 export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, useOverlay, useInteractions, useSubmission, useSessions, bus, companion, closePanel, documents, teacher, useLibrary, reportParseError, registerSurface, openFile, host = 'overlay', tabVisible = true }: CitePanelProps) {
   useLocale()
   const overlay = useOverlay(value => value)
-  const snapshot = useCompanion(value => value)
-  const sessionRows = useSessions?.(value => value.byId)
+  const inTab = host === 'tab'
+  const open = inTab ? tabVisible : overlay.panelOpen && overlay.host === 'overlay'
+  // DSH keeps the overlay mounted even when a sidebar tab owns the transcript.
+  const snapshot = useCompanion(value => open ? value : INITIAL_COMPANION_SNAPSHOT)
+  const sessionRows = useSessions?.(value => open ? value.byId : undefined)
   const sourceTitle = (sessionId: string): string | undefined => sessionRows?.[sessionId as SessionId]?.displayTitle
   const pendingInteraction = useInteractions(value => snapshot.active === null ? undefined : value.get(snapshot.active.topic.sessionId as SessionId))
   const draftKey = snapshot.active?.topic.sessionId ?? snapshot.sourceSessionId ?? 'new'
@@ -246,9 +249,6 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
   const [transcriptNode, setTranscriptNode] = useState<HTMLDivElement | null>(null)
   const transcriptRef = useCallback((node: HTMLDivElement | null) => { transcript.ref(node); setTranscriptNode(node) }, [transcript.ref])
   const modalReturnFocusRef = useRef<HTMLElement | null>(null)
-  const inTab = host === 'tab'
-  // The overlay steps aside while the sidebar tab hosts the workspace; a tab body is open while mounted.
-  const open = inTab ? true : overlay.panelOpen && overlay.host === 'overlay'
   const active = snapshot.active
   const activeTopicId = active?.topic.sessionId
   const activeSourceId = active?.topic.sourceSessionId
@@ -285,10 +285,13 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
   const drag = usePanelDrag(panelRef, floating, bus.setPresentation)
   const floatPosition = drag.position
   const docked = !floating && dock?.mode === 'columns'
-  const composerVisible = inTab ? tabVisible : open && (floating || docked || compact)
+  const composerVisible = open && (inTab || floating || docked || compact)
   const composerFolded = false
 
-  useEffect(() => open && (!inTab || tabVisible) ? companion.retainVisible() : undefined, [companion, open, inTab, tabVisible])
+  useEffect(() => {
+    if (inTab && open && panelRef.current !== null) return observeTabHeight(panelRef.current)
+  }, [inTab, open])
+  useEffect(() => open ? companion.retainVisible() : undefined, [companion, open])
   useEffect(() => { if (active !== null) void drafts.ensure(active.topic.sessionId).catch(() => { /* Draft controller exposes the load error. */ }) }, [drafts, active?.topic.sessionId])
 
   useEffect(() => setWidthPercent(snapshot.settings.panelWidthPercent), [snapshot.settings.panelWidthPercent])
@@ -379,20 +382,22 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
     }
   }, [modalTitle])
 
+  if (!open) return null
+
   const visibleMessages = active?.messages.filter(message => isTopicMessageVisible(message, { allContext })) ?? []
   // run_code's programmatic child calls render inside their parent, as in DSH's tool tree.
   const childCalls = new Map<string, Array<Extract<TopicMessage, { role: 'tool' }>>>()
   const toolIds = new Set(visibleMessages.flatMap(message => message.role === 'tool' ? [message.id] : []))
   for (const message of visibleMessages) {
     if (message.role !== 'tool' || message.parentCallId === undefined || !toolIds.has(message.parentCallId)) continue
-    childCalls.set(message.parentCallId, [...childCalls.get(message.parentCallId) ?? [], message])
+    const siblings = childCalls.get(message.parentCallId)
+    if (siblings === undefined) childCalls.set(message.parentCallId, [message])
+    else siblings.push(message)
   }
   // The projected turn already retains the failure details and retry context.
   // Keep standalone action errors visible, but announce an identical failure only once.
   const transcriptError = snapshot.error !== null && !visibleMessages.some(message =>
     message.role === 'error' && message.text === snapshot.error) ? snapshot.error : null
-
-  if (!open) return null
 
   const submit = (event: FormEvent, mode: DeliveryMode = delivery, retry = false) => {
     event.preventDefault()

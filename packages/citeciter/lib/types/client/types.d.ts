@@ -59,6 +59,9 @@ export interface PanelDocument {
     readonly offset?: number;
     readonly revision: number;
 }
+/** Saved DSH tabs start at navigation revision zero. Only a live open (including the guide)
+ * can mount the workspace or hand it off to the standalone panel. */
+export declare function panelTabMode(revision: number, visible: boolean, standalone: boolean): 'close' | 'hidden' | 'overlay' | 'tab';
 /** Observable panel presentation and board-citation requests; gestures have their own controller. */
 export declare class CiteBus {
     private readonly reportListenerError;

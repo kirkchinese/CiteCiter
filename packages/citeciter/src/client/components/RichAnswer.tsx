@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
 import { splitRichContent } from '../rich-content.ts'
 import css from './CiteCiter.module.css'
@@ -16,7 +16,7 @@ export interface RichAnswerProps {
  * @param props - response text and streaming flag.
  * @returns isolated rich-answer element.
  */
-export function RichAnswer({ text, streaming }: RichAnswerProps) {
+export const RichAnswer = memo(function RichAnswer({ text, streaming }: RichAnswerProps) {
   useLocale()
   const markdownLabels = useMarkdownLabels()
   const segments = useMemo(() => splitRichContent(text), [text])
@@ -48,4 +48,4 @@ export function RichAnswer({ text, streaming }: RichAnswerProps) {
       })}
     </div>
   )
-}
+})

@@ -52,7 +52,7 @@ export declare const zh: {
     'settings.topic.permission': "新 Topic 的权限";
     'settings.topic.permissionDesc': "只影响之后新建的 Topic；DSH 的审批和沙箱照常生效。";
     'settings.topic.reopen': "重新打开上次的 Topic";
-    'settings.topic.reopenDesc': "回到来源对话时自动展开 Citer 并恢复最近的 Topic。";
+    'settings.topic.reopenDesc': "打开 Citer 或小黑板时恢复最近的 Topic。刷新页面不会自动展开 Citer。";
     'settings.topic.reasoning': "读取来源时包含思考过程";
     'settings.topic.reasoningDesc': "关闭后，Citer 读取来源对话时看不到主 Agent 的思考内容。";
     'settings.topic.followups': "首个回答附带追问建议";

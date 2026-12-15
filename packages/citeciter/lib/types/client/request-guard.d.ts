@@ -1,5 +1,8 @@
 import type { ActionModel } from '../actions.ts';
 import type { CiteSelection } from './types.ts';
+/** A lost transport response is not proof that the host rejected a submission. */
+export declare class UncertainSubmissionError extends Error {
+}
 export interface RequestIntent {
     readonly key: string;
     readonly requestId: string;

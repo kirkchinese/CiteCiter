@@ -14,10 +14,9 @@ import type { CiteCiterRequest, PendingQuestion } from '../topic.ts'
 import { TopicQuestionController } from './topic-question-controller.ts'
 import { createQuestionDraftController, type QuestionDraftResult } from './question-draft-controller.ts'
 import { EMPTY_QUESTION_DRAFT_STATE } from '../question-draft-contract.ts'
+import { UncertainSubmissionError } from './request-guard.ts'
 
 export type DeliveryMode = 'queue' | 'steer'
-/** A lost transport response is not proof that the host rejected a submission. */
-export class UncertainSubmissionError extends Error {}
 export interface NativeComposer {
   readonly uploads: ObservableSnapshot<DraftFileUploads>
   /** Controllers stay alive across hidden/unmounted cards, like native DSH question carriers. */

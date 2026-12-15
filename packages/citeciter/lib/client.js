@@ -3164,7 +3164,7 @@ window.__ModuleLoader__.load({
 		}
 		let handoff;
 		const open$1 = [];
-		const memo = {
+		const memo$2 = {
 			alloc(_inst, payload, empty) {
 				const bucket = handoff;
 				if (!bucket) return empty;
@@ -3258,7 +3258,7 @@ window.__ModuleLoader__.load({
 		};
 		/** The memoizer that gives containers cycle support. `zod` installs it by default; `zod/mini` opts in with `config({ memoizer: memoizer() })`. */
 		function memoizer() {
-			return memo;
+			return memo$2;
 		}
 		/** Whether this value is a node a back-edge resolved to before it finished. */
 		function isBackEdge(ctx, value) {
@@ -8854,7 +8854,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"settings.topic.permission": "新 Topic 的权限",
 			"settings.topic.permissionDesc": "只影响之后新建的 Topic；DSH 的审批和沙箱照常生效。",
 			"settings.topic.reopen": "重新打开上次的 Topic",
-			"settings.topic.reopenDesc": "回到来源对话时自动展开 Citer 并恢复最近的 Topic。",
+			"settings.topic.reopenDesc": "打开 Citer 或小黑板时恢复最近的 Topic。刷新页面不会自动展开 Citer。",
 			"settings.topic.reasoning": "读取来源时包含思考过程",
 			"settings.topic.reasoningDesc": "关闭后，Citer 读取来源对话时看不到主 Agent 的思考内容。",
 			"settings.topic.followups": "首个回答附带追问建议",
@@ -9041,7 +9041,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"settings.topic.permission": "Permissions for new Topics",
 			"settings.topic.permissionDesc": "Only affects new Topics. DSH approvals and sandbox rules still apply.",
 			"settings.topic.reopen": "Reopen the last Topic",
-			"settings.topic.reopenDesc": "Expand Citer and restore the latest Topic when returning to the source conversation.",
+			"settings.topic.reopenDesc": "Restore the latest Topic when you open Citer or the blackboard. Reloading the page does not open Citer.",
 			"settings.topic.reasoning": "Include reasoning when reading the source",
 			"settings.topic.reasoningDesc": "When off, Citer cannot see the main Agent’s reasoning while reading the source conversation.",
 			"settings.topic.followups": "Suggest follow-up questions in the first answer",
@@ -9594,1136 +9594,6 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			});
 		}
 		//#endregion
-		//#region lib/types/client/citer-session-face.js
-		/**
-		* History fields DSH 0.2.2-rc.3 added to the session snapshot. Citer's transcript is always complete, so its
-		* native face never pages; spread rather than written inline so earlier snapshot types accept the literal.
-		*/
-		const COMPLETE_HISTORY = {
-			historyWasPartial: false,
-			historyLoadStatus: "idle"
-		};
-		/** Own the published SessionFace contract for Citer navigation. Sending, uploads and inbox mutations remain native DSH operations. */
-		var CiterSessionFace = class {
-			ctx;
-			sessionId;
-			onDeleted;
-			store;
-			pending = /* @__PURE__ */ new Map();
-			lifetime = new AbortController();
-			emptyProjection = (0, _deepseek_ai_dsh_client_store.createSnapshotStore)(void 0);
-			projections = { faceOf: (_key) => this.emptyProjection };
-			observers = 0;
-			timer;
-			refreshing;
-			nextRequestId;
-			/** Use the draft's durable identity for this explicit send, including retries after restart. */
-			prepareSubmission(requestId) {
-				this.nextRequestId = requestId;
-			}
-			constructor(ctx, sessionId, onDeleted) {
-				this.ctx = ctx;
-				this.sessionId = sessionId;
-				this.onDeleted = onDeleted;
-				this.store = (0, _deepseek_ai_dsh_client_store.createSnapshotStore)({
-					sessionId,
-					queue: [],
-					pendingSubmissions: [],
-					running: false,
-					subagent: null,
-					removed: false,
-					openState: "cold",
-					openError: null,
-					hasMore: false,
-					loadingOlder: false,
-					promptError: null,
-					blank: true,
-					lastAgentError: null,
-					promptAttempted: false,
-					awaitingFirstTurn: false,
-					...COMPLETE_HISTORY
-				});
-			}
-			getSnapshot = () => this.store.getSnapshot();
-			subscribe = (listener) => {
-				this.observers++;
-				const release = this.store.subscribe(listener);
-				this.schedule(0);
-				return () => {
-					release();
-					this.observers--;
-					this.schedule();
-				};
-			};
-			/** Establish ownership and obtain a real baseline before accepting composer work. */
-			async ready() {
-				await this.refresh();
-				this.lifetime.signal.throwIfAborted();
-			}
-			patch(patch) {
-				this.store.set({
-					...this.getSnapshot(),
-					...patch
-				});
-			}
-			retire(id, outcome) {
-				const input = this.pending.get(id);
-				if (input === void 0) return;
-				this.pending.delete(id);
-				this.patch({ pendingSubmissions: this.getSnapshot().pendingSubmissions.filter((row) => row.requestId !== id) });
-				input.onRetire?.(outcome);
-				this.schedule();
-			}
-			beginSubmission(input) {
-				this.lifetime.signal.throwIfAborted();
-				const requestId = this.nextRequestId ?? crypto.randomUUID();
-				this.nextRequestId = void 0;
-				this.pending.set(requestId, input);
-				const current = this.getSnapshot();
-				this.patch({
-					promptAttempted: true,
-					pendingSubmissions: [...current.pendingSubmissions, {
-						requestId,
-						placement: current.running ? input.mode === "steer" ? "steering" : "queued" : "transcript",
-						time: Date.now(),
-						text: input.text,
-						attachments: input.attachments
-					}]
-				});
-				this.schedule(0);
-				return {
-					requestId,
-					abandon: () => this.retire(requestId, { reason: "failed" })
-				};
-			}
-			prompt = async (content, mode, signal, requestId) => {
-				const id = requestId ?? crypto.randomUUID();
-				this.patch({
-					promptError: null,
-					lastAgentError: null,
-					promptAttempted: true
-				});
-				try {
-					const result = await this.ctx.remote.session.prompt({
-						sessionId: this.sessionId,
-						requestId: id,
-						content,
-						mode,
-						clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
-					}, AbortSignal.any([this.lifetime.signal, ...signal === void 0 ? [] : [signal]]));
-					if (!result.ok) {
-						this.retire(id, { reason: "failed" });
-						this.patch({ promptError: {
-							op: "send",
-							error: result.error
-						} });
-					} else {
-						this.patch({ blank: false });
-						this.schedule(0);
-					}
-					return result;
-				} catch (error) {
-					this.retire(id, { reason: "failed" });
-					throw error;
-				}
-			};
-			/** Generic Citer attachment read; the installed SessionFace verb only supports images. */
-			readCiterAttachment = async (attachmentId) => {
-				const result = await this.ctx.remote.citeciter.request({
-					action: "native-attachment",
-					topicSessionId: this.sessionId,
-					attachmentId
-				}, this.lifetime.signal);
-				if (!result.ok) return result;
-				if (result.value.kind === "deleted") {
-					if (result.value.sessionId !== this.sessionId) throw new Error(t("panel.response.sessionReceiptMismatch"));
-					this.dispose();
-					this.onDeleted?.();
-					throw new Error(t("panel.error.attachmentGone"));
-				}
-				if (result.value.kind !== "native-attachment") throw new Error(t("panel.response.nativeAttachmentMismatch"));
-				return {
-					ok: true,
-					value: {
-						attachment: result.value.attachment,
-						data: Uint8Array.from(atob(result.value.data), (char) => char.charCodeAt(0))
-					}
-				};
-			};
-			readAttachment = async (attachment) => {
-				const reference = attachment;
-				const attachmentId = typeof reference === "string" ? reference : typeof reference === "object" && reference !== null && "attachmentId" in reference ? String(reference.attachmentId) : "";
-				if (attachmentId === "") throw new Error(t("panel.error.attachmentGone"));
-				const result = await this.readCiterAttachment(attachmentId);
-				if (!result.ok) return result;
-				if (!("mediaType" in result.value.attachment)) throw new Error(t("panel.error.downloadFile"));
-				return {
-					ok: true,
-					value: {
-						attachment: result.value.attachment,
-						data: result.value.data
-					}
-				};
-			};
-			updateQueue = async (itemId, action) => {
-				const result = await this.ctx.remote.session.updateQueue({
-					sessionId: this.sessionId,
-					itemId,
-					action
-				});
-				this.schedule(0);
-				return result;
-			};
-			cancel = async () => {
-				const result = await this.ctx.remote.session.cancel({ sessionId: this.sessionId });
-				if (!result.ok) this.patch({ promptError: {
-					op: "stop",
-					error: result.error
-				} });
-				this.schedule(0);
-				return result;
-			};
-			rename = async (title) => {
-				const result = await this.ctx.remote.session.rename({
-					sessionId: this.sessionId,
-					title
-				});
-				return result.ok ? {
-					ok: true,
-					value: {
-						title: result.value.title,
-						seq: SessionSeq(result.value.seq)
-					}
-				} : result;
-			};
-			command = async (line) => {
-				const result = await this.ctx.remote.commands.execute(this.sessionId, line, []);
-				return result.ok ? {
-					ok: true,
-					value: { matched: result.value !== void 0 }
-				} : result;
-			};
-			loadOlder = async () => {};
-			loadThrough = async () => {};
-			/** DSH 0.2.2-rc.3 publishes deferred history pages through this; Citer never prepares one. */
-			consumeOlder = () => false;
-			schedule(delay = 350) {
-				clearTimeout(this.timer);
-				this.timer = void 0;
-				if (this.lifetime.signal.aborted || this.observers === 0 && this.pending.size === 0) return;
-				this.timer = setTimeout(() => {
-					this.timer = void 0;
-					this.refresh().catch((error) => {
-						if (!this.lifetime.signal.aborted) this.patch({
-							openState: "error",
-							lastAgentError: String(error)
-						});
-					}).finally(() => this.schedule());
-				}, delay);
-			}
-			refresh() {
-				if (this.refreshing !== void 0) return this.refreshing;
-				const operation = (async () => {
-					const result = await this.ctx.remote.citeciter.request({
-						action: "native-state",
-						topicSessionId: this.sessionId,
-						requestIds: [...this.pending.keys()].slice(0, 32)
-					}, this.lifetime.signal);
-					if (!result.ok) throw new Error(result.error.message);
-					if (result.value.kind === "deleted") {
-						if (result.value.sessionId !== this.sessionId) throw new Error(t("panel.response.sessionReceiptMismatch"));
-						this.dispose();
-						this.onDeleted?.();
-						return;
-					}
-					if (result.value.kind !== "native-state") throw new Error(t("panel.response.nativeStateMismatch"));
-					if (this.lifetime.signal.aborted) return;
-					const state = result.value.state;
-					this.patch({
-						openState: "open",
-						openError: null,
-						running: state.running,
-						blank: state.blank,
-						lastAgentError: state.error,
-						modelSelectionRequired: state.modelSelectionRequired === true,
-						queue: state.queue.map(({ rpcId, ...row }) => ({
-							...row,
-							id: row.id,
-							messageId: row.id,
-							...rpcId === void 0 ? {} : { rpcId },
-							preview: row.text || t("panel.queue.attachment"),
-							content: [{
-								type: "text",
-								text: row.text
-							}, ...row.attachments]
-						}))
-					});
-					for (const receipt of state.receipts) this.retire(receipt.requestId, {
-						reason: "observed",
-						attachments: receipt.attachments.map((block) => block.attachment)
-					});
-				})();
-				this.refreshing = operation;
-				operation.finally(() => {
-					if (this.refreshing === operation) this.refreshing = void 0;
-				}).catch(() => {});
-				return operation;
-			}
-			/** Stop polling and settle each owned submission exactly once when its owner closes or confirms deletion. */
-			dispose() {
-				if (this.lifetime.signal.aborted) return;
-				this.lifetime.abort();
-				clearTimeout(this.timer);
-				this.timer = void 0;
-				this.nextRequestId = void 0;
-				for (const id of this.pending.keys()) this.retire(id, { reason: "failed" });
-				this.patch({
-					removed: true,
-					running: false,
-					queue: []
-				});
-			}
-		};
-		//#endregion
-		//#region lib/types/model-admission.js
-		/** Keep an unavailable inherited route visible until the user explicitly replaces it. */
-		const MODEL_SELECTION_REQUIRED = "这个 Topic 的模型在当前 DSH 中不可用。草稿已保留，请在模型菜单中选择可用模型后发送。";
-		/** Check the durable flag before an explicit submission, without changing permissions or model defaults. */
-		function requireSelectedModel(metadata) {
-			if (metadata.modelSelectionRequired === true) throw new Error(MODEL_SELECTION_REQUIRED);
-		}
-		//#endregion
-		//#region lib/types/client/topic-question-controller.js
-		/**
-		* Private Topic presentation of the Host's foreground question protocol.
-		* This controller outlives its React card: hidden cards keep counting, and a
-		* disconnected Client releases its public Host claim instead of pinning a run.
-		*/
-		var TopicQuestionController = class {
-			channel;
-			drafts;
-			review = void 0;
-			pending;
-			lifetime = new AbortController();
-			listeners = /* @__PURE__ */ new Set();
-			timer;
-			claim;
-			started = false;
-			ended = false;
-			deadline;
-			remaining;
-			focused = false;
-			edited = false;
-			held = false;
-			closed = false;
-			hidden = false;
-			failure;
-			releaseDraft;
-			snapshot;
-			constructor(pending, channel, drafts) {
-				this.channel = channel;
-				this.drafts = drafts;
-				this.pending = pending;
-				this.snapshot = this.read();
-				this.releaseDraft = drafts.subscribe(() => {
-					if (this.lifetime.signal.aborted || this.closed) return;
-					const draft = drafts.getSnapshot();
-					if (draft.closed) {
-						this.close();
-						return;
-					}
-					if (draft.ready) {
-						this.edited ||= draft.content.edited;
-						this.held ||= draft.content.held;
-						if (this.edited || this.held) {
-							this.focused = false;
-							this.deadline = void 0;
-						}
-						this.sync(this.pending);
-					}
-				});
-			}
-			subscribe = (listener) => {
-				this.listeners.add(listener);
-				return () => {
-					this.listeners.delete(listener);
-				};
-			};
-			getSnapshot = () => this.snapshot;
-			get dismissal() {
-				return this.pending.state !== "continued" && (this.pending.blocking === true || this.pending.callId === void 0) ? "cancel" : "hide";
-			}
-			get callId() {
-				return this.pending.callId;
-			}
-			get allowSkip() {
-				return this.pending.blocking !== true && this.pending.callId !== void 0;
-			}
-			get interrupted() {
-				return this.pending.blocking === true && this.pending.state === "continued";
-			}
-			getDraft() {
-				return this.drafts.getSnapshot().content.answers;
-			}
-			setDraft(draft) {
-				this.drafts.setAnswers(draft);
-			}
-			/** Reconcile the private Host snapshot; an older open frame cannot undo continuation. */
-			sync(pending) {
-				if (this.closed || this.lifetime.signal.aborted) return;
-				this.pending = this.pending.state === "continued" ? {
-					...pending,
-					state: "continued"
-				} : pending;
-				if (!this.drafts.getSnapshot().ready) {
-					this.drafts.ensure().catch(() => {});
-					this.publish();
-					return;
-				}
-				if (this.pending.state === "continued") {
-					this.deadline = void 0;
-					this.ended = true;
-				} else if (!this.started && pending.timed === true && pending.callId !== void 0) {
-					this.started = true;
-					this.attach(pending.callId);
-				}
-				this.publish();
-			}
-			async attach(callId) {
-				try {
-					const claim = this.channel.claim(callId, this.lifetime.signal);
-					this.claim = claim;
-					for await (const frame of claim) {
-						if (this.closed || this.lifetime.signal.aborted) break;
-						this.remaining = Math.max(0, frame.remainingMs);
-						if (!this.focused && !this.edited && !this.held) this.deadline = Date.now() + this.remaining;
-						this.publish();
-					}
-				} catch (error) {
-					if (!this.closed && !this.lifetime.signal.aborted) this.failure = t("panel.question.claimFailed", { error: String(error) });
-				} finally {
-					this.ended = true;
-					this.deadline = void 0;
-					this.claim = void 0;
-					this.publish();
-				}
-			}
-			read() {
-				const continued = this.pending.state === "continued";
-				const waiting = this.pending.timed === true && !continued && !this.ended;
-				return {
-					state: continued ? "continued" : "open",
-					channel: this.closed ? "none" : continued ? "rpc" : this.ended ? "none" : "waterfall",
-					closed: this.closed,
-					hidden: this.hidden,
-					error: this.failure,
-					waitState: continued ? "continued" : this.held ? "waiting" : this.edited ? "editing" : this.focused ? "focused" : "counting",
-					countdown: waiting && this.remaining !== void 0 ? {
-						remainingMs: this.deadline === void 0 ? this.remaining : Math.max(0, this.deadline - Date.now()),
-						running: this.deadline !== void 0
-					} : void 0
-				};
-			}
-			publish() {
-				this.snapshot = this.read();
-				const ticking = this.deadline !== void 0 && !this.closed;
-				if (ticking && this.timer === void 0) this.timer = setInterval(() => {
-					if (this.deadline !== void 0 && Date.now() >= this.deadline) this.timeout();
-					else this.publish();
-				}, 1e3);
-				if (!ticking && this.timer !== void 0) {
-					clearInterval(this.timer);
-					this.timer = void 0;
-				}
-				for (const listener of this.listeners) listener();
-			}
-			/** Focus freezes only an untouched countdown; blur resumes the remaining duration. */
-			holdFocus() {
-				if (this.held || this.edited || this.focused) return;
-				if (this.deadline !== void 0) this.remaining = Math.max(0, this.deadline - Date.now());
-				this.deadline = void 0;
-				this.focused = true;
-				this.publish();
-			}
-			releaseFocus() {
-				if (!this.focused) return;
-				this.focused = false;
-				if (!this.ended && !this.edited && !this.held && this.pending.timed === true && this.remaining !== void 0) this.deadline = Date.now() + this.remaining;
-				this.publish();
-			}
-			/** The first actual edit keeps this Client's answerable foreground wait open. */
-			engage() {
-				if (this.edited || this.held) return;
-				if (this.deadline !== void 0) this.remaining = Math.max(0, this.deadline - Date.now());
-				this.edited = true;
-				this.focused = false;
-				this.deadline = void 0;
-				this.drafts.setWaitState({ edited: true });
-				this.publish();
-			}
-			takeTime() {
-				this.held = true;
-				this.focused = false;
-				this.deadline = void 0;
-				this.drafts.setWaitState({ held: true });
-				this.publish();
-			}
-			async timeout() {
-				if (this.deadline === void 0 || this.held || this.edited || this.focused || this.ended) return;
-				this.deadline = void 0;
-				this.publish();
-				try {
-					await this.channel.timeout(this.pending.key);
-				} catch (error) {
-					this.failure = t("panel.question.waitFailed", { error: String(error) });
-					this.claim?.dispose();
-				}
-				this.publish();
-			}
-			async answer(answer) {
-				for (let attempt = 0; attempt < 4; attempt++) {
-					const revision = await this.drafts.prepareSubmission();
-					if (this.drafts.getSnapshot().closed || this.closed || this.lifetime.signal.aborted) throw new Error(t("panel.error.questionNotResent"));
-					const conflict = await this.channel.answer(this.pending.key, answer, revision);
-					if (conflict === void 0) {
-						this.close();
-						return;
-					}
-					await this.drafts.rejectSubmission(conflict);
-					if (conflict.closed) throw new Error(t("panel.error.questionNotResent"));
-				}
-				throw new Error(t("panel.error.answerNotSent"));
-			}
-			async dismiss() {
-				if (this.dismissal === "hide") {
-					this.hidden = true;
-					this.releaseFocus();
-					this.publish();
-					return;
-				}
-				await this.channel.cancel(this.pending.key);
-				this.close();
-			}
-			reveal() {
-				this.hidden = false;
-				this.publish();
-			}
-			close() {
-				this.closed = true;
-				this.deadline = void 0;
-				this.publish();
-				this.claim?.dispose();
-			}
-			/** Release a carrier without deleting its draft; only a confirmed Topic deletion may discard it here. */
-			async dispose(deleted = false) {
-				this.lifetime.abort();
-				this.close();
-				this.releaseDraft();
-				this.listeners.clear();
-				if (deleted) this.drafts.finish();
-				await this.drafts.dispose();
-			}
-		};
-		//#endregion
-		//#region lib/types/client/draft-merge.js
-		function edits(before, after) {
-			let start = 0;
-			let end = before.length;
-			let nextEnd = after.length;
-			while (start < end && start < nextEnd && before[start] === after[start]) start++;
-			while (end > start && nextEnd > start && before[end - 1] === after[nextEnd - 1]) {
-				end--;
-				nextEnd--;
-			}
-			if (start === end || start === nextEnd) return start === end && start === nextEnd ? [] : [{
-				start,
-				end,
-				text: after.slice(start, nextEnd).join("")
-			}];
-			const a = before.slice(start, end);
-			const b = after.slice(start, nextEnd);
-			const trace = [];
-			let frontier = /* @__PURE__ */ new Map([[1, 0]]);
-			let budget = 1e5;
-			for (let depth = 0; depth <= a.length + b.length; depth++) {
-				trace.push(new Map(frontier));
-				for (let diagonal = -depth; diagonal <= depth; diagonal += 2) {
-					if (--budget < 0) return [{
-						start,
-						end,
-						text: b.join("")
-					}];
-					const down = frontier.get(diagonal + 1) ?? -1;
-					const right = frontier.get(diagonal - 1) ?? -1;
-					let x = diagonal === -depth || diagonal !== depth && right < down ? down : right + 1;
-					let y = x - diagonal;
-					while (x < a.length && y < b.length && a[x] === b[y]) {
-						x++;
-						y++;
-						budget--;
-					}
-					frontier.set(diagonal, x);
-					if (x < a.length || y < b.length) continue;
-					const operations = [];
-					for (let step = depth; step >= 0; step--) {
-						const previous = trace[step];
-						const k = x - y;
-						const previousK = k === -step || k !== step && (previous.get(k - 1) ?? -1) < (previous.get(k + 1) ?? -1) ? k + 1 : k - 1;
-						const previousX = previous.get(previousK) ?? 0;
-						const previousY = previousX - previousK;
-						while (x > previousX && y > previousY) {
-							operations.push({
-								kind: "same",
-								text: a[--x]
-							});
-							y--;
-						}
-						if (step === 0) break;
-						if (x === previousX) operations.push({
-							kind: "insert",
-							text: b[--y]
-						});
-						else operations.push({
-							kind: "delete",
-							text: a[--x]
-						});
-					}
-					const result = [];
-					let position = start;
-					let edit;
-					for (const operation of operations.reverse()) {
-						if (operation.kind === "same") {
-							edit = void 0;
-							position++;
-							continue;
-						}
-						if (edit === void 0) {
-							edit = {
-								start: position,
-								end: position,
-								text: ""
-							};
-							result.push(edit);
-						}
-						if (operation.kind === "insert") edit.text += operation.text;
-						else edit.end = ++position;
-					}
-					return result;
-				}
-			}
-			return [];
-		}
-		function overlaps(a, b) {
-			if (a.start === a.end && b.start === b.end) return a.start === b.start;
-			if (a.start === a.end) return a.start >= b.start && a.start < b.end;
-			if (b.start === b.end) return b.start >= a.start && b.start < a.end;
-			return a.start < b.end && b.start < a.end;
-		}
-		/** Three-way text merge. Independent edits survive; overlapping edits use the operating window. Unicode code points remain intact. */
-		function mergeDraftText(base, local, remote, preferLocal) {
-			if (local === remote || remote === base) return local;
-			if (local === base) return remote;
-			const original = Array.from(base);
-			const preferred = edits(original, Array.from(preferLocal ? local : remote));
-			const other = edits(original, Array.from(preferLocal ? remote : local));
-			const merged = [...preferred, ...other.filter((edit) => !preferred.some((winner) => overlaps(edit, winner)))].sort((a, b) => a.start - b.start);
-			let result = "";
-			let offset = 0;
-			for (const edit of merged) {
-				result += original.slice(offset, edit.start).join("") + edit.text;
-				offset = edit.end;
-			}
-			return result + original.slice(offset).join("");
-		}
-		function choose(base, local, remote, preferLocal) {
-			if (JSON.stringify(local) === JSON.stringify(base)) return remote;
-			if (JSON.stringify(remote) === JSON.stringify(base)) return local;
-			return preferLocal ? local : remote;
-		}
-		function mergeItems(base, local, remote, preferLocal) {
-			const before = new Map(base.map((item) => [item.id, item]));
-			const ours = new Map(local.map((item) => [item.id, item]));
-			const theirs = new Map(remote.map((item) => [item.id, item]));
-			return [...new Set([...remote, ...local].map((item) => item.id))].flatMap((id) => {
-				const result = choose(before.get(id), ours.get(id), theirs.get(id), preferLocal);
-				return result === void 0 ? [] : [result];
-			});
-		}
-		/** Merge real attachment/reference identities; removal wins over an unchanged copy, never recreating a deleted reference. */
-		function mergeDraftContent(base, local, remote, preferLocal) {
-			return {
-				text: mergeDraftText(base.text, local.text, remote.text, preferLocal),
-				files: mergeItems(base.files, local.files, remote.files, preferLocal),
-				references: mergeItems(base.references, local.references, remote.references, preferLocal)
-			};
-		}
-		/** Merge independent questions and text edits; changing the selection keeps the whole answer atomic so single-choice and custom answers cannot be combined. */
-		function mergeQuestionDraft(base, local, remote, preferLocal) {
-			const answers = {};
-			for (const id of /* @__PURE__ */ new Set([...Object.keys(local.answers), ...Object.keys(remote.answers)])) {
-				const before = base.answers[id];
-				const ours = local.answers[id];
-				const theirs = remote.answers[id];
-				const result = ours === void 0 || theirs === void 0 ? choose(before, ours, theirs, preferLocal) : JSON.stringify(ours.selected) !== JSON.stringify(theirs.selected) ? choose(before ?? {
-					selected: [],
-					custom: ""
-				}, ours, theirs, preferLocal) : {
-					selected: ours.selected,
-					custom: mergeDraftText(before?.custom ?? "", ours.custom, theirs.custom, preferLocal)
-				};
-				if (result !== void 0) answers[id] = result;
-			}
-			return {
-				answers,
-				page: preferLocal ? local.page : choose(base.page, local.page, remote.page, false),
-				edited: local.edited || remote.edited,
-				held: local.held || remote.held
-			};
-		}
-		//#endregion
-		//#region lib/types/client/question-draft-controller.js
-		/**
-		* Keep question editing synchronous while serializing revision-checked background saves.
-		* The owning question carrier outlives its React card. Disposal flushes but never submits,
-		* and only an authoritative Host outcome may finish this draft before disposal.
-		*/
-		function createQuestionDraftController(port, isOperating) {
-			const listeners = /* @__PURE__ */ new Set();
-			let state = EMPTY_QUESTION_DRAFT_STATE;
-			let base = state;
-			let remote;
-			let composing = false;
-			let view = {
-				content: state.content,
-				ready: false,
-				closed: false,
-				error: null
-			};
-			let generation = 0;
-			let saved = 0;
-			let epoch = 0;
-			let disposed = false;
-			let closing = false;
-			let loading;
-			let saving;
-			let disposal;
-			let timer;
-			const current = (started) => !disposed && !view.closed && epoch === started;
-			const stopTimer = () => {
-				clearTimeout(timer);
-				timer = void 0;
-			};
-			const emit = (patch = {}) => {
-				if (disposed) return;
-				view = {
-					...view,
-					...patch,
-					content: state.content
-				};
-				for (const listener of listeners) listener();
-			};
-			const fail = (error) => emit({ error: error instanceof Error ? error.message : String(error) });
-			const finish = () => {
-				if (disposed || view.closed) return;
-				stopTimer();
-				epoch++;
-				saved = generation;
-				state = {
-					...state,
-					content: EMPTY_QUESTION_DRAFT_STATE.content
-				};
-				emit({
-					ready: true,
-					closed: true,
-					error: null
-				});
-			};
-			const ensure = () => {
-				if (disposed || view.closed || view.ready) return Promise.resolve();
-				if (loading !== void 0) return loading;
-				const started = epoch;
-				loading = (async () => {
-					const result = await port.get();
-					if (!current(started)) return;
-					if (result.closed) {
-						finish();
-						return;
-					}
-					state = result.state;
-					base = result.state;
-					saved = generation;
-					emit({
-						ready: true,
-						error: null
-					});
-				})().catch((error) => {
-					if (current(started)) fail(error);
-					throw error;
-				}).finally(() => {
-					loading = void 0;
-				});
-				return loading;
-			};
-			const flush = async () => {
-				await ensure();
-				if (disposed || view.closed) return;
-				stopTimer();
-				if (saving !== void 0) {
-					await saving;
-					if (saved < generation) return flush();
-					return;
-				}
-				if (composing) return;
-				if (saved === generation) return;
-				const started = epoch;
-				saving = (async () => {
-					let collisions = 0;
-					while (saved < generation && current(started)) {
-						if (composing) return;
-						if (remote !== void 0) {
-							state = {
-								...remote,
-								content: mergeQuestionDraft(base.content, state.content, remote.content, isOperating())
-							};
-							base = remote;
-							remote = void 0;
-							emit();
-						}
-						const savingGeneration = generation;
-						const result = await port.save(state);
-						if (!current(started)) return;
-						if (result.closed) {
-							finish();
-							return;
-						}
-						if (result.conflict) {
-							remote = result.state;
-							if (++collisions >= 4) {
-								timer = setTimeout(() => {
-									flush().catch(() => {});
-								}, 250);
-								return;
-							}
-							continue;
-						}
-						state = {
-							...state,
-							revision: result.state.revision
-						};
-						base = result.state;
-						saved = savingGeneration;
-						if (view.error !== null) emit({ error: null });
-					}
-				})().catch((error) => {
-					if (current(started)) fail(error);
-					throw error;
-				}).finally(() => {
-					saving = void 0;
-				});
-				return saving;
-			};
-			const update = (change) => {
-				if (disposed || closing || view.closed || !view.ready) return;
-				const content = change(state.content);
-				if (content === state.content) return;
-				state = {
-					...state,
-					content
-				};
-				generation++;
-				emit();
-				stopTimer();
-				timer = setTimeout(() => {
-					flush().catch(() => {});
-				}, 150);
-			};
-			return {
-				getSnapshot: () => view,
-				subscribe: (listener) => {
-					listeners.add(listener);
-					return () => {
-						listeners.delete(listener);
-					};
-				},
-				ensure,
-				flush,
-				/** Bind manual submission to this window's saved version; the Host checks it atomically with acceptance. */
-				prepareSubmission: async () => {
-					await flush();
-					if (disposed || closing || view.closed) throw new Error(t("panel.error.questionEnded"));
-					if (composing || saved < generation) throw new Error(t("panel.error.answerNotSaved"));
-					return state.revision;
-				},
-				/** Preserve local answers when another window saved after our last edit or flush. */
-				rejectSubmission: async (result) => {
-					if (disposed || view.closed) return;
-					if (result.closed) {
-						finish();
-						return;
-					}
-					await saving;
-					if (disposed || view.closed) return;
-					if (result.state.revision < state.revision) return;
-					remote = result.state;
-					generation++;
-					await flush();
-				},
-				/** Keep remote reconciliation out of an unfinished input-method composition. */
-				setComposing: (value) => {
-					composing = value;
-					if (!value && saved < generation) {
-						stopTimer();
-						timer = setTimeout(() => {
-							flush().catch(() => {});
-						}, 150);
-					}
-				},
-				/** Echo edits before returning to React; persistence is deliberately deferred. */
-				setAnswers: (answers) => update((content) => ({
-					...content,
-					edited: true,
-					answers: Object.fromEntries(Object.entries(answers).map(([id, answer]) => [id, {
-						selected: [...answer.selected],
-						custom: answer.custom
-					}]))
-				})),
-				setPage: (page) => update((content) => Number.isInteger(page) && page >= 0 && page !== content.page ? {
-					...content,
-					page
-				} : content),
-				setWaitState: (next) => update((content) => {
-					const edited = next.edited ?? content.edited;
-					const held = next.held ?? content.held;
-					return edited === content.edited && held === content.held ? content : {
-						...content,
-						edited,
-						held
-					};
-				}),
-				hasUnsavedChanges: () => !view.closed && saved !== generation,
-				/** Invalidate pending acknowledgements after the Host confirms acceptance or termination. */
-				finish,
-				/** Flush local edits without deleting the durable draft or submitting an answer. */
-				dispose: () => {
-					if (disposal !== void 0) return disposal;
-					closing = true;
-					stopTimer();
-					disposal = flush().finally(() => {
-						disposed = true;
-						epoch++;
-						stopTimer();
-						listeners.clear();
-					});
-					return disposal;
-				}
-			};
-		}
-		//#endregion
-		//#region lib/types/client/native-composer.js
-		/** A lost transport response is not proof that the host rejected a submission. */
-		var UncertainSubmissionError = class extends Error {};
-		/** Adapt the installed conversation service's published composer methods; never reach its private input machine. */
-		function createNativeComposer(ctx) {
-			const conversation = ctx.conversation;
-			const owned = /* @__PURE__ */ new Set();
-			const sessions = /* @__PURE__ */ new Map();
-			const questions = /* @__PURE__ */ new Map();
-			const retired = /* @__PURE__ */ new Set();
-			const retirementListeners = /* @__PURE__ */ new Set();
-			const questionControllers = () => [...questions.values()].flatMap((group) => [...group.values()]);
-			const disposeQuestion = (question, deleted = false) => question.dispose(deleted).catch((error) => {
-				ctx.logger.warn(`CiteCiter question draft could not finish saving: ${String(error)}`);
-			});
-			let disposed = false;
-			ctx.effect(() => async () => {
-				disposed = true;
-				for (const session of sessions.values()) session.dispose();
-				sessions.clear();
-				await Promise.all(questionControllers().map((question) => disposeQuestion(question)));
-				questions.clear();
-				for (const id of owned) conversation.releaseDraftAttachment(id);
-				owned.clear();
-				retired.clear();
-				retirementListeners.clear();
-			}, "citeciter: native attachment drafts");
-			if (typeof conversation.sendSession !== "function" || typeof conversation.createDrafts !== "function") throw new Error(t("panel.error.nativeUnavailable"));
-			const retire = (sessionId) => {
-				if (retired.has(sessionId)) return;
-				retired.add(sessionId);
-				const session = sessions.get(sessionId);
-				sessions.delete(sessionId);
-				session?.dispose();
-				const group = questions.get(sessionId);
-				questions.delete(sessionId);
-				if (group !== void 0) for (const question of group.values()) disposeQuestion(question, true);
-				for (const listener of retirementListeners) listener(sessionId);
-			};
-			const face = (id) => {
-				if (disposed) throw new Error(t("panel.error.citerClosed"));
-				if (retired.has(id)) throw new Error(t("panel.error.topicDeleted"));
-				let session = sessions.get(id);
-				if (session === void 0) {
-					session = new CiterSessionFace(ctx, id, () => retire(id));
-					sessions.set(id, session);
-				}
-				return session;
-			};
-			const binding = async (id) => {
-				const session = face(id);
-				await session.ready();
-				return { session };
-			};
-			const syncQuestions = (sessionId, pending) => {
-				const group = questions.get(sessionId);
-				if (group === void 0) return;
-				for (const [key, controller] of group) {
-					const current = pending.find((question) => question.key === key);
-					if (current === void 0) {
-						disposeQuestion(controller);
-						group.delete(key);
-					} else controller.sync(current);
-				}
-				if (group.size === 0) questions.delete(sessionId);
-			};
-			const questionRequest = async (request) => {
-				const response = await ctx.remote.citeciter.request(request);
-				if (!response.ok) throw new Error(response.error.message);
-				if (response.value.kind === "deleted") {
-					if (response.value.sessionId !== request.topicSessionId) throw new Error(t("panel.response.questionReceiptMismatch"));
-					retire(request.topicSessionId);
-					throw new Error(t("panel.response.questionDeleted"));
-				}
-				if (request.action === "answer-question" && request.draftRevision !== void 0 && response.value.kind === "question-draft") return response.value;
-				if (response.value.kind !== "topic" || response.value.topic.topic.sessionId !== request.topicSessionId) throw new Error(t("panel.response.questionMismatch"));
-				syncQuestions(request.topicSessionId, response.value.topic.pendingQuestions ?? (response.value.topic.pendingQuestion === null ? [] : [response.value.topic.pendingQuestion]));
-			};
-			return {
-				uploads: conversation.fileUploads,
-				question: (sessionId, pending) => {
-					if (disposed || retired.has(sessionId)) throw new Error(t("panel.error.topicQuestionClosed"));
-					let group = questions.get(sessionId);
-					if (group === void 0) {
-						group = /* @__PURE__ */ new Map();
-						questions.set(sessionId, group);
-					}
-					let controller = group.get(pending.key);
-					if (controller === void 0) {
-						const draftRequest = async (request) => {
-							const response = await ctx.remote.citeciter.request(request);
-							if (!response.ok) throw new Error(response.error.message);
-							if (response.value.kind === "deleted" && response.value.sessionId === sessionId) {
-								retire(sessionId);
-								return {
-									state: EMPTY_QUESTION_DRAFT_STATE,
-									conflict: false,
-									closed: true
-								};
-							}
-							if (response.value.kind !== "question-draft") throw new Error(t("panel.response.questionDraftMismatch"));
-							return response.value;
-						};
-						controller = new TopicQuestionController(pending, {
-							claim: (callId, signal) => ctx.remote.userQuestions.attachWait(sessionId, callId, signal),
-							answer: (key, answer, draftRevision) => questionRequest({
-								action: "answer-question",
-								topicSessionId: sessionId,
-								key,
-								answer,
-								draftRevision
-							}),
-							cancel: async (key) => {
-								await questionRequest({
-									action: "cancel-question",
-									topicSessionId: sessionId,
-									key
-								});
-							},
-							timeout: async (key) => {
-								await questionRequest({
-									action: "timeout-question",
-									topicSessionId: sessionId,
-									key
-								});
-							}
-						}, createQuestionDraftController({
-							get: () => draftRequest({
-								action: "question-draft-get",
-								topicSessionId: sessionId,
-								key: pending.key
-							}),
-							save: (state) => draftRequest({
-								action: "question-draft-save",
-								topicSessionId: sessionId,
-								key: pending.key,
-								state
-							})
-						}, () => document.hasFocus()));
-						group.set(pending.key, controller);
-					}
-					return controller;
-				},
-				syncQuestions,
-				retire,
-				onRetired: (listener) => {
-					retirementListeners.add(listener);
-					return () => {
-						retirementListeners.delete(listener);
-					};
-				},
-				hasUnsavedQuestionDrafts: () => questionControllers().some((question) => question.drafts.hasUnsavedChanges()),
-				flushQuestionDrafts: () => Promise.allSettled(questionControllers().map((question) => question.drafts.flush())),
-				retry: (id, attachment) => {
-					if (disposed || retired.has(id)) return;
-					conversation.retryFileUpload(id, attachment);
-				},
-				watch: (id, listener) => {
-					const session = face(id);
-					const update = () => listener(session.getSnapshot());
-					const unsubscribe = session.subscribe(update);
-					update();
-					return unsubscribe;
-				},
-				queue: async (id, item, action) => {
-					const result = await (await binding(id)).session.updateQueue(item, action);
-					if (!result.ok && result.error.code !== "session/queue-item-not-found") throw new Error(result.error.message);
-				},
-				attachment: async (sessionId, id) => {
-					const result = await (await binding(sessionId)).session.readCiterAttachment(id);
-					if (!result.ok) throw new Error(result.error.message);
-					return new Blob([new Uint8Array(result.value.data)], { type: "mediaType" in result.value.attachment ? result.value.attachment.mediaType : "application/octet-stream" });
-				},
-				add: async (id, files) => {
-					await binding(id);
-					if (disposed) throw new Error(t("panel.response.closedBeforeAttachment"));
-					if (retired.has(id)) throw new Error(t("panel.response.deletedBeforeAttachment"));
-					const drafts = conversation.createDrafts.bind(conversation)(id, files, false);
-					for (const draft of drafts) owned.add(draft.id);
-					return drafts;
-				},
-				remove: (id) => {
-					conversation.releaseDraftAttachment(id);
-					owned.delete(id);
-				},
-				send: async (id, text, attachments, mode, requestId) => {
-					const target = await binding(id);
-					requireSelectedModel({ modelSelectionRequired: target.session.getSnapshot().modelSelectionRequired });
-					if (requestId !== void 0) target.session.prepareSubmission(requestId);
-					const outcome = await conversation.sendSession(target.session, text, attachments, mode).catch((error) => {
-						throw new UncertainSubmissionError(t("panel.error.sendUnknown", { error: String(error) }));
-					});
-					if (outcome.kind === "error") {
-						const failure = target.session.getSnapshot().promptError?.error;
-						const details = failure?.details;
-						const attachmentReason = details !== null && typeof details === "object" && "reason" in details ? details.reason : void 0;
-						const reason = failure?.code === "session/attachment-invalid" && (attachmentReason === "INVALID_IMAGE" || attachmentReason === "IMAGE_TYPE_MISMATCH") ? t("panel.error.attachmentInvalid") : failure?.message ?? outcome.text ?? t("panel.error.sendRefused");
-						if (failure === void 0) throw new UncertainSubmissionError(t("panel.error.checkSend", { reason }));
-						throw new Error(t("panel.error.draftRetained", { reason }));
-					}
-					for (const id of attachments) owned.delete(id);
-				}
-			};
-		}
-		//#endregion
 		//#region lib/types/assistant-content.js
 		/**
 		* Project committed reasoning and answer blocks in renderer order.
@@ -10862,6 +9732,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		}
 		//#endregion
 		//#region lib/types/client/request-guard.js
+		/** A lost transport response is not proof that the host rejected a submission. */
+		var UncertainSubmissionError = class extends Error {};
 		const STORAGE_PREFIX = "citeciter:pending-request:";
 		const memoryIntents = /* @__PURE__ */ new Map();
 		function stableFallbackIntentKey(identity) {
@@ -10984,6 +9856,25 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		}
 		//#endregion
 		//#region lib/types/client/response-guard.js
+		/**
+		* Polls return fresh JSON objects even when nothing changed. Compare outside the store's
+		* draft proxies, without serializing a second copy of the transcript. A streaming tail,
+		* question or board can change without advancing the Topic's metadata timestamp.
+		*/
+		function sameWireValue(left, right, depth = 0) {
+			if (Object.is(left, right)) return true;
+			if (depth >= 32 || left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
+			if (Array.isArray(left)) {
+				if (!Array.isArray(right) || left.length !== right.length) return false;
+				for (let i = left.length - 1; i >= 0; i--) if (!sameWireValue(left[i], right[i], depth + 1)) return false;
+				return true;
+			}
+			if (Object.getPrototypeOf(left) !== Object.prototype || Object.getPrototypeOf(right) !== Object.prototype) return false;
+			const keys = Object.keys(left);
+			if (keys.length !== Object.keys(right).length) return false;
+			for (const key of keys) if (!Object.hasOwn(right, key) || !sameWireValue(Reflect.get(left, key), Reflect.get(right, key), depth + 1)) return false;
+			return true;
+		}
 		/** Return whether an asynchronous Topic response still belongs to the visible source and request. */
 		function isCurrentTopicResponse(operationEpoch, currentEpoch, currentSourceSessionId, responseSourceSessionId, responseSessionId, expectedSessionId) {
 			return operationEpoch === currentEpoch && responseSourceSessionId === currentSourceSessionId && (expectedSessionId === void 0 || responseSessionId === expectedSessionId);
@@ -10991,6 +9882,14 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		/** Return whether an idle source may restore its remembered Topic. */
 		function shouldReopenLastTopic(hasActiveTopic, phaseIsIdle, reopenLastTopic, showingArchived = false, attempted = false, suppressed = false) {
 			return !hasActiveTopic && phaseIsIdle && reopenLastTopic && !showingArchived && !attempted && !suppressed;
+		}
+		//#endregion
+		//#region lib/types/model-admission.js
+		/** Keep an unavailable inherited route visible until the user explicitly replaces it. */
+		const MODEL_SELECTION_REQUIRED = "这个 Topic 的模型在当前 DSH 中不可用。草稿已保留，请在模型菜单中选择可用模型后发送。";
+		/** Check the durable flag before an explicit submission, without changing permissions or model defaults. */
+		function requireSelectedModel(metadata) {
+			if (metadata.modelSelectionRequired === true) throw new Error(MODEL_SELECTION_REQUIRED);
 		}
 		//#endregion
 		//#region lib/types/text-units.js
@@ -11196,7 +10095,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			} catch {}
 		}
 		/** Bind private Topic Remote calls to one browser snapshot and polling lifecycle. */
-		function createCompanionController(readChat, configForms, request, onAutoOpen, store, nativeComposer) {
+		function createCompanionController(readChat, configForms, request, store, nativeComposer) {
 			let disposed = false;
 			const lifecycle = new AbortController();
 			const operations = /* @__PURE__ */ new Set();
@@ -11213,7 +10112,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			let topicsShowLoading = false;
 			let reopenAttemptedGeneration = -1;
 			let reopenSuppressedGeneration = -1;
-			let reopenHiddenGeneration = -1;
+			let restoringGeneration;
 			let settingOperation = 0;
 			let settingsReady = false;
 			const pendingSettings = /* @__PURE__ */ new Map();
@@ -11307,26 +10206,33 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				draft.topics = belongs ? [...topics, topic].sort((left, right) => right.updatedAt - left.updatedAt) : topics;
 			};
 			const acceptTopic = (rawTopic, operationGeneration, expectedSessionId, polling = false) => {
-				const topic = clearRecoveredError(withPendingModelConfig(rawTopic));
+				const incoming = clearRecoveredError(withPendingModelConfig(rawTopic));
 				const current = store.getSnapshot();
-				if (polling && current.active?.topic.sessionId !== topic.topic.sessionId) return;
-				if (disposed || !isCurrentTopicResponse(operationGeneration, activeGeneration, current.sourceSessionId, topic.topic.sourceSessionId, topic.topic.sessionId, expectedSessionId)) return;
+				if (polling && current.active?.topic.sessionId !== incoming.topic.sessionId) return;
+				if (disposed || !isCurrentTopicResponse(operationGeneration, activeGeneration, current.sourceSessionId, incoming.topic.sourceSessionId, incoming.topic.sessionId, expectedSessionId)) return;
+				const board = current.active?.board;
+				const topic = polling && board !== void 0 && sameWireValue(board, incoming.board) ? {
+					...incoming,
+					board
+				} : incoming;
 				if (!polling) actionFailure = null;
 				const failure = actionFailure?.generation === operationGeneration ? actionFailure.message : null;
 				const restored = current.active?.topic.sessionId === topic.topic.sessionId && current.active.topic.archived && !topic.topic.archived && current.includeArchived;
+				const unchanged = polling && sameWireValue(current.active, topic);
+				const summaryChanged = restored || !polling || !sameWireValue(current.topics.find((row) => row.sessionId === topic.topic.sessionId), topic.topic.archived === current.includeArchived ? topic.topic : void 0);
 				update((draft) => {
 					if (restored) {
 						draft.includeArchived = false;
 						draft.topics = [];
 					}
 					const lastMessage = topic.messages.at(-1);
-					draft.active = topic;
+					if (!unchanged) draft.active = topic;
 					draft.draftQuote = null;
 					draft.sourceAnchorKey = topic.topic.citation === null ? null : readCitationAnchor(topic.topic.sourceSessionId, topic.topic.citation.anchorSeq);
 					const stopped = lastMessage?.role === "error" && lastMessage.status === "stopped";
 					draft.phase = failure !== null ? "error" : topic.topic.running ? "running" : stopped ? "stopped" : topic.error === null ? "ready" : "error";
 					draft.error = failure ?? topic.error;
-					upsertTopic(draft, topic.topic);
+					if (summaryChanged) upsertTopic(draft, topic.topic);
 				});
 				if (!polling) writeLastTopic(topic.topic.sourceSessionId, topic.topic.sessionId);
 				if (restored) refreshTopics();
@@ -11393,19 +10299,24 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				}
 				const current = store.getSnapshot();
 				if (response.kind !== "topics" || generation !== sourceGeneration || current.sourceSessionId !== sourceSessionId || current.includeArchived !== includeArchived || disposed) return;
+				const unchanged = sameWireValue(current.topics, response.topics);
 				update((draft) => {
-					draft.topics = response.topics;
+					if (!unchanged) draft.topics = response.topics;
 					draft.topicsStatus = "ready";
 					draft.topicsError = null;
 				});
 				const accepted = store.getSnapshot();
-				if (!settingsReady || !shouldReopenLastTopic(accepted.active !== null, accepted.phase === "idle", accepted.settings.reopenLastTopic, includeArchived, reopenAttemptedGeneration === generation, reopenSuppressedGeneration === generation || reopenHiddenGeneration === generation)) return;
+				if (!visible || !settingsReady || !shouldReopenLastTopic(accepted.active !== null, accepted.phase === "idle", accepted.settings.reopenLastTopic, includeArchived, reopenAttemptedGeneration === generation, reopenSuppressedGeneration === generation)) return;
 				reopenAttemptedGeneration = generation;
 				const remembered = readLastTopic(sourceSessionId);
 				const target = response.topics.find((topic) => topic.sessionId === remembered) ?? response.topics[0];
 				if (target !== void 0) {
-					onAutoOpen();
-					await openTopic(target.sessionId, ++activeGeneration);
+					restoringGeneration = ++activeGeneration;
+					try {
+						await openTopic(target.sessionId, restoringGeneration);
+					} finally {
+						restoringGeneration = void 0;
+					}
 				}
 			};
 			const refreshTopics = (showLoading = false) => {
@@ -11478,7 +10389,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				const operationGeneration = activeGeneration;
 				try {
 					await refreshActive(operationGeneration);
-					if (pollCount++ % 6 === 0) await refreshTopics();
+					if (visible && !disposed && operationGeneration === activeGeneration && pollCount++ % 6 === 0) await refreshTopics();
 				} catch (error) {
 					fail(error, operationGeneration, false);
 				} finally {
@@ -11516,7 +10427,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				if (value !== void 0) update((draft) => {
 					draft.settings = settingsWithPending(value);
 				});
-				if (becameReady) refreshTopics();
+				if (visible && becameReady) refreshTopics();
 			});
 			const setSource = (sessionId) => {
 				if (disposed || store.getSnapshot().sourceSessionId === sessionId) return;
@@ -11528,7 +10439,6 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				pendingEffort = null;
 				reopenAttemptedGeneration = -1;
 				reopenSuppressedGeneration = -1;
-				reopenHiddenGeneration = -1;
 				update((draft) => {
 					draft.sourceSessionId = sessionId;
 					draft.phase = "idle";
@@ -11546,27 +10456,33 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					draft.notice = null;
 					draft.error = null;
 				});
-				if (sessionId !== null) refreshTopics(true);
+				if (visible && sessionId !== null) refreshTopics(true);
+			};
+			const schedulePoll = () => {
+				if (!visible || disposed || polling || pollTimer !== null) return;
+				const interval = store.getSnapshot().active?.topic.running ? 250 : 700;
+				pollTimer = setTimeout(() => {
+					pollTimer = null;
+					poll().finally(schedulePoll);
+				}, interval);
 			};
 			const setVisible = (next) => {
 				if (disposed || visible === next) return;
 				visible = next;
 				if (!visible) {
-					reopenHiddenGeneration = sourceGeneration;
 					if (pollTimer !== null) clearTimeout(pollTimer);
 					pollTimer = null;
+					if (restoringGeneration === activeGeneration && store.getSnapshot().phase === "creating") {
+						activeGeneration++;
+						reopenAttemptedGeneration = -1;
+						update((draft) => {
+							draft.phase = "idle";
+						});
+					}
 					return;
 				}
-				reopenHiddenGeneration = -1;
 				refreshTopics(true);
 				loadModels();
-				const schedulePoll = () => {
-					if (!visible || disposed) return;
-					const interval = store.getSnapshot().active?.topic.running ? 250 : 700;
-					pollTimer = setTimeout(() => {
-						poll().finally(schedulePoll);
-					}, interval);
-				};
 				schedulePoll();
 			};
 			const dismissError = () => {
@@ -11809,7 +10725,6 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					if (response.kind !== "topic") throw new Error(t("panel.response.documentTopicMismatch"));
 					completeRequestIntent(intent);
 					acceptTopic(response.topic, operationGeneration);
-					if (store.getSnapshot().active?.topic.sessionId === response.topic.topic.sessionId) onAutoOpen();
 					await startTopic(response.topic, question, intent.requestId, delivery, operationGeneration);
 					await refreshTopics();
 				} catch (error) {
@@ -12167,6 +11082,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				subscribe: store.subscribe,
 				setSource,
 				retainVisible,
+				loadModels,
 				settle: async () => {
 					while (topicsRefresh !== null && !disposed) await topicsRefresh.catch(() => void 0);
 				},
@@ -39070,7 +37986,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				className: BoardView_module_css_default.math
 			});
 		}
-		function ElementBody({ kind, content }) {
+		const ElementBody = (0, react.memo)(function ElementBody({ kind, content }) {
 			useLocale();
 			const markdownLabels = useMarkdownLabels();
 			if (kind === "math") return (0, react_jsx_runtime.jsx)(MathElement, { content });
@@ -39112,7 +38028,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				className: BoardView_module_css_default.text,
 				children: content
 			});
-		}
+		});
 		function animationClass(name) {
 			if (name === "fade-in") return BoardView_module_css_default.animFadeIn;
 			if (name === "slide-in") return BoardView_module_css_default.animSlideIn;
@@ -39141,7 +38057,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				return () => observer.disconnect();
 			}, [notes]);
 			const elements = notes ? [...board.elements].sort((a, b) => a.y - b.y || a.x - b.x) : board.elements;
-			const timeline = board.timeline ?? null;
+			const timeline = notes ? null : board.timeline ?? null;
 			const compiled = (0, react.useMemo)(() => {
 				if (timeline === null) return null;
 				try {
@@ -39151,11 +38067,11 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				}
 			}, [timeline, board.elements]);
 			const player = useTimelinePlayer(compiled, timeline?.id ?? null, {
-				autoplay: animations,
+				autoplay: animations && !notes,
 				frozenAt: frameAtMs
 			});
-			const frames = compiled === null || notes ? null : sampleTimeline(compiled, player.t);
-			const caption = compiled === null || notes ? null : beatAt(compiled, player.t);
+			const frames = compiled === null ? null : sampleTimeline(compiled, player.t);
+			const caption = compiled === null ? null : beatAt(compiled, player.t);
 			return (0, react_jsx_runtime.jsxs)("section", {
 				className: BoardView_module_css_default.board,
 				"data-citeciter-board": sessionId ?? "",
@@ -39294,7 +38210,10 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		*/
 		function BlackboardWorkspace({ useCompanion, sessionId, companion, bus, openPanel }) {
 			useLocale();
-			const snapshot = useCompanion((value) => value);
+			const matchesSource = useCompanion((value) => value.sourceSessionId === sessionId);
+			const topicId = useCompanion((value) => matchesSource && value.active?.topic.sourceSessionId === sessionId ? value.active.topic.sessionId : void 0);
+			const board = useCompanion((value) => topicId === void 0 ? void 0 : value.active?.board);
+			const animations = useCompanion((value) => value.settings.boardAnimations ?? true);
 			const workspaceRef = (0, react.useRef)(null);
 			const [compact, setCompact] = (0, react.useState)(false);
 			(0, react.useLayoutEffect)(() => {
@@ -39306,14 +38225,13 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				observer.observe(workspace);
 				return () => observer.disconnect();
 			}, []);
-			(0, react.useEffect)(() => companion.retainVisible(), [companion]);
-			const active = snapshot.sourceSessionId === sessionId && snapshot.active?.topic.sourceSessionId === sessionId ? snapshot.active : null;
+			(0, react.useEffect)(() => matchesSource ? companion.retainVisible() : void 0, [matchesSource, companion]);
 			const quote = (element) => {
-				if (active === null) return;
-				bus.requestBoardCitation(active.topic.sessionId, boardCitationPrompt(element));
+				if (topicId === void 0) return;
+				bus.requestBoardCitation(topicId, boardCitationPrompt(element));
 				openPanel();
 			};
-			if (active === null) return (0, react_jsx_runtime.jsx)("div", {
+			if (topicId === void 0) return (0, react_jsx_runtime.jsx)("div", {
 				ref: workspaceRef,
 				className: BoardView_module_css_default.workspaceBoard,
 				children: (0, react_jsx_runtime.jsxs)("section", {
@@ -39326,9 +38244,9 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				ref: workspaceRef,
 				className: BoardView_module_css_default.workspaceBoard,
 				children: (0, react_jsx_runtime.jsx)(BoardView, {
-					sessionId: active.topic.sessionId,
-					snapshot: active.board,
-					animations: snapshot.settings.boardAnimations ?? true,
+					sessionId: topicId,
+					snapshot: board,
+					animations,
 					compact,
 					onQuoteElement: quote
 				})
@@ -40071,7 +38989,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		}
 		//#endregion
 		//#region \0dsh-css:src/client/components/CiteCiter.module.css.mjs
-		const css$26 = "body:has([role=dialog][aria-modal=true]) .p2EjMq_dock{visibility:hidden;pointer-events:none}[data-rightbar-fullscreen] .p2EjMq_dock{visibility:hidden;pointer-events:none}[data-citeciter-layout=columns]{grid-template-columns:var(--citeciter-host-columns) var(--citeciter-dock-width)!important;transition:none!important}[data-citeciter-layout=columns]>[data-side=rightbar]{translate:calc(-1 * var(--citeciter-dock-width)) 0}[data-citeciter-covered]{visibility:hidden;pointer-events:none}.p2EjMq_dock{-webkit-app-region:no-drag;z-index:1;box-sizing:border-box;width:clamp(360px, var(--citeciter-panel-width), calc(100vw - 24px));min-width:0;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,system-ui, -apple-system, \"Segoe UI\", \"Microsoft YaHei\", sans-serif);background:var(--dsw-alias-bg-base,#fff);border-left:.5px solid var(--dsw-alias-border-l3,#e4e7ec);pointer-events:auto;display:block;position:absolute;top:0;bottom:0;right:0;overflow:visible;container-type:inline-size}.p2EjMq_dock[data-arrangement=page]{border-top:.5px solid var(--dsw-alias-border-l3,#e4e7ec);border-left:0}.p2EjMq_dock[data-arrangement=suspended]{visibility:hidden;pointer-events:none}.p2EjMq_dock.p2EjMq_floating{z-index:500;border-radius:var(--dsw-radius-panel,12px);width:min(520px,100vw - 32px);height:min(720px,100vh - 100px);box-shadow:var(--dsw-elevation-prominent,0 0 0 .5px #0000001f, 0 3px 8px #0000000a, 0 0 20px #0000000d);border:0;animation:.16s ease-out p2EjMq_citerFloatIn;position:fixed;top:72px;bottom:auto;right:24px;overflow:hidden}@keyframes p2EjMq_citerFloatIn{0%{opacity:0;translate:0 6px}to{opacity:1;translate:0}}.p2EjMq_dock[data-arrangement=unsupported]{border-radius:var(--dsw-radius-lg,10px);width:min(360px,100% - 24px);height:auto;box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);border:0;padding:12px 16px;top:auto;bottom:12px;right:12px}.p2EjMq_dock[data-arrangement=unsupported] .p2EjMq_dockBody,.p2EjMq_fullscreenNotice{display:none}body:has([data-rightbar-fullscreen]) .p2EjMq_fullscreenNotice{z-index:501;box-sizing:border-box;max-width:calc(100vw - 32px);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,#fff));border-radius:var(--dsw-radius-lg,10px);box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);pointer-events:auto;padding:8px 12px;display:block;position:fixed;bottom:16px;left:16px}.p2EjMq_fullscreenNotice button{color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary));font:inherit;cursor:pointer;background:0 0;border:0;padding:0}[data-rightbar-fullscreen] .p2EjMq_floating{visibility:visible;pointer-events:auto}body:has([role=dialog][aria-modal=true]) .p2EjMq_floating,body:has([role=dialog][aria-modal=true]) .p2EjMq_fullscreenNotice{visibility:hidden;pointer-events:none}.p2EjMq_layoutNotice{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:0}.p2EjMq_usageBar{flex:none;justify-content:center;min-width:0;padding:0 16px 8px;display:flex;overflow:hidden}.p2EjMq_tabPanel{box-sizing:border-box;width:100%;min-width:0;height:100%;min-height:0;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,system-ui, -apple-system, \"Segoe UI\", \"Microsoft YaHei\", sans-serif);background:var(--dsw-alias-bg-base,#fff);grid-template-columns:minmax(0,1fr);display:grid;position:relative;overflow:hidden;container:p2EjMq_citer-tab/size}@container p2EjMq_citer-tab (height<=440px){.p2EjMq_contextBar,.p2EjMq_contextSource,.p2EjMq_usageBar{display:none}}.p2EjMq_dockBody{grid-template-columns:minmax(0,1fr);width:100%;min-width:0;height:100%;min-height:0;display:grid;overflow:hidden}.p2EjMq_resizeHandle{z-index:3;cursor:col-resize;touch-action:none;width:10px;position:absolute;top:0;bottom:0;left:-5px}.p2EjMq_resizeHandle:after{content:\"\";background:0 0;border-radius:2px;width:2px;height:40px;transition:background .12s;position:absolute;top:50%;left:4px;transform:translateY(-50%)}.p2EjMq_resizeHandle:hover:after,.p2EjMq_resizeHandle:focus-visible:after{background:var(--dsw-alias-scrollbar-hover-l2,var(--dsw-alias-border-l3,#c9ced8))}.p2EjMq_dockTarget{z-index:9999;background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#3478f6) 10%, transparent);border:2px dashed var(--dsw-alias-state-business-primary,#3478f6);border-radius:var(--dsw-radius-xl,16px);pointer-events:none;width:72px;position:fixed;top:48px;bottom:16px;right:8px}.p2EjMq_learningWorkspace{background:var(--dsw-alias-bg-base,#fff);flex-direction:column;min-width:0;min-height:0;display:flex;overflow:hidden}.p2EjMq_emptyState{box-sizing:border-box;flex-direction:column;flex:1;justify-content:safe center;align-items:center;gap:8px;min-height:0;padding:24px clamp(12px,5%,32px);display:flex;overflow-y:auto}.p2EjMq_startPage{overflow-wrap:anywhere;width:min(100%,440px);margin-block:auto}.p2EjMq_emptyMascot{corner-shape:round;border-radius:50%;width:52px;height:52px;margin-bottom:12px}.p2EjMq_emptyState h2{color:var(--dsw-alias-label-primary);text-wrap:balance;margin:0;font-size:20px;font-weight:600;line-height:1.35}.p2EjMq_startPage>p{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:6px 0 18px}.p2EjMq_emptyActions{flex-wrap:wrap;gap:8px;display:flex}.p2EjMq_recent{border-top:.5px solid var(--dsw-alias-border-l3);margin-top:26px;padding-top:12px}.p2EjMq_recentHeading{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);flex-wrap:wrap;justify-content:space-between;align-items:center;padding:0 10px 4px;display:flex}.p2EjMq_recentHeading button{color:inherit;font:inherit;cursor:pointer;background:0 0;border:none;padding:5px 0}.p2EjMq_recentHeading button:hover{color:var(--dsw-alias-state-business-primary)}.p2EjMq_startPage>[role=alert]{margin-top:8px}.p2EjMq_contextBar{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;padding:6px 16px}.p2EjMq_contextBar summary{cursor:pointer;align-items:center;gap:12px;min-width:0;display:flex}.p2EjMq_contextBar summary::-webkit-details-marker{display:none}.p2EjMq_contextBar summary:before{content:\"\";border-bottom:1.5px solid;border-right:1.5px solid;flex:none;width:5px;height:5px;margin:0 1px 0 2px;transition:transform .12s;transform:rotate(-45deg)}.p2EjMq_contextBar[open] summary:before{transform:rotate(45deg)}.p2EjMq_contextQuote{white-space:nowrap;text-overflow:ellipsis;flex:1;min-width:0;overflow:hidden}.p2EjMq_contextBar blockquote{max-height:120px;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;border-left:2px solid var(--dsw-alias-border-l3,#d9dde5);margin:6px 0 2px;padding-left:10px;overflow:auto}.p2EjMq_dock[data-arrangement=page] .p2EjMq_contextBar blockquote{max-height:60px}.p2EjMq_panelNotice{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-label-secondary));font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);background:var(--dsw-alias-state-warn-tertiary,transparent);border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;margin:0;padding:6px 16px}.p2EjMq_views{border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;gap:24px;padding:8px 16px 0;display:flex}.p2EjMq_views button{color:var(--dsw-alias-label-tertiary);cursor:pointer;background:0 0;border:0;padding:0 0 8px;font-size:13px;font-weight:500;line-height:16px;position:relative}.p2EjMq_views button:after{content:\"\";border-radius:2px;height:2px;position:absolute;bottom:-1px;left:0;right:0}.p2EjMq_views button[aria-selected=true]{color:var(--dsw-alias-state-business-primary)}.p2EjMq_views button[aria-selected=true]:after{background:var(--dsw-alias-state-business-primary)}.p2EjMq_documentTab{gap:4px;min-width:0;max-width:50%;display:inline-flex}.p2EjMq_documentTab>button[role=tab]{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.p2EjMq_views .p2EjMq_documentClose{color:var(--dsw-alias-label-tertiary);padding:0 2px 8px;font-size:15px;font-weight:400}.p2EjMq_views .p2EjMq_documentClose:after{display:none}.p2EjMq_views .p2EjMq_documentClose:hover{color:var(--dsw-alias-label-primary)}.p2EjMq_documentPane{flex:1;min-height:0;overflow:hidden}.p2EjMq_contextSource{min-width:0;max-width:55%;color:var(--dsw-alias-label-tertiary);flex:0 auto;align-items:center;gap:8px;display:flex}.p2EjMq_contextSource>span{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}.p2EjMq_contextSource>button{color:var(--dsw-alias-state-business-primary);font:inherit;cursor:pointer;background:0 0;border:0;flex:none;padding:0}.p2EjMq_contextSource>button:hover{text-decoration:underline}.p2EjMq_contextSource>button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}.p2EjMq_transcript{overflow-anchor:none;flex-direction:column;flex:1;gap:16px;min-height:0;padding:16px clamp(12px,4%,24px) 24px;display:flex;position:relative;overflow:hidden auto}.p2EjMq_transcript>[data-row=process]+[data-row=process]{margin-top:-12px}.p2EjMq_assistantTurn,.p2EjMq_userTurn,.p2EjMq_errorTurn{overflow-wrap:anywhere;min-width:0;font-size:var(--dsh-content-font-size,14px);line-height:calc(22px + var(--dsh-content-font-delta,0px))}.p2EjMq_userTurn{box-sizing:border-box;max-width:86%;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-bubble,#f1f3f7);border-radius:var(--dsw-radius-xl,16px);align-self:flex-end;padding:10px 16px}.p2EjMq_assistantTurn p,.p2EjMq_userTurn p,.p2EjMq_errorTurn p{margin-top:0;margin-bottom:8px}.p2EjMq_errorTurn,.p2EjMq_panelError{color:var(--dsw-alias-state-error-primary,#c93f3f);background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#c93f3f) 6%, transparent);border-radius:var(--dsw-radius-md,8px)}.p2EjMq_errorTurn{padding:8px 12px}.p2EjMq_errorTurn>p:last-child{margin-bottom:0}.p2EjMq_errorTurn strong{font-weight:500}.p2EjMq_errorTurn[data-status=stopped]{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);background:0 0;padding:0}.p2EjMq_errorNote{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px)}.p2EjMq_errorTurn details{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-top:4px}.p2EjMq_errorTurn pre{white-space:pre-wrap;max-height:160px;margin:4px 0 0;overflow:auto}.p2EjMq_panelError{overflow-wrap:anywhere;font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:0;padding:8px 12px}.p2EjMq_flowDisclosure{min-width:0;color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px)}.p2EjMq_flowRow,.p2EjMq_flowRowRunning{min-width:0;height:calc(24px + var(--dsh-content-font-delta,0px));align-items:center;display:flex;position:relative;overflow:hidden}.p2EjMq_flowRowRunning:after{content:\"\";pointer-events:none;background:linear-gradient(90deg, transparent 20%, color-mix(in srgb, var(--dsw-alias-bg-base,#fff) 60%, transparent) 48%, transparent 76%);animation:1.7s linear infinite p2EjMq_citeciterSweep;position:absolute;inset:0;transform:translate(-100%)}@keyframes p2EjMq_citeciterSweep{to{transform:translate(100%)}}.p2EjMq_flowDot{color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary));flex:none;margin:0 6px}.p2EjMq_flowSummary{min-width:0;color:var(--dsw-alias-label-tertiary);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.p2EjMq_toolPreview{background:var(--dsw-alias-markdown-code-block,var(--dsw-specific-bubble,#f5f6f8));border-radius:var(--dsw-radius-md,8px);gap:6px;max-height:360px;margin:4px 0 4px 22px;padding:8px 10px;display:grid;overflow:auto}.p2EjMq_toolPreview>strong{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);font-weight:500}.p2EjMq_toolPreview pre{overflow-wrap:anywhere;font:12px/18px var(--dsw-font-mono,ui-monospace, SFMono-Regular, Menlo, monospace);white-space:pre-wrap;margin:0}.p2EjMq_loadingCard{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);align-self:flex-start}.p2EjMq_nextQuestions{border:0;flex-wrap:wrap;gap:6px;min-width:0;margin:10px 0 0;padding:0;display:flex}.p2EjMq_transcript>.p2EjMq_nextQuestions{margin-top:auto}.p2EjMq_nextQuestions legend{width:100%;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-bottom:6px;padding:0}.p2EjMq_nextQuestions button{color:var(--dsw-alias-label-secondary);text-align:left;border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);cursor:pointer;background:0 0;padding:4px 10px}.p2EjMq_nextQuestions button:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_nextQuestions button:disabled{cursor:default;opacity:.4}.p2EjMq_questionFrame{color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-layer-1,#fff));border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-panel,12px);box-shadow:var(--dsw-elevation-soft,0 1px 4px #0000000f);flex:none;margin:0 12px 12px;padding:12px}.p2EjMq_questionHeader{color:var(--dsw-alias-label-secondary);grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:8px;display:grid}.p2EjMq_questionHeader>div{flex-direction:column;gap:2px;min-width:0;display:flex}.p2EjMq_questionHeader span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif)}.p2EjMq_questionHeader strong{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:500;line-height:22px}.p2EjMq_questionOptions{gap:6px;margin-top:10px;display:grid}.p2EjMq_questionOptions>button{color:inherit;text-align:left;border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-md,8px);cursor:pointer;background:0 0;grid-template-columns:20px minmax(0,1fr);align-items:start;gap:8px;padding:8px 10px;display:grid}.p2EjMq_questionOptions>button:hover{background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_questionOptions>button[data-selected]{background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#3478f6) 8%, transparent);border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_questionOptions>button>span:first-child{width:20px;height:20px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-xs,4px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);place-items:center;display:grid}.p2EjMq_questionOptions>button>span:last-child{flex-direction:column;min-width:0;display:flex}.p2EjMq_questionOptions strong{font:var(--dsw-font-xs-strong-13,500 13px/20px system-ui, sans-serif)}.p2EjMq_questionOptions small{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-top:2px}.p2EjMq_questionCustom{box-sizing:border-box;resize:vertical;width:100%;color:inherit;background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);outline:0;margin-top:8px;padding:8px 10px}.p2EjMq_questionCustom:focus{border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_questionFooter{align-items:center;gap:6px;margin-top:10px;display:flex}.p2EjMq_questionFooter span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);flex:1}.p2EjMq_questionFooter button{height:28px;color:var(--dsw-alias-label-secondary);border-radius:var(--dsw-radius-sm,6px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);cursor:pointer;background:0 0;border:0;padding:0 10px}.p2EjMq_questionFooter button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_questionFooter button:last-child{color:var(--dsw-alias-label-primary-foreground,#fff);background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-state-business-primary,#3478f6))}.p2EjMq_questionFooter button:last-child:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-state-business-primary,#3478f6))}.p2EjMq_questionFooter button:disabled{cursor:default;opacity:.4}.p2EjMq_richAnswer{min-width:0}.p2EjMq_richFigure{background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);margin:10px 0;overflow:hidden}.p2EjMq_richSvg{width:auto;max-width:100%;height:auto;display:block}.p2EjMq_richHtml{border:0;width:100%;min-height:240px;display:block}.p2EjMq_deleteForm{flex-direction:column;gap:12px;width:100%;min-width:0;display:flex}.p2EjMq_deleteForm input{box-sizing:border-box;width:100%;height:36px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-base,#fff));border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);outline:none;padding:0 10px}.p2EjMq_deleteForm input:focus{border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_deleteForm code{overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-markdown-code-block,var(--dsw-specific-bubble,#f5f7fa));border-radius:var(--dsw-radius-md,8px);font:12px/18px var(--dsw-font-mono,ui-monospace, monospace);user-select:all;padding:8px 10px}.p2EjMq_modalError{color:var(--dsw-alias-state-error-primary,#c93f3f);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif)}.p2EjMq_deleteAction{color:var(--dsw-alias-state-error-primary,#c93f3f)!important}@media (prefers-reduced-motion:reduce){.p2EjMq_dock.p2EjMq_floating,.p2EjMq_flowRowRunning:after{animation:none}}";
+		const css$26 = "body:has([role=dialog][aria-modal=true]) .p2EjMq_dock{visibility:hidden;pointer-events:none}[data-rightbar-fullscreen] .p2EjMq_dock{visibility:hidden;pointer-events:none}[data-citeciter-layout=columns]{grid-template-columns:var(--citeciter-host-columns) var(--citeciter-dock-width)!important;transition:none!important}[data-citeciter-layout=columns]>[data-side=rightbar]{translate:calc(-1 * var(--citeciter-dock-width)) 0}[data-citeciter-covered]{visibility:hidden;pointer-events:none}.p2EjMq_dock{-webkit-app-region:no-drag;z-index:1;box-sizing:border-box;width:clamp(360px, var(--citeciter-panel-width), calc(100vw - 24px));min-width:0;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,system-ui, -apple-system, \"Segoe UI\", \"Microsoft YaHei\", sans-serif);background:var(--dsw-alias-bg-base,#fff);border-left:.5px solid var(--dsw-alias-border-l3,#e4e7ec);pointer-events:auto;display:block;position:absolute;top:0;bottom:0;right:0;overflow:visible;container-type:inline-size}.p2EjMq_dock[data-arrangement=page]{border-top:.5px solid var(--dsw-alias-border-l3,#e4e7ec);border-left:0}.p2EjMq_dock[data-arrangement=suspended]{visibility:hidden;pointer-events:none}.p2EjMq_dock.p2EjMq_floating{z-index:500;border-radius:var(--dsw-radius-panel,12px);width:min(520px,100vw - 32px);height:min(720px,100vh - 100px);box-shadow:var(--dsw-elevation-prominent,0 0 0 .5px #0000001f, 0 3px 8px #0000000a, 0 0 20px #0000000d);border:0;animation:.16s ease-out p2EjMq_citerFloatIn;position:fixed;top:72px;bottom:auto;right:24px;overflow:hidden}@keyframes p2EjMq_citerFloatIn{0%{opacity:0;translate:0 6px}to{opacity:1;translate:0}}.p2EjMq_dock[data-arrangement=unsupported]{border-radius:var(--dsw-radius-lg,10px);width:min(360px,100% - 24px);height:auto;box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);border:0;padding:12px 16px;top:auto;bottom:12px;right:12px}.p2EjMq_dock[data-arrangement=unsupported] .p2EjMq_dockBody,.p2EjMq_fullscreenNotice{display:none}body:has([data-rightbar-fullscreen]) .p2EjMq_fullscreenNotice{z-index:501;box-sizing:border-box;max-width:calc(100vw - 32px);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,#fff));border-radius:var(--dsw-radius-lg,10px);box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);pointer-events:auto;padding:8px 12px;display:block;position:fixed;bottom:16px;left:16px}.p2EjMq_fullscreenNotice button{color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary));font:inherit;cursor:pointer;background:0 0;border:0;padding:0}[data-rightbar-fullscreen] .p2EjMq_floating{visibility:visible;pointer-events:auto}body:has([role=dialog][aria-modal=true]) .p2EjMq_floating,body:has([role=dialog][aria-modal=true]) .p2EjMq_fullscreenNotice{visibility:hidden;pointer-events:none}.p2EjMq_layoutNotice{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:0}.p2EjMq_usageBar{flex:none;justify-content:center;min-width:0;padding:0 16px 8px;display:flex;overflow:hidden}.p2EjMq_tabPanel{box-sizing:border-box;width:100%;min-width:0;height:100%;min-height:0;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,system-ui, -apple-system, \"Segoe UI\", \"Microsoft YaHei\", sans-serif);background:var(--dsw-alias-bg-base,#fff);contain:size style;grid-template-columns:minmax(0,1fr);display:grid;position:relative;overflow:hidden}.p2EjMq_tabPanel[data-short] .p2EjMq_contextBar,.p2EjMq_tabPanel[data-short] .p2EjMq_usageBar{display:none}.p2EjMq_dockBody{grid-template-columns:minmax(0,1fr);width:100%;min-width:0;height:100%;min-height:0;display:grid;overflow:hidden}.p2EjMq_resizeHandle{z-index:3;cursor:col-resize;touch-action:none;width:10px;position:absolute;top:0;bottom:0;left:-5px}.p2EjMq_resizeHandle:after{content:\"\";background:0 0;border-radius:2px;width:2px;height:40px;transition:background .12s;position:absolute;top:50%;left:4px;transform:translateY(-50%)}.p2EjMq_resizeHandle:hover:after,.p2EjMq_resizeHandle:focus-visible:after{background:var(--dsw-alias-scrollbar-hover-l2,var(--dsw-alias-border-l3,#c9ced8))}.p2EjMq_dockTarget{z-index:9999;background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#3478f6) 10%, transparent);border:2px dashed var(--dsw-alias-state-business-primary,#3478f6);border-radius:var(--dsw-radius-xl,16px);pointer-events:none;width:72px;position:fixed;top:48px;bottom:16px;right:8px}.p2EjMq_learningWorkspace{background:var(--dsw-alias-bg-base,#fff);flex-direction:column;min-width:0;min-height:0;display:flex;overflow:hidden}.p2EjMq_emptyState{box-sizing:border-box;flex-direction:column;flex:1;justify-content:safe center;align-items:center;gap:8px;min-height:0;padding:24px clamp(12px,5%,32px);display:flex;overflow-y:auto}.p2EjMq_startPage{overflow-wrap:anywhere;width:min(100%,440px);margin-block:auto}.p2EjMq_emptyMascot{corner-shape:round;border-radius:50%;width:52px;height:52px;margin-bottom:12px}.p2EjMq_emptyState h2{color:var(--dsw-alias-label-primary);text-wrap:balance;margin:0;font-size:20px;font-weight:600;line-height:1.35}.p2EjMq_startPage>p{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:6px 0 18px}.p2EjMq_emptyActions{flex-wrap:wrap;gap:8px;display:flex}.p2EjMq_recent{border-top:.5px solid var(--dsw-alias-border-l3);margin-top:26px;padding-top:12px}.p2EjMq_recentHeading{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);flex-wrap:wrap;justify-content:space-between;align-items:center;padding:0 10px 4px;display:flex}.p2EjMq_recentHeading button{color:inherit;font:inherit;cursor:pointer;background:0 0;border:none;padding:5px 0}.p2EjMq_recentHeading button:hover{color:var(--dsw-alias-state-business-primary)}.p2EjMq_startPage>[role=alert]{margin-top:8px}.p2EjMq_contextBar{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;padding:6px 16px}.p2EjMq_contextBar summary{cursor:pointer;align-items:center;gap:12px;min-width:0;display:flex}.p2EjMq_contextBar summary::-webkit-details-marker{display:none}.p2EjMq_contextBar summary:before{content:\"\";border-bottom:1.5px solid;border-right:1.5px solid;flex:none;width:5px;height:5px;margin:0 1px 0 2px;transition:transform .12s;transform:rotate(-45deg)}.p2EjMq_contextBar[open] summary:before{transform:rotate(45deg)}.p2EjMq_contextQuote{white-space:nowrap;text-overflow:ellipsis;flex:1;min-width:0;overflow:hidden}.p2EjMq_contextBar blockquote{max-height:120px;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;border-left:2px solid var(--dsw-alias-border-l3,#d9dde5);margin:6px 0 2px;padding-left:10px;overflow:auto}.p2EjMq_dock[data-arrangement=page] .p2EjMq_contextBar blockquote{max-height:60px}.p2EjMq_panelNotice{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-label-secondary));font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);background:var(--dsw-alias-state-warn-tertiary,transparent);border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;margin:0;padding:6px 16px}.p2EjMq_views{border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;gap:24px;padding:8px 16px 0;display:flex}.p2EjMq_views button{color:var(--dsw-alias-label-tertiary);cursor:pointer;background:0 0;border:0;padding:0 0 8px;font-size:13px;font-weight:500;line-height:16px;position:relative}.p2EjMq_views button:after{content:\"\";border-radius:2px;height:2px;position:absolute;bottom:-1px;left:0;right:0}.p2EjMq_views button[aria-selected=true]{color:var(--dsw-alias-state-business-primary)}.p2EjMq_views button[aria-selected=true]:after{background:var(--dsw-alias-state-business-primary)}.p2EjMq_documentTab{gap:4px;min-width:0;max-width:50%;display:inline-flex}.p2EjMq_documentTab>button[role=tab]{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.p2EjMq_views .p2EjMq_documentClose{color:var(--dsw-alias-label-tertiary);padding:0 2px 8px;font-size:15px;font-weight:400}.p2EjMq_views .p2EjMq_documentClose:after{display:none}.p2EjMq_views .p2EjMq_documentClose:hover{color:var(--dsw-alias-label-primary)}.p2EjMq_documentPane{flex:1;min-height:0;overflow:hidden}.p2EjMq_contextSource{min-width:0;max-width:55%;color:var(--dsw-alias-label-tertiary);flex:0 auto;align-items:center;gap:8px;display:flex}.p2EjMq_contextSource>span{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}.p2EjMq_contextSource>button{color:var(--dsw-alias-state-business-primary);font:inherit;cursor:pointer;background:0 0;border:0;flex:none;padding:0}.p2EjMq_contextSource>button:hover{text-decoration:underline}.p2EjMq_contextSource>button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}.p2EjMq_transcript{overflow-anchor:none;flex-direction:column;flex:1;gap:16px;min-height:0;padding:16px clamp(12px,4%,24px) 24px;display:flex;position:relative;overflow:hidden auto}.p2EjMq_transcript>[data-row=process]+[data-row=process]{margin-top:-12px}.p2EjMq_assistantTurn,.p2EjMq_userTurn,.p2EjMq_errorTurn{overflow-wrap:anywhere;min-width:0;font-size:var(--dsh-content-font-size,14px);line-height:calc(22px + var(--dsh-content-font-delta,0px))}.p2EjMq_userTurn{box-sizing:border-box;max-width:86%;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-bubble,#f1f3f7);border-radius:var(--dsw-radius-xl,16px);align-self:flex-end;padding:10px 16px}.p2EjMq_assistantTurn p,.p2EjMq_userTurn p,.p2EjMq_errorTurn p{margin-top:0;margin-bottom:8px}.p2EjMq_errorTurn,.p2EjMq_panelError{color:var(--dsw-alias-state-error-primary,#c93f3f);background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#c93f3f) 6%, transparent);border-radius:var(--dsw-radius-md,8px)}.p2EjMq_errorTurn{padding:8px 12px}.p2EjMq_errorTurn>p:last-child{margin-bottom:0}.p2EjMq_errorTurn strong{font-weight:500}.p2EjMq_errorTurn[data-status=stopped]{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);background:0 0;padding:0}.p2EjMq_errorNote{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px)}.p2EjMq_errorTurn details{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-top:4px}.p2EjMq_errorTurn pre{white-space:pre-wrap;max-height:160px;margin:4px 0 0;overflow:auto}.p2EjMq_panelError{overflow-wrap:anywhere;font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:0;padding:8px 12px}.p2EjMq_flowDisclosure{min-width:0;color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px)}.p2EjMq_flowRow,.p2EjMq_flowRowRunning{min-width:0;height:calc(24px + var(--dsh-content-font-delta,0px));align-items:center;display:flex;position:relative;overflow:hidden}.p2EjMq_flowRowRunning:after{content:\"\";pointer-events:none;background:linear-gradient(90deg, transparent 20%, color-mix(in srgb, var(--dsw-alias-bg-base,#fff) 60%, transparent) 48%, transparent 76%);animation:1.7s linear infinite p2EjMq_citeciterSweep;position:absolute;inset:0;transform:translate(-100%)}@keyframes p2EjMq_citeciterSweep{to{transform:translate(100%)}}.p2EjMq_flowDot{color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary));flex:none;margin:0 6px}.p2EjMq_flowSummary{min-width:0;color:var(--dsw-alias-label-tertiary);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.p2EjMq_toolPreview{background:var(--dsw-alias-markdown-code-block,var(--dsw-specific-bubble,#f5f6f8));border-radius:var(--dsw-radius-md,8px);gap:6px;max-height:360px;margin:4px 0 4px 22px;padding:8px 10px;display:grid;overflow:auto}.p2EjMq_toolPreview>strong{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);font-weight:500}.p2EjMq_toolPreview pre{overflow-wrap:anywhere;font:12px/18px var(--dsw-font-mono,ui-monospace, SFMono-Regular, Menlo, monospace);white-space:pre-wrap;margin:0}.p2EjMq_loadingCard{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);align-self:flex-start}.p2EjMq_nextQuestions{border:0;flex-wrap:wrap;gap:6px;min-width:0;margin:10px 0 0;padding:0;display:flex}.p2EjMq_transcript>.p2EjMq_nextQuestions{margin-top:auto}.p2EjMq_nextQuestions legend{width:100%;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-bottom:6px;padding:0}.p2EjMq_nextQuestions button{color:var(--dsw-alias-label-secondary);text-align:left;border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);cursor:pointer;background:0 0;padding:4px 10px}.p2EjMq_nextQuestions button:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_nextQuestions button:disabled{cursor:default;opacity:.4}.p2EjMq_questionFrame{color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-layer-1,#fff));border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-panel,12px);box-shadow:var(--dsw-elevation-soft,0 1px 4px #0000000f);flex:none;margin:0 12px 12px;padding:12px}.p2EjMq_questionHeader{color:var(--dsw-alias-label-secondary);grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:8px;display:grid}.p2EjMq_questionHeader>div{flex-direction:column;gap:2px;min-width:0;display:flex}.p2EjMq_questionHeader span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif)}.p2EjMq_questionHeader strong{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:500;line-height:22px}.p2EjMq_questionOptions{gap:6px;margin-top:10px;display:grid}.p2EjMq_questionOptions>button{color:inherit;text-align:left;border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-md,8px);cursor:pointer;background:0 0;grid-template-columns:20px minmax(0,1fr);align-items:start;gap:8px;padding:8px 10px;display:grid}.p2EjMq_questionOptions>button:hover{background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_questionOptions>button[data-selected]{background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#3478f6) 8%, transparent);border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_questionOptions>button>span:first-child{width:20px;height:20px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-xs,4px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);place-items:center;display:grid}.p2EjMq_questionOptions>button>span:last-child{flex-direction:column;min-width:0;display:flex}.p2EjMq_questionOptions strong{font:var(--dsw-font-xs-strong-13,500 13px/20px system-ui, sans-serif)}.p2EjMq_questionOptions small{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-top:2px}.p2EjMq_questionCustom{box-sizing:border-box;resize:vertical;width:100%;color:inherit;background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);outline:0;margin-top:8px;padding:8px 10px}.p2EjMq_questionCustom:focus{border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_questionFooter{align-items:center;gap:6px;margin-top:10px;display:flex}.p2EjMq_questionFooter span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);flex:1}.p2EjMq_questionFooter button{height:28px;color:var(--dsw-alias-label-secondary);border-radius:var(--dsw-radius-sm,6px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);cursor:pointer;background:0 0;border:0;padding:0 10px}.p2EjMq_questionFooter button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_questionFooter button:last-child{color:var(--dsw-alias-label-primary-foreground,#fff);background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-state-business-primary,#3478f6))}.p2EjMq_questionFooter button:last-child:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-state-business-primary,#3478f6))}.p2EjMq_questionFooter button:disabled{cursor:default;opacity:.4}.p2EjMq_richAnswer{min-width:0}.p2EjMq_richFigure{background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);margin:10px 0;overflow:hidden}.p2EjMq_richSvg{width:auto;max-width:100%;height:auto;display:block}.p2EjMq_richHtml{border:0;width:100%;min-height:240px;display:block}.p2EjMq_deleteForm{flex-direction:column;gap:12px;width:100%;min-width:0;display:flex}.p2EjMq_deleteForm input{box-sizing:border-box;width:100%;height:36px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-base,#fff));border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);outline:none;padding:0 10px}.p2EjMq_deleteForm input:focus{border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_deleteForm code{overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-markdown-code-block,var(--dsw-specific-bubble,#f5f7fa));border-radius:var(--dsw-radius-md,8px);font:12px/18px var(--dsw-font-mono,ui-monospace, monospace);user-select:all;padding:8px 10px}.p2EjMq_modalError{color:var(--dsw-alias-state-error-primary,#c93f3f);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif)}.p2EjMq_deleteAction{color:var(--dsw-alias-state-error-primary,#c93f3f)!important}@media (prefers-reduced-motion:reduce){.p2EjMq_dock.p2EjMq_floating,.p2EjMq_flowRowRunning:after{animation:none}}";
 		const tagId$26 = "@kirkchinese/dsh-citeciter/CiteCiter.module.css";
 		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=" + JSON.stringify(tagId$26) + "]") === null) {
 			const tag = document.createElement("style");
@@ -40083,7 +39001,6 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		var CiteCiter_module_css_default = {
 			"assistantTurn": "p2EjMq_assistantTurn",
 			"citeciterSweep": "p2EjMq_citeciterSweep",
-			"citer-tab": "p2EjMq_citer-tab",
 			"citerFloatIn": "p2EjMq_citerFloatIn",
 			"contextBar": "p2EjMq_contextBar",
 			"contextQuote": "p2EjMq_contextQuote",
@@ -40142,7 +39059,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		* @param props - response text and streaming flag.
 		* @returns isolated rich-answer element.
 		*/
-		function RichAnswer({ text, streaming }) {
+		const RichAnswer = (0, react.memo)(function RichAnswer({ text, streaming }) {
 			useLocale();
 			const markdownLabels = useMarkdownLabels();
 			const segments = (0, react.useMemo)(() => splitRichContent(text), [text]);
@@ -40179,7 +39096,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					}, key);
 				})
 			});
-		}
+		});
 		//#endregion
 		//#region \0dsh-css:src/client/components/ToolMessage.module.css.mjs
 		const css$25 = ".lS8PaG_flowDisclosure{min-width:0;color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px)}.lS8PaG_flowRow{min-width:0;height:calc(24px + var(--dsh-content-font-delta,0px));align-items:center;display:flex}.lS8PaG_flowDot{color:var(--dsw-alias-label-tertiary);flex:none;margin:0 6px}.lS8PaG_flowSummary{min-width:0;color:var(--dsw-alias-label-tertiary);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.lS8PaG_toolBody{min-width:0;margin:4px 0 4px 22px}.lS8PaG_genericBody{background:var(--dsw-alias-markdown-code-block);border-radius:var(--dsw-radius-md);gap:6px;max-height:360px;padding:8px 10px;display:grid;overflow:auto}.lS8PaG_genericBody>strong{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);font-weight:500}.lS8PaG_genericBody pre,.lS8PaG_recovery pre{overflow-wrap:anywhere;font:12px/18px var(--dsw-font-mono,ui-monospace, monospace);white-space:pre-wrap;margin:0}.lS8PaG_recovery{color:var(--dsw-alias-label-tertiary);margin-top:6px}.lS8PaG_recovery pre{max-height:240px;overflow:auto}.lS8PaG_childCalls{border-left:1px solid var(--dsw-alias-border-l3);gap:4px;margin-top:8px;padding-left:12px;display:grid}.lS8PaG_fileLink{max-width:100%;color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary));font:inherit;font-size:var(--dsh-content-font-size-secondary,13px);text-align:start;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;background:0 0;border:none;margin:0 0 6px;padding:0;display:inline-block;overflow:hidden}.lS8PaG_fileLink:hover{text-decoration:underline}";
@@ -40698,6 +39615,18 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			return panel?.closest("[data-shell-overlay]")?.parentElement ?? null;
 		}
 		/**
+		* Use the tab's settled content box. A height query can hide and restore the
+		* citation summary during grid sizing, repeatedly invalidating lists in Chromium.
+		* Only descendants change visibility; the host owns the tab's size.
+		*/
+		function observeTabHeight(tab) {
+			const observer = new ResizeObserver(([entry]) => {
+				if (entry !== void 0) tab.toggleAttribute("data-short", entry.contentRect.height <= 440);
+			});
+			observer.observe(tab);
+			return () => observer.disconnect();
+		}
+		/**
 		* Measure the host's real content row instead of reconstructing its grid rows.
 		* Official Desktop reserves Windows chrome with frame padding; newer hosts also
 		* own a shell.bottom row. The right column keeps the row's height even at zero
@@ -41212,6 +40141,162 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				text: question,
 				streaming: false
 			})] });
+		}
+		//#endregion
+		//#region lib/types/client/draft-merge.js
+		function edits(before, after) {
+			let start = 0;
+			let end = before.length;
+			let nextEnd = after.length;
+			while (start < end && start < nextEnd && before[start] === after[start]) start++;
+			while (end > start && nextEnd > start && before[end - 1] === after[nextEnd - 1]) {
+				end--;
+				nextEnd--;
+			}
+			if (start === end || start === nextEnd) return start === end && start === nextEnd ? [] : [{
+				start,
+				end,
+				text: after.slice(start, nextEnd).join("")
+			}];
+			const a = before.slice(start, end);
+			const b = after.slice(start, nextEnd);
+			const trace = [];
+			let frontier = /* @__PURE__ */ new Map([[1, 0]]);
+			let budget = 1e5;
+			for (let depth = 0; depth <= a.length + b.length; depth++) {
+				trace.push(new Map(frontier));
+				for (let diagonal = -depth; diagonal <= depth; diagonal += 2) {
+					if (--budget < 0) return [{
+						start,
+						end,
+						text: b.join("")
+					}];
+					const down = frontier.get(diagonal + 1) ?? -1;
+					const right = frontier.get(diagonal - 1) ?? -1;
+					let x = diagonal === -depth || diagonal !== depth && right < down ? down : right + 1;
+					let y = x - diagonal;
+					while (x < a.length && y < b.length && a[x] === b[y]) {
+						x++;
+						y++;
+						budget--;
+					}
+					frontier.set(diagonal, x);
+					if (x < a.length || y < b.length) continue;
+					const operations = [];
+					for (let step = depth; step >= 0; step--) {
+						const previous = trace[step];
+						const k = x - y;
+						const previousK = k === -step || k !== step && (previous.get(k - 1) ?? -1) < (previous.get(k + 1) ?? -1) ? k + 1 : k - 1;
+						const previousX = previous.get(previousK) ?? 0;
+						const previousY = previousX - previousK;
+						while (x > previousX && y > previousY) {
+							operations.push({
+								kind: "same",
+								text: a[--x]
+							});
+							y--;
+						}
+						if (step === 0) break;
+						if (x === previousX) operations.push({
+							kind: "insert",
+							text: b[--y]
+						});
+						else operations.push({
+							kind: "delete",
+							text: a[--x]
+						});
+					}
+					const result = [];
+					let position = start;
+					let edit;
+					for (const operation of operations.reverse()) {
+						if (operation.kind === "same") {
+							edit = void 0;
+							position++;
+							continue;
+						}
+						if (edit === void 0) {
+							edit = {
+								start: position,
+								end: position,
+								text: ""
+							};
+							result.push(edit);
+						}
+						if (operation.kind === "insert") edit.text += operation.text;
+						else edit.end = ++position;
+					}
+					return result;
+				}
+			}
+			return [];
+		}
+		function overlaps(a, b) {
+			if (a.start === a.end && b.start === b.end) return a.start === b.start;
+			if (a.start === a.end) return a.start >= b.start && a.start < b.end;
+			if (b.start === b.end) return b.start >= a.start && b.start < a.end;
+			return a.start < b.end && b.start < a.end;
+		}
+		/** Three-way text merge. Independent edits survive; overlapping edits use the operating window. Unicode code points remain intact. */
+		function mergeDraftText(base, local, remote, preferLocal) {
+			if (local === remote || remote === base) return local;
+			if (local === base) return remote;
+			const original = Array.from(base);
+			const preferred = edits(original, Array.from(preferLocal ? local : remote));
+			const other = edits(original, Array.from(preferLocal ? remote : local));
+			const merged = [...preferred, ...other.filter((edit) => !preferred.some((winner) => overlaps(edit, winner)))].sort((a, b) => a.start - b.start);
+			let result = "";
+			let offset = 0;
+			for (const edit of merged) {
+				result += original.slice(offset, edit.start).join("") + edit.text;
+				offset = edit.end;
+			}
+			return result + original.slice(offset).join("");
+		}
+		function choose(base, local, remote, preferLocal) {
+			if (JSON.stringify(local) === JSON.stringify(base)) return remote;
+			if (JSON.stringify(remote) === JSON.stringify(base)) return local;
+			return preferLocal ? local : remote;
+		}
+		function mergeItems(base, local, remote, preferLocal) {
+			const before = new Map(base.map((item) => [item.id, item]));
+			const ours = new Map(local.map((item) => [item.id, item]));
+			const theirs = new Map(remote.map((item) => [item.id, item]));
+			return [...new Set([...remote, ...local].map((item) => item.id))].flatMap((id) => {
+				const result = choose(before.get(id), ours.get(id), theirs.get(id), preferLocal);
+				return result === void 0 ? [] : [result];
+			});
+		}
+		/** Merge real attachment/reference identities; removal wins over an unchanged copy, never recreating a deleted reference. */
+		function mergeDraftContent(base, local, remote, preferLocal) {
+			return {
+				text: mergeDraftText(base.text, local.text, remote.text, preferLocal),
+				files: mergeItems(base.files, local.files, remote.files, preferLocal),
+				references: mergeItems(base.references, local.references, remote.references, preferLocal)
+			};
+		}
+		/** Merge independent questions and text edits; changing the selection keeps the whole answer atomic so single-choice and custom answers cannot be combined. */
+		function mergeQuestionDraft(base, local, remote, preferLocal) {
+			const answers = {};
+			for (const id of /* @__PURE__ */ new Set([...Object.keys(local.answers), ...Object.keys(remote.answers)])) {
+				const before = base.answers[id];
+				const ours = local.answers[id];
+				const theirs = remote.answers[id];
+				const result = ours === void 0 || theirs === void 0 ? choose(before, ours, theirs, preferLocal) : JSON.stringify(ours.selected) !== JSON.stringify(theirs.selected) ? choose(before ?? {
+					selected: [],
+					custom: ""
+				}, ours, theirs, preferLocal) : {
+					selected: ours.selected,
+					custom: mergeDraftText(before?.custom ?? "", ours.custom, theirs.custom, preferLocal)
+				};
+				if (result !== void 0) answers[id] = result;
+			}
+			return {
+				answers,
+				page: preferLocal ? local.page : choose(base.page, local.page, remote.page, false),
+				edited: local.edited || remote.edited,
+				held: local.held || remote.held
+			};
 		}
 		//#endregion
 		//#region lib/types/client/draft-controller.js
@@ -44260,8 +43345,10 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, useOverlay, useInteractions, useSubmission, useSessions, bus, companion, closePanel, documents, teacher, useLibrary, reportParseError, registerSurface, openFile, host = "overlay", tabVisible = true }) {
 			useLocale();
 			const overlay = useOverlay((value) => value);
-			const snapshot = useCompanion((value) => value);
-			const sessionRows = useSessions?.((value) => value.byId);
+			const inTab = host === "tab";
+			const open = inTab ? tabVisible : overlay.panelOpen && overlay.host === "overlay";
+			const snapshot = useCompanion((value) => open ? value : INITIAL_COMPANION_SNAPSHOT);
+			const sessionRows = useSessions?.((value) => open ? value.byId : void 0);
 			const sourceTitle = (sessionId) => sessionRows?.[sessionId]?.displayTitle;
 			const pendingInteraction = useInteractions((value) => snapshot.active === null ? void 0 : value.get(snapshot.active.topic.sessionId));
 			const draftKey = snapshot.active?.topic.sessionId ?? snapshot.sourceSessionId ?? "new";
@@ -44325,8 +43412,6 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				setTranscriptNode(node);
 			}, [transcript.ref]);
 			const modalReturnFocusRef = (0, react.useRef)(null);
-			const inTab = host === "tab";
-			const open = inTab ? true : overlay.panelOpen && overlay.host === "overlay";
 			const active = snapshot.active;
 			const activeTopicId = active?.topic.sessionId;
 			const activeSourceId = active?.topic.sourceSessionId;
@@ -44373,14 +43458,12 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			const drag = usePanelDrag(panelRef, floating, bus.setPresentation);
 			const floatPosition = drag.position;
 			const docked = !floating && dock?.mode === "columns";
-			const composerVisible = inTab ? tabVisible : open && (floating || docked || compact);
+			const composerVisible = open && (inTab || floating || docked || compact);
 			const composerFolded = false;
-			(0, react.useEffect)(() => open && (!inTab || tabVisible) ? companion.retainVisible() : void 0, [
-				companion,
-				open,
-				inTab,
-				tabVisible
-			]);
+			(0, react.useEffect)(() => {
+				if (inTab && open && panelRef.current !== null) return observeTabHeight(panelRef.current);
+			}, [inTab, open]);
+			(0, react.useEffect)(() => open ? companion.retainVisible() : void 0, [companion, open]);
 			(0, react.useEffect)(() => {
 				if (active !== null) drafts.ensure(active.topic.sessionId).catch(() => {});
 			}, [drafts, active?.topic.sessionId]);
@@ -44495,15 +43578,17 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					});
 				};
 			}, [modalTitle]);
+			if (!open) return null;
 			const visibleMessages = active?.messages.filter((message) => isTopicMessageVisible(message, { allContext })) ?? [];
 			const childCalls = /* @__PURE__ */ new Map();
 			const toolIds = new Set(visibleMessages.flatMap((message) => message.role === "tool" ? [message.id] : []));
 			for (const message of visibleMessages) {
 				if (message.role !== "tool" || message.parentCallId === void 0 || !toolIds.has(message.parentCallId)) continue;
-				childCalls.set(message.parentCallId, [...childCalls.get(message.parentCallId) ?? [], message]);
+				const siblings = childCalls.get(message.parentCallId);
+				if (siblings === void 0) childCalls.set(message.parentCallId, [message]);
+				else siblings.push(message);
 			}
 			const transcriptError = snapshot.error !== null && !visibleMessages.some((message) => message.role === "error" && message.text === snapshot.error) ? snapshot.error : null;
-			if (!open) return null;
 			const submit = (event, mode = delivery, retry = false) => {
 				event.preventDefault();
 				if (!canAsk || !draft.ready || draft.sending || snapshot.modelRouteSaving || snapshot.reasoningEffortSaving) return;
@@ -45658,7 +44743,9 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			const updateSnapshot = useUpdate((value) => value);
 			const settings = snapshot.settings;
 			const saving = snapshot.settingsSaveStatus === "saving";
-			(0, react.useEffect)(() => companion.retainVisible(), [companion]);
+			(0, react.useEffect)(() => {
+				companion.loadModels();
+			}, [companion]);
 			const [widthDraft, setWidthDraft] = (0, react.useState)(settings.panelWidthPercent);
 			const [shortcutDraft, setShortcutDraft] = (0, react.useState)(settings.shortcutOpenPanel ?? "");
 			const [shortcutError, setShortcutError] = (0, react.useState)(null);
@@ -48626,6 +47713,13 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		}
 		//#endregion
 		//#region lib/types/client/types.js
+		/** Saved DSH tabs start at navigation revision zero. Only a live open (including the guide)
+		* can mount the workspace or hand it off to the standalone panel. */
+		function panelTabMode(revision, visible, standalone) {
+			if (revision === 0) return "close";
+			if (!visible) return "hidden";
+			return standalone ? "overlay" : "tab";
+		}
 		/** Observable panel presentation and board-citation requests; gestures have their own controller. */
 		var CiteBus = class {
 			reportListenerError;
@@ -48783,6 +47877,970 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				}
 			}
 		};
+		//#endregion
+		//#region lib/types/client/citer-session-face.js
+		/**
+		* History fields DSH 0.2.2-rc.3 added to the session snapshot. Citer's transcript is always complete, so its
+		* native face never pages; spread rather than written inline so earlier snapshot types accept the literal.
+		*/
+		const COMPLETE_HISTORY = {
+			historyWasPartial: false,
+			historyLoadStatus: "idle"
+		};
+		/** Own the published SessionFace contract for Citer navigation. Sending, uploads and inbox mutations remain native DSH operations. */
+		var CiterSessionFace = class {
+			ctx;
+			sessionId;
+			onDeleted;
+			store;
+			pending = /* @__PURE__ */ new Map();
+			lifetime = new AbortController();
+			emptyProjection = (0, _deepseek_ai_dsh_client_store.createSnapshotStore)(void 0);
+			projections = { faceOf: (_key) => this.emptyProjection };
+			observers = 0;
+			timer;
+			refreshing;
+			nextRequestId;
+			/** Use the draft's durable identity for this explicit send, including retries after restart. */
+			prepareSubmission(requestId) {
+				this.nextRequestId = requestId;
+			}
+			constructor(ctx, sessionId, onDeleted) {
+				this.ctx = ctx;
+				this.sessionId = sessionId;
+				this.onDeleted = onDeleted;
+				this.store = (0, _deepseek_ai_dsh_client_store.createSnapshotStore)({
+					sessionId,
+					queue: [],
+					pendingSubmissions: [],
+					running: false,
+					subagent: null,
+					removed: false,
+					openState: "cold",
+					openError: null,
+					hasMore: false,
+					loadingOlder: false,
+					promptError: null,
+					blank: true,
+					lastAgentError: null,
+					promptAttempted: false,
+					awaitingFirstTurn: false,
+					...COMPLETE_HISTORY
+				});
+			}
+			getSnapshot = () => this.store.getSnapshot();
+			subscribe = (listener) => {
+				this.observers++;
+				const release = this.store.subscribe(listener);
+				this.schedule(0);
+				return () => {
+					release();
+					this.observers--;
+					this.schedule();
+				};
+			};
+			/** Establish ownership and obtain a real baseline before accepting composer work. */
+			async ready() {
+				await this.refresh();
+				this.lifetime.signal.throwIfAborted();
+			}
+			patch(patch) {
+				this.store.set({
+					...this.getSnapshot(),
+					...patch
+				});
+			}
+			retire(id, outcome) {
+				const input = this.pending.get(id);
+				if (input === void 0) return;
+				this.pending.delete(id);
+				this.patch({ pendingSubmissions: this.getSnapshot().pendingSubmissions.filter((row) => row.requestId !== id) });
+				input.onRetire?.(outcome);
+				this.schedule();
+			}
+			beginSubmission(input) {
+				this.lifetime.signal.throwIfAborted();
+				const requestId = this.nextRequestId ?? crypto.randomUUID();
+				this.nextRequestId = void 0;
+				this.pending.set(requestId, input);
+				const current = this.getSnapshot();
+				this.patch({
+					promptAttempted: true,
+					pendingSubmissions: [...current.pendingSubmissions, {
+						requestId,
+						placement: current.running ? input.mode === "steer" ? "steering" : "queued" : "transcript",
+						time: Date.now(),
+						text: input.text,
+						attachments: input.attachments
+					}]
+				});
+				this.schedule(0);
+				return {
+					requestId,
+					abandon: () => this.retire(requestId, { reason: "failed" })
+				};
+			}
+			prompt = async (content, mode, signal, requestId) => {
+				const id = requestId ?? crypto.randomUUID();
+				this.patch({
+					promptError: null,
+					lastAgentError: null,
+					promptAttempted: true
+				});
+				try {
+					const result = await this.ctx.remote.session.prompt({
+						sessionId: this.sessionId,
+						requestId: id,
+						content,
+						mode,
+						clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
+					}, AbortSignal.any([this.lifetime.signal, ...signal === void 0 ? [] : [signal]]));
+					if (!result.ok) {
+						this.retire(id, { reason: "failed" });
+						this.patch({ promptError: {
+							op: "send",
+							error: result.error
+						} });
+					} else {
+						this.patch({ blank: false });
+						this.schedule(0);
+					}
+					return result;
+				} catch (error) {
+					this.retire(id, { reason: "failed" });
+					throw error;
+				}
+			};
+			/** Generic Citer attachment read; the installed SessionFace verb only supports images. */
+			readCiterAttachment = async (attachmentId) => {
+				const result = await this.ctx.remote.citeciter.request({
+					action: "native-attachment",
+					topicSessionId: this.sessionId,
+					attachmentId
+				}, this.lifetime.signal);
+				if (!result.ok) return result;
+				if (result.value.kind === "deleted") {
+					if (result.value.sessionId !== this.sessionId) throw new Error(t("panel.response.sessionReceiptMismatch"));
+					this.dispose();
+					this.onDeleted?.();
+					throw new Error(t("panel.error.attachmentGone"));
+				}
+				if (result.value.kind !== "native-attachment") throw new Error(t("panel.response.nativeAttachmentMismatch"));
+				return {
+					ok: true,
+					value: {
+						attachment: result.value.attachment,
+						data: Uint8Array.from(atob(result.value.data), (char) => char.charCodeAt(0))
+					}
+				};
+			};
+			readAttachment = async (attachment) => {
+				const reference = attachment;
+				const attachmentId = typeof reference === "string" ? reference : typeof reference === "object" && reference !== null && "attachmentId" in reference ? String(reference.attachmentId) : "";
+				if (attachmentId === "") throw new Error(t("panel.error.attachmentGone"));
+				const result = await this.readCiterAttachment(attachmentId);
+				if (!result.ok) return result;
+				if (!("mediaType" in result.value.attachment)) throw new Error(t("panel.error.downloadFile"));
+				return {
+					ok: true,
+					value: {
+						attachment: result.value.attachment,
+						data: result.value.data
+					}
+				};
+			};
+			updateQueue = async (itemId, action) => {
+				const result = await this.ctx.remote.session.updateQueue({
+					sessionId: this.sessionId,
+					itemId,
+					action
+				});
+				this.schedule(0);
+				return result;
+			};
+			cancel = async () => {
+				const result = await this.ctx.remote.session.cancel({ sessionId: this.sessionId });
+				if (!result.ok) this.patch({ promptError: {
+					op: "stop",
+					error: result.error
+				} });
+				this.schedule(0);
+				return result;
+			};
+			rename = async (title) => {
+				const result = await this.ctx.remote.session.rename({
+					sessionId: this.sessionId,
+					title
+				});
+				return result.ok ? {
+					ok: true,
+					value: {
+						title: result.value.title,
+						seq: SessionSeq(result.value.seq)
+					}
+				} : result;
+			};
+			command = async (line) => {
+				const result = await this.ctx.remote.commands.execute(this.sessionId, line, []);
+				return result.ok ? {
+					ok: true,
+					value: { matched: result.value !== void 0 }
+				} : result;
+			};
+			loadOlder = async () => {};
+			loadThrough = async () => {};
+			/** DSH 0.2.2-rc.3 publishes deferred history pages through this; Citer never prepares one. */
+			consumeOlder = () => false;
+			schedule(delay = 350) {
+				clearTimeout(this.timer);
+				this.timer = void 0;
+				if (this.lifetime.signal.aborted || this.observers === 0 && this.pending.size === 0) return;
+				this.timer = setTimeout(() => {
+					this.timer = void 0;
+					this.refresh().catch((error) => {
+						if (!this.lifetime.signal.aborted) this.patch({
+							openState: "error",
+							lastAgentError: String(error)
+						});
+					}).finally(() => this.schedule());
+				}, delay);
+			}
+			refresh() {
+				if (this.refreshing !== void 0) return this.refreshing;
+				const operation = (async () => {
+					const result = await this.ctx.remote.citeciter.request({
+						action: "native-state",
+						topicSessionId: this.sessionId,
+						requestIds: [...this.pending.keys()].slice(0, 32)
+					}, this.lifetime.signal);
+					if (!result.ok) throw new Error(result.error.message);
+					if (result.value.kind === "deleted") {
+						if (result.value.sessionId !== this.sessionId) throw new Error(t("panel.response.sessionReceiptMismatch"));
+						this.dispose();
+						this.onDeleted?.();
+						return;
+					}
+					if (result.value.kind !== "native-state") throw new Error(t("panel.response.nativeStateMismatch"));
+					if (this.lifetime.signal.aborted) return;
+					const state = result.value.state;
+					this.patch({
+						openState: "open",
+						openError: null,
+						running: state.running,
+						blank: state.blank,
+						lastAgentError: state.error,
+						modelSelectionRequired: state.modelSelectionRequired === true,
+						queue: state.queue.map(({ rpcId, ...row }) => ({
+							...row,
+							id: row.id,
+							messageId: row.id,
+							...rpcId === void 0 ? {} : { rpcId },
+							preview: row.text || t("panel.queue.attachment"),
+							content: [{
+								type: "text",
+								text: row.text
+							}, ...row.attachments]
+						}))
+					});
+					for (const receipt of state.receipts) this.retire(receipt.requestId, {
+						reason: "observed",
+						attachments: receipt.attachments.map((block) => block.attachment)
+					});
+				})();
+				this.refreshing = operation;
+				operation.finally(() => {
+					if (this.refreshing === operation) this.refreshing = void 0;
+				}).catch(() => {});
+				return operation;
+			}
+			/** Stop polling and settle each owned submission exactly once when its owner closes or confirms deletion. */
+			dispose() {
+				if (this.lifetime.signal.aborted) return;
+				this.lifetime.abort();
+				clearTimeout(this.timer);
+				this.timer = void 0;
+				this.nextRequestId = void 0;
+				for (const id of this.pending.keys()) this.retire(id, { reason: "failed" });
+				this.patch({
+					removed: true,
+					running: false,
+					queue: []
+				});
+			}
+		};
+		//#endregion
+		//#region lib/types/client/topic-question-controller.js
+		/**
+		* Private Topic presentation of the Host's foreground question protocol.
+		* This controller outlives its React card: hidden cards keep counting, and a
+		* disconnected Client releases its public Host claim instead of pinning a run.
+		*/
+		var TopicQuestionController = class {
+			channel;
+			drafts;
+			review = void 0;
+			pending;
+			lifetime = new AbortController();
+			listeners = /* @__PURE__ */ new Set();
+			timer;
+			claim;
+			started = false;
+			ended = false;
+			deadline;
+			remaining;
+			focused = false;
+			edited = false;
+			held = false;
+			closed = false;
+			hidden = false;
+			failure;
+			releaseDraft;
+			snapshot;
+			constructor(pending, channel, drafts) {
+				this.channel = channel;
+				this.drafts = drafts;
+				this.pending = pending;
+				this.snapshot = this.read();
+				this.releaseDraft = drafts.subscribe(() => {
+					if (this.lifetime.signal.aborted || this.closed) return;
+					const draft = drafts.getSnapshot();
+					if (draft.closed) {
+						this.close();
+						return;
+					}
+					if (draft.ready) {
+						this.edited ||= draft.content.edited;
+						this.held ||= draft.content.held;
+						if (this.edited || this.held) {
+							this.focused = false;
+							this.deadline = void 0;
+						}
+						this.sync(this.pending);
+					}
+				});
+			}
+			subscribe = (listener) => {
+				this.listeners.add(listener);
+				return () => {
+					this.listeners.delete(listener);
+				};
+			};
+			getSnapshot = () => this.snapshot;
+			get dismissal() {
+				return this.pending.state !== "continued" && (this.pending.blocking === true || this.pending.callId === void 0) ? "cancel" : "hide";
+			}
+			get callId() {
+				return this.pending.callId;
+			}
+			get allowSkip() {
+				return this.pending.blocking !== true && this.pending.callId !== void 0;
+			}
+			get interrupted() {
+				return this.pending.blocking === true && this.pending.state === "continued";
+			}
+			getDraft() {
+				return this.drafts.getSnapshot().content.answers;
+			}
+			setDraft(draft) {
+				this.drafts.setAnswers(draft);
+			}
+			/** Reconcile the private Host snapshot; an older open frame cannot undo continuation. */
+			sync(pending) {
+				if (this.closed || this.lifetime.signal.aborted) return;
+				this.pending = this.pending.state === "continued" ? {
+					...pending,
+					state: "continued"
+				} : pending;
+				if (!this.drafts.getSnapshot().ready) {
+					this.drafts.ensure().catch(() => {});
+					this.publish();
+					return;
+				}
+				if (this.pending.state === "continued") {
+					this.deadline = void 0;
+					this.ended = true;
+				} else if (!this.started && pending.timed === true && pending.callId !== void 0) {
+					this.started = true;
+					this.attach(pending.callId);
+				}
+				this.publish();
+			}
+			async attach(callId) {
+				try {
+					const claim = this.channel.claim(callId, this.lifetime.signal);
+					this.claim = claim;
+					for await (const frame of claim) {
+						if (this.closed || this.lifetime.signal.aborted) break;
+						this.remaining = Math.max(0, frame.remainingMs);
+						if (!this.focused && !this.edited && !this.held) this.deadline = Date.now() + this.remaining;
+						this.publish();
+					}
+				} catch (error) {
+					if (!this.closed && !this.lifetime.signal.aborted) this.failure = t("panel.question.claimFailed", { error: String(error) });
+				} finally {
+					this.ended = true;
+					this.deadline = void 0;
+					this.claim = void 0;
+					this.publish();
+				}
+			}
+			read() {
+				const continued = this.pending.state === "continued";
+				const waiting = this.pending.timed === true && !continued && !this.ended;
+				return {
+					state: continued ? "continued" : "open",
+					channel: this.closed ? "none" : continued ? "rpc" : this.ended ? "none" : "waterfall",
+					closed: this.closed,
+					hidden: this.hidden,
+					error: this.failure,
+					waitState: continued ? "continued" : this.held ? "waiting" : this.edited ? "editing" : this.focused ? "focused" : "counting",
+					countdown: waiting && this.remaining !== void 0 ? {
+						remainingMs: this.deadline === void 0 ? this.remaining : Math.max(0, this.deadline - Date.now()),
+						running: this.deadline !== void 0
+					} : void 0
+				};
+			}
+			publish() {
+				this.snapshot = this.read();
+				const ticking = this.deadline !== void 0 && !this.closed;
+				if (ticking && this.timer === void 0) this.timer = setInterval(() => {
+					if (this.deadline !== void 0 && Date.now() >= this.deadline) this.timeout();
+					else this.publish();
+				}, 1e3);
+				if (!ticking && this.timer !== void 0) {
+					clearInterval(this.timer);
+					this.timer = void 0;
+				}
+				for (const listener of this.listeners) listener();
+			}
+			/** Focus freezes only an untouched countdown; blur resumes the remaining duration. */
+			holdFocus() {
+				if (this.held || this.edited || this.focused) return;
+				if (this.deadline !== void 0) this.remaining = Math.max(0, this.deadline - Date.now());
+				this.deadline = void 0;
+				this.focused = true;
+				this.publish();
+			}
+			releaseFocus() {
+				if (!this.focused) return;
+				this.focused = false;
+				if (!this.ended && !this.edited && !this.held && this.pending.timed === true && this.remaining !== void 0) this.deadline = Date.now() + this.remaining;
+				this.publish();
+			}
+			/** The first actual edit keeps this Client's answerable foreground wait open. */
+			engage() {
+				if (this.edited || this.held) return;
+				if (this.deadline !== void 0) this.remaining = Math.max(0, this.deadline - Date.now());
+				this.edited = true;
+				this.focused = false;
+				this.deadline = void 0;
+				this.drafts.setWaitState({ edited: true });
+				this.publish();
+			}
+			takeTime() {
+				this.held = true;
+				this.focused = false;
+				this.deadline = void 0;
+				this.drafts.setWaitState({ held: true });
+				this.publish();
+			}
+			async timeout() {
+				if (this.deadline === void 0 || this.held || this.edited || this.focused || this.ended) return;
+				this.deadline = void 0;
+				this.publish();
+				try {
+					await this.channel.timeout(this.pending.key);
+				} catch (error) {
+					this.failure = t("panel.question.waitFailed", { error: String(error) });
+					this.claim?.dispose();
+				}
+				this.publish();
+			}
+			async answer(answer) {
+				for (let attempt = 0; attempt < 4; attempt++) {
+					const revision = await this.drafts.prepareSubmission();
+					if (this.drafts.getSnapshot().closed || this.closed || this.lifetime.signal.aborted) throw new Error(t("panel.error.questionNotResent"));
+					const conflict = await this.channel.answer(this.pending.key, answer, revision);
+					if (conflict === void 0) {
+						this.close();
+						return;
+					}
+					await this.drafts.rejectSubmission(conflict);
+					if (conflict.closed) throw new Error(t("panel.error.questionNotResent"));
+				}
+				throw new Error(t("panel.error.answerNotSent"));
+			}
+			async dismiss() {
+				if (this.dismissal === "hide") {
+					this.hidden = true;
+					this.releaseFocus();
+					this.publish();
+					return;
+				}
+				await this.channel.cancel(this.pending.key);
+				this.close();
+			}
+			reveal() {
+				this.hidden = false;
+				this.publish();
+			}
+			close() {
+				this.closed = true;
+				this.deadline = void 0;
+				this.publish();
+				this.claim?.dispose();
+			}
+			/** Release a carrier without deleting its draft; only a confirmed Topic deletion may discard it here. */
+			async dispose(deleted = false) {
+				this.lifetime.abort();
+				this.close();
+				this.releaseDraft();
+				this.listeners.clear();
+				if (deleted) this.drafts.finish();
+				await this.drafts.dispose();
+			}
+		};
+		//#endregion
+		//#region lib/types/client/question-draft-controller.js
+		/**
+		* Keep question editing synchronous while serializing revision-checked background saves.
+		* The owning question carrier outlives its React card. Disposal flushes but never submits,
+		* and only an authoritative Host outcome may finish this draft before disposal.
+		*/
+		function createQuestionDraftController(port, isOperating) {
+			const listeners = /* @__PURE__ */ new Set();
+			let state = EMPTY_QUESTION_DRAFT_STATE;
+			let base = state;
+			let remote;
+			let composing = false;
+			let view = {
+				content: state.content,
+				ready: false,
+				closed: false,
+				error: null
+			};
+			let generation = 0;
+			let saved = 0;
+			let epoch = 0;
+			let disposed = false;
+			let closing = false;
+			let loading;
+			let saving;
+			let disposal;
+			let timer;
+			const current = (started) => !disposed && !view.closed && epoch === started;
+			const stopTimer = () => {
+				clearTimeout(timer);
+				timer = void 0;
+			};
+			const emit = (patch = {}) => {
+				if (disposed) return;
+				view = {
+					...view,
+					...patch,
+					content: state.content
+				};
+				for (const listener of listeners) listener();
+			};
+			const fail = (error) => emit({ error: error instanceof Error ? error.message : String(error) });
+			const finish = () => {
+				if (disposed || view.closed) return;
+				stopTimer();
+				epoch++;
+				saved = generation;
+				state = {
+					...state,
+					content: EMPTY_QUESTION_DRAFT_STATE.content
+				};
+				emit({
+					ready: true,
+					closed: true,
+					error: null
+				});
+			};
+			const ensure = () => {
+				if (disposed || view.closed || view.ready) return Promise.resolve();
+				if (loading !== void 0) return loading;
+				const started = epoch;
+				loading = (async () => {
+					const result = await port.get();
+					if (!current(started)) return;
+					if (result.closed) {
+						finish();
+						return;
+					}
+					state = result.state;
+					base = result.state;
+					saved = generation;
+					emit({
+						ready: true,
+						error: null
+					});
+				})().catch((error) => {
+					if (current(started)) fail(error);
+					throw error;
+				}).finally(() => {
+					loading = void 0;
+				});
+				return loading;
+			};
+			const flush = async () => {
+				await ensure();
+				if (disposed || view.closed) return;
+				stopTimer();
+				if (saving !== void 0) {
+					await saving;
+					if (saved < generation) return flush();
+					return;
+				}
+				if (composing) return;
+				if (saved === generation) return;
+				const started = epoch;
+				saving = (async () => {
+					let collisions = 0;
+					while (saved < generation && current(started)) {
+						if (composing) return;
+						if (remote !== void 0) {
+							state = {
+								...remote,
+								content: mergeQuestionDraft(base.content, state.content, remote.content, isOperating())
+							};
+							base = remote;
+							remote = void 0;
+							emit();
+						}
+						const savingGeneration = generation;
+						const result = await port.save(state);
+						if (!current(started)) return;
+						if (result.closed) {
+							finish();
+							return;
+						}
+						if (result.conflict) {
+							remote = result.state;
+							if (++collisions >= 4) {
+								timer = setTimeout(() => {
+									flush().catch(() => {});
+								}, 250);
+								return;
+							}
+							continue;
+						}
+						state = {
+							...state,
+							revision: result.state.revision
+						};
+						base = result.state;
+						saved = savingGeneration;
+						if (view.error !== null) emit({ error: null });
+					}
+				})().catch((error) => {
+					if (current(started)) fail(error);
+					throw error;
+				}).finally(() => {
+					saving = void 0;
+				});
+				return saving;
+			};
+			const update = (change) => {
+				if (disposed || closing || view.closed || !view.ready) return;
+				const content = change(state.content);
+				if (content === state.content) return;
+				state = {
+					...state,
+					content
+				};
+				generation++;
+				emit();
+				stopTimer();
+				timer = setTimeout(() => {
+					flush().catch(() => {});
+				}, 150);
+			};
+			return {
+				getSnapshot: () => view,
+				subscribe: (listener) => {
+					listeners.add(listener);
+					return () => {
+						listeners.delete(listener);
+					};
+				},
+				ensure,
+				flush,
+				/** Bind manual submission to this window's saved version; the Host checks it atomically with acceptance. */
+				prepareSubmission: async () => {
+					await flush();
+					if (disposed || closing || view.closed) throw new Error(t("panel.error.questionEnded"));
+					if (composing || saved < generation) throw new Error(t("panel.error.answerNotSaved"));
+					return state.revision;
+				},
+				/** Preserve local answers when another window saved after our last edit or flush. */
+				rejectSubmission: async (result) => {
+					if (disposed || view.closed) return;
+					if (result.closed) {
+						finish();
+						return;
+					}
+					await saving;
+					if (disposed || view.closed) return;
+					if (result.state.revision < state.revision) return;
+					remote = result.state;
+					generation++;
+					await flush();
+				},
+				/** Keep remote reconciliation out of an unfinished input-method composition. */
+				setComposing: (value) => {
+					composing = value;
+					if (!value && saved < generation) {
+						stopTimer();
+						timer = setTimeout(() => {
+							flush().catch(() => {});
+						}, 150);
+					}
+				},
+				/** Echo edits before returning to React; persistence is deliberately deferred. */
+				setAnswers: (answers) => update((content) => ({
+					...content,
+					edited: true,
+					answers: Object.fromEntries(Object.entries(answers).map(([id, answer]) => [id, {
+						selected: [...answer.selected],
+						custom: answer.custom
+					}]))
+				})),
+				setPage: (page) => update((content) => Number.isInteger(page) && page >= 0 && page !== content.page ? {
+					...content,
+					page
+				} : content),
+				setWaitState: (next) => update((content) => {
+					const edited = next.edited ?? content.edited;
+					const held = next.held ?? content.held;
+					return edited === content.edited && held === content.held ? content : {
+						...content,
+						edited,
+						held
+					};
+				}),
+				hasUnsavedChanges: () => !view.closed && saved !== generation,
+				/** Invalidate pending acknowledgements after the Host confirms acceptance or termination. */
+				finish,
+				/** Flush local edits without deleting the durable draft or submitting an answer. */
+				dispose: () => {
+					if (disposal !== void 0) return disposal;
+					closing = true;
+					stopTimer();
+					disposal = flush().finally(() => {
+						disposed = true;
+						epoch++;
+						stopTimer();
+						listeners.clear();
+					});
+					return disposal;
+				}
+			};
+		}
+		//#endregion
+		//#region lib/types/client/native-composer.js
+		/** Adapt the installed conversation service's published composer methods; never reach its private input machine. */
+		function createNativeComposer(ctx) {
+			const conversation = ctx.conversation;
+			const owned = /* @__PURE__ */ new Set();
+			const sessions = /* @__PURE__ */ new Map();
+			const questions = /* @__PURE__ */ new Map();
+			const retired = /* @__PURE__ */ new Set();
+			const retirementListeners = /* @__PURE__ */ new Set();
+			const questionControllers = () => [...questions.values()].flatMap((group) => [...group.values()]);
+			const disposeQuestion = (question, deleted = false) => question.dispose(deleted).catch((error) => {
+				ctx.logger.warn(`CiteCiter question draft could not finish saving: ${String(error)}`);
+			});
+			let disposed = false;
+			ctx.effect(() => async () => {
+				disposed = true;
+				for (const session of sessions.values()) session.dispose();
+				sessions.clear();
+				await Promise.all(questionControllers().map((question) => disposeQuestion(question)));
+				questions.clear();
+				for (const id of owned) conversation.releaseDraftAttachment(id);
+				owned.clear();
+				retired.clear();
+				retirementListeners.clear();
+			}, "citeciter: native attachment drafts");
+			if (typeof conversation.sendSession !== "function" || typeof conversation.createDrafts !== "function") throw new Error(t("panel.error.nativeUnavailable"));
+			const retire = (sessionId) => {
+				if (retired.has(sessionId)) return;
+				retired.add(sessionId);
+				const session = sessions.get(sessionId);
+				sessions.delete(sessionId);
+				session?.dispose();
+				const group = questions.get(sessionId);
+				questions.delete(sessionId);
+				if (group !== void 0) for (const question of group.values()) disposeQuestion(question, true);
+				for (const listener of retirementListeners) listener(sessionId);
+			};
+			const face = (id) => {
+				if (disposed) throw new Error(t("panel.error.citerClosed"));
+				if (retired.has(id)) throw new Error(t("panel.error.topicDeleted"));
+				let session = sessions.get(id);
+				if (session === void 0) {
+					session = new CiterSessionFace(ctx, id, () => retire(id));
+					sessions.set(id, session);
+				}
+				return session;
+			};
+			const binding = async (id) => {
+				const session = face(id);
+				await session.ready();
+				return { session };
+			};
+			const syncQuestions = (sessionId, pending) => {
+				const group = questions.get(sessionId);
+				if (group === void 0) return;
+				for (const [key, controller] of group) {
+					const current = pending.find((question) => question.key === key);
+					if (current === void 0) {
+						disposeQuestion(controller);
+						group.delete(key);
+					} else controller.sync(current);
+				}
+				if (group.size === 0) questions.delete(sessionId);
+			};
+			const questionRequest = async (request) => {
+				const response = await ctx.remote.citeciter.request(request);
+				if (!response.ok) throw new Error(response.error.message);
+				if (response.value.kind === "deleted") {
+					if (response.value.sessionId !== request.topicSessionId) throw new Error(t("panel.response.questionReceiptMismatch"));
+					retire(request.topicSessionId);
+					throw new Error(t("panel.response.questionDeleted"));
+				}
+				if (request.action === "answer-question" && request.draftRevision !== void 0 && response.value.kind === "question-draft") return response.value;
+				if (response.value.kind !== "topic" || response.value.topic.topic.sessionId !== request.topicSessionId) throw new Error(t("panel.response.questionMismatch"));
+				syncQuestions(request.topicSessionId, response.value.topic.pendingQuestions ?? (response.value.topic.pendingQuestion === null ? [] : [response.value.topic.pendingQuestion]));
+			};
+			return {
+				uploads: conversation.fileUploads,
+				question: (sessionId, pending) => {
+					if (disposed || retired.has(sessionId)) throw new Error(t("panel.error.topicQuestionClosed"));
+					let group = questions.get(sessionId);
+					if (group === void 0) {
+						group = /* @__PURE__ */ new Map();
+						questions.set(sessionId, group);
+					}
+					let controller = group.get(pending.key);
+					if (controller === void 0) {
+						const draftRequest = async (request) => {
+							const response = await ctx.remote.citeciter.request(request);
+							if (!response.ok) throw new Error(response.error.message);
+							if (response.value.kind === "deleted" && response.value.sessionId === sessionId) {
+								retire(sessionId);
+								return {
+									state: EMPTY_QUESTION_DRAFT_STATE,
+									conflict: false,
+									closed: true
+								};
+							}
+							if (response.value.kind !== "question-draft") throw new Error(t("panel.response.questionDraftMismatch"));
+							return response.value;
+						};
+						controller = new TopicQuestionController(pending, {
+							claim: (callId, signal) => ctx.remote.userQuestions.attachWait(sessionId, callId, signal),
+							answer: (key, answer, draftRevision) => questionRequest({
+								action: "answer-question",
+								topicSessionId: sessionId,
+								key,
+								answer,
+								draftRevision
+							}),
+							cancel: async (key) => {
+								await questionRequest({
+									action: "cancel-question",
+									topicSessionId: sessionId,
+									key
+								});
+							},
+							timeout: async (key) => {
+								await questionRequest({
+									action: "timeout-question",
+									topicSessionId: sessionId,
+									key
+								});
+							}
+						}, createQuestionDraftController({
+							get: () => draftRequest({
+								action: "question-draft-get",
+								topicSessionId: sessionId,
+								key: pending.key
+							}),
+							save: (state) => draftRequest({
+								action: "question-draft-save",
+								topicSessionId: sessionId,
+								key: pending.key,
+								state
+							})
+						}, () => document.hasFocus()));
+						group.set(pending.key, controller);
+					}
+					return controller;
+				},
+				syncQuestions,
+				retire,
+				onRetired: (listener) => {
+					retirementListeners.add(listener);
+					return () => {
+						retirementListeners.delete(listener);
+					};
+				},
+				hasUnsavedQuestionDrafts: () => questionControllers().some((question) => question.drafts.hasUnsavedChanges()),
+				flushQuestionDrafts: () => Promise.allSettled(questionControllers().map((question) => question.drafts.flush())),
+				retry: (id, attachment) => {
+					if (disposed || retired.has(id)) return;
+					conversation.retryFileUpload(id, attachment);
+				},
+				watch: (id, listener) => {
+					const session = face(id);
+					const update = () => listener(session.getSnapshot());
+					const unsubscribe = session.subscribe(update);
+					update();
+					return unsubscribe;
+				},
+				queue: async (id, item, action) => {
+					const result = await (await binding(id)).session.updateQueue(item, action);
+					if (!result.ok && result.error.code !== "session/queue-item-not-found") throw new Error(result.error.message);
+				},
+				attachment: async (sessionId, id) => {
+					const result = await (await binding(sessionId)).session.readCiterAttachment(id);
+					if (!result.ok) throw new Error(result.error.message);
+					return new Blob([new Uint8Array(result.value.data)], { type: "mediaType" in result.value.attachment ? result.value.attachment.mediaType : "application/octet-stream" });
+				},
+				add: async (id, files) => {
+					await binding(id);
+					if (disposed) throw new Error(t("panel.response.closedBeforeAttachment"));
+					if (retired.has(id)) throw new Error(t("panel.response.deletedBeforeAttachment"));
+					const drafts = conversation.createDrafts.bind(conversation)(id, files, false);
+					for (const draft of drafts) owned.add(draft.id);
+					return drafts;
+				},
+				remove: (id) => {
+					conversation.releaseDraftAttachment(id);
+					owned.delete(id);
+				},
+				send: async (id, text, attachments, mode, requestId) => {
+					const target = await binding(id);
+					requireSelectedModel({ modelSelectionRequired: target.session.getSnapshot().modelSelectionRequired });
+					if (requestId !== void 0) target.session.prepareSubmission(requestId);
+					const outcome = await conversation.sendSession(target.session, text, attachments, mode).catch((error) => {
+						throw new UncertainSubmissionError(t("panel.error.sendUnknown", { error: String(error) }));
+					});
+					if (outcome.kind === "error") {
+						const failure = target.session.getSnapshot().promptError?.error;
+						const details = failure?.details;
+						const attachmentReason = details !== null && typeof details === "object" && "reason" in details ? details.reason : void 0;
+						const reason = failure?.code === "session/attachment-invalid" && (attachmentReason === "INVALID_IMAGE" || attachmentReason === "IMAGE_TYPE_MISMATCH") ? t("panel.error.attachmentInvalid") : failure?.message ?? outcome.text ?? t("panel.error.sendRefused");
+						if (failure === void 0) throw new UncertainSubmissionError(t("panel.error.checkSend", { reason }));
+						throw new Error(t("panel.error.draftRetained", { reason }));
+					}
+					for (const id of attachments) owned.delete(id);
+				}
+			};
+		}
 		//#endregion
 		//#region lib/types/client/host-ui-adapter.js
 		/** Call only public preference services. The selected service owns binding teardown. */
@@ -51064,32 +51122,29 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		* Citer's workspace as a DSH right-sidebar tab. The sidebar owns placement, splitting, floating,
 		* fullscreen and closing; while the tab is on screen Citer counts as open, so the desktop pet
 		* steps aside and finished answers are not marked unread. When the user chose Citer's own panel,
-		* a Citer tab (opened from the guide, or left from before) closes and opens that panel instead.
+		* a deliberately opened tab hands off to that panel instead. Never replay a saved layout as a click.
 		*/
 		function CiterTab(props) {
 			const { useTabInfo, bus, ...panel } = props;
-			const { visible, actions } = useTabInfo().tab;
+			const { visible, actions, navigation } = useTabInfo().tab;
 			const standalone = panel.useOverlay((value) => value.host === "overlay");
-			(0, react.useEffect)(() => visible && !standalone ? bus.holdTabVisible() : void 0, [
-				visible,
-				standalone,
-				bus
-			]);
+			const mode = panelTabMode(navigation.revision, visible, standalone);
+			(0, react.useEffect)(() => mode === "tab" ? bus.holdTabVisible() : void 0, [mode, bus]);
 			(0, react.useEffect)(() => {
-				if (!standalone) return;
+				if (mode !== "close" && mode !== "overlay") return;
 				actions.close();
-				bus.setPanelOpen(true);
+				if (mode === "overlay") bus.setPanelOpen(true);
 			}, [
-				standalone,
+				mode,
 				actions,
 				bus
 			]);
-			if (standalone) return null;
+			if (mode === "close" || mode === "overlay") return null;
 			return (0, react_jsx_runtime.jsx)(CitePanel, {
 				...panel,
 				bus,
 				host: "tab",
-				tabVisible: visible
+				tabVisible: mode === "tab"
 			});
 		}
 		/** The mascot as the guide card and tab icon, at the size DSH draws icons. */
@@ -51299,7 +51354,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					bus.setPanelOpen(false);
 				};
 				const disposeHotkey = installDynamicAccelerator(() => settings.getSnapshot().value?.shortcutOpenPanel, openPanel);
-				const companion = createCompanionController(readChat, settings, (request, signal) => remoteCtx.remote.citeciter.request(request, signal), openPanel, (0, _deepseek_ai_dsh_client_store.createSnapshotStore)(INITIAL_COMPANION_SNAPSHOT), nativeComposer);
+				const companion = createCompanionController(readChat, settings, (request, signal) => remoteCtx.remote.citeciter.request(request, signal), (0, _deepseek_ai_dsh_client_store.createSnapshotStore)(INITIAL_COMPANION_SNAPSHOT), nativeComposer);
 				const library = createDocumentLibrary((request, signal) => remoteCtx.remote.citeciter.request(request, signal));
 				library.refresh();
 				let openDocumentTab;

@@ -82,6 +82,8 @@ pnpm 的 Git 安装读取仓库根目录，并且不认 `publishConfig.directory
 
 静态检查和单元测试不能证明功能可用。用户可见的改动要在真实 DSH 中用真实模型验证：把打包或 Git 构建安装到一个 Profile，在实际界面中操作，并检查写出的 Topic 文件。同一个 DSH 主目录不要同时运行两个宿主进程。
 
+改动侧栏布局时，在隔离的 DSH Web 环境打开一个包含引用、编号列表和用量信息的历史 Topic。等回复结束后，把 Playwright 的 Chromium 页面传给[浏览器回归检查](packages/citeciter/tests/browser/tab-layout.mjs)，调用 `await checkTabLayout(page)`。它会检查紧凑布局的高度边界，并采样浏览器布局次数和主线程占用，不会发送消息。
+
 ## 发布
 
 1. 修改 `packages/citeciter/package.json` 中的 `version`，运行 `pnpm sync:git-entry` 和 `pnpm sync:readme`。

@@ -1,6 +1,5 @@
 import { t } from './i18n.ts'
 import type { NativeComposer, DeliveryMode } from './native-composer.ts'
-import { UncertainSubmissionError } from './native-composer.ts'
 import type { DraftAttachmentId } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SettingsForm } from './host-ui-adapter.ts'
@@ -25,10 +24,11 @@ import {
   claimCreateDocumentIntent,
   claimCreateTopicIntent,
   completeRequestIntent,
+  UncertainSubmissionError,
   type DocumentClaimIntent,
   type RequestIntent,
 } from './request-guard.ts'
-import { isCurrentTopicResponse, shouldReopenLastTopic } from './response-guard.ts'
+import { isCurrentTopicResponse, sameWireValue, shouldReopenLastTopic } from './response-guard.ts'
 import type { ActionDelivery, ActionModel } from '../actions.ts'
 import { MODEL_SELECTION_REQUIRED } from '../model-admission.ts'
 import type { CiteSelection } from './types.ts'
@@ -80,6 +80,8 @@ export interface CompanionFace {
   subscribe(listener: () => void): () => void
   setSource(sessionId: SessionId | null): void
   retainVisible(): () => void
+  /** Load provider choices for settings without opening or polling a Topic. */
+  loadModels(): Promise<void>
   /** Resolve once the Topic list refresh in progress, including reopening the last Topic, has finished. */
   settle(): Promise<void>
   /**
@@ -210,7 +212,6 @@ export function createCompanionController(
   readChat: (sessionId: SessionId) => ChatSnapshot | undefined,
   configForms: SettingsForm<CiteCiterSettings>,
   request: RemoteRequest,
-  onAutoOpen: () => void,
   store: SnapshotStore<CompanionSnapshot>,
   nativeComposer: NativeComposer,
 ): CompanionFace {
@@ -230,9 +231,7 @@ export function createCompanionController(
   let topicsShowLoading = false
   let reopenAttemptedGeneration = -1
   let reopenSuppressedGeneration = -1
-  // Hidden while the source's Topics load: do not pop Citer open later. Showing Citer again lifts it,
-  // which matters in DSH's right sidebar, where a session switch remounts the tab.
-  let reopenHiddenGeneration = -1
+  let restoringGeneration: number | undefined
   let settingOperation = 0
   let settingsReady = false
   const pendingSettings = new Map<keyof CiteCiterSettings, { readonly operation: number, readonly value: CiteCiterSettings[keyof CiteCiterSettings] }>()
@@ -323,29 +322,38 @@ export function createCompanionController(
     draft.topics = belongs ? [...topics, topic].sort((left, right) => right.updatedAt - left.updatedAt) : topics
   }
   const acceptTopic = (rawTopic: TopicSnapshot, operationGeneration: number, expectedSessionId?: string, polling = false) => {
-    const topic = clearRecoveredError(withPendingModelConfig(rawTopic))
+    const incoming = clearRecoveredError(withPendingModelConfig(rawTopic))
     const current = store.getSnapshot()
     // A poll may finish after navigation has accepted a different Topic.
-    if (polling && current.active?.topic.sessionId !== topic.topic.sessionId) return
+    if (polling && current.active?.topic.sessionId !== incoming.topic.sessionId) return
     if (disposed || !isCurrentTopicResponse(
       operationGeneration,
       activeGeneration,
       current.sourceSessionId,
-      topic.topic.sourceSessionId,
-      topic.topic.sessionId,
+      incoming.topic.sourceSessionId,
+      incoming.topic.sessionId,
       expectedSessionId,
     )) return
+    // A streaming transcript must not recompile an unchanged board or restart its frame loop.
+    const board = current.active?.board
+    const topic = polling && board !== undefined && sameWireValue(board, incoming.board)
+      ? { ...incoming, board } : incoming
     if (!polling) actionFailure = null
     const failure = actionFailure?.generation === operationGeneration ? actionFailure.message : null
     const restored = current.active?.topic.sessionId === topic.topic.sessionId
       && current.active.topic.archived && !topic.topic.archived && current.includeArchived
+    const unchanged = polling && sameWireValue(current.active, topic)
+    const summaryChanged = restored || !polling || !sameWireValue(
+      current.topics.find(row => row.sessionId === topic.topic.sessionId),
+      topic.topic.archived === current.includeArchived ? topic.topic : undefined,
+    )
     update((draft) => {
       if (restored) {
         draft.includeArchived = false
         draft.topics = []
       }
       const lastMessage = topic.messages.at(-1)
-      draft.active = topic
+      if (!unchanged) draft.active = topic
       draft.draftQuote = null
       draft.sourceAnchorKey = topic.topic.citation === null
         ? null
@@ -353,7 +361,7 @@ export function createCompanionController(
       const stopped = lastMessage?.role === 'error' && lastMessage.status === 'stopped'
       draft.phase = failure !== null ? 'error' : topic.topic.running ? 'running' : stopped ? 'stopped' : topic.error === null ? 'ready' : 'error'
       draft.error = failure ?? topic.error
-      upsertTopic(draft, topic.topic)
+      if (summaryChanged) upsertTopic(draft, topic.topic)
     })
     // Background snapshots in another window must not replace the user's latest navigation.
     if (!polling) writeLastTopic(topic.topic.sourceSessionId, topic.topic.sessionId)
@@ -432,26 +440,29 @@ export function createCompanionController(
       || current.includeArchived !== includeArchived
       || disposed
     ) return
+    const unchanged = sameWireValue(current.topics, response.topics)
     update((draft) => {
-      draft.topics = response.topics
+      if (!unchanged) draft.topics = response.topics
       draft.topicsStatus = 'ready'
       draft.topicsError = null
     })
     const accepted = store.getSnapshot()
-    if (!settingsReady || !shouldReopenLastTopic(
+    // Restore content only inside an already open surface. A list response never opens UI.
+    if (!visible || !settingsReady || !shouldReopenLastTopic(
       accepted.active !== null,
       accepted.phase === 'idle',
       accepted.settings.reopenLastTopic,
       includeArchived,
       reopenAttemptedGeneration === generation,
-      reopenSuppressedGeneration === generation || reopenHiddenGeneration === generation,
+      reopenSuppressedGeneration === generation,
     )) return
     reopenAttemptedGeneration = generation
     const remembered = readLastTopic(sourceSessionId)
     const target = response.topics.find((topic) => topic.sessionId === remembered) ?? response.topics[0]
     if (target !== undefined) {
-      onAutoOpen()
-      await openTopic(target.sessionId, ++activeGeneration)
+      restoringGeneration = ++activeGeneration
+      try { await openTopic(target.sessionId, restoringGeneration) }
+      finally { restoringGeneration = undefined }
     }
   }
 
@@ -527,7 +538,7 @@ export function createCompanionController(
     const operationGeneration = activeGeneration
     try {
       await refreshActive(operationGeneration)
-      if (pollCount++ % 6 === 0) await refreshTopics()
+      if (visible && !disposed && operationGeneration === activeGeneration && pollCount++ % 6 === 0) await refreshTopics()
     } catch (error) {
       fail(error, operationGeneration, false)
     } finally {
@@ -569,7 +580,7 @@ export function createCompanionController(
     if (value !== undefined) update((draft) => {
       draft.settings = settingsWithPending(value)
     })
-    if (becameReady) void refreshTopics()
+    if (visible && becameReady) void refreshTopics()
   })
 
   const setSource = (sessionId: SessionId | null) => {
@@ -582,7 +593,6 @@ export function createCompanionController(
     pendingEffort = null
     reopenAttemptedGeneration = -1
     reopenSuppressedGeneration = -1
-    reopenHiddenGeneration = -1
     update((draft) => {
       draft.sourceSessionId = sessionId
       draft.phase = 'idle'
@@ -600,26 +610,36 @@ export function createCompanionController(
       draft.notice = null
       draft.error = null
     })
-    if (sessionId !== null) void refreshTopics(true)
+    if (visible && sessionId !== null) void refreshTopics(true)
+  }
+
+  // The panel, launcher and sidebar can hand off visibility during a request. Either
+  // one timer or one in-flight poll owns the next tick, never both.
+  const schedulePoll = () => {
+    if (!visible || disposed || polling || pollTimer !== null) return
+    const interval = store.getSnapshot().active?.topic.running ? 250 : 700
+    pollTimer = setTimeout(() => {
+      pollTimer = null
+      void poll().finally(schedulePoll)
+    }, interval)
   }
 
   const setVisible = (next: boolean) => {
     if (disposed || visible === next) return
     visible = next
     if (!visible) {
-      reopenHiddenGeneration = sourceGeneration
       if (pollTimer !== null) clearTimeout(pollTimer)
       pollTimer = null
+      // Ignore a late restore, not a user's explicit navigation or a submitted turn.
+      if (restoringGeneration === activeGeneration && store.getSnapshot().phase === 'creating') {
+        activeGeneration++
+        reopenAttemptedGeneration = -1
+        update(draft => { draft.phase = 'idle' })
+      }
       return
     }
-    reopenHiddenGeneration = -1
     void refreshTopics(true)
     void loadModels()
-    const schedulePoll = () => {
-      if (!visible || disposed) return
-      const interval = store.getSnapshot().active?.topic.running ? 250 : 700
-      pollTimer = setTimeout(() => { void poll().finally(schedulePoll) }, interval)
-    }
     schedulePoll()
   }
 
@@ -861,7 +881,6 @@ export function createCompanionController(
       if (response.kind !== 'topic') throw new Error(t('panel.response.documentTopicMismatch'))
       completeRequestIntent(intent)
       acceptTopic(response.topic, operationGeneration)
-      if (store.getSnapshot().active?.topic.sessionId === response.topic.topic.sessionId) onAutoOpen()
       await startTopic(response.topic, question, intent.requestId, delivery, operationGeneration)
       await refreshTopics()
     } catch (error) {
@@ -1213,6 +1232,7 @@ export function createCompanionController(
     subscribe: store.subscribe,
     setSource,
     retainVisible,
+    loadModels,
     settle: async () => {
       // A refresh may queue another pass; wait until none is running.
       while (topicsRefresh !== null && !disposed) await topicsRefresh.catch(() => undefined)

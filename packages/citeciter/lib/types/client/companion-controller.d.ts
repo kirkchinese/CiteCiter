@@ -48,6 +48,8 @@ export interface CompanionFace {
     subscribe(listener: () => void): () => void;
     setSource(sessionId: SessionId | null): void;
     retainVisible(): () => void;
+    /** Load provider choices for settings without opening or polling a Topic. */
+    loadModels(): Promise<void>;
     /** Resolve once the Topic list refresh in progress, including reopening the last Topic, has finished. */
     settle(): Promise<void>;
     /**
@@ -91,5 +93,5 @@ export interface CompanionFace {
 /** Initial browser snapshot for the root-scoped CiteCiter controller. */
 export declare const INITIAL_COMPANION_SNAPSHOT: CompanionSnapshot;
 /** Bind private Topic Remote calls to one browser snapshot and polling lifecycle. */
-export declare function createCompanionController(readChat: (sessionId: SessionId) => ChatSnapshot | undefined, configForms: SettingsForm<CiteCiterSettings>, request: RemoteRequest, onAutoOpen: () => void, store: SnapshotStore<CompanionSnapshot>, nativeComposer: NativeComposer): CompanionFace;
+export declare function createCompanionController(readChat: (sessionId: SessionId) => ChatSnapshot | undefined, configForms: SettingsForm<CiteCiterSettings>, request: RemoteRequest, store: SnapshotStore<CompanionSnapshot>, nativeComposer: NativeComposer): CompanionFace;
 export {};

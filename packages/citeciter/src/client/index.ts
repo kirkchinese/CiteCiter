@@ -168,7 +168,6 @@ export async function apply(ctx: Context): Promise<void> {
       readChat,
       settings,
       (request, signal) => remoteCtx.remote.citeciter.request(request, signal),
-      openPanel,
       createSnapshotStore(INITIAL_COMPANION_SNAPSHOT),
       nativeComposer,
     )
