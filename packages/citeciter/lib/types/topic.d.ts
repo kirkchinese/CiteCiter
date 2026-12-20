@@ -580,13 +580,6 @@ export declare const topicUsageSchema: z.ZodObject<{
 export type TopicUsage = z.infer<typeof topicUsageSchema>;
 export declare const topicSnapshotSchema: z.ZodObject<{
     captureId: z.ZodOptional<z.ZodString>;
-    usage: z.ZodOptional<z.ZodObject<{
-        inputTokens: z.ZodNumber;
-        outputTokens: z.ZodNumber;
-        cachedInputTokens: z.ZodNumber;
-        lastContextTokens: z.ZodOptional<z.ZodNumber>;
-        contextWindow: z.ZodOptional<z.ZodNumber>;
-    }, z.core.$strict>>;
     documentTitle: z.ZodOptional<z.ZodString>;
     documentLine: z.ZodOptional<z.ZodNumber>;
     topic: z.ZodObject<{
@@ -654,6 +647,56 @@ export declare const topicSnapshotSchema: z.ZodObject<{
             stop: z.ZodOptional<z.ZodArray<z.ZodString>>;
         }, z.core.$strict>;
     }, z.core.$strict>;
+    pendingQuestion: z.ZodNullable<z.ZodObject<{
+        key: z.ZodString;
+        questions: z.ZodArray<z.ZodObject<{
+            id: z.ZodString;
+            question: z.ZodString;
+            header: z.ZodOptional<z.ZodString>;
+            detail: z.ZodOptional<z.ZodString>;
+            options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                label: z.ZodString;
+                description: z.ZodOptional<z.ZodString>;
+            }, z.core.$strict>>>;
+            multiSelect: z.ZodOptional<z.ZodBoolean>;
+        }, z.core.$strict>>;
+        state: z.ZodOptional<z.ZodEnum<{
+            open: "open";
+            continued: "continued";
+        }>>;
+        callId: z.ZodOptional<z.ZodString>;
+        timed: z.ZodOptional<z.ZodBoolean>;
+        blocking: z.ZodOptional<z.ZodBoolean>;
+    }, z.core.$strict>>;
+    pendingQuestions: z.ZodOptional<z.ZodArray<z.ZodObject<{
+        key: z.ZodString;
+        questions: z.ZodArray<z.ZodObject<{
+            id: z.ZodString;
+            question: z.ZodString;
+            header: z.ZodOptional<z.ZodString>;
+            detail: z.ZodOptional<z.ZodString>;
+            options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                label: z.ZodString;
+                description: z.ZodOptional<z.ZodString>;
+            }, z.core.$strict>>>;
+            multiSelect: z.ZodOptional<z.ZodBoolean>;
+        }, z.core.$strict>>;
+        state: z.ZodOptional<z.ZodEnum<{
+            open: "open";
+            continued: "continued";
+        }>>;
+        callId: z.ZodOptional<z.ZodString>;
+        timed: z.ZodOptional<z.ZodBoolean>;
+        blocking: z.ZodOptional<z.ZodBoolean>;
+    }, z.core.$strict>>>;
+    historyRevision: z.ZodOptional<z.ZodUUID>;
+    usage: z.ZodOptional<z.ZodObject<{
+        inputTokens: z.ZodNumber;
+        outputTokens: z.ZodNumber;
+        cachedInputTokens: z.ZodNumber;
+        lastContextTokens: z.ZodOptional<z.ZodNumber>;
+        contextWindow: z.ZodOptional<z.ZodNumber>;
+    }, z.core.$strict>>;
     messages: z.ZodArray<z.ZodDiscriminatedUnion<[z.ZodObject<{
         role: z.ZodLiteral<"user">;
         questionReply: z.ZodOptional<z.ZodObject<{
@@ -768,48 +811,6 @@ export declare const topicSnapshotSchema: z.ZodObject<{
         id: z.ZodString;
         seq: z.ZodNumber;
     }, z.core.$strict>], "role">>;
-    pendingQuestion: z.ZodNullable<z.ZodObject<{
-        key: z.ZodString;
-        questions: z.ZodArray<z.ZodObject<{
-            id: z.ZodString;
-            question: z.ZodString;
-            header: z.ZodOptional<z.ZodString>;
-            detail: z.ZodOptional<z.ZodString>;
-            options: z.ZodOptional<z.ZodArray<z.ZodObject<{
-                label: z.ZodString;
-                description: z.ZodOptional<z.ZodString>;
-            }, z.core.$strict>>>;
-            multiSelect: z.ZodOptional<z.ZodBoolean>;
-        }, z.core.$strict>>;
-        state: z.ZodOptional<z.ZodEnum<{
-            open: "open";
-            continued: "continued";
-        }>>;
-        callId: z.ZodOptional<z.ZodString>;
-        timed: z.ZodOptional<z.ZodBoolean>;
-        blocking: z.ZodOptional<z.ZodBoolean>;
-    }, z.core.$strict>>;
-    pendingQuestions: z.ZodOptional<z.ZodArray<z.ZodObject<{
-        key: z.ZodString;
-        questions: z.ZodArray<z.ZodObject<{
-            id: z.ZodString;
-            question: z.ZodString;
-            header: z.ZodOptional<z.ZodString>;
-            detail: z.ZodOptional<z.ZodString>;
-            options: z.ZodOptional<z.ZodArray<z.ZodObject<{
-                label: z.ZodString;
-                description: z.ZodOptional<z.ZodString>;
-            }, z.core.$strict>>>;
-            multiSelect: z.ZodOptional<z.ZodBoolean>;
-        }, z.core.$strict>>;
-        state: z.ZodOptional<z.ZodEnum<{
-            open: "open";
-            continued: "continued";
-        }>>;
-        callId: z.ZodOptional<z.ZodString>;
-        timed: z.ZodOptional<z.ZodBoolean>;
-        blocking: z.ZodOptional<z.ZodBoolean>;
-    }, z.core.$strict>>>;
     error: z.ZodNullable<z.ZodString>;
     board: z.ZodOptional<z.ZodObject<{
         version: z.ZodLiteral<4>;
@@ -1163,6 +1164,7 @@ export declare const citeCiterRequestSchema: z.ZodUnion<readonly [z.ZodUnion<rea
 }, z.core.$strict>, z.ZodObject<{
     action: z.ZodLiteral<"get">;
     topicSessionId: z.ZodString;
+    historyRevision: z.ZodOptional<z.ZodUUID>;
 }, z.core.$strict>, z.ZodObject<{
     action: z.ZodLiteral<"native-state">;
     topicSessionId: z.ZodString;
@@ -1578,13 +1580,6 @@ export declare const citeCiterResponseSchema: z.ZodDiscriminatedUnion<[z.ZodObje
     kind: z.ZodLiteral<"topic">;
     topic: z.ZodObject<{
         captureId: z.ZodOptional<z.ZodString>;
-        usage: z.ZodOptional<z.ZodObject<{
-            inputTokens: z.ZodNumber;
-            outputTokens: z.ZodNumber;
-            cachedInputTokens: z.ZodNumber;
-            lastContextTokens: z.ZodOptional<z.ZodNumber>;
-            contextWindow: z.ZodOptional<z.ZodNumber>;
-        }, z.core.$strict>>;
         documentTitle: z.ZodOptional<z.ZodString>;
         documentLine: z.ZodOptional<z.ZodNumber>;
         topic: z.ZodObject<{
@@ -1652,6 +1647,56 @@ export declare const citeCiterResponseSchema: z.ZodDiscriminatedUnion<[z.ZodObje
                 stop: z.ZodOptional<z.ZodArray<z.ZodString>>;
             }, z.core.$strict>;
         }, z.core.$strict>;
+        pendingQuestion: z.ZodNullable<z.ZodObject<{
+            key: z.ZodString;
+            questions: z.ZodArray<z.ZodObject<{
+                id: z.ZodString;
+                question: z.ZodString;
+                header: z.ZodOptional<z.ZodString>;
+                detail: z.ZodOptional<z.ZodString>;
+                options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                    label: z.ZodString;
+                    description: z.ZodOptional<z.ZodString>;
+                }, z.core.$strict>>>;
+                multiSelect: z.ZodOptional<z.ZodBoolean>;
+            }, z.core.$strict>>;
+            state: z.ZodOptional<z.ZodEnum<{
+                open: "open";
+                continued: "continued";
+            }>>;
+            callId: z.ZodOptional<z.ZodString>;
+            timed: z.ZodOptional<z.ZodBoolean>;
+            blocking: z.ZodOptional<z.ZodBoolean>;
+        }, z.core.$strict>>;
+        pendingQuestions: z.ZodOptional<z.ZodArray<z.ZodObject<{
+            key: z.ZodString;
+            questions: z.ZodArray<z.ZodObject<{
+                id: z.ZodString;
+                question: z.ZodString;
+                header: z.ZodOptional<z.ZodString>;
+                detail: z.ZodOptional<z.ZodString>;
+                options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                    label: z.ZodString;
+                    description: z.ZodOptional<z.ZodString>;
+                }, z.core.$strict>>>;
+                multiSelect: z.ZodOptional<z.ZodBoolean>;
+            }, z.core.$strict>>;
+            state: z.ZodOptional<z.ZodEnum<{
+                open: "open";
+                continued: "continued";
+            }>>;
+            callId: z.ZodOptional<z.ZodString>;
+            timed: z.ZodOptional<z.ZodBoolean>;
+            blocking: z.ZodOptional<z.ZodBoolean>;
+        }, z.core.$strict>>>;
+        historyRevision: z.ZodOptional<z.ZodUUID>;
+        usage: z.ZodOptional<z.ZodObject<{
+            inputTokens: z.ZodNumber;
+            outputTokens: z.ZodNumber;
+            cachedInputTokens: z.ZodNumber;
+            lastContextTokens: z.ZodOptional<z.ZodNumber>;
+            contextWindow: z.ZodOptional<z.ZodNumber>;
+        }, z.core.$strict>>;
         messages: z.ZodArray<z.ZodDiscriminatedUnion<[z.ZodObject<{
             role: z.ZodLiteral<"user">;
             questionReply: z.ZodOptional<z.ZodObject<{
@@ -1766,48 +1811,6 @@ export declare const citeCiterResponseSchema: z.ZodDiscriminatedUnion<[z.ZodObje
             id: z.ZodString;
             seq: z.ZodNumber;
         }, z.core.$strict>], "role">>;
-        pendingQuestion: z.ZodNullable<z.ZodObject<{
-            key: z.ZodString;
-            questions: z.ZodArray<z.ZodObject<{
-                id: z.ZodString;
-                question: z.ZodString;
-                header: z.ZodOptional<z.ZodString>;
-                detail: z.ZodOptional<z.ZodString>;
-                options: z.ZodOptional<z.ZodArray<z.ZodObject<{
-                    label: z.ZodString;
-                    description: z.ZodOptional<z.ZodString>;
-                }, z.core.$strict>>>;
-                multiSelect: z.ZodOptional<z.ZodBoolean>;
-            }, z.core.$strict>>;
-            state: z.ZodOptional<z.ZodEnum<{
-                open: "open";
-                continued: "continued";
-            }>>;
-            callId: z.ZodOptional<z.ZodString>;
-            timed: z.ZodOptional<z.ZodBoolean>;
-            blocking: z.ZodOptional<z.ZodBoolean>;
-        }, z.core.$strict>>;
-        pendingQuestions: z.ZodOptional<z.ZodArray<z.ZodObject<{
-            key: z.ZodString;
-            questions: z.ZodArray<z.ZodObject<{
-                id: z.ZodString;
-                question: z.ZodString;
-                header: z.ZodOptional<z.ZodString>;
-                detail: z.ZodOptional<z.ZodString>;
-                options: z.ZodOptional<z.ZodArray<z.ZodObject<{
-                    label: z.ZodString;
-                    description: z.ZodOptional<z.ZodString>;
-                }, z.core.$strict>>>;
-                multiSelect: z.ZodOptional<z.ZodBoolean>;
-            }, z.core.$strict>>;
-            state: z.ZodOptional<z.ZodEnum<{
-                open: "open";
-                continued: "continued";
-            }>>;
-            callId: z.ZodOptional<z.ZodString>;
-            timed: z.ZodOptional<z.ZodBoolean>;
-            blocking: z.ZodOptional<z.ZodBoolean>;
-        }, z.core.$strict>>>;
         error: z.ZodNullable<z.ZodString>;
         board: z.ZodOptional<z.ZodObject<{
             version: z.ZodLiteral<4>;
@@ -1907,6 +1910,459 @@ export declare const citeCiterResponseSchema: z.ZodDiscriminatedUnion<[z.ZodObje
             }, z.core.$strict>>>;
         }, z.core.$strict>>;
     }, z.core.$strict>;
+}, z.core.$strict>, z.ZodObject<{
+    kind: z.ZodLiteral<"topic-update">;
+    historyRevision: z.ZodUUID;
+    state: z.ZodObject<{
+        captureId: z.ZodOptional<z.ZodString>;
+        documentTitle: z.ZodOptional<z.ZodString>;
+        documentLine: z.ZodOptional<z.ZodNumber>;
+        topic: z.ZodObject<{
+            modelSelectionRequired: z.ZodOptional<z.ZodBoolean>;
+            permission: z.ZodOptional<z.ZodEnum<{
+                "read-only": "read-only";
+                "workspace-write": "workspace-write";
+                "danger-full-access": "danger-full-access";
+            }>>;
+            topicId: z.ZodNumber;
+            sessionId: z.ZodString;
+            sourceSessionId: z.ZodString;
+            documentId: z.ZodNullable<z.ZodString>;
+            citation: z.ZodNullable<z.ZodObject<{
+                entry: z.ZodDiscriminatedUnion<[z.ZodObject<{
+                    kind: z.ZodLiteral<"assistant-message">;
+                    anchorSeq: z.ZodNumber;
+                }, z.core.$strict>, z.ZodObject<{
+                    kind: z.ZodLiteral<"tool-result">;
+                    anchorSeq: z.ZodNumber;
+                    callId: z.ZodString;
+                    toolName: z.ZodString;
+                    projection: z.ZodEnum<{
+                        diff: "diff";
+                        "result-text": "result-text";
+                        terminal: "terminal";
+                    }>;
+                    fileIndex: z.ZodOptional<z.ZodNumber>;
+                    side: z.ZodOptional<z.ZodEnum<{
+                        new: "new";
+                        old: "old";
+                    }>>;
+                }, z.core.$strict>, z.ZodObject<{
+                    kind: z.ZodLiteral<"document-range">;
+                    documentId: z.ZodString;
+                    startOffset: z.ZodNumber;
+                    endOffset: z.ZodNumber;
+                }, z.core.$strict>], "kind">;
+                selectionFingerprint: z.ZodString;
+                createdAt: z.ZodNumber;
+                sourceSessionId: z.ZodString;
+                anchorSeq: z.ZodNumber;
+                startOffset: z.ZodNumber;
+                endOffset: z.ZodNumber;
+                sourceText: z.ZodString;
+                displayText: z.ZodString;
+                prefixText: z.ZodString;
+                suffixText: z.ZodString;
+                schemaVersion: z.ZodLiteral<4>;
+            }, z.core.$strict>>;
+            title: z.ZodString;
+            titlePending: z.ZodBoolean;
+            createdAt: z.ZodNumber;
+            updatedAt: z.ZodNumber;
+            archived: z.ZodBoolean;
+            running: z.ZodBoolean;
+            sourceAvailable: z.ZodBoolean;
+            observedThroughSeq: z.ZodNullable<z.ZodNumber>;
+            modelConfig: z.ZodObject<{
+                provider: z.ZodString;
+                model: z.ZodString;
+                reasoningEffort: z.ZodOptional<z.ZodString>;
+                temperature: z.ZodOptional<z.ZodNumber>;
+                maxTokens: z.ZodOptional<z.ZodNumber>;
+                stop: z.ZodOptional<z.ZodArray<z.ZodString>>;
+            }, z.core.$strict>;
+        }, z.core.$strict>;
+        pendingQuestion: z.ZodNullable<z.ZodObject<{
+            key: z.ZodString;
+            questions: z.ZodArray<z.ZodObject<{
+                id: z.ZodString;
+                question: z.ZodString;
+                header: z.ZodOptional<z.ZodString>;
+                detail: z.ZodOptional<z.ZodString>;
+                options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                    label: z.ZodString;
+                    description: z.ZodOptional<z.ZodString>;
+                }, z.core.$strict>>>;
+                multiSelect: z.ZodOptional<z.ZodBoolean>;
+            }, z.core.$strict>>;
+            state: z.ZodOptional<z.ZodEnum<{
+                open: "open";
+                continued: "continued";
+            }>>;
+            callId: z.ZodOptional<z.ZodString>;
+            timed: z.ZodOptional<z.ZodBoolean>;
+            blocking: z.ZodOptional<z.ZodBoolean>;
+        }, z.core.$strict>>;
+        pendingQuestions: z.ZodOptional<z.ZodArray<z.ZodObject<{
+            key: z.ZodString;
+            questions: z.ZodArray<z.ZodObject<{
+                id: z.ZodString;
+                question: z.ZodString;
+                header: z.ZodOptional<z.ZodString>;
+                detail: z.ZodOptional<z.ZodString>;
+                options: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                    label: z.ZodString;
+                    description: z.ZodOptional<z.ZodString>;
+                }, z.core.$strict>>>;
+                multiSelect: z.ZodOptional<z.ZodBoolean>;
+            }, z.core.$strict>>;
+            state: z.ZodOptional<z.ZodEnum<{
+                open: "open";
+                continued: "continued";
+            }>>;
+            callId: z.ZodOptional<z.ZodString>;
+            timed: z.ZodOptional<z.ZodBoolean>;
+            blocking: z.ZodOptional<z.ZodBoolean>;
+        }, z.core.$strict>>>;
+    }, z.core.$strict>;
+    liveMessage: z.ZodOptional<z.ZodDiscriminatedUnion<[z.ZodObject<{
+        role: z.ZodLiteral<"user">;
+        questionReply: z.ZodOptional<z.ZodObject<{
+            callId: z.ZodString;
+            items: z.ZodArray<z.ZodObject<{
+                id: z.ZodString;
+                question: z.ZodString;
+                header: z.ZodOptional<z.ZodString>;
+                values: z.ZodArray<z.ZodString>;
+            }, z.core.$strict>>;
+        }, z.core.$strict>>;
+        attachments: z.ZodOptional<z.ZodArray<z.ZodObject<{
+            kind: z.ZodEnum<{
+                file: "file";
+                image: "image";
+            }>;
+            id: z.ZodString;
+            name: z.ZodString;
+        }, z.core.$strict>>>;
+        text: z.ZodString;
+        id: z.ZodString;
+        seq: z.ZodNumber;
+    }, z.core.$strict>, z.ZodObject<{
+        role: z.ZodLiteral<"assistant">;
+        renderKey: z.ZodOptional<z.ZodString>;
+        attachments: z.ZodOptional<z.ZodArray<z.ZodObject<{
+            kind: z.ZodEnum<{
+                file: "file";
+                image: "image";
+            }>;
+            id: z.ZodString;
+            name: z.ZodString;
+        }, z.core.$strict>>>;
+        text: z.ZodString;
+        reasoning: z.ZodNullable<z.ZodString>;
+        streaming: z.ZodBoolean;
+        id: z.ZodString;
+        seq: z.ZodNumber;
+    }, z.core.$strict>, z.ZodObject<{
+        role: z.ZodLiteral<"context">;
+        label: z.ZodString;
+        contextRole: z.ZodOptional<z.ZodEnum<{
+            inject: "inject";
+            recall: "recall";
+        }>>;
+        producer: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+        summary: z.ZodOptional<z.ZodString>;
+        text: z.ZodString;
+        id: z.ZodString;
+        seq: z.ZodNumber;
+    }, z.core.$strict>, z.ZodObject<{
+        role: z.ZodLiteral<"tool">;
+        questionReply: z.ZodOptional<z.ZodObject<{
+            callId: z.ZodString;
+            items: z.ZodArray<z.ZodObject<{
+                id: z.ZodString;
+                question: z.ZodString;
+                header: z.ZodOptional<z.ZodString>;
+                values: z.ZodArray<z.ZodString>;
+            }, z.core.$strict>>;
+        }, z.core.$strict>>;
+        attachments: z.ZodOptional<z.ZodArray<z.ZodObject<{
+            kind: z.ZodEnum<{
+                file: "file";
+                image: "image";
+            }>;
+            id: z.ZodString;
+            name: z.ZodString;
+        }, z.core.$strict>>>;
+        name: z.ZodString;
+        arguments: z.ZodString;
+        result: z.ZodNullable<z.ZodString>;
+        meta: z.ZodOptional<z.ZodUnknown>;
+        parentCallId: z.ZodOptional<z.ZodString>;
+        isError: z.ZodBoolean;
+        errorCode: z.ZodOptional<z.ZodEnum<{
+            ASK_CANCELLED: "ASK_CANCELLED";
+            ASK_ABORTED: "ASK_ABORTED";
+        }>>;
+        approvalOutcome: z.ZodOptional<z.ZodLiteral<"rejected">>;
+        interruptionOutcome: z.ZodOptional<z.ZodLiteral<"interrupted">>;
+        running: z.ZodBoolean;
+        id: z.ZodString;
+        seq: z.ZodNumber;
+    }, z.core.$strict>, z.ZodObject<{
+        role: z.ZodLiteral<"error">;
+        turn: z.ZodOptional<z.ZodNumber>;
+        text: z.ZodString;
+        code: z.ZodOptional<z.ZodString>;
+        bodyRetained: z.ZodBoolean;
+        attempt: z.ZodNumber;
+        status: z.ZodEnum<{
+            failed: "failed";
+            stopped: "stopped";
+        }>;
+        id: z.ZodString;
+        seq: z.ZodNumber;
+    }, z.core.$strict>, z.ZodObject<{
+        role: z.ZodLiteral<"retry">;
+        turn: z.ZodNumber;
+        step: z.ZodNumber;
+        retry: z.ZodNumber;
+        maxRetries: z.ZodOptional<z.ZodNumber>;
+        delayMs: z.ZodNumber;
+        state: z.ZodEnum<{
+            scheduled: "scheduled";
+            started: "started";
+            cancelled: "cancelled";
+        }>;
+        failure: z.ZodString;
+        code: z.ZodOptional<z.ZodString>;
+        id: z.ZodString;
+        seq: z.ZodNumber;
+    }, z.core.$strict>], "role">>;
+    splice: z.ZodOptional<z.ZodObject<{
+        base: z.ZodUUID;
+        count: z.ZodNumber;
+        keep: z.ZodNumber;
+        messages: z.ZodArray<z.ZodDiscriminatedUnion<[z.ZodObject<{
+            role: z.ZodLiteral<"user">;
+            questionReply: z.ZodOptional<z.ZodObject<{
+                callId: z.ZodString;
+                items: z.ZodArray<z.ZodObject<{
+                    id: z.ZodString;
+                    question: z.ZodString;
+                    header: z.ZodOptional<z.ZodString>;
+                    values: z.ZodArray<z.ZodString>;
+                }, z.core.$strict>>;
+            }, z.core.$strict>>;
+            attachments: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                kind: z.ZodEnum<{
+                    file: "file";
+                    image: "image";
+                }>;
+                id: z.ZodString;
+                name: z.ZodString;
+            }, z.core.$strict>>>;
+            text: z.ZodString;
+            id: z.ZodString;
+            seq: z.ZodNumber;
+        }, z.core.$strict>, z.ZodObject<{
+            role: z.ZodLiteral<"assistant">;
+            renderKey: z.ZodOptional<z.ZodString>;
+            attachments: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                kind: z.ZodEnum<{
+                    file: "file";
+                    image: "image";
+                }>;
+                id: z.ZodString;
+                name: z.ZodString;
+            }, z.core.$strict>>>;
+            text: z.ZodString;
+            reasoning: z.ZodNullable<z.ZodString>;
+            streaming: z.ZodBoolean;
+            id: z.ZodString;
+            seq: z.ZodNumber;
+        }, z.core.$strict>, z.ZodObject<{
+            role: z.ZodLiteral<"context">;
+            label: z.ZodString;
+            contextRole: z.ZodOptional<z.ZodEnum<{
+                inject: "inject";
+                recall: "recall";
+            }>>;
+            producer: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+            summary: z.ZodOptional<z.ZodString>;
+            text: z.ZodString;
+            id: z.ZodString;
+            seq: z.ZodNumber;
+        }, z.core.$strict>, z.ZodObject<{
+            role: z.ZodLiteral<"tool">;
+            questionReply: z.ZodOptional<z.ZodObject<{
+                callId: z.ZodString;
+                items: z.ZodArray<z.ZodObject<{
+                    id: z.ZodString;
+                    question: z.ZodString;
+                    header: z.ZodOptional<z.ZodString>;
+                    values: z.ZodArray<z.ZodString>;
+                }, z.core.$strict>>;
+            }, z.core.$strict>>;
+            attachments: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                kind: z.ZodEnum<{
+                    file: "file";
+                    image: "image";
+                }>;
+                id: z.ZodString;
+                name: z.ZodString;
+            }, z.core.$strict>>>;
+            name: z.ZodString;
+            arguments: z.ZodString;
+            result: z.ZodNullable<z.ZodString>;
+            meta: z.ZodOptional<z.ZodUnknown>;
+            parentCallId: z.ZodOptional<z.ZodString>;
+            isError: z.ZodBoolean;
+            errorCode: z.ZodOptional<z.ZodEnum<{
+                ASK_CANCELLED: "ASK_CANCELLED";
+                ASK_ABORTED: "ASK_ABORTED";
+            }>>;
+            approvalOutcome: z.ZodOptional<z.ZodLiteral<"rejected">>;
+            interruptionOutcome: z.ZodOptional<z.ZodLiteral<"interrupted">>;
+            running: z.ZodBoolean;
+            id: z.ZodString;
+            seq: z.ZodNumber;
+        }, z.core.$strict>, z.ZodObject<{
+            role: z.ZodLiteral<"error">;
+            turn: z.ZodOptional<z.ZodNumber>;
+            text: z.ZodString;
+            code: z.ZodOptional<z.ZodString>;
+            bodyRetained: z.ZodBoolean;
+            attempt: z.ZodNumber;
+            status: z.ZodEnum<{
+                failed: "failed";
+                stopped: "stopped";
+            }>;
+            id: z.ZodString;
+            seq: z.ZodNumber;
+        }, z.core.$strict>, z.ZodObject<{
+            role: z.ZodLiteral<"retry">;
+            turn: z.ZodNumber;
+            step: z.ZodNumber;
+            retry: z.ZodNumber;
+            maxRetries: z.ZodOptional<z.ZodNumber>;
+            delayMs: z.ZodNumber;
+            state: z.ZodEnum<{
+                scheduled: "scheduled";
+                started: "started";
+                cancelled: "cancelled";
+            }>;
+            failure: z.ZodString;
+            code: z.ZodOptional<z.ZodString>;
+            id: z.ZodString;
+            seq: z.ZodNumber;
+        }, z.core.$strict>], "role">>;
+        usage: z.ZodOptional<z.ZodObject<{
+            inputTokens: z.ZodNumber;
+            outputTokens: z.ZodNumber;
+            cachedInputTokens: z.ZodNumber;
+            lastContextTokens: z.ZodOptional<z.ZodNumber>;
+            contextWindow: z.ZodOptional<z.ZodNumber>;
+        }, z.core.$strict>>;
+        error: z.ZodNullable<z.ZodString>;
+        board: z.ZodOptional<z.ZodObject<{
+            version: z.ZodLiteral<4>;
+            revision: z.ZodNumber;
+            elements: z.ZodArray<z.ZodObject<{
+                id: z.ZodString;
+                kind: z.ZodEnum<{
+                    text: "text";
+                    image: "image";
+                    markdown: "markdown";
+                    math: "math";
+                    svg: "svg";
+                    html: "html";
+                    table: "table";
+                }>;
+                content: z.ZodString;
+                x: z.ZodNumber;
+                y: z.ZodNumber;
+                w: z.ZodNumber;
+                h: z.ZodNumber;
+                style: z.ZodObject<{
+                    color: z.ZodOptional<z.ZodString>;
+                    fontSize: z.ZodOptional<z.ZodString>;
+                }, z.core.$strict>;
+                focused: z.ZodBoolean;
+                animation: z.ZodOptional<z.ZodObject<{
+                    name: z.ZodEnum<{
+                        highlight: "highlight";
+                        "fade-in": "fade-in";
+                        "slide-in": "slide-in";
+                        pulse: "pulse";
+                    }>;
+                    durationMs: z.ZodNumber;
+                    iterations: z.ZodNumber;
+                    run: z.ZodNumber;
+                }, z.core.$strict>>;
+            }, z.core.$strict>>;
+            invalid: z.ZodNumber;
+            timeline: z.ZodOptional<z.ZodNullable<z.ZodObject<{
+                id: z.ZodString;
+                spec: z.ZodObject<{
+                    durationMs: z.ZodNumber;
+                    loop: z.ZodOptional<z.ZodBoolean>;
+                    beats: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                        atMs: z.ZodNumber;
+                        caption: z.ZodString;
+                    }, z.core.$strict>>>;
+                    tracks: z.ZodArray<z.ZodObject<{
+                        target: z.ZodString;
+                        verb: z.ZodEnum<{
+                            appear: "appear";
+                            disappear: "disappear";
+                            move: "move";
+                            scale: "scale";
+                            rotate: "rotate";
+                            highlight: "highlight";
+                            reveal: "reveal";
+                            follow: "follow";
+                            keyframes: "keyframes";
+                            parametric: "parametric";
+                        }>;
+                        startMs: z.ZodOptional<z.ZodNumber>;
+                        endMs: z.ZodOptional<z.ZodNumber>;
+                        easing: z.ZodOptional<z.ZodEnum<{
+                            linear: "linear";
+                            "ease-in": "ease-in";
+                            "ease-out": "ease-out";
+                            "ease-in-out": "ease-in-out";
+                        }>>;
+                        to: z.ZodOptional<z.ZodObject<{
+                            x: z.ZodNumber;
+                            y: z.ZodNumber;
+                        }, z.core.$strict>>;
+                        scale: z.ZodOptional<z.ZodNumber>;
+                        degrees: z.ZodOptional<z.ZodNumber>;
+                        direction: z.ZodOptional<z.ZodEnum<{
+                            left: "left";
+                            right: "right";
+                            up: "up";
+                            down: "down";
+                        }>>;
+                        path: z.ZodOptional<z.ZodString>;
+                        orient: z.ZodOptional<z.ZodBoolean>;
+                        frames: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                            atMs: z.ZodNumber;
+                            x: z.ZodOptional<z.ZodNumber>;
+                            y: z.ZodOptional<z.ZodNumber>;
+                            opacity: z.ZodOptional<z.ZodNumber>;
+                            scale: z.ZodOptional<z.ZodNumber>;
+                            rotate: z.ZodOptional<z.ZodNumber>;
+                        }, z.core.$strict>>>;
+                        x: z.ZodOptional<z.ZodString>;
+                        y: z.ZodOptional<z.ZodString>;
+                        t: z.ZodOptional<z.ZodTuple<[z.ZodNumber, z.ZodNumber], null>>;
+                    }, z.core.$strict>>;
+                }, z.core.$strict>;
+            }, z.core.$strict>>>;
+        }, z.core.$strict>>;
+    }, z.core.$strict>>;
 }, z.core.$strict>, z.ZodObject<{
     kind: z.ZodLiteral<"topics">;
     topics: z.ZodArray<z.ZodObject<{

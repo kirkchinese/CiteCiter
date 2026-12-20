@@ -489,16 +489,23 @@ export const topicUsageSchema = z.object({
 
 export type TopicUsage = z.infer<typeof topicUsageSchema>
 
-export const topicSnapshotSchema = z.object({
+const historyRevisionSchema = z.uuid()
+
+// This part can change without appending to the Session log.
+const topicStateSchema = z.object({
   captureId: z.string().optional(),
-  usage: topicUsageSchema.optional(),
   documentTitle: z.string().optional(),
   /** One-based line of the document where the Topic's citation starts. */
   documentLine: z.number().int().positive().optional(),
   topic: topicSummarySchema,
-  messages: z.array(topicMessageSchema),
   pendingQuestion: pendingQuestionSchema.nullable(),
   pendingQuestions: z.array(pendingQuestionSchema).optional(),
+}).strict()
+
+export const topicSnapshotSchema = topicStateSchema.extend({
+  historyRevision: historyRevisionSchema.optional(),
+  usage: topicUsageSchema.optional(),
+  messages: z.array(topicMessageSchema),
   error: z.string().nullable(),
   board: boardSnapshotSchema.optional(),
 }).strict()
@@ -610,7 +617,7 @@ export const citeCiterRequestSchema = z.union([createRequestSchema, z.discrimina
   }).strict(),
   z.object({ action: z.literal('board-capture'), topicSessionId: topicSessionIdSchema, id: z.string().min(1), png: z.string().max(8_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/).optional(), error: z.string().max(500).optional() }).strict(),
   z.object({ action: z.literal('board-capture-pending') }).strict(),
-  z.object({ action: z.literal('get'), topicSessionId: topicSessionIdSchema }).strict(),
+  z.object({ action: z.literal('get'), topicSessionId: topicSessionIdSchema, historyRevision: historyRevisionSchema.optional() }).strict(),
   z.object({ action: z.literal('native-state'), topicSessionId: topicSessionIdSchema, requestIds: z.array(z.string().min(1).max(100)).max(32) }).strict(),
   z.object({ action: z.literal('native-attachment'), topicSessionId: topicSessionIdSchema, attachmentId: z.string().min(1).max(200) }).strict(),
   z.object({
@@ -709,6 +716,16 @@ export const citeCiterResponseSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('native-state'), state: nativeStateSchema }).strict(),
   z.object({ kind: z.literal('native-attachment'), attachment: nativeAttachmentRefSchema, data: z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/) }).strict(),
   z.object({ kind: z.literal('topic'), topic: topicSnapshotSchema }).strict(),
+  z.object({
+    kind: z.literal('topic-update'), historyRevision: historyRevisionSchema,
+    state: topicStateSchema, liveMessage: topicMessageSchema.optional(),
+    // Only durable rows count toward the splice. The live assistant is always replaced separately.
+    splice: z.object({
+      base: historyRevisionSchema, count: z.number().int().nonnegative(), keep: z.number().int().nonnegative(),
+      messages: z.array(topicMessageSchema), usage: topicUsageSchema.optional(), error: z.string().nullable(),
+      board: boardSnapshotSchema.optional(),
+    }).strict().optional(),
+  }).strict(),
   z.object({ kind: z.literal('topics'), topics: z.array(topicSummarySchema) }).strict(),
   z.object({ kind: z.literal('models'), providers: z.array(providerOptionSchema) }).strict(),
   z.object({

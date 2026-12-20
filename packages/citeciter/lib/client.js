@@ -3164,7 +3164,7 @@ window.__ModuleLoader__.load({
 		}
 		let handoff;
 		const open$1 = [];
-		const memo$2 = {
+		const memo$3 = {
 			alloc(_inst, payload, empty) {
 				const bucket = handoff;
 				if (!bucket) return empty;
@@ -3258,7 +3258,7 @@ window.__ModuleLoader__.load({
 		};
 		/** The memoizer that gives containers cycle support. `zod` installs it by default; `zod/mini` opts in with `config({ memoizer: memoizer() })`. */
 		function memoizer() {
-			return memo$2;
+			return memo$3;
 		}
 		/** Whether this value is a node a back-edge resolved to before it finished. */
 		function isBackEdge(ctx, value) {
@@ -7518,16 +7518,20 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			lastContextTokens: number().int().nonnegative().optional(),
 			contextWindow: number().int().positive().optional()
 		}).strict();
-		const topicSnapshotSchema = object({
+		const historyRevisionSchema = uuid();
+		const topicStateSchema = object({
 			captureId: string().optional(),
-			usage: topicUsageSchema.optional(),
 			documentTitle: string().optional(),
 			/** One-based line of the document where the Topic's citation starts. */
 			documentLine: number().int().positive().optional(),
 			topic: topicSummarySchema,
-			messages: array(topicMessageSchema),
 			pendingQuestion: pendingQuestionSchema.nullable(),
-			pendingQuestions: array(pendingQuestionSchema).optional(),
+			pendingQuestions: array(pendingQuestionSchema).optional()
+		}).strict();
+		const topicSnapshotSchema = topicStateSchema.extend({
+			historyRevision: historyRevisionSchema.optional(),
+			usage: topicUsageSchema.optional(),
+			messages: array(topicMessageSchema),
 			error: string().nullable(),
 			board: boardSnapshotSchema.optional()
 		}).strict();
@@ -7665,7 +7669,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			object({ action: literal("board-capture-pending") }).strict(),
 			object({
 				action: literal("get"),
-				topicSessionId: topicSessionIdSchema
+				topicSessionId: topicSessionIdSchema,
+				historyRevision: historyRevisionSchema.optional()
 			}).strict(),
 			object({
 				action: literal("native-state"),
@@ -7803,6 +7808,21 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			object({
 				kind: literal("topic"),
 				topic: topicSnapshotSchema
+			}).strict(),
+			object({
+				kind: literal("topic-update"),
+				historyRevision: historyRevisionSchema,
+				state: topicStateSchema,
+				liveMessage: topicMessageSchema.optional(),
+				splice: object({
+					base: historyRevisionSchema,
+					count: number().int().nonnegative(),
+					keep: number().int().nonnegative(),
+					messages: array(topicMessageSchema),
+					usage: topicUsageSchema.optional(),
+					error: string().nullable(),
+					board: boardSnapshotSchema.optional()
+				}).strict().optional()
 			}).strict(),
 			object({
 				kind: literal("topics"),
@@ -8265,6 +8285,77 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				}
 			}]
 		};
+		//#endregion
+		//#region lib/types/client/companion-poll.js
+		/** All mounted surfaces share one timer or one in-flight read, never both. */
+		function createCompanionPoll(page, target) {
+			const consumers = /* @__PURE__ */ new Set();
+			let disposed = false;
+			let timer;
+			let busy = false;
+			let remaining = 6;
+			const awake = () => consumers.size > 0 && !page?.hidden;
+			function schedule() {
+				if (!awake() || busy || timer !== void 0) return;
+				timer = setTimeout(tick, target.running() ? 250 : 700);
+			}
+			async function tick() {
+				timer = void 0;
+				if (!awake() || busy) return;
+				busy = true;
+				const generation = target.generation();
+				try {
+					if (generation === void 0) return;
+					await target.refreshActive(generation);
+					if (awake() && generation === target.generation() && --remaining <= 0) {
+						remaining = 6;
+						await target.refreshTopics();
+					}
+				} catch (error) {
+					if (generation !== void 0) target.fail(error, generation);
+				} finally {
+					busy = false;
+					schedule();
+				}
+			}
+			function cancel() {
+				clearTimeout(timer);
+				timer = void 0;
+			}
+			function visibilityChanged() {
+				cancel();
+				if (!awake()) return;
+				remaining = 1;
+				if (!busy) tick();
+			}
+			page?.addEventListener("visibilitychange", visibilityChanged);
+			return {
+				get visible() {
+					return consumers.size > 0;
+				},
+				retainVisible() {
+					if (disposed) return () => {};
+					const release = () => {
+						if (!consumers.delete(release) || consumers.size > 0) return;
+						cancel();
+						target.hide();
+					};
+					consumers.add(release);
+					if (consumers.size === 1) {
+						remaining = 6;
+						target.show();
+						schedule();
+					}
+					return release;
+				},
+				dispose() {
+					disposed = true;
+					consumers.clear();
+					cancel();
+					page?.removeEventListener("visibilitychange", visibilityChanged);
+				}
+			};
+		}
 		//#endregion
 		//#region lib/types/client/locales/board.js
 		/** The blackboard, its animation player, learning cards and the learning route. */
@@ -9245,6 +9336,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"transcript.reasoning.done": "思考",
 			"transcript.answer.svgAlt": "Citer 图示",
 			"transcript.answer.htmlTitle": "Citer 网页图示",
+			"transcript.earlier": "加载更早消息",
+			"transcript.showAll": "展开全部消息",
 			"transcript.reference.sent": "已发送的引用",
 			"transcript.reference.pending": "待发送的引用",
 			"transcript.reference.remove": "移除",
@@ -9382,6 +9475,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"transcript.reasoning.done": "Thought",
 			"transcript.answer.svgAlt": "Citer diagram",
 			"transcript.answer.htmlTitle": "Citer web diagram",
+			"transcript.earlier": "Load earlier messages",
+			"transcript.showAll": "Show all messages",
 			"transcript.reference.sent": "Sent references",
 			"transcript.reference.pending": "Pending references",
 			"transcript.reference.remove": "Remove",
@@ -9875,6 +9970,51 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			for (const key of keys) if (!Object.hasOwn(right, key) || !sameWireValue(Reflect.get(left, key), Reflect.get(right, key), depth + 1)) return false;
 			return true;
 		}
+		/** A full read can replace old tool results anywhere, not just append to the transcript. */
+		function shareHistory(previous, next) {
+			if (previous?.topic.sessionId !== next.topic.sessionId) return next;
+			const rows = previous.messages;
+			let changed = rows.length !== next.messages.length;
+			const messages = next.messages.map((row, index) => {
+				const old = rows[index];
+				if (old !== void 0 && sameWireValue(old, row)) return old;
+				changed = true;
+				return row;
+			});
+			return {
+				...next,
+				messages: changed ? messages : rows,
+				...previous.board !== void 0 && sameWireValue(previous.board, next.board) ? { board: previous.board } : {}
+			};
+		}
+		/** Apply a durable suffix against the exact displayed base before replacing the ephemeral tail. */
+		function applyTopicUpdate(previous, update) {
+			const { state, liveMessage, historyRevision, splice } = update;
+			if (previous.historyRevision !== (splice?.base ?? historyRevision) || previous.topic.sessionId !== state.topic.sessionId || previous.topic.sourceSessionId !== state.topic.sourceSessionId || liveMessage !== void 0 && (liveMessage.role !== "assistant" || !liveMessage.streaming)) throw new Error("Mismatched Citer history update");
+			let messages = previous.messages;
+			const tail = messages.at(-1);
+			const streaming = tail?.role === "assistant" && tail.streaming;
+			if (splice !== void 0) {
+				if (splice.count !== messages.length - (streaming ? 1 : 0) || splice.keep > splice.count || splice.base === historyRevision || splice.messages.some((row) => row.role === "assistant" && row.streaming)) throw new Error("Invalid Citer history range");
+				if (splice.keep !== splice.count || splice.messages.length > 0 || !sameWireValue(streaming ? tail : void 0, liveMessage)) {
+					messages = messages.slice(0, splice.keep).concat(splice.messages);
+					if (liveMessage !== void 0) messages.push(liveMessage);
+				}
+			} else if (!sameWireValue(streaming ? tail : void 0, liveMessage)) {
+				messages = messages.slice(0, streaming ? -1 : messages.length);
+				if (liveMessage !== void 0) messages.push(liveMessage);
+			}
+			const { error, usage } = splice ?? previous;
+			const board = splice?.board ?? previous.board;
+			return {
+				...state,
+				messages,
+				historyRevision,
+				error,
+				...usage === void 0 ? {} : { usage },
+				...board === void 0 ? {} : { board }
+			};
+		}
 		/** Return whether an asynchronous Topic response still belongs to the visible source and request. */
 		function isCurrentTopicResponse(operationEpoch, currentEpoch, currentSourceSessionId, responseSourceSessionId, responseSessionId, expectedSessionId) {
 			return operationEpoch === currentEpoch && responseSourceSessionId === currentSourceSessionId && (expectedSessionId === void 0 || responseSessionId === expectedSessionId);
@@ -10095,21 +10235,16 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			} catch {}
 		}
 		/** Bind private Topic Remote calls to one browser snapshot and polling lifecycle. */
-		function createCompanionController(readChat, configForms, request, store, nativeComposer) {
+		function createCompanionController(readChat, configForms, request, store, nativeComposer, page = globalThis.document) {
 			let disposed = false;
 			const lifecycle = new AbortController();
 			const operations = /* @__PURE__ */ new Set();
 			const remoteOperations = /* @__PURE__ */ new Set();
-			let visible = false;
-			let visibleConsumers = 0;
 			let sourceGeneration = 0;
 			let activeGeneration = 0;
-			let pollTimer = null;
-			let polling = false;
-			let pollCount = 0;
 			let topicsRefresh = null;
-			let topicsRefreshAgain = false;
-			let topicsShowLoading = false;
+			let queuedLoading;
+			let listingGeneration;
 			let reopenAttemptedGeneration = -1;
 			let reopenSuppressedGeneration = -1;
 			let restoringGeneration;
@@ -10205,16 +10340,13 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				const topics = draft.topics.filter((candidate) => candidate.sessionId !== topic.sessionId);
 				draft.topics = belongs ? [...topics, topic].sort((left, right) => right.updatedAt - left.updatedAt) : topics;
 			};
-			const acceptTopic = (rawTopic, operationGeneration, expectedSessionId, polling = false) => {
+			const acceptTopic = (rawTopic, operationGeneration, expectedSessionId, mode = "action") => {
+				const polling = mode !== "action";
 				const incoming = clearRecoveredError(withPendingModelConfig(rawTopic));
 				const current = store.getSnapshot();
 				if (polling && current.active?.topic.sessionId !== incoming.topic.sessionId) return;
 				if (disposed || !isCurrentTopicResponse(operationGeneration, activeGeneration, current.sourceSessionId, incoming.topic.sourceSessionId, incoming.topic.sessionId, expectedSessionId)) return;
-				const board = current.active?.board;
-				const topic = polling && board !== void 0 && sameWireValue(board, incoming.board) ? {
-					...incoming,
-					board
-				} : incoming;
+				const topic = mode === "update" ? incoming : shareHistory(current.active, incoming);
 				if (!polling) actionFailure = null;
 				const failure = actionFailure?.generation === operationGeneration ? actionFailure.message : null;
 				const restored = current.active?.topic.sessionId === topic.topic.sessionId && current.active.topic.archived && !topic.topic.archived && current.includeArchived;
@@ -10234,6 +10366,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					draft.error = failure ?? topic.error;
 					if (summaryChanged) upsertTopic(draft, topic.topic);
 				});
+				if (current.active?.historyRevision !== topic.historyRevision) nativeComposer.invalidateQueue(topic.topic.sessionId);
 				if (!polling) writeLastTopic(topic.topic.sourceSessionId, topic.topic.sessionId);
 				if (restored) refreshTopics();
 			};
@@ -10243,14 +10376,17 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				lifecycle.signal.throwIfAborted();
 				return remoteValue(result);
 			})());
+			const beginNavigation = (draft) => {
+				draft.phase = "creating";
+				draft.renaming = false;
+				draft.archiving = false;
+				draft.deleting = false;
+				draft.notice = null;
+				draft.error = null;
+			};
 			const openTopic = async (sessionId, operationGeneration = activeGeneration) => {
 				if (disposed) return;
-				update((draft) => {
-					draft.phase = "creating";
-					draft.deleting = false;
-					draft.notice = null;
-					draft.error = null;
-				});
+				update(beginNavigation);
 				try {
 					const response = await call({
 						action: "get",
@@ -10278,12 +10414,14 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				const generation = sourceGeneration;
 				const sourceSessionId = snapshot.sourceSessionId;
 				const includeArchived = snapshot.includeArchived;
+				listingGeneration = generation;
 				if (showLoading && snapshot.topics.length === 0) update((draft) => {
 					draft.topicsStatus = "loading";
 					draft.topicsError = null;
 				});
 				let response;
 				try {
+					if (generation !== sourceGeneration || store.getSnapshot().includeArchived !== includeArchived) return;
 					response = await call({
 						action: "list",
 						sourceSessionId,
@@ -10296,6 +10434,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						draft.topicsError = error instanceof Error ? error.message : String(error);
 					});
 					return;
+				} finally {
+					listingGeneration = void 0;
 				}
 				const current = store.getSnapshot();
 				if (response.kind !== "topics" || generation !== sourceGeneration || current.sourceSessionId !== sourceSessionId || current.includeArchived !== includeArchived || disposed) return;
@@ -10306,7 +10446,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					draft.topicsError = null;
 				});
 				const accepted = store.getSnapshot();
-				if (!visible || !settingsReady || !shouldReopenLastTopic(accepted.active !== null, accepted.phase === "idle", accepted.settings.reopenLastTopic, includeArchived, reopenAttemptedGeneration === generation, reopenSuppressedGeneration === generation)) return;
+				if (generation !== sourceGeneration || accepted.includeArchived !== includeArchived) return;
+				if (!poll.visible || !settingsReady || !shouldReopenLastTopic(accepted.active !== null, accepted.phase === "idle", accepted.settings.reopenLastTopic, includeArchived, reopenAttemptedGeneration === generation, reopenSuppressedGeneration === generation)) return;
 				reopenAttemptedGeneration = generation;
 				const remembered = readLastTopic(sourceSessionId);
 				const target = response.topics.find((topic) => topic.sessionId === remembered) ?? response.topics[0];
@@ -10319,22 +10460,24 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					}
 				}
 			};
-			const refreshTopics = (showLoading = false) => {
-				topicsRefreshAgain = true;
-				topicsShowLoading ||= showLoading;
-				if (topicsRefresh !== null) return topicsRefresh;
-				const refresh = (async () => {
-					while (topicsRefreshAgain && !disposed) {
-						topicsRefreshAgain = false;
-						const loading = topicsShowLoading;
-						topicsShowLoading = false;
+			const drainTopics = async () => {
+				try {
+					while (queuedLoading !== void 0 && !disposed) {
+						const loading = queuedLoading;
+						queuedLoading = void 0;
 						await refreshTopicsOnce(loading);
 					}
-				})().finally(() => {
-					if (topicsRefresh === refresh) topicsRefresh = null;
-				});
-				topicsRefresh = refresh;
-				return refresh;
+				} finally {
+					topicsRefresh = null;
+				}
+			};
+			const refreshTopics = (showLoading = false) => {
+				queuedLoading ||= showLoading;
+				if (topicsRefresh !== null) return topicsRefresh;
+				const pending = Promise.withResolvers();
+				topicsRefresh = pending.promise;
+				pending.resolve(drainTopics());
+				return pending.promise;
 			};
 			const releaseRetired = nativeComposer.onRetired((sessionId) => {
 				if (disposed) return;
@@ -10362,14 +10505,18 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				if (active === null) return;
 				const response = await call({
 					action: "get",
-					topicSessionId: active.topic.sessionId
+					topicSessionId: active.topic.sessionId,
+					...active.historyRevision === void 0 ? {} : { historyRevision: active.historyRevision }
 				});
 				if (response.kind === "deleted") {
 					if (response.sessionId !== active.topic.sessionId || response.sourceSessionId !== active.topic.sourceSessionId || response.topicId !== active.topic.topicId) throw new Error(t("panel.response.deleteReceiptMismatch"));
 					nativeComposer.retire(response.sessionId);
 					return;
 				}
-				if (response.kind === "topic") acceptTopic(response.topic, operationGeneration, active.topic.sessionId, true);
+				if (store.getSnapshot().active !== active) return;
+				if (response.kind === "topic") acceptTopic(response.topic, operationGeneration, active.topic.sessionId, "poll");
+				else if (response.kind === "topic-update") acceptTopic(applyTopicUpdate(active, response), operationGeneration, active.topic.sessionId, "update");
+				else throw new Error(t("panel.response.topicMismatch"));
 			};
 			const resolveDraftTopic = async (sourceSessionId) => {
 				if (disposed || store.getSnapshot().sourceSessionId !== sourceSessionId) throw new Error(t("panel.error.sourceChanged"));
@@ -10377,24 +10524,6 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				if (current.deleting || current.archiving || current.phase === "creating") throw new Error(t("panel.error.topicChanging"));
 				if (current.active !== null && !current.active.topic.archived) return current.active.topic.sessionId;
 				return null;
-			};
-			const poll = async () => {
-				if (!visible || disposed || polling) return;
-				if (pendingFreeCreates.size > 0) return;
-				const current = store.getSnapshot();
-				if (current.phase === "creating") return;
-				const active = current.active;
-				if (active !== null && pendingAsks.has(active.topic.sessionId)) return;
-				polling = true;
-				const operationGeneration = activeGeneration;
-				try {
-					await refreshActive(operationGeneration);
-					if (visible && !disposed && operationGeneration === activeGeneration && pollCount++ % 6 === 0) await refreshTopics();
-				} catch (error) {
-					fail(error, operationGeneration, false);
-				} finally {
-					polling = false;
-				}
 			};
 			const loadModels = async () => {
 				if (disposed || store.getSnapshot().providers.length > 0) return;
@@ -10408,6 +10537,31 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					if (generation === sourceGeneration) fail(error);
 				}
 			};
+			const poll = createCompanionPoll(page, {
+				show() {
+					if (listingGeneration !== sourceGeneration) refreshTopics(true);
+					loadModels();
+				},
+				hide() {
+					if (restoringGeneration === activeGeneration && store.getSnapshot().phase === "creating") {
+						activeGeneration++;
+						reopenAttemptedGeneration = -1;
+						update((draft) => {
+							draft.phase = "idle";
+						});
+					}
+				},
+				running: () => store.getSnapshot().active?.topic.running === true,
+				generation() {
+					const { phase, deleting, active } = store.getSnapshot();
+					if (pendingFreeCreates.size || phase === "creating" || phase === "stopping" || deleting) return;
+					if (active !== null && pendingAsks.has(active.topic.sessionId)) return;
+					return activeGeneration;
+				},
+				refreshActive,
+				refreshTopics: () => topicsRefresh ?? refreshTopics(),
+				fail: (error, generation) => fail(error, generation, false)
+			});
 			const settingsSnapshot = configForms.getSnapshot();
 			settingsReady = settingsSnapshot.status !== "loading";
 			const initialSettings = settingsSnapshot.value ?? DEFAULT_CITECITER_SETTINGS;
@@ -10427,7 +10581,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				if (value !== void 0) update((draft) => {
 					draft.settings = settingsWithPending(value);
 				});
-				if (visible && becameReady) refreshTopics();
+				if (poll.visible && becameReady) refreshTopics();
 			});
 			const setSource = (sessionId) => {
 				if (disposed || store.getSnapshot().sourceSessionId === sessionId) return;
@@ -10456,34 +10610,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					draft.notice = null;
 					draft.error = null;
 				});
-				if (visible && sessionId !== null) refreshTopics(true);
-			};
-			const schedulePoll = () => {
-				if (!visible || disposed || polling || pollTimer !== null) return;
-				const interval = store.getSnapshot().active?.topic.running ? 250 : 700;
-				pollTimer = setTimeout(() => {
-					pollTimer = null;
-					poll().finally(schedulePoll);
-				}, interval);
-			};
-			const setVisible = (next) => {
-				if (disposed || visible === next) return;
-				visible = next;
-				if (!visible) {
-					if (pollTimer !== null) clearTimeout(pollTimer);
-					pollTimer = null;
-					if (restoringGeneration === activeGeneration && store.getSnapshot().phase === "creating") {
-						activeGeneration++;
-						reopenAttemptedGeneration = -1;
-						update((draft) => {
-							draft.phase = "idle";
-						});
-					}
-					return;
-				}
-				refreshTopics(true);
-				loadModels();
-				schedulePoll();
+				if (poll.visible && sessionId !== null) refreshTopics(true);
 			};
 			const dismissError = () => {
 				update((draft) => {
@@ -10495,17 +10622,17 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					draft.error = active?.error ?? null;
 				});
 			};
-			const retainVisible = () => {
-				if (disposed) return () => {};
-				visibleConsumers++;
-				if (visibleConsumers === 1) setVisible(true);
-				let released = false;
-				return () => {
-					if (released || disposed) return;
-					released = true;
-					visibleConsumers--;
-					if (visibleConsumers === 0) setVisible(false);
-				};
+			const afterAdmission = async (sessionId, generation) => {
+				if (generation !== activeGeneration || store.getSnapshot().active?.topic.sessionId !== sessionId) return;
+				actionFailure = null;
+				update((draft) => {
+					draft.notice = null;
+				});
+				try {
+					await refreshActive(generation);
+				} catch (error) {
+					fail(error, generation, false);
+				}
 			};
 			/**
 			* Send a preset action as its own Topic message without touching the composer's draft.
@@ -10535,21 +10662,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						fail(new Error(reason === "这个 Topic 的模型在当前 DSH 中不可用。草稿已保留，请在模型菜单中选择可用模型后发送。" ? t("panel.action.undeliveredModel") : t("panel.action.undelivered", { reason: reason.replace(/[。；;.\s]+$/u, "") })), generation);
 						return false;
 					}
-					if (generation === activeGeneration) {
-						actionFailure = null;
-						update((draft) => {
-							draft.notice = null;
-						});
-					}
-					try {
-						const response = await call({
-							action: "get",
-							topicSessionId: sessionId
-						});
-						if (response.kind === "topic") acceptTopic(response.topic, generation, sessionId);
-					} catch (error) {
-						fail(error, generation, false);
-					}
+					await afterAdmission(sessionId, generation);
 					return true;
 				})().finally(() => {
 					if (pendingAsks.get(sessionId) === operation) pendingAsks.delete(sessionId);
@@ -10575,13 +10688,11 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				if (disposed) return;
 				const operationGeneration = ++activeGeneration;
 				update((draft) => {
+					beginNavigation(draft);
 					draft.sourceSessionId = selection.sourceSessionId;
-					draft.phase = "creating";
 					draft.draftQuote = selection.displayText;
 					draft.sourceAnchorKey = selection.anchorKey;
 					draft.active = null;
-					draft.notice = null;
-					draft.error = null;
 				});
 				try {
 					let response;
@@ -10653,11 +10764,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				const pending = pendingFreeCreates.get(intent.requestId);
 				if (pending !== void 0) return pending;
 				const operationGeneration = ++activeGeneration;
-				update((draft) => {
-					draft.phase = "creating";
-					draft.notice = null;
-					draft.error = null;
-				});
+				update(beginNavigation);
 				const operation = (async () => {
 					try {
 						const response = await call({
@@ -10696,13 +10803,11 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				if (sourceSessionId !== store.getSnapshot().sourceSessionId) throw new Error(t("panel.error.selectionChanged"));
 				const operationGeneration = ++activeGeneration;
 				update((draft) => {
+					beginNavigation(draft);
 					draft.sourceSessionId = sourceSessionId;
-					draft.phase = "creating";
 					draft.draftQuote = claim.displayText;
 					draft.sourceAnchorKey = null;
 					draft.active = null;
-					draft.notice = null;
-					draft.error = null;
 				});
 				try {
 					const response = await call({
@@ -10756,21 +10861,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						if (error instanceof UncertainSubmissionError) throw error;
 						return false;
 					}
-					if (generation === activeGeneration) {
-						actionFailure = null;
-						update((draft) => {
-							draft.notice = null;
-						});
-					}
-					try {
-						const response = await call({
-							action: "get",
-							topicSessionId: sessionId
-						});
-						if (response.kind === "topic") acceptTopic(response.topic, generation, sessionId);
-					} catch (error) {
-						fail(error, generation, false);
-					}
+					await afterAdmission(sessionId, generation);
 					return true;
 				})().finally(() => pendingAsks.delete(sessionId));
 				pendingAsks.set(sessionId, operation);
@@ -10877,7 +10968,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						archived
 					});
 					if (response.kind === "topic") acceptTopic(response.topic, operationGeneration, active.topic.sessionId);
-					if (archived !== store.getSnapshot().includeArchived) update((draft) => {
+					if (operationGeneration === activeGeneration && archived !== store.getSnapshot().includeArchived) update((draft) => {
 						if (archived) {
 							draft.active = null;
 							draft.phase = "idle";
@@ -11081,7 +11172,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				getSnapshot: store.getSnapshot,
 				subscribe: store.subscribe,
 				setSource,
-				retainVisible,
+				retainVisible: poll.retainVisible,
 				loadModels,
 				settle: async () => {
 					while (topicsRefresh !== null && !disposed) await topicsRefresh.catch(() => void 0);
@@ -11144,6 +11235,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 						draft.topicsStatus = "loading";
 						draft.topicsError = null;
 						draft.phase = "idle";
+						draft.renaming = false;
+						draft.archiving = false;
 						draft.deleting = false;
 						draft.notice = null;
 					});
@@ -11155,13 +11248,9 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				dispose: async () => {
 					if (disposed) return;
 					disposed = true;
-					visibleConsumers = 0;
-					visible = false;
+					poll.dispose();
 					sourceGeneration++;
 					activeGeneration++;
-					topicsRefreshAgain = false;
-					if (pollTimer !== null) clearTimeout(pollTimer);
-					pollTimer = null;
 					unsubscribeSettings();
 					clearTimeout(noticeTimer);
 					releaseRetired();
@@ -38989,7 +39078,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		}
 		//#endregion
 		//#region \0dsh-css:src/client/components/CiteCiter.module.css.mjs
-		const css$26 = "body:has([role=dialog][aria-modal=true]) .p2EjMq_dock{visibility:hidden;pointer-events:none}[data-rightbar-fullscreen] .p2EjMq_dock{visibility:hidden;pointer-events:none}[data-citeciter-layout=columns]{grid-template-columns:var(--citeciter-host-columns) var(--citeciter-dock-width)!important;transition:none!important}[data-citeciter-layout=columns]>[data-side=rightbar]{translate:calc(-1 * var(--citeciter-dock-width)) 0}[data-citeciter-covered]{visibility:hidden;pointer-events:none}.p2EjMq_dock{-webkit-app-region:no-drag;z-index:1;box-sizing:border-box;width:clamp(360px, var(--citeciter-panel-width), calc(100vw - 24px));min-width:0;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,system-ui, -apple-system, \"Segoe UI\", \"Microsoft YaHei\", sans-serif);background:var(--dsw-alias-bg-base,#fff);border-left:.5px solid var(--dsw-alias-border-l3,#e4e7ec);pointer-events:auto;display:block;position:absolute;top:0;bottom:0;right:0;overflow:visible;container-type:inline-size}.p2EjMq_dock[data-arrangement=page]{border-top:.5px solid var(--dsw-alias-border-l3,#e4e7ec);border-left:0}.p2EjMq_dock[data-arrangement=suspended]{visibility:hidden;pointer-events:none}.p2EjMq_dock.p2EjMq_floating{z-index:500;border-radius:var(--dsw-radius-panel,12px);width:min(520px,100vw - 32px);height:min(720px,100vh - 100px);box-shadow:var(--dsw-elevation-prominent,0 0 0 .5px #0000001f, 0 3px 8px #0000000a, 0 0 20px #0000000d);border:0;animation:.16s ease-out p2EjMq_citerFloatIn;position:fixed;top:72px;bottom:auto;right:24px;overflow:hidden}@keyframes p2EjMq_citerFloatIn{0%{opacity:0;translate:0 6px}to{opacity:1;translate:0}}.p2EjMq_dock[data-arrangement=unsupported]{border-radius:var(--dsw-radius-lg,10px);width:min(360px,100% - 24px);height:auto;box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);border:0;padding:12px 16px;top:auto;bottom:12px;right:12px}.p2EjMq_dock[data-arrangement=unsupported] .p2EjMq_dockBody,.p2EjMq_fullscreenNotice{display:none}body:has([data-rightbar-fullscreen]) .p2EjMq_fullscreenNotice{z-index:501;box-sizing:border-box;max-width:calc(100vw - 32px);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,#fff));border-radius:var(--dsw-radius-lg,10px);box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);pointer-events:auto;padding:8px 12px;display:block;position:fixed;bottom:16px;left:16px}.p2EjMq_fullscreenNotice button{color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary));font:inherit;cursor:pointer;background:0 0;border:0;padding:0}[data-rightbar-fullscreen] .p2EjMq_floating{visibility:visible;pointer-events:auto}body:has([role=dialog][aria-modal=true]) .p2EjMq_floating,body:has([role=dialog][aria-modal=true]) .p2EjMq_fullscreenNotice{visibility:hidden;pointer-events:none}.p2EjMq_layoutNotice{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:0}.p2EjMq_usageBar{flex:none;justify-content:center;min-width:0;padding:0 16px 8px;display:flex;overflow:hidden}.p2EjMq_tabPanel{box-sizing:border-box;width:100%;min-width:0;height:100%;min-height:0;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,system-ui, -apple-system, \"Segoe UI\", \"Microsoft YaHei\", sans-serif);background:var(--dsw-alias-bg-base,#fff);contain:size style;grid-template-columns:minmax(0,1fr);display:grid;position:relative;overflow:hidden}.p2EjMq_tabPanel[data-short] .p2EjMq_contextBar,.p2EjMq_tabPanel[data-short] .p2EjMq_usageBar{display:none}.p2EjMq_dockBody{grid-template-columns:minmax(0,1fr);width:100%;min-width:0;height:100%;min-height:0;display:grid;overflow:hidden}.p2EjMq_resizeHandle{z-index:3;cursor:col-resize;touch-action:none;width:10px;position:absolute;top:0;bottom:0;left:-5px}.p2EjMq_resizeHandle:after{content:\"\";background:0 0;border-radius:2px;width:2px;height:40px;transition:background .12s;position:absolute;top:50%;left:4px;transform:translateY(-50%)}.p2EjMq_resizeHandle:hover:after,.p2EjMq_resizeHandle:focus-visible:after{background:var(--dsw-alias-scrollbar-hover-l2,var(--dsw-alias-border-l3,#c9ced8))}.p2EjMq_dockTarget{z-index:9999;background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#3478f6) 10%, transparent);border:2px dashed var(--dsw-alias-state-business-primary,#3478f6);border-radius:var(--dsw-radius-xl,16px);pointer-events:none;width:72px;position:fixed;top:48px;bottom:16px;right:8px}.p2EjMq_learningWorkspace{background:var(--dsw-alias-bg-base,#fff);flex-direction:column;min-width:0;min-height:0;display:flex;overflow:hidden}.p2EjMq_emptyState{box-sizing:border-box;flex-direction:column;flex:1;justify-content:safe center;align-items:center;gap:8px;min-height:0;padding:24px clamp(12px,5%,32px);display:flex;overflow-y:auto}.p2EjMq_startPage{overflow-wrap:anywhere;width:min(100%,440px);margin-block:auto}.p2EjMq_emptyMascot{corner-shape:round;border-radius:50%;width:52px;height:52px;margin-bottom:12px}.p2EjMq_emptyState h2{color:var(--dsw-alias-label-primary);text-wrap:balance;margin:0;font-size:20px;font-weight:600;line-height:1.35}.p2EjMq_startPage>p{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:6px 0 18px}.p2EjMq_emptyActions{flex-wrap:wrap;gap:8px;display:flex}.p2EjMq_recent{border-top:.5px solid var(--dsw-alias-border-l3);margin-top:26px;padding-top:12px}.p2EjMq_recentHeading{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);flex-wrap:wrap;justify-content:space-between;align-items:center;padding:0 10px 4px;display:flex}.p2EjMq_recentHeading button{color:inherit;font:inherit;cursor:pointer;background:0 0;border:none;padding:5px 0}.p2EjMq_recentHeading button:hover{color:var(--dsw-alias-state-business-primary)}.p2EjMq_startPage>[role=alert]{margin-top:8px}.p2EjMq_contextBar{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;padding:6px 16px}.p2EjMq_contextBar summary{cursor:pointer;align-items:center;gap:12px;min-width:0;display:flex}.p2EjMq_contextBar summary::-webkit-details-marker{display:none}.p2EjMq_contextBar summary:before{content:\"\";border-bottom:1.5px solid;border-right:1.5px solid;flex:none;width:5px;height:5px;margin:0 1px 0 2px;transition:transform .12s;transform:rotate(-45deg)}.p2EjMq_contextBar[open] summary:before{transform:rotate(45deg)}.p2EjMq_contextQuote{white-space:nowrap;text-overflow:ellipsis;flex:1;min-width:0;overflow:hidden}.p2EjMq_contextBar blockquote{max-height:120px;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;border-left:2px solid var(--dsw-alias-border-l3,#d9dde5);margin:6px 0 2px;padding-left:10px;overflow:auto}.p2EjMq_dock[data-arrangement=page] .p2EjMq_contextBar blockquote{max-height:60px}.p2EjMq_panelNotice{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-label-secondary));font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);background:var(--dsw-alias-state-warn-tertiary,transparent);border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;margin:0;padding:6px 16px}.p2EjMq_views{border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;gap:24px;padding:8px 16px 0;display:flex}.p2EjMq_views button{color:var(--dsw-alias-label-tertiary);cursor:pointer;background:0 0;border:0;padding:0 0 8px;font-size:13px;font-weight:500;line-height:16px;position:relative}.p2EjMq_views button:after{content:\"\";border-radius:2px;height:2px;position:absolute;bottom:-1px;left:0;right:0}.p2EjMq_views button[aria-selected=true]{color:var(--dsw-alias-state-business-primary)}.p2EjMq_views button[aria-selected=true]:after{background:var(--dsw-alias-state-business-primary)}.p2EjMq_documentTab{gap:4px;min-width:0;max-width:50%;display:inline-flex}.p2EjMq_documentTab>button[role=tab]{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.p2EjMq_views .p2EjMq_documentClose{color:var(--dsw-alias-label-tertiary);padding:0 2px 8px;font-size:15px;font-weight:400}.p2EjMq_views .p2EjMq_documentClose:after{display:none}.p2EjMq_views .p2EjMq_documentClose:hover{color:var(--dsw-alias-label-primary)}.p2EjMq_documentPane{flex:1;min-height:0;overflow:hidden}.p2EjMq_contextSource{min-width:0;max-width:55%;color:var(--dsw-alias-label-tertiary);flex:0 auto;align-items:center;gap:8px;display:flex}.p2EjMq_contextSource>span{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}.p2EjMq_contextSource>button{color:var(--dsw-alias-state-business-primary);font:inherit;cursor:pointer;background:0 0;border:0;flex:none;padding:0}.p2EjMq_contextSource>button:hover{text-decoration:underline}.p2EjMq_contextSource>button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}.p2EjMq_transcript{overflow-anchor:none;flex-direction:column;flex:1;gap:16px;min-height:0;padding:16px clamp(12px,4%,24px) 24px;display:flex;position:relative;overflow:hidden auto}.p2EjMq_transcript>[data-row=process]+[data-row=process]{margin-top:-12px}.p2EjMq_assistantTurn,.p2EjMq_userTurn,.p2EjMq_errorTurn{overflow-wrap:anywhere;min-width:0;font-size:var(--dsh-content-font-size,14px);line-height:calc(22px + var(--dsh-content-font-delta,0px))}.p2EjMq_userTurn{box-sizing:border-box;max-width:86%;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-bubble,#f1f3f7);border-radius:var(--dsw-radius-xl,16px);align-self:flex-end;padding:10px 16px}.p2EjMq_assistantTurn p,.p2EjMq_userTurn p,.p2EjMq_errorTurn p{margin-top:0;margin-bottom:8px}.p2EjMq_errorTurn,.p2EjMq_panelError{color:var(--dsw-alias-state-error-primary,#c93f3f);background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#c93f3f) 6%, transparent);border-radius:var(--dsw-radius-md,8px)}.p2EjMq_errorTurn{padding:8px 12px}.p2EjMq_errorTurn>p:last-child{margin-bottom:0}.p2EjMq_errorTurn strong{font-weight:500}.p2EjMq_errorTurn[data-status=stopped]{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);background:0 0;padding:0}.p2EjMq_errorNote{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px)}.p2EjMq_errorTurn details{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-top:4px}.p2EjMq_errorTurn pre{white-space:pre-wrap;max-height:160px;margin:4px 0 0;overflow:auto}.p2EjMq_panelError{overflow-wrap:anywhere;font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:0;padding:8px 12px}.p2EjMq_flowDisclosure{min-width:0;color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px)}.p2EjMq_flowRow,.p2EjMq_flowRowRunning{min-width:0;height:calc(24px + var(--dsh-content-font-delta,0px));align-items:center;display:flex;position:relative;overflow:hidden}.p2EjMq_flowRowRunning:after{content:\"\";pointer-events:none;background:linear-gradient(90deg, transparent 20%, color-mix(in srgb, var(--dsw-alias-bg-base,#fff) 60%, transparent) 48%, transparent 76%);animation:1.7s linear infinite p2EjMq_citeciterSweep;position:absolute;inset:0;transform:translate(-100%)}@keyframes p2EjMq_citeciterSweep{to{transform:translate(100%)}}.p2EjMq_flowDot{color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary));flex:none;margin:0 6px}.p2EjMq_flowSummary{min-width:0;color:var(--dsw-alias-label-tertiary);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.p2EjMq_toolPreview{background:var(--dsw-alias-markdown-code-block,var(--dsw-specific-bubble,#f5f6f8));border-radius:var(--dsw-radius-md,8px);gap:6px;max-height:360px;margin:4px 0 4px 22px;padding:8px 10px;display:grid;overflow:auto}.p2EjMq_toolPreview>strong{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);font-weight:500}.p2EjMq_toolPreview pre{overflow-wrap:anywhere;font:12px/18px var(--dsw-font-mono,ui-monospace, SFMono-Regular, Menlo, monospace);white-space:pre-wrap;margin:0}.p2EjMq_loadingCard{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);align-self:flex-start}.p2EjMq_nextQuestions{border:0;flex-wrap:wrap;gap:6px;min-width:0;margin:10px 0 0;padding:0;display:flex}.p2EjMq_transcript>.p2EjMq_nextQuestions{margin-top:auto}.p2EjMq_nextQuestions legend{width:100%;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-bottom:6px;padding:0}.p2EjMq_nextQuestions button{color:var(--dsw-alias-label-secondary);text-align:left;border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);cursor:pointer;background:0 0;padding:4px 10px}.p2EjMq_nextQuestions button:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_nextQuestions button:disabled{cursor:default;opacity:.4}.p2EjMq_questionFrame{color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-layer-1,#fff));border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-panel,12px);box-shadow:var(--dsw-elevation-soft,0 1px 4px #0000000f);flex:none;margin:0 12px 12px;padding:12px}.p2EjMq_questionHeader{color:var(--dsw-alias-label-secondary);grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:8px;display:grid}.p2EjMq_questionHeader>div{flex-direction:column;gap:2px;min-width:0;display:flex}.p2EjMq_questionHeader span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif)}.p2EjMq_questionHeader strong{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:500;line-height:22px}.p2EjMq_questionOptions{gap:6px;margin-top:10px;display:grid}.p2EjMq_questionOptions>button{color:inherit;text-align:left;border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-md,8px);cursor:pointer;background:0 0;grid-template-columns:20px minmax(0,1fr);align-items:start;gap:8px;padding:8px 10px;display:grid}.p2EjMq_questionOptions>button:hover{background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_questionOptions>button[data-selected]{background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#3478f6) 8%, transparent);border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_questionOptions>button>span:first-child{width:20px;height:20px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-xs,4px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);place-items:center;display:grid}.p2EjMq_questionOptions>button>span:last-child{flex-direction:column;min-width:0;display:flex}.p2EjMq_questionOptions strong{font:var(--dsw-font-xs-strong-13,500 13px/20px system-ui, sans-serif)}.p2EjMq_questionOptions small{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-top:2px}.p2EjMq_questionCustom{box-sizing:border-box;resize:vertical;width:100%;color:inherit;background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);outline:0;margin-top:8px;padding:8px 10px}.p2EjMq_questionCustom:focus{border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_questionFooter{align-items:center;gap:6px;margin-top:10px;display:flex}.p2EjMq_questionFooter span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);flex:1}.p2EjMq_questionFooter button{height:28px;color:var(--dsw-alias-label-secondary);border-radius:var(--dsw-radius-sm,6px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);cursor:pointer;background:0 0;border:0;padding:0 10px}.p2EjMq_questionFooter button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_questionFooter button:last-child{color:var(--dsw-alias-label-primary-foreground,#fff);background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-state-business-primary,#3478f6))}.p2EjMq_questionFooter button:last-child:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-state-business-primary,#3478f6))}.p2EjMq_questionFooter button:disabled{cursor:default;opacity:.4}.p2EjMq_richAnswer{min-width:0}.p2EjMq_richFigure{background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);margin:10px 0;overflow:hidden}.p2EjMq_richSvg{width:auto;max-width:100%;height:auto;display:block}.p2EjMq_richHtml{border:0;width:100%;min-height:240px;display:block}.p2EjMq_deleteForm{flex-direction:column;gap:12px;width:100%;min-width:0;display:flex}.p2EjMq_deleteForm input{box-sizing:border-box;width:100%;height:36px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-base,#fff));border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);outline:none;padding:0 10px}.p2EjMq_deleteForm input:focus{border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_deleteForm code{overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-markdown-code-block,var(--dsw-specific-bubble,#f5f7fa));border-radius:var(--dsw-radius-md,8px);font:12px/18px var(--dsw-font-mono,ui-monospace, monospace);user-select:all;padding:8px 10px}.p2EjMq_modalError{color:var(--dsw-alias-state-error-primary,#c93f3f);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif)}.p2EjMq_deleteAction{color:var(--dsw-alias-state-error-primary,#c93f3f)!important}@media (prefers-reduced-motion:reduce){.p2EjMq_dock.p2EjMq_floating,.p2EjMq_flowRowRunning:after{animation:none}}";
+		const css$26 = "body:has([role=dialog][aria-modal=true]) .p2EjMq_dock{visibility:hidden;pointer-events:none}[data-rightbar-fullscreen] .p2EjMq_dock{visibility:hidden;pointer-events:none}[data-citeciter-layout=columns]{grid-template-columns:var(--citeciter-host-columns) var(--citeciter-dock-width)!important;transition:none!important}[data-citeciter-layout=columns]>[data-side=rightbar]{translate:calc(-1 * var(--citeciter-dock-width)) 0}[data-citeciter-covered]{visibility:hidden;pointer-events:none}.p2EjMq_dock{-webkit-app-region:no-drag;z-index:1;box-sizing:border-box;width:clamp(360px, var(--citeciter-panel-width), calc(100vw - 24px));min-width:0;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,system-ui, -apple-system, \"Segoe UI\", \"Microsoft YaHei\", sans-serif);background:var(--dsw-alias-bg-base,#fff);border-left:.5px solid var(--dsw-alias-border-l3,#e4e7ec);pointer-events:auto;display:block;position:absolute;top:0;bottom:0;right:0;overflow:visible;container-type:inline-size}.p2EjMq_dock[data-arrangement=page]{border-top:.5px solid var(--dsw-alias-border-l3,#e4e7ec);border-left:0}.p2EjMq_dock[data-arrangement=suspended]{visibility:hidden;pointer-events:none}.p2EjMq_dock.p2EjMq_floating{z-index:500;border-radius:var(--dsw-radius-panel,12px);width:min(520px,100vw - 32px);height:min(720px,100vh - 100px);box-shadow:var(--dsw-elevation-prominent,0 0 0 .5px #0000001f, 0 3px 8px #0000000a, 0 0 20px #0000000d);border:0;animation:.16s ease-out p2EjMq_citerFloatIn;position:fixed;top:72px;bottom:auto;right:24px;overflow:hidden}@keyframes p2EjMq_citerFloatIn{0%{opacity:0;translate:0 6px}to{opacity:1;translate:0}}.p2EjMq_dock[data-arrangement=unsupported]{border-radius:var(--dsw-radius-lg,10px);width:min(360px,100% - 24px);height:auto;box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);border:0;padding:12px 16px;top:auto;bottom:12px;right:12px}.p2EjMq_dock[data-arrangement=unsupported] .p2EjMq_dockBody,.p2EjMq_fullscreenNotice{display:none}body:has([data-rightbar-fullscreen]) .p2EjMq_fullscreenNotice{z-index:501;box-sizing:border-box;max-width:calc(100vw - 32px);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,#fff));border-radius:var(--dsw-radius-lg,10px);box-shadow:var(--dsw-elevation-panel,0 0 0 .5px #0000001f, 0 3px 8px #00000014);pointer-events:auto;padding:8px 12px;display:block;position:fixed;bottom:16px;left:16px}.p2EjMq_fullscreenNotice button{color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary));font:inherit;cursor:pointer;background:0 0;border:0;padding:0}[data-rightbar-fullscreen] .p2EjMq_floating{visibility:visible;pointer-events:auto}body:has([role=dialog][aria-modal=true]) .p2EjMq_floating,body:has([role=dialog][aria-modal=true]) .p2EjMq_fullscreenNotice{visibility:hidden;pointer-events:none}.p2EjMq_layoutNotice{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:0}.p2EjMq_usageBar{flex:none;justify-content:center;min-width:0;padding:0 16px 8px;display:flex;overflow:hidden}.p2EjMq_tabPanel{box-sizing:border-box;width:100%;min-width:0;height:100%;min-height:0;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,system-ui, -apple-system, \"Segoe UI\", \"Microsoft YaHei\", sans-serif);background:var(--dsw-alias-bg-base,#fff);contain:size style;grid-template-columns:minmax(0,1fr);display:grid;position:relative;overflow:hidden}.p2EjMq_tabPanel[data-short] .p2EjMq_contextBar,.p2EjMq_tabPanel[data-short] .p2EjMq_usageBar{display:none}.p2EjMq_dockBody{grid-template-columns:minmax(0,1fr);width:100%;min-width:0;height:100%;min-height:0;display:grid;overflow:hidden}.p2EjMq_resizeHandle{z-index:3;cursor:col-resize;touch-action:none;width:10px;position:absolute;top:0;bottom:0;left:-5px}.p2EjMq_resizeHandle:after{content:\"\";background:0 0;border-radius:2px;width:2px;height:40px;transition:background .12s;position:absolute;top:50%;left:4px;transform:translateY(-50%)}.p2EjMq_resizeHandle:hover:after,.p2EjMq_resizeHandle:focus-visible:after{background:var(--dsw-alias-scrollbar-hover-l2,var(--dsw-alias-border-l3,#c9ced8))}.p2EjMq_dockTarget{z-index:9999;background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#3478f6) 10%, transparent);border:2px dashed var(--dsw-alias-state-business-primary,#3478f6);border-radius:var(--dsw-radius-xl,16px);pointer-events:none;width:72px;position:fixed;top:48px;bottom:16px;right:8px}.p2EjMq_learningWorkspace{background:var(--dsw-alias-bg-base,#fff);flex-direction:column;min-width:0;min-height:0;display:flex;overflow:hidden}.p2EjMq_emptyState{box-sizing:border-box;flex-direction:column;flex:1;justify-content:safe center;align-items:center;gap:8px;min-height:0;padding:24px clamp(12px,5%,32px);display:flex;overflow-y:auto}.p2EjMq_startPage{overflow-wrap:anywhere;width:min(100%,440px);margin-block:auto}.p2EjMq_emptyMascot{corner-shape:round;border-radius:50%;width:52px;height:52px;margin-bottom:12px}.p2EjMq_emptyState h2{color:var(--dsw-alias-label-primary);text-wrap:balance;margin:0;font-size:20px;font-weight:600;line-height:1.35}.p2EjMq_startPage>p{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:6px 0 18px}.p2EjMq_emptyActions{flex-wrap:wrap;gap:8px;display:flex}.p2EjMq_recent{border-top:.5px solid var(--dsw-alias-border-l3);margin-top:26px;padding-top:12px}.p2EjMq_recentHeading{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);flex-wrap:wrap;justify-content:space-between;align-items:center;padding:0 10px 4px;display:flex}.p2EjMq_recentHeading button{color:inherit;font:inherit;cursor:pointer;background:0 0;border:none;padding:5px 0}.p2EjMq_recentHeading button:hover{color:var(--dsw-alias-state-business-primary)}.p2EjMq_startPage>[role=alert]{margin-top:8px}.p2EjMq_contextBar{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;padding:6px 16px}.p2EjMq_contextBar summary{cursor:pointer;align-items:center;gap:12px;min-width:0;display:flex}.p2EjMq_contextBar summary::-webkit-details-marker{display:none}.p2EjMq_contextBar summary:before{content:\"\";border-bottom:1.5px solid;border-right:1.5px solid;flex:none;width:5px;height:5px;margin:0 1px 0 2px;transition:transform .12s;transform:rotate(-45deg)}.p2EjMq_contextBar[open] summary:before{transform:rotate(45deg)}.p2EjMq_contextQuote{white-space:nowrap;text-overflow:ellipsis;flex:1;min-width:0;overflow:hidden}.p2EjMq_contextBar blockquote{max-height:120px;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;border-left:2px solid var(--dsw-alias-border-l3,#d9dde5);margin:6px 0 2px;padding-left:10px;overflow:auto}.p2EjMq_dock[data-arrangement=page] .p2EjMq_contextBar blockquote{max-height:60px}.p2EjMq_panelNotice{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-label-secondary));font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);background:var(--dsw-alias-state-warn-tertiary,transparent);border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;margin:0;padding:6px 16px}.p2EjMq_views{border-bottom:.5px solid var(--dsw-alias-border-l3,#e4e7ec);flex:none;gap:24px;padding:8px 16px 0;display:flex}.p2EjMq_views button{color:var(--dsw-alias-label-tertiary);cursor:pointer;background:0 0;border:0;padding:0 0 8px;font-size:13px;font-weight:500;line-height:16px;position:relative}.p2EjMq_views button:after{content:\"\";border-radius:2px;height:2px;position:absolute;bottom:-1px;left:0;right:0}.p2EjMq_views button[aria-selected=true]{color:var(--dsw-alias-state-business-primary)}.p2EjMq_views button[aria-selected=true]:after{background:var(--dsw-alias-state-business-primary)}.p2EjMq_documentTab{gap:4px;min-width:0;max-width:50%;display:inline-flex}.p2EjMq_documentTab>button[role=tab]{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.p2EjMq_views .p2EjMq_documentClose{color:var(--dsw-alias-label-tertiary);padding:0 2px 8px;font-size:15px;font-weight:400}.p2EjMq_views .p2EjMq_documentClose:after{display:none}.p2EjMq_views .p2EjMq_documentClose:hover{color:var(--dsw-alias-label-primary)}.p2EjMq_documentPane{flex:1;min-height:0;overflow:hidden}.p2EjMq_contextSource{min-width:0;max-width:55%;color:var(--dsw-alias-label-tertiary);flex:0 auto;align-items:center;gap:8px;display:flex}.p2EjMq_contextSource>span{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}.p2EjMq_contextSource>button{color:var(--dsw-alias-state-business-primary);font:inherit;cursor:pointer;background:0 0;border:0;flex:none;padding:0}.p2EjMq_contextSource>button:hover{text-decoration:underline}.p2EjMq_contextSource>button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}.p2EjMq_earlierMessages{flex-wrap:wrap;justify-content:center;gap:8px;display:flex}.p2EjMq_transcript{overflow-anchor:none;flex-direction:column;flex:1;gap:16px;min-height:0;padding:16px clamp(12px,4%,24px) 24px;display:flex;position:relative;overflow:hidden auto}.p2EjMq_transcript>[data-row=process]+[data-row=process]{margin-top:-12px}.p2EjMq_assistantTurn,.p2EjMq_userTurn,.p2EjMq_errorTurn{overflow-wrap:anywhere;min-width:0;font-size:var(--dsh-content-font-size,14px);line-height:calc(22px + var(--dsh-content-font-delta,0px))}.p2EjMq_userTurn{box-sizing:border-box;max-width:86%;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-bubble,#f1f3f7);border-radius:var(--dsw-radius-xl,16px);align-self:flex-end;padding:10px 16px}.p2EjMq_assistantTurn p,.p2EjMq_userTurn p,.p2EjMq_errorTurn p{margin-top:0;margin-bottom:8px}.p2EjMq_errorTurn,.p2EjMq_panelError{color:var(--dsw-alias-state-error-primary,#c93f3f);background:color-mix(in srgb, var(--dsw-alias-state-error-primary,#c93f3f) 6%, transparent);border-radius:var(--dsw-radius-md,8px)}.p2EjMq_errorTurn{padding:8px 12px}.p2EjMq_errorTurn>p:last-child{margin-bottom:0}.p2EjMq_errorTurn strong{font-weight:500}.p2EjMq_errorTurn[data-status=stopped]{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);background:0 0;padding:0}.p2EjMq_errorNote{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px)}.p2EjMq_errorTurn details{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-top:4px}.p2EjMq_errorTurn pre{white-space:pre-wrap;max-height:160px;margin:4px 0 0;overflow:auto}.p2EjMq_panelError{overflow-wrap:anywhere;font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);margin:0;padding:8px 12px}.p2EjMq_flowDisclosure{min-width:0;color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px)}.p2EjMq_flowRow,.p2EjMq_flowRowRunning{min-width:0;height:calc(24px + var(--dsh-content-font-delta,0px));align-items:center;display:flex;position:relative;overflow:hidden}.p2EjMq_flowRowRunning:after{content:\"\";pointer-events:none;background:linear-gradient(90deg, transparent 20%, color-mix(in srgb, var(--dsw-alias-bg-base,#fff) 60%, transparent) 48%, transparent 76%);animation:1.7s linear infinite p2EjMq_citeciterSweep;position:absolute;inset:0;transform:translate(-100%)}@keyframes p2EjMq_citeciterSweep{to{transform:translate(100%)}}.p2EjMq_flowDot{color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary));flex:none;margin:0 6px}.p2EjMq_flowSummary{min-width:0;color:var(--dsw-alias-label-tertiary);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.p2EjMq_toolPreview{background:var(--dsw-alias-markdown-code-block,var(--dsw-specific-bubble,#f5f6f8));border-radius:var(--dsw-radius-md,8px);gap:6px;max-height:360px;margin:4px 0 4px 22px;padding:8px 10px;display:grid;overflow:auto}.p2EjMq_toolPreview>strong{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);font-weight:500}.p2EjMq_toolPreview pre{overflow-wrap:anywhere;font:12px/18px var(--dsw-font-mono,ui-monospace, SFMono-Regular, Menlo, monospace);white-space:pre-wrap;margin:0}.p2EjMq_loadingCard{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);align-self:flex-start}.p2EjMq_nextQuestions{border:0;flex-wrap:wrap;gap:6px;min-width:0;margin:10px 0 0;padding:0;display:flex}.p2EjMq_transcript>.p2EjMq_nextQuestions{margin-top:auto}.p2EjMq_nextQuestions legend{width:100%;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-bottom:6px;padding:0}.p2EjMq_nextQuestions button{color:var(--dsw-alias-label-secondary);text-align:left;border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);cursor:pointer;background:0 0;padding:4px 10px}.p2EjMq_nextQuestions button:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_nextQuestions button:disabled{cursor:default;opacity:.4}.p2EjMq_questionFrame{color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-layer-1,#fff));border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-panel,12px);box-shadow:var(--dsw-elevation-soft,0 1px 4px #0000000f);flex:none;margin:0 12px 12px;padding:12px}.p2EjMq_questionHeader{color:var(--dsw-alias-label-secondary);grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:8px;display:grid}.p2EjMq_questionHeader>div{flex-direction:column;gap:2px;min-width:0;display:flex}.p2EjMq_questionHeader span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif)}.p2EjMq_questionHeader strong{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:500;line-height:22px}.p2EjMq_questionOptions{gap:6px;margin-top:10px;display:grid}.p2EjMq_questionOptions>button{color:inherit;text-align:left;border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-md,8px);cursor:pointer;background:0 0;grid-template-columns:20px minmax(0,1fr);align-items:start;gap:8px;padding:8px 10px;display:grid}.p2EjMq_questionOptions>button:hover{background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_questionOptions>button[data-selected]{background:color-mix(in srgb, var(--dsw-alias-state-business-primary,#3478f6) 8%, transparent);border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_questionOptions>button>span:first-child{width:20px;height:20px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l3,#d9dde5);border-radius:var(--dsw-radius-xs,4px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);place-items:center;display:grid}.p2EjMq_questionOptions>button>span:last-child{flex-direction:column;min-width:0;display:flex}.p2EjMq_questionOptions strong{font:var(--dsw-font-xs-strong-13,500 13px/20px system-ui, sans-serif)}.p2EjMq_questionOptions small{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);margin-top:2px}.p2EjMq_questionCustom{box-sizing:border-box;resize:vertical;width:100%;color:inherit;background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);outline:0;margin-top:8px;padding:8px 10px}.p2EjMq_questionCustom:focus{border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_questionFooter{align-items:center;gap:6px;margin-top:10px;display:flex}.p2EjMq_questionFooter span{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);flex:1}.p2EjMq_questionFooter button{height:28px;color:var(--dsw-alias-label-secondary);border-radius:var(--dsw-radius-sm,6px);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif);cursor:pointer;background:0 0;border:0;padding:0 10px}.p2EjMq_questionFooter button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.p2EjMq_questionFooter button:last-child{color:var(--dsw-alias-label-primary-foreground,#fff);background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-state-business-primary,#3478f6))}.p2EjMq_questionFooter button:last-child:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-state-business-primary,#3478f6))}.p2EjMq_questionFooter button:disabled{cursor:default;opacity:.4}.p2EjMq_richAnswer{min-width:0}.p2EjMq_richFigure{background:var(--dsw-alias-bg-base,#fff);border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);margin:10px 0;overflow:hidden}.p2EjMq_richSvg{width:auto;max-width:100%;height:auto;display:block}.p2EjMq_richHtml{border:0;width:100%;min-height:240px;display:block}.p2EjMq_deleteForm{flex-direction:column;gap:12px;width:100%;min-width:0;display:flex}.p2EjMq_deleteForm input{box-sizing:border-box;width:100%;height:36px;color:var(--dsw-alias-label-primary);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-base,#fff));border:.5px solid var(--dsw-alias-border-l2,#d9dde5);border-radius:var(--dsw-radius-md,8px);font:var(--dsw-font-xs-13,13px/20px system-ui, sans-serif);outline:none;padding:0 10px}.p2EjMq_deleteForm input:focus{border-color:var(--dsw-alias-state-business-primary,#3478f6)}.p2EjMq_deleteForm code{overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-markdown-code-block,var(--dsw-specific-bubble,#f5f7fa));border-radius:var(--dsw-radius-md,8px);font:12px/18px var(--dsw-font-mono,ui-monospace, monospace);user-select:all;padding:8px 10px}.p2EjMq_modalError{color:var(--dsw-alias-state-error-primary,#c93f3f);font:var(--dsw-font-xxs-12,12px/18px system-ui, sans-serif)}.p2EjMq_deleteAction{color:var(--dsw-alias-state-error-primary,#c93f3f)!important}@media (prefers-reduced-motion:reduce){.p2EjMq_dock.p2EjMq_floating,.p2EjMq_flowRowRunning:after{animation:none}}";
 		const tagId$26 = "@kirkchinese/dsh-citeciter/CiteCiter.module.css";
 		if (typeof document !== "undefined" && document.querySelector("style[data-plugin-css=" + JSON.stringify(tagId$26) + "]") === null) {
 			const tag = document.createElement("style");
@@ -39013,6 +39102,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			"documentClose": "p2EjMq_documentClose",
 			"documentPane": "p2EjMq_documentPane",
 			"documentTab": "p2EjMq_documentTab",
+			"earlierMessages": "p2EjMq_earlierMessages",
 			"emptyActions": "p2EjMq_emptyActions",
 			"emptyMascot": "p2EjMq_emptyMascot",
 			"emptyState": "p2EjMq_emptyState",
@@ -39825,7 +39915,17 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		//#endregion
 		//#region lib/types/client/transcript-position.js
 		function capture(node) {
-			const child = [...node.children].find((child) => child instanceof HTMLElement && child.hasAttribute("data-citeciter-message") && child.offsetTop + child.offsetHeight > node.scrollTop + 1);
+			const top = node.scrollTop;
+			let low = 0;
+			let high = node.children.length;
+			while (low < high) {
+				const mid = Math.floor((low + high) / 2);
+				const row = node.children[mid];
+				if (row.offsetTop + row.offsetHeight > top + 1) high = mid;
+				else low = mid + 1;
+			}
+			let child = node.children[low];
+			while (child !== void 0 && !child.hasAttribute("data-citeciter-message")) child = node.children[++low];
 			const anchor = child?.getAttribute("data-citeciter-message");
 			return {
 				top: node.scrollTop,
@@ -39836,45 +39936,52 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				}
 			};
 		}
-		function restore(node, position) {
+		function restore(node, position, anchors) {
 			if (position?.follow !== false) {
 				node.scrollTop = node.scrollHeight;
 				return;
 			}
-			const child = [...node.children].find((child) => child instanceof HTMLElement && child.getAttribute("data-citeciter-message") === position.anchor);
+			const child = position.anchor === void 0 ? void 0 : anchors.get(position.anchor);
 			node.scrollTop = child === void 0 ? position.top : child.offsetTop + (position.offset ?? 0) * child.offsetHeight;
 		}
 		/** Observe the transcript and its messages: a loaded image can change scrollHeight without resizing the scroll container. */
 		function bindTranscript(node, read, write) {
+			const anchors = /* @__PURE__ */ new Map();
 			let height = 0;
 			let width = 0;
 			let contentHeight = 0;
 			let restoredTop = -1;
 			const changed = () => height !== node.clientHeight || width !== node.clientWidth || contentHeight !== node.scrollHeight;
 			const reconcile = () => {
-				restore(node, read());
+				restore(node, read(), anchors);
 				height = node.clientHeight;
 				width = node.clientWidth;
 				contentHeight = node.scrollHeight;
 				restoredTop = node.scrollTop;
 			};
 			const resize = new ResizeObserver(reconcile);
-			const children = /* @__PURE__ */ new Set();
-			const observeChildren = () => {
-				for (const child of children) if (child.parentElement !== node) {
-					resize.unobserve(child);
-					children.delete(child);
-				}
-				for (const child of node.children) if (!children.has(child)) {
-					children.add(child);
-					resize.observe(child);
+			const observe = (child) => {
+				if (!(child instanceof HTMLElement)) return;
+				const id = child.getAttribute("data-citeciter-message");
+				if (id !== null) anchors.set(id, child);
+				resize.observe(child);
+			};
+			const mutations = new MutationObserver((records) => {
+				for (const record of records) {
+					for (const child of record.removedNodes) {
+						if (!(child instanceof HTMLElement)) continue;
+						const id = child.getAttribute("data-citeciter-message");
+						if (id !== null && anchors.get(id) === child) anchors.delete(id);
+						resize.unobserve(child);
+					}
+					record.addedNodes.forEach(observe);
 				}
 				reconcile();
-			};
-			const mutations = new MutationObserver(observeChildren);
+			});
 			resize.observe(node);
 			mutations.observe(node, { childList: true });
-			observeChildren();
+			for (const child of node.children) observe(child);
+			reconcile();
 			return {
 				node,
 				reconcile,
@@ -39890,7 +39997,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				dispose() {
 					resize.disconnect();
 					mutations.disconnect();
-					children.clear();
+					anchors.clear();
 				}
 			};
 		}
@@ -39917,16 +40024,28 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			(0, react.useLayoutEffect)(() => {
 				binding.current?.reconcile();
 			}, [topicId, revision]);
+			/** Call after a manual submission is accepted. A late receipt must not scroll another Topic. */
+			const followLatest = (0, react.useCallback)(() => {
+				positions.current.set(topicId, {
+					top: 0,
+					follow: true
+				});
+				if (currentTopic.current === topicId) binding.current?.reconcile();
+			}, [topicId]);
+			const beforePrepend = (trigger) => {
+				const node = binding.current?.node;
+				if (node === void 0) return;
+				positions.current.set(topicId, {
+					...capture(node),
+					follow: false
+				});
+				if (trigger === node.ownerDocument.activeElement) node.focus({ preventScroll: true });
+			};
 			return {
 				ref,
 				onScroll,
-				followLatest: (0, react.useCallback)(() => {
-					positions.current.set(topicId, {
-						top: 0,
-						follow: true
-					});
-					if (currentTopic.current === topicId) binding.current?.reconcile();
-				}, [topicId])
+				followLatest,
+				beforePrepend
 			};
 		}
 		//#endregion
@@ -41836,6 +41955,63 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			});
 		}
 		//#endregion
+		//#region lib/types/client/components/transcript-rows.js
+		const EMPTY = [];
+		const PAGE_SIZE = 60;
+		function rowId(message) {
+			return message.role === "assistant" ? message.renderKey ?? message.id : message.id;
+		}
+		/** Reuse keyed React elements for immutable messages. A tool also depends on its ordered children,
+		* which may arrive or change independently. Recreate this projector when render inputs change. */
+		function transcriptRows(render) {
+			const cache = /* @__PURE__ */ new WeakMap();
+			function page(messages, allContext, first) {
+				const tools = /* @__PURE__ */ new Map();
+				for (const message of messages) if (message.role === "tool") tools.set(message.id, void 0);
+				for (const message of messages) {
+					if (message.role !== "tool" || message.parentCallId === void 0 || !tools.has(message.parentCallId)) continue;
+					const siblings = tools.get(message.parentCallId);
+					if (siblings === void 0) tools.set(message.parentCallId, [message]);
+					else siblings.push(message);
+				}
+				const visible = [];
+				const options = { allContext };
+				let boundary = 0;
+				for (const message of messages) {
+					if (first != null && rowId(message) === first) boundary = visible.length;
+					if (message.role === "tool" && message.parentCallId !== void 0 && tools.has(message.parentCallId)) continue;
+					if (message.role !== "context" && cache.has(message) || isTopicMessageVisible(message, options)) visible.push(message);
+				}
+				const latest = Math.max(0, visible.length - PAGE_SIZE);
+				const start = first === void 0 ? latest : Math.min(boundary, latest);
+				const rows = [];
+				for (let i = start; i < visible.length; i++) {
+					const message = visible[i];
+					const children = message.role === "tool" ? tools.get(message.id) ?? EMPTY : EMPTY;
+					const cached = cache.get(message);
+					if (cached !== void 0 && (children === cached.children || children.length === cached.children.length && children.every((child, i) => child === cached.children[i]))) {
+						rows.push(cached.row);
+						continue;
+					}
+					const row = render(message, children);
+					cache.set(message, {
+						children,
+						row
+					});
+					rows.push(row);
+				}
+				return {
+					rows,
+					hidden: start,
+					first: start === 0 ? null : rowId(visible[start]),
+					earlier: start <= PAGE_SIZE ? null : rowId(visible[start - PAGE_SIZE])
+				};
+			}
+			const project = (messages, allContext) => page(messages, allContext, null).rows;
+			project.page = page;
+			return project;
+		}
+		//#endregion
 		//#region \0citeciter-png:src/client/assets/citer-pet-peek.png
 		var citer_pet_peek_default = "data:image/png;base64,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";
 		//#endregion
@@ -42290,10 +42466,11 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		//#endregion
 		//#region lib/types/client/components/LearningRoute.js
 		/** Progress of the optional learning route. It is switched in the Topic menu; the model owns the plan. */
-		function LearningRoute({ enabled, messages }) {
+		const LearningRoute = (0, react.memo)(function LearningRoute({ enabled, messages }) {
 			useLocale();
+			if (!enabled) return null;
 			const todos = learningTodos(messages);
-			if (!enabled || todos.length === 0) return null;
+			if (todos.length === 0) return null;
 			return (0, react_jsx_runtime.jsxs)("details", {
 				className: LearningRoute_module_css_default.route,
 				children: [(0, react_jsx_runtime.jsx)("summary", { children: t("board.route.progress", {
@@ -42308,7 +42485,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					}), item.content]
 				}, index)) })]
 			});
-		}
+		});
 		//#endregion
 		//#region lib/types/client/components/LearningExample.js
 		/** Render the explicit example kind; even HTML/SVG source stays literal code. */
@@ -43257,7 +43434,6 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		//#endregion
 		//#region lib/types/client/components/CitePanel.js
 		const EMPTY_QUESTIONS = [];
-		const NO_CHILD_CALLS = [];
 		/** Header status appears only while something is happening or needs attention. */
 		const phaseLabel = () => ({
 			idle: null,
@@ -43343,21 +43519,21 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 		* @returns the responsive Topic dock and its dialogs, or null while closed.
 		*/
 		function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, useOverlay, useInteractions, useSubmission, useSessions, bus, companion, closePanel, documents, teacher, useLibrary, reportParseError, registerSurface, openFile, host = "overlay", tabVisible = true }) {
-			useLocale();
+			const locale = useLocale();
 			const overlay = useOverlay((value) => value);
 			const inTab = host === "tab";
 			const open = inTab ? tabVisible : overlay.panelOpen && overlay.host === "overlay";
 			const snapshot = useCompanion((value) => open ? value : INITIAL_COMPANION_SNAPSHOT);
 			const sessionRows = useSessions?.((value) => open ? value.byId : void 0);
-			const sourceTitle = (sessionId) => sessionRows?.[sessionId]?.displayTitle;
+			const sourceTitle = (0, react.useCallback)((sessionId) => sessionRows?.[sessionId]?.displayTitle, [sessionRows]);
 			const pendingInteraction = useInteractions((value) => snapshot.active === null ? void 0 : value.get(snapshot.active.topic.sessionId));
 			const draftKey = snapshot.active?.topic.sessionId ?? snapshot.sourceSessionId ?? "new";
 			const draft = useDrafts((value) => value[draftKey] ?? EMPTY_DRAFT_VIEW);
 			const question = draft.content.text;
-			const runDraft = (operation) => {
+			const runDraft = (0, react.useCallback)((operation) => {
 				operation.catch((error) => setAttachmentError(String(error)));
-			};
-			const setQuestion = (value) => runDraft(drafts.setText(draftKey, typeof value === "string" ? value : value(question)));
+			}, []);
+			const setQuestion = (value) => runDraft(drafts.setText(draftKey, value));
 			const defaultDelivery = useSubmission((value) => value);
 			const [deliveryOverride, setDeliveryOverride] = (0, react.useState)(null);
 			const delivery = deliveryOverride !== null && deliveryOverride.key === draftKey && deliveryOverride.base === defaultDelivery ? deliveryOverride.mode : defaultDelivery;
@@ -43422,7 +43598,6 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				title: active.documentTitle,
 				line: active.documentLine
 			} : null;
-			const openTopicFile = openFile === void 0 || activeSourceId === void 0 ? void 0 : (path, line) => openFile(activeSourceId, path, line);
 			(0, react.useEffect)(() => {
 				if (transcriptNode === null || registerSurface === void 0 || activeTopicId === void 0 || activeSourceId === void 0) return;
 				return registerSurface(transcriptNode, () => {
@@ -43578,17 +43753,88 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					});
 				};
 			}, [modalTitle]);
+			const addQuestion = (0, react.useCallback)((value) => {
+				runDraft(drafts.append(draftKey, value, []));
+				composerRef.current?.focus();
+			}, [
+				draftKey,
+				drafts,
+				runDraft
+			]);
+			const load = nativeComposer.attachment;
+			const projectRows = (0, react.useMemo)(() => {
+				const openTopicFile = openFile === void 0 || activeSourceId === void 0 ? void 0 : (path, line) => openFile(activeSourceId, path, line);
+				return transcriptRows((message, children) => {
+					if (message.role === "tool") return (0, react_jsx_runtime.jsx)(ToolRow, {
+						message,
+						childCalls: children,
+						sessionId: draftKey,
+						load,
+						openFile: openTopicFile
+					}, message.id);
+					if (message.role === "user") return (0, react_jsx_runtime.jsxs)("article", {
+						className: CiteCiter_module_css_default.userTurn,
+						"data-citeciter-message": message.id,
+						"aria-label": t("panel.userMessage"),
+						children: [(0, react_jsx_runtime.jsx)(MessageAttachments, {
+							sessionId: draftKey,
+							attachments: message.attachments ?? [],
+							load
+						}), (0, react_jsx_runtime.jsx)(UserMessageBody, {
+							text: message.text,
+							questionReply: message.questionReply,
+							sourceTitle,
+							stageClassName: LearningWorkspace_module_css_default.questionDetails
+						})]
+					}, message.id);
+					if (message.role === "error") return (0, react_jsx_runtime.jsx)(TurnErrorRow, {
+						message,
+						friendly: friendlyFailure
+					}, message.id);
+					if (message.role === "retry") return (0, react_jsx_runtime.jsx)(RetryRow, {
+						message,
+						friendly: friendlyFailure
+					}, message.id);
+					if (message.role === "context") return (0, react_jsx_runtime.jsx)(ContextRow, { message }, message.id);
+					return (0, react_jsx_runtime.jsx)(AssistantTurn, {
+						message,
+						disabled: !canAsk,
+						onQuestion: addQuestion,
+						reportParseError
+					}, message.renderKey ?? message.id);
+				});
+			}, [
+				activeSourceId,
+				addQuestion,
+				canAsk,
+				draftKey,
+				load,
+				locale,
+				openFile,
+				reportParseError,
+				sourceTitle
+			]);
+			const messages = active?.messages;
+			const boundaries = (0, react.useRef)(/* @__PURE__ */ new Map());
+			const [pageRevision, setPageRevision] = (0, react.useState)(0);
+			const page = (0, react.useMemo)(() => messages === void 0 || view !== "explain" ? null : projectRows.page(messages, allContext, boundaries.current.get(draftKey)), [
+				messages,
+				view,
+				projectRows,
+				allContext,
+				draftKey,
+				pageRevision
+			]);
+			(0, react.useLayoutEffect)(() => {
+				if (page?.rows.length) boundaries.current.set(draftKey, page.first);
+			}, [draftKey, page]);
+			const reveal = (trigger, first) => {
+				transcript.beforePrepend(trigger);
+				boundaries.current.set(draftKey, first);
+				setPageRevision((value) => value + 1);
+			};
 			if (!open) return null;
-			const visibleMessages = active?.messages.filter((message) => isTopicMessageVisible(message, { allContext })) ?? [];
-			const childCalls = /* @__PURE__ */ new Map();
-			const toolIds = new Set(visibleMessages.flatMap((message) => message.role === "tool" ? [message.id] : []));
-			for (const message of visibleMessages) {
-				if (message.role !== "tool" || message.parentCallId === void 0 || !toolIds.has(message.parentCallId)) continue;
-				const siblings = childCalls.get(message.parentCallId);
-				if (siblings === void 0) childCalls.set(message.parentCallId, [message]);
-				else siblings.push(message);
-			}
-			const transcriptError = snapshot.error !== null && !visibleMessages.some((message) => message.role === "error" && message.text === snapshot.error) ? snapshot.error : null;
+			const transcriptError = snapshot.error !== null && !messages?.some((message) => message.role === "error" && message.text === snapshot.error) ? snapshot.error : null;
 			const submit = (event, mode = delivery, retry = false) => {
 				event.preventDefault();
 				if (!canAsk || !draft.ready || draft.sending || snapshot.modelRouteSaving || snapshot.reasoningEffortSaving) return;
@@ -43612,10 +43858,6 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 				page,
 				revision: (current?.revision ?? 0) + 1
 			}));
-			const addQuestion = (value) => {
-				setQuestion((current) => current.trim() === "" ? value : `${current}\n${value}`);
-				composerRef.current?.focus();
-			};
 			const requestDelete = () => {
 				if (active === null) return;
 				modalReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -43857,6 +44099,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					view === "explain" && (blankTopic ? start() : (0, react_jsx_runtime.jsxs)("div", {
 						ref: transcriptRef,
 						className: CiteCiter_module_css_default.transcript,
+						tabIndex: -1,
 						"aria-live": "polite",
 						onScroll: transcript.onScroll,
 						children: [
@@ -43868,48 +44111,22 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 									children: t(key)
 								}, key))]
 							}),
-							visibleMessages.map((message) => {
-								if (message.role === "tool") {
-									if (message.parentCallId !== void 0 && toolIds.has(message.parentCallId)) return null;
-									return (0, react_jsx_runtime.jsx)(ToolRow, {
-										message,
-										childCalls: childCalls.get(message.id) ?? NO_CHILD_CALLS,
-										sessionId: active.topic.sessionId,
-										load: nativeComposer.attachment,
-										openFile: openTopicFile
-									}, message.id);
-								}
-								if (message.role === "user") return (0, react_jsx_runtime.jsxs)("article", {
-									className: CiteCiter_module_css_default.userTurn,
-									"data-citeciter-message": message.id,
-									"aria-label": t("panel.userMessage"),
-									children: [(0, react_jsx_runtime.jsx)(MessageAttachments, {
-										sessionId: active.topic.sessionId,
-										attachments: message.attachments ?? [],
-										load: nativeComposer.attachment
-									}), (0, react_jsx_runtime.jsx)(UserMessageBody, {
-										text: message.text,
-										questionReply: message.questionReply,
-										sourceTitle,
-										stageClassName: LearningWorkspace_module_css_default.questionDetails
-									})]
-								}, message.id);
-								if (message.role === "error") return (0, react_jsx_runtime.jsx)(TurnErrorRow, {
-									message,
-									friendly: friendlyFailure
-								}, message.id);
-								if (message.role === "retry") return (0, react_jsx_runtime.jsx)(RetryRow, {
-									message,
-									friendly: friendlyFailure
-								}, message.id);
-								if (message.role === "context") return (0, react_jsx_runtime.jsx)(ContextRow, { message }, message.id);
-								return (0, react_jsx_runtime.jsx)(AssistantTurn, {
-									message,
-									disabled: !canAsk,
-									onQuestion: addQuestion,
-									reportParseError
-								}, message.renderKey ?? message.id);
+							page !== null && page.hidden > 0 && (0, react_jsx_runtime.jsxs)("div", {
+								className: CiteCiter_module_css_default.earlierMessages,
+								onMouseDown: (event) => event.preventDefault(),
+								children: [(0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									size: "sm",
+									variant: "outline",
+									onClick: (event) => reveal(event.currentTarget, page.earlier),
+									children: t("transcript.earlier")
+								}), page.earlier !== null && (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+									size: "sm",
+									variant: "outline",
+									onClick: (event) => reveal(event.currentTarget, null),
+									children: t("transcript.showAll")
+								})]
 							}),
+							page?.rows,
 							snapshot.phase === "creating" && (0, react_jsx_runtime.jsx)("div", {
 								className: CiteCiter_module_css_default.loadingCard,
 								children: t("panel.phase.creating")
@@ -43935,7 +44152,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 							topicId: active.topic.sessionId,
 							source: active.topic.citation?.displayText ?? t("panel.freeDiscussion"),
 							onRevise: () => {
-								setQuestion(t("panel.cards.revisePrompt"));
+								addQuestion(t("panel.cards.revisePrompt"));
 								setView("explain");
 								requestAnimationFrame(() => composerRef.current?.focus());
 							}
@@ -47900,6 +48117,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			observers = 0;
 			timer;
 			refreshing;
+			invalidated = false;
 			nextRequestId;
 			/** Use the draft's durable identity for this explicit send, including retries after restart. */
 			prepareSubmission(requestId) {
@@ -48091,22 +48309,26 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 			loadThrough = async () => {};
 			/** DSH 0.2.2-rc.3 publishes deferred history pages through this; Citer never prepares one. */
 			consumeOlder = () => false;
+			/** Inbox changes append Session events. The Topic reader owns the idle refresh cadence. */
+			invalidate() {
+				this.schedule(0);
+			}
 			schedule(delay = 350) {
 				clearTimeout(this.timer);
 				this.timer = void 0;
 				if (this.lifetime.signal.aborted || this.observers === 0 && this.pending.size === 0) return;
+				if (delay === 0) this.invalidated = true;
+				if (this.refreshing !== void 0) return;
+				if (this.invalidated) delay = 0;
+				else if (this.pending.size === 0 && this.getSnapshot().openState !== "error") return;
 				this.timer = setTimeout(() => {
 					this.timer = void 0;
-					this.refresh().catch((error) => {
-						if (!this.lifetime.signal.aborted) this.patch({
-							openState: "error",
-							lastAgentError: String(error)
-						});
-					}).finally(() => this.schedule());
+					this.refresh().catch(() => {});
 				}, delay);
 			}
 			refresh() {
 				if (this.refreshing !== void 0) return this.refreshing;
+				this.invalidated = false;
 				const operation = (async () => {
 					const result = await this.ctx.remote.citeciter.request({
 						action: "native-state",
@@ -48123,7 +48345,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					if (result.value.kind !== "native-state") throw new Error(t("panel.response.nativeStateMismatch"));
 					if (this.lifetime.signal.aborted) return;
 					const state = result.value.state;
-					this.patch({
+					const next = {
 						openState: "open",
 						openError: null,
 						running: state.running,
@@ -48141,16 +48363,26 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 								text: row.text
 							}, ...row.attachments]
 						}))
-					});
+					};
+					const current = this.getSnapshot();
+					if (current.openState !== "open" || current.running !== next.running || current.blank !== next.blank || current.lastAgentError !== next.lastAgentError || current.modelSelectionRequired !== next.modelSelectionRequired || !sameWireValue(current.queue, next.queue)) this.patch(next);
 					for (const receipt of state.receipts) this.retire(receipt.requestId, {
 						reason: "observed",
 						attachments: receipt.attachments.map((block) => block.attachment)
 					});
 				})();
 				this.refreshing = operation;
-				operation.finally(() => {
-					if (this.refreshing === operation) this.refreshing = void 0;
-				}).catch(() => {});
+				const finish = () => {
+					this.refreshing = void 0;
+					this.schedule();
+				};
+				operation.then(finish, (error) => {
+					if (!this.lifetime.signal.aborted) this.patch({
+						openState: "error",
+						lastAgentError: String(error)
+					});
+					finish();
+				});
 				return operation;
 			}
 			/** Stop polling and settle each owned submission exactly once when its owner closes or confirms deletion. */
@@ -48794,6 +49026,7 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
 					if (disposed || retired.has(id)) return;
 					conversation.retryFileUpload(id, attachment);
 				},
+				invalidateQueue: (id) => sessions.get(id)?.invalidate(),
 				watch: (id, listener) => {
 					const session = face(id);
 					const update = () => listener(session.getSnapshot());

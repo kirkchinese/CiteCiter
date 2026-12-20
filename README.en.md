@@ -41,6 +41,8 @@ Citer opens a Topic in the right sidebar. It knows which conversation the passag
 
 Open Citer in the right sidebar to start a Topic, browse the Library or resume a recent Topic. If you forget a title, search the Topic list by quoted text. The prompts under “Add to draft” fill the composer without sending.
 
+Long Topics open at the latest 60 visible messages. Scroll to the top and choose “Load earlier messages” to read back a page at a time, or “Show all messages” when several pages remain. This only affects the display, not the saved history or the model's context.
+
 <img src="assets/docs/topic.en.webp" alt="Citer answers in the right sidebar while the blackboard animates a timeline of two save requests" />
 
 ### ③ Teacher mode nudges you
@@ -80,11 +82,7 @@ CiteCiter needs DSH and a working model. Check the host version with `dsh --vers
 dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.17
 ```
 
-You can also install a release tag straight from the repository, which ships the built plugin, so nothing is built at install time:
-
-```sh
-dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v0.9.0-beta.17"
-```
+For Git installs, check the [tags](https://github.com/kirkchinese/CiteCiter/tags) for the matching `v`-prefixed version first. If it is missing, use the npm command above.
 
 Restart DSH and reload the page after installing or upgrading. Do not use `dsh plugin allow-version` to force a plugin that does not match your host version, and do not run two host processes on the same DSH home.
 

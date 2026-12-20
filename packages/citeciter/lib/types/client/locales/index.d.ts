@@ -251,6 +251,8 @@ export declare const zh: {
     'transcript.reasoning.done': "思考";
     'transcript.answer.svgAlt': "Citer 图示";
     'transcript.answer.htmlTitle': "Citer 网页图示";
+    'transcript.earlier': "加载更早消息";
+    'transcript.showAll': "展开全部消息";
     'transcript.reference.sent': "已发送的引用";
     'transcript.reference.pending': "待发送的引用";
     'transcript.reference.remove': "移除";

@@ -60,7 +60,7 @@ Behavior lives in plugin contributions and documented DSH services; the host Age
 | Topic use cases | `topic-runtime.ts` (creation, admission queue, questions, deletion, model routing) |
 | Native sessions | `host-session-adapter.ts`, `citer-session-world.ts`, `citer-session-store.ts`, `citer-agent-registry.ts`, `host-agent-modules.ts` |
 | Storage | `source-storage.ts`, `topic-index.ts`, `topic-deletion-receipts.ts`, `owned-session-cleanup.ts`, `legacy-migration.ts`, `session-migration.ts`, `session-format-guard.ts` |
-| Log projections | `topic-log.ts`, `tool-events.ts`, `tool-approval-projection.ts`, `message-projection.ts`, `topic-stream.ts` |
+| Log projections | `topic-log.ts`, `topic-history.ts`, `tool-events.ts`, `tool-approval-projection.ts`, `message-projection.ts`, `topic-stream.ts` |
 | Evidence and sources | `observer.ts`, `citation-mapping.ts`, `evidence-text.ts`, `source-session.ts`, `source-read-tool.ts`, `documents.ts`, `document-tools.ts`, `document-access.ts` |
 | Drafts and questions | `draft-*.ts`, `question-draft-*.ts`, `topic-questions.ts`, `topic-question-bridge.ts`, `blocking-question-recovery.ts`, `question-reply.ts` |
 | Board and learning | `board.ts`, `blackboard-tool.ts`, `board-capture*.ts`, `learning*.ts` |
@@ -74,6 +74,10 @@ Three host adaptations are deliberate and isolated; do not spread them:
 
 Startup must not grow with the user's Session count. The Host service has no init step, so DSH never waits for Citer before it opens; the Topic runtime starts in the background and every request waits for it. `SourceStorage.discover()` lists the JSONL root once and probes each Session directory for `citeciter/owner.json`; it never calls the backend's per-Session `resolveCurrentLog`, which scans every project directory for each id. A source that fails its checks is skipped with a warning.
 
+`TopicIndex` remembers locations, not metadata. Reads still check ownership and deletion before serving a Topic. `TopicHistory` uses DSH's immutable event snapshot and settled stream aliases to identify reusable history. A matching `get` sends current controls, questions and the live tail. A direct append on the same live Session can replace a suffix of the durable rows; the client verifies the base revision and row count before attaching the live tail. Ambiguous cross-turn edits, skipped revisions and restarts use a full snapshot. The revision is process-local, never persisted or used for authorization.
+
+`client/companion-poll.ts` owns the shared visibility leases and refresh timer. Transcript paging limits mounted rows after grouping tool children and filtering context. It never truncates the snapshot or changes which history the model sees.
+
 Other rules: registrations are effects (`ctx.effect()`, `ctx.on()`) released with their owner; waterfall listeners call `next()` unless they deliberately claim the request; validate data at file, wire and configuration boundaries and trust typed same-process calls; model-visible input must be reconstructable from the Topic log; read persisted settings field by field so keys from other versions are ignored.
 
 ## Testing
@@ -83,6 +87,8 @@ Unit tests in `packages/citeciter/tests/` use `node:test` against the compiled `
 Static checks and unit tests do not establish that a feature works. Verify user-visible changes in a real DSH with a real model: install the packed or Git build into a profile, exercise the flow in the actual UI, and check the Topic files it writes. Never run two host processes on the same DSH home.
 
 For sidebar layout changes, open a saved Topic with a citation, a numbered list and token usage in an isolated DSH Web profile. Once the reply is idle, call `await checkTabLayout(page)` from [the browser regression check](packages/citeciter/tests/browser/tab-layout.mjs) with the Playwright Chromium page. It checks both sides of the compact height boundary and samples native layout and main-thread time, without sending a message.
+
+On the same settled Web page, `await checkIdleRefresh(page)` checks history reuse and queue and capture traffic. On a newly opened Topic with over 120 visible text messages, `await checkEarlierMessages(page)` checks selection and scroll anchoring while loading the previous page. Run `CITER_INDEX_BENCH=1 pnpm test` to include the optional multi-source index benchmark. Timings are diagnostic, not pass thresholds.
 
 ## Releasing
 

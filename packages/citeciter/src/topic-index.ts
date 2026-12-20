@@ -48,12 +48,16 @@ async function assertCanonicalParent(root: string, target: string): Promise<void
   assertContained(canonicalRoot, resolve(canonicalParent, basename(target)))
 }
 
-/** Remove one owned file or final link without following links in its parent path. */
-async function unlinkOwnedFileIfPresent(root: string, target: string): Promise<void> {
-  const info = await lstat(target).catch((error: unknown) => {
+function lstatIfPresent(target: string) {
+  return lstat(target).catch((error: unknown) => {
     if (errorCode(error) === 'ENOENT') return undefined
     throw error
   })
+}
+
+/** Remove one owned file or final link without following links in its parent path. */
+async function unlinkOwnedFileIfPresent(root: string, target: string): Promise<void> {
+  const info = await lstatIfPresent(target)
   if (info === undefined) return
   await assertCanonicalParent(root, target)
   if (!info.isFile() && !info.isSymbolicLink()) {
@@ -64,10 +68,7 @@ async function unlinkOwnedFileIfPresent(root: string, target: string): Promise<v
 
 /** Remove one empty owned directory after proving it is a real directory below root. */
 async function rmdirOwnedIfEmpty(root: string, target: string): Promise<void> {
-  const info = await lstat(target).catch((error: unknown) => {
-    if (errorCode(error) === 'ENOENT') return undefined
-    throw error
-  })
+  const info = await lstatIfPresent(target)
   if (info === undefined) return
   if (info.isSymbolicLink() || !info.isDirectory()) {
     throw new Error(`CiteCiter refused to remove a link-shaped or non-directory storage path: ${target}`)
@@ -124,6 +125,8 @@ function parseTopicDeletionMarker(raw: unknown): TopicDeletionMarker {
 /** Minimal on-disk navigation index; Session history stays in standard DSH JSONL. */
 export class TopicIndex {
   private readonly sourceRoots = new Map<string, string>()
+  // Hints only: never serve cached metadata or retain citation payloads.
+  private readonly locations = new Map<string, Pick<TopicMetadata, 'sourceSessionId' | 'topicId'>>()
   private readonly deletionReceipts = new TopicDeletionReceipts(atomicWriteJson)
 
   /** @param legacyRoot - pre-0.8 index root, read only to migrate old Topics. */
@@ -143,16 +146,30 @@ export class TopicIndex {
   /** Read navigation records across bound sources; never opens or mutates a Session log. */
   async all(): Promise<TopicMetadata[]> {
     const records: TopicMetadata[] = []
-    for (const [sourceSessionId, root] of this.sourceRoots) {
-      for (const item of await readdir(root, { withFileTypes: true })) {
-        if (!item.isDirectory() || item.isSymbolicLink() || !/^\d+$/.test(item.name)) continue
-        const path = resolve(root, item.name)
-        if (await this.deletionMarkerIfPresent(path) !== undefined) continue
-        const record = await this.readIfPresent(resolve(path, 'topic.json'))
-        if (record !== undefined && record.sourceSessionId === sourceSessionId && record.storage === 'source') records.push(record)
-      }
+    for (const source of this.sourceRoots.keys()) {
+      for (const record of await this.scanSource(source)) records.push(record)
     }
     return records
+  }
+
+  private async scanSource(sourceSessionId: string): Promise<TopicMetadata[]> {
+    const root = this.sourceRoots.get(sourceSessionId)
+    const records: TopicMetadata[] = []
+    if (root === undefined) return records
+    for (const item of await readdir(root, { withFileTypes: true })) {
+      if (!item.isDirectory() || !/^\d+$/.test(item.name)) continue
+      const record = await this.visibleRecord(sourceSessionId, resolve(root, item.name))
+      if (record === undefined) continue
+      records.push(record)
+      if (String(record.topicId) === item.name) this.locations.set(record.sessionId, { sourceSessionId, topicId: record.topicId })
+    }
+    return records
+  }
+
+  private async visibleRecord(sourceSessionId: string, directory: string): Promise<TopicMetadata | undefined> {
+    if (await this.deletionMarkerIfPresent(directory) !== undefined) return undefined
+    const record = await this.readIfPresent(resolve(directory, 'topic.json'))
+    return record?.sourceSessionId === sourceSessionId && record.storage === 'source' ? record : undefined
   }
 
   /** Read records still stored in the pre-0.8 index root, for migration only. */
@@ -197,6 +214,7 @@ export class TopicIndex {
     if ((await lstat(directory)).isSymbolicLink()) throw new Error('Citer 拒绝写入链接形式的 Topic 目录')
     await assertCanonicalParent(this.sourceRoot(validated.sourceSessionId), resolve(directory, 'topic.json'))
     await atomicWriteJson(resolve(directory, 'topic.json'), validated)
+    this.locations.set(validated.sessionId, { sourceSessionId: validated.sourceSessionId, topicId: validated.topicId })
   }
 
   /** Read the metadata currently stored in one owned Topic directory, if any. */
@@ -212,6 +230,17 @@ export class TopicIndex {
 
   /** Return owned metadata when present; malformed or unreadable storage still throws. */
   async findBySessionId(sessionId: string): Promise<TopicMetadata | undefined> {
+    const location = this.locations.get(sessionId)
+    if (location !== undefined) {
+      const { sourceSessionId, topicId } = location
+      const directory = this.ownedDirectory(sourceSessionId, topicId)
+      // Like readdir with Dirents, lstat excludes a directory replaced by a link.
+      if ((await lstatIfPresent(directory))?.isDirectory()) {
+        const record = await this.visibleRecord(sourceSessionId, directory)
+        if (record?.sessionId === sessionId && record.topicId === topicId) return record
+      }
+      if (this.locations.get(sessionId) === location) this.locations.delete(sessionId)
+    }
     return (await this.all()).find(item => item.sessionId === sessionId)
   }
 
@@ -242,7 +271,7 @@ export class TopicIndex {
   }
 
   async list(sourceSessionId: string): Promise<TopicMetadata[]> {
-    return (await this.all()).filter(item => item.sourceSessionId === sourceSessionId).sort((a, b) => a.topicId - b.topicId)
+    return (await this.scanSource(sourceSessionId)).sort((a, b) => a.topicId - b.topicId)
   }
 
   /** Commit a minimal deletion marker before making Topic metadata unreachable. */
@@ -264,6 +293,7 @@ export class TopicIndex {
     const markerPath = resolve(this.ownedDirectory(metadata.sourceSessionId, metadata.topicId), 'deleting.json')
     await assertCanonicalParent(this.sourceRoot(metadata.sourceSessionId), markerPath)
     await atomicWriteJson(markerPath, marker)
+    this.locations.delete(metadata.sessionId)
     return marker
   }
 

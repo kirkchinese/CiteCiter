@@ -1766,16 +1766,20 @@ const topicUsageSchema = z.object({
 	lastContextTokens: z.number().int().nonnegative().optional(),
 	contextWindow: z.number().int().positive().optional()
 }).strict();
-const topicSnapshotSchema = z.object({
+const historyRevisionSchema = z.uuid();
+const topicStateSchema = z.object({
 	captureId: z.string().optional(),
-	usage: topicUsageSchema.optional(),
 	documentTitle: z.string().optional(),
 	/** One-based line of the document where the Topic's citation starts. */
 	documentLine: z.number().int().positive().optional(),
 	topic: topicSummarySchema,
-	messages: z.array(topicMessageSchema),
 	pendingQuestion: pendingQuestionSchema.nullable(),
-	pendingQuestions: z.array(pendingQuestionSchema).optional(),
+	pendingQuestions: z.array(pendingQuestionSchema).optional()
+}).strict();
+const topicSnapshotSchema = topicStateSchema.extend({
+	historyRevision: historyRevisionSchema.optional(),
+	usage: topicUsageSchema.optional(),
+	messages: z.array(topicMessageSchema),
 	error: z.string().nullable(),
 	board: boardSnapshotSchema.optional()
 }).strict();
@@ -1915,7 +1919,8 @@ const citeCiterRequestSchema = z.union([createRequestSchema, z.discriminatedUnio
 	z.object({ action: z.literal("board-capture-pending") }).strict(),
 	z.object({
 		action: z.literal("get"),
-		topicSessionId: topicSessionIdSchema
+		topicSessionId: topicSessionIdSchema,
+		historyRevision: historyRevisionSchema.optional()
 	}).strict(),
 	z.object({
 		action: z.literal("native-state"),
@@ -2053,6 +2058,21 @@ const citeCiterResponseSchema = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("topic"),
 		topic: topicSnapshotSchema
+	}).strict(),
+	z.object({
+		kind: z.literal("topic-update"),
+		historyRevision: historyRevisionSchema,
+		state: topicStateSchema,
+		liveMessage: topicMessageSchema.optional(),
+		splice: z.object({
+			base: historyRevisionSchema,
+			count: z.number().int().nonnegative(),
+			keep: z.number().int().nonnegative(),
+			messages: z.array(topicMessageSchema),
+			usage: topicUsageSchema.optional(),
+			error: z.string().nullable(),
+			board: boardSnapshotSchema.optional()
+		}).strict().optional()
 	}).strict(),
 	z.object({
 		kind: z.literal("topics"),

@@ -473,6 +473,13 @@
 .contextSource > button:hover { text-decoration: underline; }
 .contextSource > button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
 
+.earlierMessages {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
 .transcript {
   position: relative;
   display: flex;

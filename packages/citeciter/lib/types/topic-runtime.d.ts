@@ -12,6 +12,7 @@ export declare class TopicRuntime {
     private readonly settings;
     private readonly native;
     private readonly index;
+    private readonly history;
     private readonly sourceStorage;
     private readonly documents;
     private readonly lifecycleAbort;
@@ -113,6 +114,7 @@ export declare class TopicRuntime {
     private scheduleSourceAvailabilityCheck;
     private rememberSourceAvailability;
     private snapshot;
+    private readTopic;
     /** Recover persisted blocking cards only; rendering never enqueues a model request. */
     private recoveredBlockingQuestions;
     private patchMetadata;

@@ -1,4 +1,4 @@
-import { n as updateCheckDescriptor, t as citeCiterRequestDescriptor } from "./typert-common-CXF9TAXi.js";
+import { n as updateCheckDescriptor, t as citeCiterRequestDescriptor } from "./typert-common-BUE86yz1.js";
 //#region lib/types/typert.remote-client.js
 /** Browser contribution mounted by the CiteCiter Client fiber. */
 const TYPERT_REMOTE = {

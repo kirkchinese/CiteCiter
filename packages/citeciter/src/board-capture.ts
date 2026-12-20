@@ -13,16 +13,38 @@ export const BOARD_VIEW_MAX_FRAMES = 6
 /** Correlates one model-requested render with one client reply; bytes become a durable DSH attachment. */
 export class BoardCaptureBroker {
   private readonly pending = new Map<string, { job: BoardCaptureJob, resolve: (png: string) => void, reject: (error: Error) => void }>()
+  private readonly waiting = new Set<() => void>()
   id(sessionId: string): string | undefined { return this.pending.get(sessionId)?.job.id }
   /** Only live capture requests are advertised; polling does not load or resume other Topics. */
   jobs(): BoardCaptureJob[] { return [...this.pending.values()].map(item => item.job) }
+  /** Wake connected renderers on demand, even with the panel closed. Never hold a Topic admission lock. */
+  async waitForJobs(signal: AbortSignal): Promise<BoardCaptureJob[]> {
+    signal.throwIfAborted()
+    if (this.pending.size === 0) await new Promise<void>(resolve => {
+      const wake = () => {
+        clearTimeout(timer)
+        this.waiting.delete(wake)
+        signal.removeEventListener('abort', wake)
+        resolve()
+      }
+      const timer = setTimeout(wake, 15_000)
+      this.waiting.add(wake)
+      signal.addEventListener('abort', wake, { once: true })
+    })
+    signal.throwIfAborted()
+    return this.jobs()
+  }
   reply(sessionId: string, id: string, png?: string, error?: string): void {
     const pending = this.pending.get(sessionId)
     if (pending === undefined || pending.job.id !== id) return
     if (png !== undefined) pending.resolve(png)
     else pending.reject(new Error(error ?? '黑板截图失败'))
   }
-  dispose(): void { for (const item of this.pending.values()) item.reject(new Error('Citer 已关闭')); this.pending.clear() }
+  dispose(): void {
+    for (const wake of this.waiting) wake()
+    for (const item of this.pending.values()) item.reject(new Error('Citer 已关闭'))
+    this.pending.clear()
+  }
   private capture(sessionId: string, board: BoardSnapshot, signal: AbortSignal, atMs?: number): Promise<string> {
     if (this.pending.has(sessionId)) return Promise.reject(new Error('黑板截图已在进行'))
     return new Promise((resolve, reject) => {
@@ -36,6 +58,7 @@ export class BoardCaptureBroker {
       this.pending.set(sessionId, { job, resolve: png => finish(undefined, png), reject: error => finish(error) })
       signal.addEventListener('abort', abort, { once: true })
       if (signal.aborted) abort()
+      else for (const wake of this.waiting) wake()
     })
   }
   /** Tool returns the browser-rendered board image inside the current turn; it never starts another prompt. */

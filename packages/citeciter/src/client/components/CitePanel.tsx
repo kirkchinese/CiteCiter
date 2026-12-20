@@ -35,6 +35,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -46,7 +47,8 @@ import {
 import { INITIAL_COMPANION_SNAPSHOT, type CompanionPhase } from '../companion-controller.ts'
 import type { PendingQuestion, TopicMessage } from '../../topic.ts'
 import { parseNextQuestions } from '../prompt.ts'
-import { isTopicMessageVisible, sourceSetupHint } from '../topic-presentation.ts'
+import { transcriptRows } from './transcript-rows.ts'
+import { sourceSetupHint } from '../topic-presentation.ts'
 import mascotUrl from '../assets/citeciter-mascot.png'
 import { CiterPet } from './CiterPet.tsx'
 import { TopicQuestions } from './TopicQuestions.tsx'
@@ -70,7 +72,6 @@ import learningCss from './LearningWorkspace.module.css'
 import { headOf } from '../../text-units.ts'
 
 const EMPTY_QUESTIONS: readonly PendingQuestion[] = []
-const NO_CHILD_CALLS: ReadonlyArray<Extract<TopicMessage, { role: 'tool' }>> = []
 
 /** Header status appears only while something is happening or needs attention. */
 const phaseLabel = (): Record<CompanionPhase, string | null> => ({
@@ -198,20 +199,20 @@ function transcriptSelection(transcript: HTMLElement): string | null {
  * @returns the responsive Topic dock and its dialogs, or null while closed.
  */
 export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, useOverlay, useInteractions, useSubmission, useSessions, bus, companion, closePanel, documents, teacher, useLibrary, reportParseError, registerSurface, openFile, host = 'overlay', tabVisible = true }: CitePanelProps) {
-  useLocale()
+  const locale = useLocale()
   const overlay = useOverlay(value => value)
   const inTab = host === 'tab'
   const open = inTab ? tabVisible : overlay.panelOpen && overlay.host === 'overlay'
   // DSH keeps the overlay mounted even when a sidebar tab owns the transcript.
   const snapshot = useCompanion(value => open ? value : INITIAL_COMPANION_SNAPSHOT)
   const sessionRows = useSessions?.(value => open ? value.byId : undefined)
-  const sourceTitle = (sessionId: string): string | undefined => sessionRows?.[sessionId as SessionId]?.displayTitle
+  const sourceTitle = useCallback((sessionId: string) => sessionRows?.[sessionId as SessionId]?.displayTitle, [sessionRows])
   const pendingInteraction = useInteractions(value => snapshot.active === null ? undefined : value.get(snapshot.active.topic.sessionId as SessionId))
   const draftKey = snapshot.active?.topic.sessionId ?? snapshot.sourceSessionId ?? 'new'
   const draft = useDrafts(value => value[draftKey] ?? EMPTY_DRAFT_VIEW)
   const question = draft.content.text
-  const runDraft = (operation: Promise<unknown>) => { void operation.catch(error => setAttachmentError(String(error))) }
-  const setQuestion = (value: string | ((current: string) => string)) => runDraft(drafts.setText(draftKey, typeof value === 'string' ? value : value(question)))
+  const runDraft = useCallback((operation: Promise<unknown>) => { void operation.catch(error => setAttachmentError(String(error))) }, [])
+  const setQuestion = (value: string) => runDraft(drafts.setText(draftKey, value))
   const defaultDelivery = useSubmission(value => value)
   const [deliveryOverride, setDeliveryOverride] = useState<{ key: string, base: DeliveryMode, mode: DeliveryMode } | null>(null)
   const delivery = deliveryOverride !== null && deliveryOverride.key === draftKey && deliveryOverride.base === defaultDelivery ? deliveryOverride.mode : defaultDelivery
@@ -258,8 +259,6 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
     ? { documentId: citationEntry.documentId, offset: citationEntry.startOffset, title: active.documentTitle, line: active.documentLine }
     : null
   // Topic tools run in the source Session's workspace, so its root resolves their paths.
-  const openTopicFile = openFile === undefined || activeSourceId === undefined ? undefined
-    : (path: string, line?: number) => openFile(activeSourceId, path, line)
   useEffect(() => {
     if (transcriptNode === null || registerSurface === undefined || activeTopicId === undefined || activeSourceId === undefined) return
     return registerSurface(transcriptNode, () => {
@@ -382,21 +381,58 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
     }
   }, [modalTitle])
 
+  const addQuestion = useCallback((value: string) => {
+    runDraft(drafts.append(draftKey, value, []))
+    composerRef.current?.focus()
+  }, [draftKey, drafts, runDraft])
+  const load = nativeComposer.attachment
+  const projectRows = useMemo(() => {
+    const openTopicFile = openFile === undefined || activeSourceId === undefined ? undefined
+      : (path: string, line?: number) => openFile(activeSourceId, path, line)
+    return transcriptRows((message, children) => {
+      if (message.role === 'tool') {
+        return <ToolRow key={message.id} message={message} childCalls={children} sessionId={draftKey} load={load} openFile={openTopicFile} />
+      }
+      if (message.role === 'user') return (
+        <article key={message.id} className={css.userTurn} data-citeciter-message={message.id} aria-label={t('panel.userMessage')}>
+          <MessageAttachments sessionId={draftKey} attachments={message.attachments ?? []} load={load} />
+          <UserMessageBody text={message.text} questionReply={message.questionReply} sourceTitle={sourceTitle} stageClassName={learningCss.questionDetails} />
+        </article>
+      )
+      if (message.role === 'error') return <TurnErrorRow key={message.id} message={message} friendly={friendlyFailure} />
+      if (message.role === 'retry') return <RetryRow key={message.id} message={message} friendly={friendlyFailure} />
+      if (message.role === 'context') return <ContextRow key={message.id} message={message} />
+      return (
+        <AssistantTurn
+          key={message.renderKey ?? message.id}
+          message={message}
+          disabled={!canAsk}
+          onQuestion={addQuestion}
+          reportParseError={reportParseError}
+        />
+      )
+    })
+  }, [activeSourceId, addQuestion, canAsk, draftKey, load, locale, openFile, reportParseError, sourceTitle])
+  const messages = active?.messages
+  const boundaries = useRef(new Map<string, string | null>())
+  const [pageRevision, setPageRevision] = useState(0)
+  const page = useMemo(() => messages === undefined || view !== 'explain' ? null
+    : projectRows.page(messages, allContext, boundaries.current.get(draftKey)),
+    [messages, view, projectRows, allContext, draftKey, pageRevision])
+  useLayoutEffect(() => {
+    if (page?.rows.length) boundaries.current.set(draftKey, page.first)
+  }, [draftKey, page])
+  const reveal = (trigger: HTMLElement, first: string | null) => {
+    transcript.beforePrepend(trigger)
+    boundaries.current.set(draftKey, first)
+    setPageRevision(value => value + 1)
+  }
+
   if (!open) return null
 
-  const visibleMessages = active?.messages.filter(message => isTopicMessageVisible(message, { allContext })) ?? []
-  // run_code's programmatic child calls render inside their parent, as in DSH's tool tree.
-  const childCalls = new Map<string, Array<Extract<TopicMessage, { role: 'tool' }>>>()
-  const toolIds = new Set(visibleMessages.flatMap(message => message.role === 'tool' ? [message.id] : []))
-  for (const message of visibleMessages) {
-    if (message.role !== 'tool' || message.parentCallId === undefined || !toolIds.has(message.parentCallId)) continue
-    const siblings = childCalls.get(message.parentCallId)
-    if (siblings === undefined) childCalls.set(message.parentCallId, [message])
-    else siblings.push(message)
-  }
   // The projected turn already retains the failure details and retry context.
   // Keep standalone action errors visible, but announce an identical failure only once.
-  const transcriptError = snapshot.error !== null && !visibleMessages.some(message =>
+  const transcriptError = snapshot.error !== null && !messages?.some(message =>
     message.role === 'error' && message.text === snapshot.error) ? snapshot.error : null
 
   const submit = (event: FormEvent, mode: DeliveryMode = delivery, retry = false) => {
@@ -414,10 +450,7 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
   const openNewTopic = () => { setDocumentShown(false); void companion.createFree('') }
   const openTopic = (id: string) => { setDocumentShown(false); void companion.openTopic(id) }
   const openList = (page: ListPage) => setListRequest(current => ({ page, revision: (current?.revision ?? 0) + 1 }))
-  const addQuestion = (value: string) => {
-    setQuestion(current => current.trim() === '' ? value : `${current}\n${value}`)
-    composerRef.current?.focus()
-  }
+
   const requestDelete = () => {
     if (active === null) return
     modalReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -543,35 +576,16 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
             library={documents} registerSurface={registerSurface ?? (() => () => {})} sourceSessionId={() => snapshot.sourceSessionId} />
         </div>}
 
-        {view === 'explain' && (blankTopic ? start() : <div ref={transcriptRef} className={css.transcript} aria-live="polite" onScroll={transcript.onScroll}>
+        {view === 'explain' && (blankTopic ? start() : <div ref={transcriptRef} className={css.transcript} tabIndex={-1} aria-live="polite" onScroll={transcript.onScroll}>
           {firstTurn && !active.topic.archived && hasExcerpt && snapshot.phase === 'ready' && draft.ready && !draft.pending && !draft.sending && question.trim() === '' && <fieldset className={css.nextQuestions}>
             <legend>{t('panel.empty.draft')}</legend>
             {(['panel.empty.explain', 'panel.empty.example'] as const).map(key => <button type="button" key={key} onClick={() => addQuestion(t(key))}>{t(key)}</button>)}
           </fieldset>}
-          {visibleMessages.map((message) => {
-            if (message.role === 'tool') {
-              if (message.parentCallId !== undefined && toolIds.has(message.parentCallId)) return null
-              return <ToolRow key={message.id} message={message} childCalls={childCalls.get(message.id) ?? NO_CHILD_CALLS} sessionId={active!.topic.sessionId} load={nativeComposer.attachment} openFile={openTopicFile} />
-            }
-            if (message.role === 'user') return (
-              <article key={message.id} className={css.userTurn} data-citeciter-message={message.id} aria-label={t('panel.userMessage')}>
-                <MessageAttachments sessionId={active!.topic.sessionId} attachments={message.attachments ?? []} load={nativeComposer.attachment} />
-                <UserMessageBody text={message.text} questionReply={message.questionReply} sourceTitle={sourceTitle} stageClassName={learningCss.questionDetails} />
-              </article>
-            )
-            if (message.role === 'error') return <TurnErrorRow key={message.id} message={message} friendly={friendlyFailure} />
-            if (message.role === 'retry') return <RetryRow key={message.id} message={message} friendly={friendlyFailure} />
-            if (message.role === 'context') return <ContextRow key={message.id} message={message} />
-            return (
-              <AssistantTurn
-                key={message.renderKey ?? message.id}
-                message={message}
-                disabled={!canAsk}
-                onQuestion={addQuestion}
-                reportParseError={reportParseError}
-              />
-            )
-          })}
+          {page !== null && page.hidden > 0 && <div className={css.earlierMessages} onMouseDown={event => event.preventDefault()}>
+            <Button size="sm" variant="outline" onClick={event => reveal(event.currentTarget, page.earlier)}>{t('transcript.earlier')}</Button>
+            {page.earlier !== null && <Button size="sm" variant="outline" onClick={event => reveal(event.currentTarget, null)}>{t('transcript.showAll')}</Button>}
+          </div>}
+          {page?.rows}
           {snapshot.phase === 'creating' && <div className={css.loadingCard}>{t('panel.phase.creating')}</div>}
           {transcriptError !== null && (
             <p className={css.panelError} data-citeciter-error role="alert">{friendlyFailure(transcriptError)}</p>
@@ -582,7 +596,7 @@ export function CitePanel({ nativeComposer, drafts, useDrafts, useCompanion, use
           setRecall={value => { void companion.setSetting('activeRecall', value) }} disabled={snapshot.settingsSaveStatus === 'saving'}
           topicTitle={active.topic.title} topicId={active.topic.sessionId}
           source={active.topic.citation?.displayText ?? t('panel.freeDiscussion')} onRevise={() => {
-            setQuestion(t('panel.cards.revisePrompt'))
+            addQuestion(t('panel.cards.revisePrompt'))
             setView('explain')
             requestAnimationFrame(() => composerRef.current?.focus())
           }}

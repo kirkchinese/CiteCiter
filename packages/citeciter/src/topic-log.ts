@@ -16,6 +16,8 @@ import type { TopicMessage, TopicMetadata, TopicUsage } from './topic.ts'
 
 /** Session header and events used to project one Topic. */
 export interface TopicLog {
+  /** Only a live, append-only DSH Session proves continuity across immutable event arrays. */
+  readonly owner?: object
   readonly header: SessionHeader
   readonly events: readonly SessionEvent[]
   readonly inheritedEventCount: SessionLogOffset
@@ -70,15 +72,22 @@ function retryRecord(event: SessionEvent): RetryRecord | undefined {
 
 /** Fold Topic-owned assistant usage, including retried attempts, without inherited source events. */
 export function projectTopicUsage(log: TopicLog): TopicUsage | undefined {
+  return foldUsage(log.events.slice(log.inheritedEventCount)).usage
+}
+
+interface UsageCursor {
+  usage: TopicUsage | undefined
+  contextWindow: number | undefined
+  previous: { turn: number, step: number, input: number, output: number, cached: number } | undefined
+}
+
+/** Carry the last attempt across reads so a committed step replaces rather than doubles it. */
+export function foldUsage(events: readonly SessionEvent[], cursor?: UsageCursor): UsageCursor {
   const count = (value: number | undefined): value is number => value !== undefined && Number.isSafeInteger(value) && value >= 0
-  let inputTokens = 0
-  let outputTokens = 0
-  let cachedInputTokens = 0
-  let lastContextTokens: number | undefined
-  let contextWindow: number | undefined
-  let previous: { turn: number, step: number, input: number, output: number, cached: number } | undefined
-  let reported = false
-  for (const event of log.events.slice(log.inheritedEventCount)) {
+  let { inputTokens = 0, outputTokens = 0, cachedInputTokens = 0, lastContextTokens } = cursor?.usage ?? {}
+  let { previous, contextWindow } = cursor ?? {}
+  let reported = cursor?.usage !== undefined
+  for (const event of events) {
     if (event.type === 'request/context') {
       const window = event.data.contextWindow
       contextWindow = count(window) && window > 0 ? window : undefined
@@ -110,25 +119,34 @@ export function projectTopicUsage(log: TopicLog): TopicUsage | undefined {
     previous = { turn: event.data.turn, step: event.data.step, input, output: sample.outputTokens, cached }
     reported = true
   }
-  return reported ? {
+  const usage = reported ? {
     inputTokens, outputTokens, cachedInputTokens,
     ...(lastContextTokens === undefined ? {} : { lastContextTokens }),
     ...(contextWindow === undefined ? {} : { contextWindow }),
   } : undefined
+  return { usage, previous, contextWindow }
 }
 
 /** Last read scan cursor from this Topic log; it may move backward and never limits future reads. */
 export function latestObservedSeq(events: readonly SessionEvent[]): number | null {
-  const sourceCalls = new Set<string>()
-  let observed: number | null = null
+  return foldSourceReads(events).observedThroughSeq
+}
+
+interface SourceReadCursor { sourceCalls: ReadonlySet<string>, observedThroughSeq: number | null }
+
+/** Calls and their results can arrive in separate reads. Keep ids, not source text. */
+export function foldSourceReads(events: readonly SessionEvent[], cursor?: SourceReadCursor): SourceReadCursor {
+  let additions: Set<string> | undefined
+  let observed = cursor?.observedThroughSeq ?? null
   for (const event of events) {
     const call = toolCallRecord(event)
     if (call?.name === 'read_source_session') {
-      sourceCalls.add(call.callId)
+      additions ??= new Set(cursor?.sourceCalls)
+      additions.add(call.callId)
       continue
     }
     const result = toolResultRecord(event)
-    if (result === undefined || result.isError || !sourceCalls.has(result.callId)) continue
+    if (result === undefined || result.isError || !(additions ?? cursor?.sourceCalls)?.has(result.callId)) continue
     let meta: unknown = result.meta
     if (meta === undefined) {
       try { meta = JSON.parse(toolResultText(result.content)) }
@@ -138,7 +156,7 @@ export function latestObservedSeq(events: readonly SessionEvent[]): number | nul
     const value = 'capturedThroughSeq' in meta ? meta.capturedThroughSeq : undefined
     if (value === null || typeof value === 'number') observed = value
   }
-  return observed
+  return { observedThroughSeq: observed, sourceCalls: additions ?? cursor?.sourceCalls ?? new Set() }
 }
 
 /**
@@ -147,10 +165,15 @@ export function latestObservedSeq(events: readonly SessionEvent[]): number | nul
  * @returns transcript rows plus an error only while the newest turn remains failed.
  */
 export function topicMessages(log: TopicLog): { messages: TopicMessage[], error: string | null } {
+  const result = projectTranscript(log.events.slice(log.inheritedEventCount), log.renderKeys)
+  if (log.liveMessage !== undefined) result.messages.push(log.liveMessage)
+  return result
+}
+
+/** Fold a self-contained range of durable transcript events without an ephemeral stream row. */
+export function projectTranscript(events: readonly SessionEvent[], renderKeys?: TopicLog['renderKeys']): { messages: TopicMessage[], error: string | null } {
   const messages: TopicMessage[] = []
   const toolIndexes = new Map<string, number>()
-  const start = log.inheritedEventCount
-  const events = log.events.slice(start)
   const rejectedToolApprovals = projectRejectedToolApprovals(events)
   let error: string | null = null
   const attemptByTurn = new Map<number, number>()
@@ -221,7 +244,7 @@ export function topicMessages(log: TopicLog): { messages: TopicMessage[], error:
       const text = textBlocks(content, 'text')
       const reasoning = textBlocks(content, 'reasoning')
       const attachments = contentAttachments(content, '图片', '文件')
-      const renderKey = log.renderKeys?.get(event.seq)
+      const renderKey = renderKeys?.get(event.seq)
       if (text !== '' || attachments.length > 0) bodyByTurn.add(event.data.turn)
       if (text !== '' || reasoning !== '' || attachments.length > 0) messages.push({
         id: event.type === 'assistant/message' ? event.data.message.id : `attempt:${event.seq}`,
@@ -331,7 +354,6 @@ export function topicMessages(log: TopicLog): { messages: TopicMessage[], error:
       messages[index] = { ...call, interruptionOutcome: 'interrupted', running: false }
     }
   }
-  if (log.liveMessage !== undefined) messages.push(log.liveMessage)
   return { messages, error }
 }
 

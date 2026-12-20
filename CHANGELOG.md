@@ -2,6 +2,16 @@
 
 All notable changes to CiteCiter. Detailed notes for each published version are on [GitHub Releases](https://github.com/kirkchinese/CiteCiter/releases). Versions are listed with the DSH host line they target.
 
+## Unreleased
+
+- Long Topics open at the latest 60 visible messages. Load earlier messages without losing your place, or expand the entire conversation.
+- Live Topics can send only the changed suffix after a log append. The panel, launcher and blackboard share a single refresh lifecycle across navigation and browser visibility changes.
+- Opening a Topic and listing its siblings no longer reread every other source's Topic metadata.
+- Refreshes reuse unchanged history and board data. Typing and streaming reuse earlier transcript rows, and scrolling no longer scans the entire conversation for its reading position.
+- Hidden browser tabs suspend Topic refreshes. The queue follows history changes and pending submissions, and background board capture waits for work instead of repeatedly asking for an empty list.
+- Turn-start workspace snapshots skip duplicate diffs and tree walks when the working tree is unchanged.
+- Revising learning cards appends to the existing draft instead of replacing it. A late archive response no longer clears a newly selected Topic.
+
 ## 0.9.0-beta.17 — 2026-12-15
 
 Targets DSH `>=0.3.0-alpha.1 <0.3.1-0`. On DSH `>=0.2.0-rc.2 <0.2.3-0`, stay on `0.9.0-beta.14`.

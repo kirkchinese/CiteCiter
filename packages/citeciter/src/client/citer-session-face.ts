@@ -9,6 +9,7 @@ import type {} from '../typert.remote-client.ts'
 import type {} from '@deepseek-ai/dsh-api-session-controller/remote'
 import type {} from '@deepseek-ai/dsh-commands/remote'
 import type { NativeState } from '../native-session-contract.ts'
+import { sameWireValue } from './response-guard.ts'
 
 /** Native control state plus Citer's read-only view of the authoritative inbox. */
 export interface CiterSessionSnapshot extends SessionSnapshot {
@@ -35,6 +36,7 @@ export class CiterSessionFace implements SessionFace {
   private observers = 0
   private timer: ReturnType<typeof setTimeout> | undefined
   private refreshing: Promise<void> | undefined
+  private invalidated = false
   private nextRequestId: SessionRequestId | undefined
 
   /** Use the draft's durable identity for this explicit send, including retries after restart. */
@@ -157,20 +159,26 @@ export class CiterSessionFace implements SessionFace {
   /** DSH 0.2.2-rc.3 publishes deferred history pages through this; Citer never prepares one. */
   consumeOlder = (): boolean => false
 
+  /** Inbox changes append Session events. The Topic reader owns the idle refresh cadence. */
+  invalidate(): void { this.schedule(0) }
+
   private schedule(delay = 350): void {
     clearTimeout(this.timer)
     this.timer = undefined
     if (this.lifetime.signal.aborted || (this.observers === 0 && this.pending.size === 0)) return
+    if (delay === 0) this.invalidated = true
+    if (this.refreshing !== undefined) return
+    if (this.invalidated) delay = 0
+    else if (this.pending.size === 0 && this.getSnapshot().openState !== 'error') return
     this.timer = setTimeout(() => {
       this.timer = undefined
-      void this.refresh().catch(error => {
-        if (!this.lifetime.signal.aborted) this.patch({ openState: 'error', lastAgentError: String(error) })
-      }).finally(() => this.schedule())
+      void this.refresh().catch(() => { /* refresh publishes the read error and schedules recovery. */ })
     }, delay)
   }
 
   private refresh(): Promise<void> {
     if (this.refreshing !== undefined) return this.refreshing
+    this.invalidated = false
     const operation = (async () => {
       const result = await this.ctx.remote.citeciter.request({ action: 'native-state', topicSessionId: this.sessionId, requestIds: [...this.pending.keys()].slice(0, 32) }, this.lifetime.signal)
       if (!result.ok) throw new Error(result.error.message)
@@ -183,17 +191,28 @@ export class CiterSessionFace implements SessionFace {
       if (result.value.kind !== 'native-state') throw new Error(t('panel.response.nativeStateMismatch'))
       if (this.lifetime.signal.aborted) return
       const state = result.value.state
-      this.patch({ openState: 'open', openError: null, running: state.running, blank: state.blank, lastAgentError: state.error,
+      const next = { openState: 'open' as const, openError: null, running: state.running, blank: state.blank, lastAgentError: state.error,
         modelSelectionRequired: state.modelSelectionRequired === true,
         queue: state.queue.map(({ rpcId, ...row }) => ({ ...row, id: row.id as MessageId, messageId: row.id as MessageId,
           ...(rpcId === undefined ? {} : { rpcId: rpcId as SessionRequestId }),
           preview: row.text || t('panel.queue.attachment'), content: [{ type: 'text' as const, text: row.text }, ...row.attachments],
         })),
-      })
+      }
+      const current = this.getSnapshot()
+      if (current.openState !== 'open' || current.running !== next.running || current.blank !== next.blank
+        || current.lastAgentError !== next.lastAgentError || current.modelSelectionRequired !== next.modelSelectionRequired
+        || !sameWireValue(current.queue, next.queue)) this.patch(next)
       for (const receipt of state.receipts) this.retire(receipt.requestId as SessionRequestId, { reason: 'observed', attachments: receipt.attachments.map(block => block.attachment) })
     })()
     this.refreshing = operation
-    void operation.finally(() => { if (this.refreshing === operation) this.refreshing = undefined }).catch(() => { /* The caller surfaces the same read failure. */ })
+    const finish = () => {
+      this.refreshing = undefined
+      this.schedule()
+    }
+    void operation.then(finish, error => {
+      if (!this.lifetime.signal.aborted) this.patch({ openState: 'error', lastAgentError: String(error) })
+      finish()
+    })
     return operation
   }
 

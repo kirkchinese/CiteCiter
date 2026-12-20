@@ -26,6 +26,7 @@ export type TopicDeletionMarker = Omit<z.infer<typeof topicDeletionMarkerSchema>
 export declare class TopicIndex {
     private readonly legacyRoot;
     private readonly sourceRoots;
+    private readonly locations;
     private readonly deletionReceipts;
     /** @param legacyRoot - pre-0.8 index root, read only to migrate old Topics. */
     constructor(legacyRoot?: string);
@@ -35,6 +36,8 @@ export declare class TopicIndex {
     ownedDirectory(sourceSessionId: string, topicId: number): string;
     /** Read navigation records across bound sources; never opens or mutates a Session log. */
     all(): Promise<TopicMetadata[]>;
+    private scanSource;
+    private visibleRecord;
     /** Read records still stored in the pre-0.8 index root, for migration only. */
     legacyRecords(): Promise<TopicMetadata[]>;
     /** Reserve the next unused numeric Topic directory below a bound source root. */

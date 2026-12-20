@@ -22,7 +22,11 @@ export function readNativeState(agent: Agent, requestIds: readonly string[]): Na
   for (const row of queue) if (row.rpcId !== undefined && wanted.has(row.rpcId)) receipts.set(row.rpcId, row.attachments)
   let blank = true
   let error: string | null = null
-  for (const event of agent.session.snapshotEvents()) {
+  const events = agent.session.snapshotEvents()
+  // The most recent turn resets both flags. Only explicit receipt recovery needs older admissions.
+  const start = wanted.size === 0 ? Math.max(0, events.findLastIndex(event => event.type === 'turn/start')) : 0
+  for (let i = start; i < events.length; i++) {
+    const event = events[i]!
     // Admission may be claimed and fail before user/message is emitted. The
     // durable inbox insertion is still an exact receipt, including attachments.
     if (event.type === 'agent/inbox/spliced') for (const message of event.data.inserted) {

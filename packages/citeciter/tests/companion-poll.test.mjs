@@ -20,26 +20,117 @@ function fixture(t) {
     },
   }
   const calls = []
-  const remote = { active, calls, wait: null, listWait: null, error: null }
+  const remote = { active, calls, wait: null, listWait: null, error: null, invalidations: [] }
+  const page = Object.assign(new EventTarget(), { hidden: false })
   const companion = createCompanionController(
     () => undefined, { getSnapshot: () => ({ status: 'ready' }), subscribe: () => () => {} },
-    async ({ action }) => {
+    async ({ action, historyRevision }) => {
       calls.push(action)
       if (action === 'list') {
         await remote.listWait
         return { ok: true, value: { kind: 'topics', topics: [structuredClone(topic)] } }
       }
+      if (action === 'archive') {
+        const archived = structuredClone(active)
+        archived.topic.archived = true
+        await remote.archiveWait
+        return { ok: true, value: { kind: 'topic', topic: archived } }
+      }
       assert.equal(action, 'get')
+      remote.revision = historyRevision
       await remote.wait
       if (remote.error !== null) throw remote.error
+      if (remote.update) return { ok: true, value: remote.update }
       return { ok: true, value: { kind: 'topic', topic: structuredClone(active) } }
     },
-    store, { onRetired: () => () => {} },
+    store, { onRetired: () => () => {}, invalidateQueue: id => remote.invalidations.push(id),
+      send: async () => { calls.push('send') } }, page,
   )
   const tick = async ms => { t.mock.timers.tick(ms); await setImmediate() }
   t.after(() => companion.dispose())
-  return { companion, remote, tick }
+  return { companion, remote, tick, page }
 }
+
+test('post-admission reads reuse the displayed revision and never turn a read failure into another send', async t => {
+  const { companion, remote } = fixture(t)
+  const base = crypto.randomUUID()
+  remote.active.historyRevision = base
+  await companion.openTopic('topic')
+  const historyRevision = crypto.randomUUID()
+  const message = { role: 'user', id: 'accepted', text: 'hi' }
+  remote.update = { kind: 'topic-update', historyRevision, state: { topic: remote.active.topic, pendingQuestion: null },
+    splice: { base, count: 0, keep: 0, messages: [message], error: null } }
+  assert.equal(await companion.ask('hi'), true)
+  assert.equal(remote.revision, base)
+  assert.deepEqual(companion.getSnapshot().active.messages, [message])
+  remote.error = new Error('offline')
+  assert.equal(await companion.ask('another'), true)
+  assert.equal(remote.revision, historyRevision)
+  assert.deepEqual(remote.calls, ['get', 'send', 'get', 'send', 'get'])
+  assert.equal(companion.getSnapshot().error, 'offline')
+})
+
+test('a late archive cannot clear or lock a newer Topic', async t => {
+  const { companion, remote, tick } = fixture(t)
+  const slow = Promise.withResolvers()
+  remote.archiveWait = slow.promise
+  const archive = companion.archive(true)
+  await tick(0)
+  assert.equal(companion.getSnapshot().archiving, true)
+  remote.active.topic.sessionId = 'new'
+  await companion.openTopic('new')
+  slow.resolve()
+  assert.equal(await archive, false)
+  assert.equal(companion.getSnapshot().active.topic.sessionId, 'new')
+  assert.equal(companion.getSnapshot().archiving, false)
+  assert.equal(await companion.resolveDraftTopic('source'), 'new')
+})
+
+test('a hidden page suspends reads and resumes a single chain with a fresh list', async t => {
+  const { companion, remote, page, tick } = fixture(t)
+  const release = companion.retainVisible()
+  await companion.settle()
+  remote.calls.length = 0
+  page.hidden = true
+  page.dispatchEvent(new Event('visibilitychange'))
+  await tick(60_000)
+  assert.deepEqual(remote.calls, [])
+  page.hidden = false
+  page.dispatchEvent(new Event('visibilitychange'))
+  await tick(0)
+  assert.deepEqual(remote.calls, ['get', 'list'])
+  await tick(250)
+  assert.deepEqual(remote.calls, ['get', 'list', 'get'])
+  release()
+  await companion.dispose()
+  page.dispatchEvent(new Event('visibilitychange'))
+  await tick(1000)
+  assert.equal(remote.calls.length, 3)
+})
+
+test('a live frame does not refresh the inbox; a new durable revision does', async t => {
+  const { companion, remote, tick } = fixture(t)
+  const release = companion.retainVisible()
+  await companion.settle()
+  const historyRevision = crypto.randomUUID()
+  remote.active.historyRevision = historyRevision
+  await tick(250)
+  assert.deepEqual(remote.invalidations, ['topic'])
+  remote.update = { kind: 'topic-update', historyRevision, state: { topic: remote.active.topic, pendingQuestion: null },
+    liveMessage: { role: 'assistant', text: 'live', streaming: true } }
+  await tick(250)
+  assert.equal(remote.revision, historyRevision)
+  assert.equal(companion.getSnapshot().active.messages.at(-1).text, 'live')
+  const stable = companion.getSnapshot()
+  await tick(250)
+  assert.equal(companion.getSnapshot(), stable)
+  assert.deepEqual(remote.invalidations, ['topic'])
+  remote.update = null
+  remote.active.historyRevision = crypto.randomUUID()
+  await tick(250)
+  assert.deepEqual(remote.invalidations, ['topic', 'topic'])
+  release()
+})
 
 test('loading a source after reload does not fetch a Topic until the panel or board is opened', async t => {
   const { companion, remote, tick } = fixture(t)
@@ -162,3 +253,43 @@ test('unchanged replies keep the snapshot stable, including list refreshes, but 
   assert.equal(remote.calls.filter(action => action === 'get').length, 1)
   release()
 })
+
+test('a handoff joins a pending list and repeated releases do not stop the new owner', async t => {
+  const { companion, remote, tick } = fixture(t)
+  const slow = Promise.withResolvers()
+  remote.listWait = slow.promise
+  const close = companion.retainVisible()
+  close()
+  const release = companion.retainVisible()
+  close()
+  slow.resolve()
+  await companion.settle()
+  await tick(250)
+  assert.deepEqual(remote.calls, ['list', 'get'])
+  release()
+})
+
+for (const navigate of [false, true]) {
+  test(`resuming during a get shares the read and ${navigate ? 'drops a stale list after navigation' : 'refreshes the list once'}`, async t => {
+    const { companion, remote, page, tick } = fixture(t)
+    const release = companion.retainVisible()
+    await companion.settle()
+    remote.calls.length = 0
+    const slow = Promise.withResolvers()
+    remote.wait = slow.promise
+    await tick(250)
+    for (const hidden of [true, false, true, false]) {
+      page.hidden = hidden
+      page.dispatchEvent(new Event('visibilitychange'))
+    }
+    if (navigate) {
+      remote.wait = null
+      remote.active.topic.sessionId = 'new'
+      await companion.openTopic('new')
+    }
+    slow.resolve()
+    await tick(0)
+    assert.deepEqual(remote.calls, navigate ? ['get', 'get'] : ['get', 'list'])
+    release()
+  })
+}

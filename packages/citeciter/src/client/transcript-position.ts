@@ -10,49 +10,69 @@ interface TranscriptBinding {
 }
 
 function capture(node: HTMLDivElement): ReadingPosition {
-  const child = [...node.children].find((child): child is HTMLElement => child instanceof HTMLElement && child.hasAttribute('data-citeciter-message') && child.offsetTop + child.offsetHeight > node.scrollTop + 1)
+  // Direct children are in vertical order; only the starter and trailing notices lack an id.
+  const top = node.scrollTop
+  let low = 0
+  let high = node.children.length
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    const row = node.children[mid] as HTMLElement
+    if (row.offsetTop + row.offsetHeight > top + 1) high = mid
+    else low = mid + 1
+  }
+  let child = node.children[low] as HTMLElement | undefined
+  while (child !== undefined && !child.hasAttribute('data-citeciter-message')) child = node.children[++low] as HTMLElement | undefined
   const anchor = child?.getAttribute('data-citeciter-message')
   return { top: node.scrollTop, follow: node.scrollHeight - node.scrollTop - node.clientHeight < 80,
     ...(anchor == null || child === undefined ? {} : { anchor, offset: (node.scrollTop - child.offsetTop) / Math.max(1, child.offsetHeight) }),
   }
 }
 
-function restore(node: HTMLDivElement, position: ReadingPosition | undefined): void {
+function restore(node: HTMLDivElement, position: ReadingPosition | undefined, anchors: ReadonlyMap<string, HTMLElement>): void {
   if (position?.follow !== false) { node.scrollTop = node.scrollHeight; return }
-  const child = [...node.children].find((child): child is HTMLElement => child instanceof HTMLElement && child.getAttribute('data-citeciter-message') === position.anchor)
+  const child = position.anchor === undefined ? undefined : anchors.get(position.anchor)
   node.scrollTop = child === undefined ? position.top
     : child.offsetTop + (position.offset ?? 0) * child.offsetHeight
 }
 
 /** Observe the transcript and its messages: a loaded image can change scrollHeight without resizing the scroll container. */
-function bindTranscript(node: HTMLDivElement, read: () => ReadingPosition | undefined, write: (value: ReadingPosition) => void): TranscriptBinding {
+export function bindTranscript(node: HTMLDivElement, read: () => ReadingPosition | undefined, write: (value: ReadingPosition) => void): TranscriptBinding {
+  const anchors = new Map<string, HTMLElement>()
   let height = 0
   let width = 0
   let contentHeight = 0
   let restoredTop = -1
   const changed = () => height !== node.clientHeight || width !== node.clientWidth || contentHeight !== node.scrollHeight
   const reconcile = () => {
-    restore(node, read())
+    restore(node, read(), anchors)
     height = node.clientHeight
     width = node.clientWidth
     contentHeight = node.scrollHeight
     restoredTop = node.scrollTop
   }
   const resize = new ResizeObserver(reconcile)
-  const children = new Set<Element>()
-  const observeChildren = () => {
-    for (const child of children) {
-      if (child.parentElement !== node) { resize.unobserve(child); children.delete(child) }
-    }
-    for (const child of node.children) {
-      if (!children.has(child)) { children.add(child); resize.observe(child) }
+  const observe = (child: Node) => {
+    if (!(child instanceof HTMLElement)) return
+    const id = child.getAttribute('data-citeciter-message')
+    if (id !== null) anchors.set(id, child)
+    resize.observe(child)
+  }
+  const mutations = new MutationObserver(records => {
+    for (const record of records) {
+      for (const child of record.removedNodes) {
+        if (!(child instanceof HTMLElement)) continue
+        const id = child.getAttribute('data-citeciter-message')
+        if (id !== null && anchors.get(id) === child) anchors.delete(id)
+        resize.unobserve(child)
+      }
+      record.addedNodes.forEach(observe)
     }
     reconcile()
-  }
-  const mutations = new MutationObserver(observeChildren)
+  })
   resize.observe(node)
   mutations.observe(node, { childList: true })
-  observeChildren()
+  for (const child of node.children) observe(child)
+  reconcile()
   return {
     node,
     reconcile,
@@ -63,7 +83,7 @@ function bindTranscript(node: HTMLDivElement, read: () => ReadingPosition | unde
       write(capture(node))
       restoredTop = node.scrollTop
     },
-    dispose() { resize.disconnect(); mutations.disconnect(); children.clear() },
+    dispose() { resize.disconnect(); mutations.disconnect(); anchors.clear() },
   }
 }
 
@@ -92,5 +112,11 @@ export function useTranscriptPosition(topicId: string, revision: unknown) {
     positions.current.set(topicId, { top: 0, follow: true })
     if (currentTopic.current === topicId) binding.current?.reconcile()
   }, [topicId])
-  return { ref, onScroll, followLatest }
+  const beforePrepend = (trigger: HTMLElement) => {
+    const node = binding.current?.node
+    if (node === undefined) return
+    positions.current.set(topicId, { ...capture(node), follow: false })
+    if (trigger === node.ownerDocument.activeElement) node.focus({ preventScroll: true })
+  }
+  return { ref, onScroll, followLatest, beforePrepend }
 }

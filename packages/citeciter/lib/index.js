@@ -1,4 +1,4 @@
-import { A as applyBoardOps, B as draftFileSchema, C as questionReplyText, D as learningCardsInputSchema, E as LEARNING_CARD_FIELD_DESCRIPTIONS, F as EMPTY_QUESTION_DRAFT_STATE, H as subtractSubmitted, I as questionDraftKeySchema, L as questionDraftRecordSchema, M as ANIMATION_MAX_DURATION_MS, N as animationSpecSchema, O as LEARNING_EXAMPLE_PARAMETER, P as compileTimeline, R as DRAFT_CHUNK_BYTES, T as DEFAULT_WHEEL_SLOTS, V as draftStateSchema, _ as readCiteCiterSettings, a as DEFAULT_CITECITER_SETTINGS, b as topicMetadataSchema, d as citeCiterRequestSchema, g as parseTopicMetadataFile, h as documentSummarySchema, i as CITECITER_SETTINGS_NAMESPACE, j as boardBatchSchema, k as EMPTY_BOARD_STATE, m as documentEvidenceClaimSchema, n as updateCheckErrorCodeSchema, o as TUTOR_SECTION_NAME, p as documentContentSchema, r as updateCheckResponseSchema, s as canonicalCitationIdentity, t as UpdateChecker, u as citationSelectionClaimSchema, v as toolEvidenceClaimSchema, w as readQuestionReply, y as topicDisplayTitle, z as EMPTY_DRAFT_STATE } from "./update-JnlIM6HF.js";
+import { A as applyBoardOps, B as draftFileSchema, C as questionReplyText, D as learningCardsInputSchema, E as LEARNING_CARD_FIELD_DESCRIPTIONS, F as EMPTY_QUESTION_DRAFT_STATE, H as subtractSubmitted, I as questionDraftKeySchema, L as questionDraftRecordSchema, M as ANIMATION_MAX_DURATION_MS, N as animationSpecSchema, O as LEARNING_EXAMPLE_PARAMETER, P as compileTimeline, R as DRAFT_CHUNK_BYTES, T as DEFAULT_WHEEL_SLOTS, V as draftStateSchema, _ as readCiteCiterSettings, a as DEFAULT_CITECITER_SETTINGS, b as topicMetadataSchema, d as citeCiterRequestSchema, g as parseTopicMetadataFile, h as documentSummarySchema, i as CITECITER_SETTINGS_NAMESPACE, j as boardBatchSchema, k as EMPTY_BOARD_STATE, m as documentEvidenceClaimSchema, n as updateCheckErrorCodeSchema, o as TUTOR_SECTION_NAME, p as documentContentSchema, r as updateCheckResponseSchema, s as canonicalCitationIdentity, t as UpdateChecker, u as citationSelectionClaimSchema, v as toolEvidenceClaimSchema, w as readQuestionReply, y as topicDisplayTitle, z as EMPTY_DRAFT_STATE } from "./update-njHHbk55.js";
 import { z } from "zod";
 import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 import z$1 from "@deepseek-ai/schemastery";
@@ -702,17 +702,13 @@ function retryRecord(event) {
 		...code === void 0 ? {} : { code }
 	};
 }
-/** Fold Topic-owned assistant usage, including retried attempts, without inherited source events. */
-function projectTopicUsage(log) {
+/** Carry the last attempt across reads so a committed step replaces rather than doubles it. */
+function foldUsage(events, cursor) {
 	const count = (value) => value !== void 0 && Number.isSafeInteger(value) && value >= 0;
-	let inputTokens = 0;
-	let outputTokens = 0;
-	let cachedInputTokens = 0;
-	let lastContextTokens;
-	let contextWindow;
-	let previous;
-	let reported = false;
-	for (const event of log.events.slice(log.inheritedEventCount)) {
+	let { inputTokens = 0, outputTokens = 0, cachedInputTokens = 0, lastContextTokens } = cursor?.usage ?? {};
+	let { previous, contextWindow } = cursor ?? {};
+	let reported = cursor?.usage !== void 0;
+	for (const event of events) {
 		if (event.type === "request/context") {
 			const window = event.data.contextWindow;
 			contextWindow = count(window) && window > 0 ? window : void 0;
@@ -747,26 +743,31 @@ function projectTopicUsage(log) {
 		};
 		reported = true;
 	}
-	return reported ? {
-		inputTokens,
-		outputTokens,
-		cachedInputTokens,
-		...lastContextTokens === void 0 ? {} : { lastContextTokens },
-		...contextWindow === void 0 ? {} : { contextWindow }
-	} : void 0;
+	return {
+		usage: reported ? {
+			inputTokens,
+			outputTokens,
+			cachedInputTokens,
+			...lastContextTokens === void 0 ? {} : { lastContextTokens },
+			...contextWindow === void 0 ? {} : { contextWindow }
+		} : void 0,
+		previous,
+		contextWindow
+	};
 }
-/** Last read scan cursor from this Topic log; it may move backward and never limits future reads. */
-function latestObservedSeq(events) {
-	const sourceCalls = /* @__PURE__ */ new Set();
-	let observed = null;
+/** Calls and their results can arrive in separate reads. Keep ids, not source text. */
+function foldSourceReads(events, cursor) {
+	let additions;
+	let observed = cursor?.observedThroughSeq ?? null;
 	for (const event of events) {
 		const call = toolCallRecord(event);
 		if (call?.name === "read_source_session") {
-			sourceCalls.add(call.callId);
+			additions ??= new Set(cursor?.sourceCalls);
+			additions.add(call.callId);
 			continue;
 		}
 		const result = toolResultRecord(event);
-		if (result === void 0 || result.isError || !sourceCalls.has(result.callId)) continue;
+		if (result === void 0 || result.isError || !(additions ?? cursor?.sourceCalls)?.has(result.callId)) continue;
 		let meta = result.meta;
 		if (meta === void 0) try {
 			meta = JSON.parse(toolResultText(result.content));
@@ -777,7 +778,10 @@ function latestObservedSeq(events) {
 		const value = "capturedThroughSeq" in meta ? meta.capturedThroughSeq : void 0;
 		if (value === null || typeof value === "number") observed = value;
 	}
-	return observed;
+	return {
+		observedThroughSeq: observed,
+		sourceCalls: additions ?? cursor?.sourceCalls ?? /* @__PURE__ */ new Set()
+	};
 }
 /**
 * Project transcript rows and the latest turn's active failure banner.
@@ -785,10 +789,14 @@ function latestObservedSeq(events) {
 * @returns transcript rows plus an error only while the newest turn remains failed.
 */
 function topicMessages(log) {
+	const result = projectTranscript(log.events.slice(log.inheritedEventCount), log.renderKeys);
+	if (log.liveMessage !== void 0) result.messages.push(log.liveMessage);
+	return result;
+}
+/** Fold a self-contained range of durable transcript events without an ephemeral stream row. */
+function projectTranscript(events, renderKeys) {
 	const messages = [];
 	const toolIndexes = /* @__PURE__ */ new Map();
-	const start = log.inheritedEventCount;
-	const events = log.events.slice(start);
 	const rejectedToolApprovals = projectRejectedToolApprovals(events);
 	let error = null;
 	const attemptByTurn = /* @__PURE__ */ new Map();
@@ -870,7 +878,7 @@ function topicMessages(log) {
 			const text = textBlocks(content, "text");
 			const reasoning = textBlocks(content, "reasoning");
 			const attachments = contentAttachments(content, "图片", "文件");
-			const renderKey = log.renderKeys?.get(event.seq);
+			const renderKey = renderKeys?.get(event.seq);
 			if (text !== "" || attachments.length > 0) bodyByTurn.add(event.data.turn);
 			if (text !== "" || reasoning !== "" || attachments.length > 0) messages.push({
 				id: event.type === "assistant/message" ? event.data.message.id : `attempt:${event.seq}`,
@@ -989,7 +997,6 @@ function topicMessages(log) {
 			running: false
 		};
 	}
-	if (log.liveMessage !== void 0) messages.push(log.liveMessage);
 	return {
 		messages,
 		error
@@ -1519,12 +1526,30 @@ function createBlackboardApplyTool() {
 /** Correlates one model-requested render with one client reply; bytes become a durable DSH attachment. */
 var BoardCaptureBroker = class {
 	pending = /* @__PURE__ */ new Map();
+	waiting = /* @__PURE__ */ new Set();
 	id(sessionId) {
 		return this.pending.get(sessionId)?.job.id;
 	}
 	/** Only live capture requests are advertised; polling does not load or resume other Topics. */
 	jobs() {
 		return [...this.pending.values()].map((item) => item.job);
+	}
+	/** Wake connected renderers on demand, even with the panel closed. Never hold a Topic admission lock. */
+	async waitForJobs(signal) {
+		signal.throwIfAborted();
+		if (this.pending.size === 0) await new Promise((resolve) => {
+			const wake = () => {
+				clearTimeout(timer);
+				this.waiting.delete(wake);
+				signal.removeEventListener("abort", wake);
+				resolve();
+			};
+			const timer = setTimeout(wake, 15e3);
+			this.waiting.add(wake);
+			signal.addEventListener("abort", wake, { once: true });
+		});
+		signal.throwIfAborted();
+		return this.jobs();
 	}
 	reply(sessionId, id, png, error) {
 		const pending = this.pending.get(sessionId);
@@ -1533,6 +1558,7 @@ var BoardCaptureBroker = class {
 		else pending.reject(new Error(error ?? "黑板截图失败"));
 	}
 	dispose() {
+		for (const wake of this.waiting) wake();
 		for (const item of this.pending.values()) item.reject(/* @__PURE__ */ new Error("Citer 已关闭"));
 		this.pending.clear();
 	}
@@ -1561,6 +1587,7 @@ var BoardCaptureBroker = class {
 			});
 			signal.addEventListener("abort", abort, { once: true });
 			if (signal.aborted) abort();
+			else for (const wake of this.waiting) wake();
 		});
 	}
 	/** Tool returns the browser-rendered board image inside the current turn; it never starts another prompt. */
@@ -3773,7 +3800,10 @@ function readNativeState(agent, requestIds) {
 	for (const row of queue) if (row.rpcId !== void 0 && wanted.has(row.rpcId)) receipts.set(row.rpcId, row.attachments);
 	let blank = true;
 	let error = null;
-	for (const event of agent.session.snapshotEvents()) {
+	const events = agent.session.snapshotEvents();
+	const start = wanted.size === 0 ? Math.max(0, events.findLastIndex((event) => event.type === "turn/start")) : 0;
+	for (let i = start; i < events.length; i++) {
+		const event = events[i];
 		if (event.type === "agent/inbox/spliced") for (const message of event.data.inserted) {
 			if (message.source.kind !== "user" || !("rpcId" in message.source)) continue;
 			const id = String(message.source.rpcId);
@@ -19498,6 +19528,7 @@ var WorkspaceSnapshots = class {
 		await atomicReplace(temporary, destination);
 	}
 	async changes(env, root, from, to, signal) {
+		if (from === to) return [];
 		const options = {
 			cwd: root,
 			env,
@@ -19557,7 +19588,7 @@ var WorkspaceSnapshots = class {
 	*/
 	async prune(env, root, keep, signal) {
 		const reachable = new Set(keep);
-		for (const tree of keep) {
+		for (const tree of new Set(keep)) {
 			const listing = await git([
 				"ls-tree",
 				"-r",
@@ -19995,6 +20026,149 @@ function latestTopicSubmission(events, inheritedEventCount) {
 	return null;
 }
 //#endregion
+//#region lib/types/topic-history.js
+function historyFacts(log, prior) {
+	const start = prior?.length ?? log.inheritedEventCount;
+	const events = log.events.slice(start);
+	const source = foldSourceReads(prior === void 0 ? log.events : events, prior);
+	const end = events.findLastIndex((event) => event.type === "turn/end");
+	let approvals;
+	for (const event of events) {
+		if (event.type !== "approval/asked") continue;
+		const data = event.data;
+		if (typeof data !== "object" || data === null || !("callId" in data) || typeof data.callId !== "string") continue;
+		approvals ??= new Set(prior?.approvalCalls);
+		approvals.add(data.callId);
+	}
+	return {
+		...source,
+		title: foldSessionTitle(events) ?? prior?.title,
+		tokens: foldUsage(events, prior?.tokens),
+		submittedAt: latestTopicSubmission(events, 0) ?? prior?.submittedAt ?? null,
+		length: log.events.length,
+		last: log.events.at(-1),
+		inherited: log.inheritedEventCount,
+		tail: end < 0 ? prior?.tail ?? log.inheritedEventCount : start + end + 1,
+		approvalCalls: approvals ?? prior?.approvalCalls ?? /* @__PURE__ */ new Set(),
+		renderKeys: log.renderKeys,
+		settled: log.renderKeys?.size ?? 0,
+		base: prior?.revision,
+		revision: randomUUID()
+	};
+}
+/** Only DSH's same live Session can extend an accepted prefix. A late render alias can also change an older row. */
+function extendsHistory(log, prior) {
+	if (log.inheritedEventCount !== prior.inherited || log.events.length <= prior.length || log.renderKeys !== prior.renderKeys || prior.length > 0 && log.events[prior.length - 1] !== prior.last) return false;
+	let settled = prior.settled;
+	if (log.renderKeys !== void 0 && log.renderKeys.size !== settled) {
+		for (let i = prior.length; i < log.events.length; i++) if (log.renderKeys.has(log.events[i].seq)) settled++;
+	}
+	return settled === (log.renderKeys?.size ?? 0);
+}
+/** A turn can rewrite earlier calls. Replay just the unfinished turn, unless evidence can cross its boundary. */
+function transcriptSplice(log, prior, next) {
+	const { tail, length, revision } = prior.facts;
+	const appended = log.events.slice(length);
+	const start = appended.every((event) => event.type === "assistant/message" || event.type === "assistant/attempt" || event.type === "step/start" || event.type === "request/header" || event.type === "request/context" || event.type === "session/title" || event.type === "agent/inbox/spliced" || event.type === "user/message" && event.data.source.kind !== "user-question-reply") ? length : tail;
+	const events = start === length ? appended : log.events.slice(start);
+	const calls = /* @__PURE__ */ new Map();
+	let boardChanged = false;
+	for (const [index, event] of events.entries()) {
+		const type = event.type;
+		if (type === "approval/asked" || type === "approval/decided" || type === "llm/retry" || type === "llm/retry-started" || event.type === "user/message" && event.data.source.kind === "user-question-reply" || event.type === "turn/end" && event.data.reason.kind === "interrupted") return void 0;
+		const call = toolCallRecord(event);
+		if (call !== void 0) {
+			if (prior.facts.approvalCalls.has(call.callId) || calls.has(call.callId)) return void 0;
+			calls.set(call.callId, call.name);
+		}
+		const result = toolResultRecord(event);
+		if (result === void 0) continue;
+		const name = calls.get(result.callId);
+		if (name === void 0) return void 0;
+		if (start + index >= length && !result.isError && (name === "blackboard_apply" || name === "blackboard_animate")) boardChanged = true;
+	}
+	const before = start === length ? [] : projectTranscript(events.slice(0, length - start), log.renderKeys).messages;
+	const after = projectTranscript(events, log.renderKeys);
+	const prefix = prior.count - before.length;
+	if (prefix < 0) return void 0;
+	let shared = 0;
+	while (shared < before.length && isDeepStrictEqual(before[shared], after.messages[shared])) shared++;
+	const error = events.some((event) => event.type === "turn/start" || event.type === "turn/end") ? after.error : prior.error;
+	return {
+		base: revision,
+		count: prior.count,
+		keep: prefix + shared,
+		messages: after.messages.slice(shared),
+		error,
+		...next.tokens.usage === void 0 ? {} : { usage: next.tokens.usage },
+		...boardChanged ? { board: projectBoardFromLog(log) } : {}
+	};
+}
+/** Keep a small cursor per live Session, never an extra copy of the transcript or board. */
+var TopicHistory = class {
+	facts = /* @__PURE__ */ new WeakMap();
+	cursors = /* @__PURE__ */ new WeakMap();
+	read(log) {
+		const previous = this.facts.get(log.events);
+		if (previous !== void 0 && previous.inherited === log.inheritedEventCount && previous.renderKeys === log.renderKeys && previous.settled === (log.renderKeys?.size ?? 0)) return previous;
+		const prior = (log.owner === void 0 ? void 0 : this.cursors.get(log.owner))?.facts;
+		const next = historyFacts(log, prior !== void 0 && extendsHistory(log, prior) ? prior : void 0);
+		this.facts.set(log.events, next);
+		return next;
+	}
+	/** A missing, skipped or foreign revision always gets an authoritative full snapshot. */
+	response(log, state, known) {
+		const facts = this.read(log);
+		const update = {
+			kind: "topic-update",
+			historyRevision: facts.revision,
+			state,
+			...log.liveMessage === void 0 ? {} : { liveMessage: log.liveMessage }
+		};
+		if (known === facts.revision) return update;
+		if (log.owner !== void 0 && known !== void 0 && known === facts.base) {
+			const prior = this.cursors.get(log.owner);
+			if (prior?.facts.revision === known) {
+				const splice = transcriptSplice(log, prior, facts);
+				if (splice !== void 0) {
+					this.cursors.set(log.owner, {
+						facts,
+						count: splice.keep + splice.messages.length,
+						error: splice.error
+					});
+					return {
+						...update,
+						splice
+					};
+				}
+			}
+		}
+		return {
+			kind: "topic",
+			topic: this.snapshot(log, state)
+		};
+	}
+	snapshot(log, state) {
+		const facts = this.read(log);
+		const { usage } = facts.tokens;
+		const { messages, error } = topicMessages(log);
+		const board = projectBoardFromLog(log);
+		if (log.owner !== void 0) this.cursors.set(log.owner, {
+			facts,
+			count: messages.length - (log.liveMessage ? 1 : 0),
+			error
+		});
+		return {
+			...state,
+			historyRevision: facts.revision,
+			messages,
+			error,
+			...usage === void 0 ? {} : { usage },
+			board
+		};
+	}
+};
+//#endregion
 //#region lib/types/topic-deletion-receipts.js
 const sessionIdentity = z.string().regex(/^citeciter-[a-zA-Z0-9-]+$/u).max(200);
 const receiptSchema = z.object({
@@ -20111,12 +20285,15 @@ async function assertCanonicalParent(root, target) {
 	const [canonicalRoot, canonicalParent] = await Promise.all([realpath(root), realpath(dirname(target))]);
 	assertContained(canonicalRoot, resolve(canonicalParent, basename(target)));
 }
-/** Remove one owned file or final link without following links in its parent path. */
-async function unlinkOwnedFileIfPresent(root, target) {
-	const info = await lstat(target).catch((error) => {
+function lstatIfPresent(target) {
+	return lstat(target).catch((error) => {
 		if (errorCode(error) === "ENOENT") return void 0;
 		throw error;
 	});
+}
+/** Remove one owned file or final link without following links in its parent path. */
+async function unlinkOwnedFileIfPresent(root, target) {
+	const info = await lstatIfPresent(target);
 	if (info === void 0) return;
 	await assertCanonicalParent(root, target);
 	if (!info.isFile() && !info.isSymbolicLink()) throw new Error(`CiteCiter refused to unlink a non-file storage artifact: ${target}`);
@@ -20124,10 +20301,7 @@ async function unlinkOwnedFileIfPresent(root, target) {
 }
 /** Remove one empty owned directory after proving it is a real directory below root. */
 async function rmdirOwnedIfEmpty(root, target) {
-	const info = await lstat(target).catch((error) => {
-		if (errorCode(error) === "ENOENT") return void 0;
-		throw error;
-	});
+	const info = await lstatIfPresent(target);
 	if (info === void 0) return;
 	if (info.isSymbolicLink() || !info.isDirectory()) throw new Error(`CiteCiter refused to remove a link-shaped or non-directory storage path: ${target}`);
 	const [canonicalRoot, canonicalTarget] = await Promise.all([realpath(root), realpath(target)]);
@@ -20177,6 +20351,7 @@ function parseTopicDeletionMarker(raw) {
 var TopicIndex = class {
 	legacyRoot;
 	sourceRoots = /* @__PURE__ */ new Map();
+	locations = /* @__PURE__ */ new Map();
 	deletionReceipts = new TopicDeletionReceipts(atomicWriteJson);
 	/** @param legacyRoot - pre-0.8 index root, read only to migrate old Topics. */
 	constructor(legacyRoot = LEGACY_INDEX_ROOT) {
@@ -20196,14 +20371,29 @@ var TopicIndex = class {
 	/** Read navigation records across bound sources; never opens or mutates a Session log. */
 	async all() {
 		const records = [];
-		for (const [sourceSessionId, root] of this.sourceRoots) for (const item of await readdir(root, { withFileTypes: true })) {
-			if (!item.isDirectory() || item.isSymbolicLink() || !/^\d+$/.test(item.name)) continue;
-			const path = resolve(root, item.name);
-			if (await this.deletionMarkerIfPresent(path) !== void 0) continue;
-			const record = await this.readIfPresent(resolve(path, "topic.json"));
-			if (record !== void 0 && record.sourceSessionId === sourceSessionId && record.storage === "source") records.push(record);
+		for (const source of this.sourceRoots.keys()) for (const record of await this.scanSource(source)) records.push(record);
+		return records;
+	}
+	async scanSource(sourceSessionId) {
+		const root = this.sourceRoots.get(sourceSessionId);
+		const records = [];
+		if (root === void 0) return records;
+		for (const item of await readdir(root, { withFileTypes: true })) {
+			if (!item.isDirectory() || !/^\d+$/.test(item.name)) continue;
+			const record = await this.visibleRecord(sourceSessionId, resolve(root, item.name));
+			if (record === void 0) continue;
+			records.push(record);
+			if (String(record.topicId) === item.name) this.locations.set(record.sessionId, {
+				sourceSessionId,
+				topicId: record.topicId
+			});
 		}
 		return records;
+	}
+	async visibleRecord(sourceSessionId, directory) {
+		if (await this.deletionMarkerIfPresent(directory) !== void 0) return void 0;
+		const record = await this.readIfPresent(resolve(directory, "topic.json"));
+		return record?.sourceSessionId === sourceSessionId && record.storage === "source" ? record : void 0;
 	}
 	/** Read records still stored in the pre-0.8 index root, for migration only. */
 	async legacyRecords() {
@@ -20251,6 +20441,10 @@ var TopicIndex = class {
 		if ((await lstat(directory)).isSymbolicLink()) throw new Error("Citer 拒绝写入链接形式的 Topic 目录");
 		await assertCanonicalParent(this.sourceRoot(validated.sourceSessionId), resolve(directory, "topic.json"));
 		await atomicWriteJson(resolve(directory, "topic.json"), validated);
+		this.locations.set(validated.sessionId, {
+			sourceSessionId: validated.sourceSessionId,
+			topicId: validated.topicId
+		});
 	}
 	/** Read the metadata currently stored in one owned Topic directory, if any. */
 	async readOwned(sourceSessionId, topicId) {
@@ -20263,6 +20457,16 @@ var TopicIndex = class {
 	}
 	/** Return owned metadata when present; malformed or unreadable storage still throws. */
 	async findBySessionId(sessionId) {
+		const location = this.locations.get(sessionId);
+		if (location !== void 0) {
+			const { sourceSessionId, topicId } = location;
+			const directory = this.ownedDirectory(sourceSessionId, topicId);
+			if ((await lstatIfPresent(directory))?.isDirectory()) {
+				const record = await this.visibleRecord(sourceSessionId, directory);
+				if (record?.sessionId === sessionId && record.topicId === topicId) return record;
+			}
+			if (this.locations.get(sessionId) === location) this.locations.delete(sessionId);
+		}
 		return (await this.all()).find((item) => item.sessionId === sessionId);
 	}
 	/**
@@ -20291,7 +20495,7 @@ var TopicIndex = class {
 		return result;
 	}
 	async list(sourceSessionId) {
-		return (await this.all()).filter((item) => item.sourceSessionId === sourceSessionId).sort((a, b) => a.topicId - b.topicId);
+		return (await this.scanSource(sourceSessionId)).sort((a, b) => a.topicId - b.topicId);
 	}
 	/** Commit a minimal deletion marker before making Topic metadata unreachable. */
 	async markDeleting(metadata, sessionHeader) {
@@ -20312,6 +20516,7 @@ var TopicIndex = class {
 		const markerPath = resolve(this.ownedDirectory(metadata.sourceSessionId, metadata.topicId), "deleting.json");
 		await assertCanonicalParent(this.sourceRoot(metadata.sourceSessionId), markerPath);
 		await atomicWriteJson(markerPath, marker);
+		this.locations.delete(metadata.sessionId);
 		return marker;
 	}
 	/** Discover committed deletion markers without following linked directories. */
@@ -20523,6 +20728,7 @@ var TopicRuntime = class {
 	settings;
 	native;
 	index = new TopicIndex();
+	history = new TopicHistory();
 	sourceStorage;
 	documents = new DocumentStore();
 	lifecycleAbort = new AbortController();
@@ -20577,9 +20783,9 @@ var TopicRuntime = class {
 		const signal = AbortSignal.any([this.lifecycleAbort.signal, callerSignal]);
 		this.assertOpen(signal);
 		const operation = this.executeRequest(request, signal).then((response) => {
-			if (response.kind === "topic") {
+			if (response.kind === "topic" || response.kind === "topic-update" && response.splice !== void 0) {
 				const name = request.action === "create" ? "created" : "updated";
-				const payload = { topic: response.topic.topic };
+				const payload = { topic: response.kind === "topic" ? response.topic.topic : response.state.topic };
 				for (const listener of [...this.topicListeners]) listener(name, payload);
 			} else if (response.kind === "deleted") {
 				const { kind: _kind, ...payload } = response;
@@ -20680,7 +20886,7 @@ var TopicRuntime = class {
 			};
 			case "board-capture-pending": return {
 				kind: "board-captures",
-				jobs: this.boardCapture.jobs()
+				jobs: await this.boardCapture.waitForJobs(signal)
 			};
 			case "board-capture": {
 				const metadata = await this.index.loadBySessionId(request.topicSessionId);
@@ -20689,10 +20895,8 @@ var TopicRuntime = class {
 			}
 			case "get": return this.withOwnedTopic(request.topicSessionId, async (metadata) => {
 				await this.ensureHandle(metadata, signal);
-				return {
-					kind: "topic",
-					topic: await this.snapshot(metadata, signal, true)
-				};
+				const { log, state } = await this.readTopic(metadata, signal, true);
+				return this.history.response(log, state, request.historyRevision);
 			}, signal);
 			case "native-state":
 			case "native-attachment": return this.withOwnedTopic(request.topicSessionId, async (metadata) => {
@@ -21071,7 +21275,7 @@ var TopicRuntime = class {
 		}, { global: true });
 		const stream = new TopicStreamProjection();
 		this.streams.set(metadata.sessionId, stream);
-		agentCtx.on("agent/assistant-stream", ({ frame }) => stream.accept(frame, agent.session.snapshotEvents().length));
+		agentCtx.on("agent/assistant-stream", ({ frame }) => stream.accept(frame, frame.type === "start" ? agent.session.snapshotEvents().length : 0));
 		agentCtx.effect(() => () => {
 			if (this.streams.get(metadata.sessionId) === stream) this.streams.delete(metadata.sessionId);
 		}, "citeciter: native Topic stream");
@@ -21642,6 +21846,7 @@ var TopicRuntime = class {
 		if (signal !== void 0) this.assertOpen(signal);
 		const live = this.handles.get(metadata.sessionId)?.agent.session ?? this.host.agents.get(SessionId(metadata.sessionId))?.session;
 		if (live !== void 0) return {
+			owner: live,
 			header: live.header,
 			events: live.snapshotEvents(),
 			inheritedEventCount: live.inheritedEventCount,
@@ -21690,13 +21895,16 @@ var TopicRuntime = class {
 		}, this.lifecycleAbort.signal);
 	}
 	async snapshot(metadata, signal, admitted = false) {
+		const { log, state } = await this.readTopic(metadata, signal, admitted);
+		return this.history.snapshot(log, state);
+	}
+	async readTopic(metadata, signal, admitted) {
 		let current = metadata;
 		this.scheduleSourceAvailabilityCheck(current);
 		const log = await this.readLog(current, signal);
-		if (current.archivedAt !== null) current = await this.restoreSubmittedTopic(current, latestTopicSubmission(log.events, log.inheritedEventCount), admitted);
-		const title = foldTopicTitle(log);
+		const { title, observedThroughSeq, submittedAt } = this.history.read(log);
+		if (current.archivedAt !== null) current = await this.restoreSubmittedTopic(current, submittedAt, admitted);
 		const latest = log.events.at(-1)?.time ?? metadata.updatedAt;
-		const observedThroughSeq = latestObservedSeq(log.events);
 		const cachedTitleSource = titleSourceKind(title);
 		if (latest > current.updatedAt || observedThroughSeq !== (current.observedThroughSeq ?? null) || title !== void 0 && (title.title !== current.cachedTitle || cachedTitleSource !== current.cachedTitleSource || title.eventSeq !== current.cachedTitleEventSeq)) current = await this.patchMetadataSerialized(current, {
 			updatedAt: Math.max(current.updatedAt, latest),
@@ -21718,17 +21926,16 @@ var TopicRuntime = class {
 		const document = current.documentId === null ? null : await this.documents.summary(current.documentId);
 		const entry = current.citation?.entry;
 		const documentLine = document === null || entry?.kind !== "document-range" ? void 0 : await this.documents.lineAt(entry.documentId, entry.startOffset);
-		const usage = projectTopicUsage(log);
 		return {
-			...captureId === void 0 ? {} : { captureId },
-			...document === null ? {} : { documentTitle: document.title },
-			...documentLine === void 0 ? {} : { documentLine },
-			topic: this.summaryFromMetadata(current),
-			...topicMessages(log),
-			...usage === void 0 ? {} : { usage },
-			board: projectBoardFromLog(log),
-			pendingQuestion: questions[0] ?? null,
-			pendingQuestions: questions
+			log,
+			state: {
+				...captureId === void 0 ? {} : { captureId },
+				...document === null ? {} : { documentTitle: document.title },
+				...documentLine === void 0 ? {} : { documentLine },
+				topic: this.summaryFromMetadata(current),
+				pendingQuestion: questions[0] ?? null,
+				pendingQuestions: questions
+			}
 		};
 	}
 	/** Recover persisted blocking cards only; rendering never enqueues a model request. */

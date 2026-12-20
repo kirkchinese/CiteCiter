@@ -181,6 +181,7 @@ export class WorkspaceSnapshots {
   }
 
   private async changes(env: NodeJS.ProcessEnv, root: string, from: string, to: string, signal?: AbortSignal): Promise<WorkspaceFileChange[]> {
+    if (from === to) return []
     const options = { cwd: root, env, ...(signal === undefined ? {} : { signal }) }
     const [numstat, nameStatus] = await Promise.all([
       git(['diff', '--no-renames', '--numstat', '-z', from, to], options),
@@ -218,7 +219,7 @@ export class WorkspaceSnapshots {
    */
   private async prune(env: NodeJS.ProcessEnv, root: string, keep: readonly string[], signal?: AbortSignal): Promise<void> {
     const reachable = new Set(keep)
-    for (const tree of keep) {
+    for (const tree of new Set(keep)) {
       const listing = await git(['ls-tree', '-r', '-t', '-z', tree], { cwd: root, env, ...(signal === undefined ? {} : { signal }) })
       for (const entry of listing.split('\0')) {
         const oid = entry.slice(0, entry.indexOf('\t')).split(' ')[2]

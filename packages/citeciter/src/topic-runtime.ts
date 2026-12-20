@@ -45,9 +45,10 @@ import { SourceStorage } from './source-storage.ts'
 import { attachTopicContext, createWorkspaceChangesTool, quietRuntimeContext, refusedMessageSources, WORKSPACE_PROMPT, WORKSPACE_SECTION_NAME } from './topic-context.ts'
 import { WorkspaceSnapshots } from './workspace-changes.ts'
 import { toolCallRecord } from './tool-events.ts'
-import { latestTopicSubmission, topicSubmissionTime } from './topic-archive.ts'
+import { topicSubmissionTime } from './topic-archive.ts'
+import { TopicHistory } from './topic-history.ts'
 import { TopicIndex, type TopicDeletionMarker, unlinkIfPresent, rmdirIfEmpty } from './topic-index.ts'
-import { foldTopicTitle, latestObservedSeq, projectBoardFromLog, projectTopicUsage, titleSourceKind, topicMessages, type TopicLog } from './topic-log.ts'
+import { foldTopicTitle, projectBoardFromLog, titleSourceKind, type TopicLog } from './topic-log.ts'
 import { composeHostedTopicPrompt, composeSourceIdentityPrompt, SOURCE_IDENTITY_SECTION_NAME } from './topic-prompts.ts'
 import { bindTopicQuestionBridge } from './topic-question-bridge.ts'
 import { continuedQuestions, openQuestion, projectedQuestions, questionKey, TopicQuestionReplies, validateQuestionAnswer } from './topic-questions.ts'
@@ -126,6 +127,7 @@ function createSourceSessionId(request: CreateRequest): string {
 export class TopicRuntime {
   private readonly native: HostSessionAdapter
   private readonly index = new TopicIndex()
+  private readonly history = new TopicHistory()
   private readonly sourceStorage: SourceStorage
   private readonly documents = new DocumentStore()
   private readonly lifecycleAbort = new AbortController()
@@ -184,9 +186,9 @@ export class TopicRuntime {
     const signal = AbortSignal.any([this.lifecycleAbort.signal, callerSignal])
     this.assertOpen(signal)
     const operation = this.executeRequest(request, signal).then((response) => {
-      if (response.kind === 'topic') {
+      if (response.kind === 'topic' || (response.kind === 'topic-update' && response.splice !== undefined)) {
         const name = request.action === 'create' ? 'created' as const : 'updated' as const
-        const payload = { topic: response.topic.topic }
+        const payload = { topic: response.kind === 'topic' ? response.topic.topic : response.state.topic }
         for (const listener of [...this.topicListeners]) listener(name, payload)
       } else if (response.kind === 'deleted') {
         const { kind: _kind, ...payload } = response
@@ -269,7 +271,7 @@ export class TopicRuntime {
       case 'list':
         return { kind: 'topics', topics: await this.list(request.sourceSessionId, request.includeArchived ?? false, signal) }
       case 'board-capture-pending':
-        return { kind: 'board-captures', jobs: this.boardCapture.jobs() }
+        return { kind: 'board-captures', jobs: await this.boardCapture.waitForJobs(signal) }
       case 'board-capture': {
         const metadata = await this.index.loadBySessionId(request.topicSessionId)
         this.boardCapture.reply(metadata.sessionId, request.id, request.png, request.error)
@@ -278,7 +280,8 @@ export class TopicRuntime {
       case 'get':
         return this.withOwnedTopic(request.topicSessionId, async (metadata) => {
           await this.ensureHandle(metadata, signal)
-          return { kind: 'topic', topic: await this.snapshot(metadata, signal, true) }
+          const { log, state } = await this.readTopic(metadata, signal, true)
+          return this.history.response(log, state, request.historyRevision)
         }, signal)
       case 'native-state':
       case 'native-attachment':
@@ -674,7 +677,7 @@ export class TopicRuntime {
     }, { global: true })
     const stream = new TopicStreamProjection()
     this.streams.set(metadata.sessionId, stream)
-    agentCtx.on('agent/assistant-stream', ({ frame }) => stream.accept(frame, agent.session.snapshotEvents().length))
+    agentCtx.on('agent/assistant-stream', ({ frame }) => stream.accept(frame, frame.type === 'start' ? agent.session.snapshotEvents().length : 0))
     agentCtx.effect(() => () => {
       if (this.streams.get(metadata.sessionId) === stream) this.streams.delete(metadata.sessionId)
     }, 'citeciter: native Topic stream')
@@ -1312,7 +1315,7 @@ export class TopicRuntime {
     if (signal !== undefined) this.assertOpen(signal)
     const live = this.handles.get(metadata.sessionId)?.agent.session ?? this.host.agents.get(SessionId(metadata.sessionId))?.session
     if (live !== undefined) return {
-      header: live.header, events: live.snapshotEvents(), inheritedEventCount: live.inheritedEventCount,
+      owner: live, header: live.header, events: live.snapshotEvents(), inheritedEventCount: live.inheritedEventCount,
       liveMessage: this.streams.get(metadata.sessionId)?.snapshot(),
       renderKeys: this.streams.get(metadata.sessionId)?.renderKeys,
     }
@@ -1367,15 +1370,19 @@ export class TopicRuntime {
     signal?: AbortSignal,
     admitted = false,
   ): Promise<TopicSnapshot> {
+    const { log, state } = await this.readTopic(metadata, signal, admitted)
+    return this.history.snapshot(log, state)
+  }
+
+  private async readTopic(metadata: TopicMetadata, signal: AbortSignal | undefined, admitted: boolean) {
     let current = metadata
     this.scheduleSourceAvailabilityCheck(current)
     const log = await this.readLog(current, signal)
+    const { title, observedThroughSeq, submittedAt } = this.history.read(log)
     if (current.archivedAt !== null) {
-      current = await this.restoreSubmittedTopic(current, latestTopicSubmission(log.events, log.inheritedEventCount), admitted)
+      current = await this.restoreSubmittedTopic(current, submittedAt, admitted)
     }
-    const title = foldTopicTitle(log)
     const latest = log.events.at(-1)?.time ?? metadata.updatedAt
-    const observedThroughSeq = latestObservedSeq(log.events)
     const cachedTitleSource = titleSourceKind(title)
     if (latest > current.updatedAt || observedThroughSeq !== (current.observedThroughSeq ?? null) || (
       title !== undefined && (
@@ -1407,18 +1414,14 @@ export class TopicRuntime {
     const document = current.documentId === null ? null : await this.documents.summary(current.documentId)
     const entry = current.citation?.entry
     const documentLine = document === null || entry?.kind !== 'document-range' ? undefined : await this.documents.lineAt(entry.documentId, entry.startOffset)
-    const usage = projectTopicUsage(log)
-    return {
+    return { log, state: {
       ...(captureId === undefined ? {} : { captureId }),
       ...(document === null ? {} : { documentTitle: document.title }),
       ...(documentLine === undefined ? {} : { documentLine }),
       topic: this.summaryFromMetadata(current),
-      ...topicMessages(log),
-      ...(usage === undefined ? {} : { usage }),
-      board: projectBoardFromLog(log),
       pendingQuestion: questions[0] ?? null,
       pendingQuestions: questions,
-    }
+    } }
   }
 
   /** Recover persisted blocking cards only; rendering never enqueues a model request. */

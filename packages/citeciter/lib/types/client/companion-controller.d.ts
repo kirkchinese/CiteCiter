@@ -93,5 +93,5 @@ export interface CompanionFace {
 /** Initial browser snapshot for the root-scoped CiteCiter controller. */
 export declare const INITIAL_COMPANION_SNAPSHOT: CompanionSnapshot;
 /** Bind private Topic Remote calls to one browser snapshot and polling lifecycle. */
-export declare function createCompanionController(readChat: (sessionId: SessionId) => ChatSnapshot | undefined, configForms: SettingsForm<CiteCiterSettings>, request: RemoteRequest, store: SnapshotStore<CompanionSnapshot>, nativeComposer: NativeComposer): CompanionFace;
+export declare function createCompanionController(readChat: (sessionId: SessionId) => ChatSnapshot | undefined, configForms: SettingsForm<CiteCiterSettings>, request: RemoteRequest, store: SnapshotStore<CompanionSnapshot>, nativeComposer: NativeComposer, page?: Pick<Document, 'hidden' | 'addEventListener' | 'removeEventListener'> | undefined): CompanionFace;
 export {};

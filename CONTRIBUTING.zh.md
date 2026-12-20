@@ -60,7 +60,7 @@ pnpm 的 Git 安装读取仓库根目录，并且不认 `publishConfig.directory
 | Topic 用例 | `topic-runtime.ts`（创建、准入队列、问答、删除、模型路由） |
 | 原生会话 | `host-session-adapter.ts`、`citer-session-world.ts`、`citer-session-store.ts`、`citer-agent-registry.ts`、`host-agent-modules.ts` |
 | 存储 | `source-storage.ts`、`topic-index.ts`、`topic-deletion-receipts.ts`、`owned-session-cleanup.ts`、`legacy-migration.ts`、`session-migration.ts`、`session-format-guard.ts` |
-| 日志投影 | `topic-log.ts`、`tool-events.ts`、`tool-approval-projection.ts`、`message-projection.ts`、`topic-stream.ts` |
+| 日志投影 | `topic-log.ts`、`topic-history.ts`、`tool-events.ts`、`tool-approval-projection.ts`、`message-projection.ts`、`topic-stream.ts` |
 | 证据与来源 | `observer.ts`、`citation-mapping.ts`、`evidence-text.ts`、`source-session.ts`、`source-read-tool.ts`、`documents.ts`、`document-tools.ts`、`document-access.ts` |
 | 草稿与问答 | `draft-*.ts`、`question-draft-*.ts`、`topic-questions.ts`、`topic-question-bridge.ts`、`blocking-question-recovery.ts`、`question-reply.ts` |
 | 板书与学习 | `board.ts`、`blackboard-tool.ts`、`board-capture*.ts`、`learning*.ts` |
@@ -74,6 +74,10 @@ pnpm 的 Git 安装读取仓库根目录，并且不认 `publishConfig.directory
 
 启动开销不能随用户的会话数增长。宿主服务没有初始化步骤，DSH 打开前从不等待 Citer；Topic 运行时在后台启动，每个请求自己等待它就绪。`SourceStorage.discover()` 只遍历一次 JSONL 根目录，逐个会话目录检查 `citeciter/owner.json`；它从不调用后端按会话定位的 `resolveCurrentLog`，因为后者对每个 id 都要扫描所有项目目录。校验不通过的来源只跳过并记警告。
 
+`TopicIndex` 只记住位置，不缓存元数据。每次读取仍要核对 Topic 归属和删除标记。`TopicHistory` 根据 DSH 的不可变事件快照和已落盘流式消息的渲染标识判断历史能否复用。版本匹配时，`get` 只返回当前控制状态、问题和流式尾行。同一运行中 Session 的日志直接追加时，可以只替换已提交消息中变化的尾段；客户端先核对基准版本和行数，再接上流式尾行。不能确认影响范围的跨轮修改、版本跳跃或宿主重启均回退到完整快照。版本标识只在进程内有效，不写入磁盘，也不用于授权。
+
+`client/companion-poll.ts` 统一管理各界面的可见性和刷新计时器。对话视图先合并工具子调用、过滤上下文，再按页挂载消息；不会截断客户端快照，也不改变模型看到的历史。
+
 其他规则：注册都是 effect（`ctx.effect()`、`ctx.on()`），随所有者一起释放；waterfall 监听器除非有意接管请求，否则必须调用 `next()`；在文件、网络和配置边界校验数据，同进程的类型化调用直接信任；模型可见的输入必须能从 Topic 日志重建；读取已保存的设置时逐字段解析，忽略其他版本的字段。
 
 ## 测试
@@ -83,6 +87,8 @@ pnpm 的 Git 安装读取仓库根目录，并且不认 `publishConfig.directory
 静态检查和单元测试不能证明功能可用。用户可见的改动要在真实 DSH 中用真实模型验证：把打包或 Git 构建安装到一个 Profile，在实际界面中操作，并检查写出的 Topic 文件。同一个 DSH 主目录不要同时运行两个宿主进程。
 
 改动侧栏布局时，在隔离的 DSH Web 环境打开一个包含引用、编号列表和用量信息的历史 Topic。等回复结束后，把 Playwright 的 Chromium 页面传给[浏览器回归检查](packages/citeciter/tests/browser/tab-layout.mjs)，调用 `await checkTabLayout(page)`。它会检查紧凑布局的高度边界，并采样浏览器布局次数和主线程占用，不会发送消息。
+
+在同一空闲的 Web 页面上，调用 `await checkIdleRefresh(page)` 检查历史复用、队列和截图请求。新打开一个包含超过 120 条可见文字消息的 Topic，调用 `await checkEarlierMessages(page)` 检查加载上一页时的选区和滚动锚点。用 `CITER_INDEX_BENCH=1 pnpm test` 可以额外运行多来源索引基准，耗时只用于诊断，不作为通过阈值。
 
 ## 发布
 

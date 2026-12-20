@@ -7,9 +7,12 @@ export declare const BOARD_VIEW_MAX_FRAMES = 6;
 /** Correlates one model-requested render with one client reply; bytes become a durable DSH attachment. */
 export declare class BoardCaptureBroker {
     private readonly pending;
+    private readonly waiting;
     id(sessionId: string): string | undefined;
     /** Only live capture requests are advertised; polling does not load or resume other Topics. */
     jobs(): BoardCaptureJob[];
+    /** Wake connected renderers on demand, even with the panel closed. Never hold a Topic admission lock. */
+    waitForJobs(signal: AbortSignal): Promise<BoardCaptureJob[]>;
     reply(sessionId: string, id: string, png?: string, error?: string): void;
     dispose(): void;
     private capture;

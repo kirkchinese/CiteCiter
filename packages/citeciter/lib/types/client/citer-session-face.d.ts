@@ -31,6 +31,7 @@ export declare class CiterSessionFace implements SessionFace {
     private observers;
     private timer;
     private refreshing;
+    private invalidated;
     private nextRequestId;
     /** Use the draft's durable identity for this explicit send, including retries after restart. */
     prepareSubmission(requestId: string): void;
@@ -70,6 +71,8 @@ export declare class CiterSessionFace implements SessionFace {
     loadThrough: () => Promise<void>;
     /** DSH 0.2.2-rc.3 publishes deferred history pages through this; Citer never prepares one. */
     consumeOlder: () => boolean;
+    /** Inbox changes append Session events. The Topic reader owns the idle refresh cadence. */
+    invalidate(): void;
     private schedule;
     private refresh;
     /** Stop polling and settle each owned submission exactly once when its owner closes or confirms deletion. */

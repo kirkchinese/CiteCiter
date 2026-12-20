@@ -20,6 +20,8 @@ export declare const zh: {
     readonly 'transcript.reasoning.done': "思考";
     readonly 'transcript.answer.svgAlt': "Citer 图示";
     readonly 'transcript.answer.htmlTitle': "Citer 网页图示";
+    readonly 'transcript.earlier': "加载更早消息";
+    readonly 'transcript.showAll': "展开全部消息";
     readonly 'transcript.reference.sent': "已发送的引用";
     readonly 'transcript.reference.pending': "待发送的引用";
     readonly 'transcript.reference.remove': "移除";

@@ -47,6 +47,8 @@ Citer 在右侧栏打开一个 Topic。它知道这段话出自哪个主对话�
 
 在右侧栏打开 Citer 阅读工作台，可以新建 Topic、打开文档库或继续最近的 Topic。忘了标题？在 Topic 列表里也能用引文搜索。点“添加到草稿”下的示例问题只会填入草稿，不会自动发送。
 
+长对话先显示最近 60 条可见消息。滚动到顶部，点“加载更早消息”逐段回看；还有多页时也可以“展开全部消息”。这只影响显示，不会删减记录或改变模型收到的上下文。
+
 <img src="assets/docs/topic.zh.webp" alt="Citer 在右侧栏作答，小黑板上是两次保存请求的时间线动画" />
 
 ### ③ 教师模式提醒你 <sub>Teacher mode nudges you</sub>
@@ -90,11 +92,7 @@ CiteCiter 需要 DSH 和一个可用的模型。用 `dsh --version` 查看宿主
 dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.17
 ```
 
-也可以从仓库安装发布标签；仓库已包含构建好的插件，安装时无需构建。<br /><sub>Or install a release tag from the repository, which ships the built plugin:</sub>
-
-```sh
-dsh plugin --profile web add "git+https://github.com/kirkchinese/CiteCiter.git#v0.9.0-beta.17"
-```
+使用 Git 安装时，请先在[标签列表](https://github.com/kirkchinese/CiteCiter/tags)确认对应的 `v` 前缀标签已发布。没有对应标签时，请用上面的 npm 命令。<br /><sub>For Git installs, check the [tags](https://github.com/kirkchinese/CiteCiter/tags) for the matching `v`-prefixed version first. If it is missing, use the npm command above.</sub>
 
 安装或升级后重启 DSH 并刷新页面。不要用 `dsh plugin allow-version` 强行加载与宿主版本不匹配的插件；同一个 DSH 主目录不要同时运行两个宿主进程。<br /><sub>Restart DSH and reload the page after installing or upgrading. Do not force a mismatched plugin with `allow-version`, and do not run two hosts on one DSH home.</sub>
 
