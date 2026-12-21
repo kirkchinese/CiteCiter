@@ -194,6 +194,8 @@ export interface FrameItem {
   readonly morph?: { readonly next: string; readonly p: number }
   /** Geometry rebuilt for animated parameters or traced dots. */
   readonly inks?: readonly Ink[]
+  /** Parameter values the rebuilt `inks` were made for; equal values mean equal inks. */
+  readonly inkRev?: string
   /** Element is static (fully revealed, not moving); renderers may cache it. */
   readonly settled: boolean
 }

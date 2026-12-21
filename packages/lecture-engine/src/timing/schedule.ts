@@ -25,13 +25,24 @@ export interface BeatSchedule {
 
 export const cueKey = (ref: CueRef): string => String(ref)
 
+/**
+ * Time of a cue in a timing record: own, finite entries only, so a name that Object.prototype carries never reads as
+ * a time.
+ * @returns the time, or `undefined` when the record has no such cue.
+ */
+export function cueTime(cues: Readonly<Record<string, number>>, name: string): number | undefined {
+  if (!Object.hasOwn(cues, name)) return undefined
+  const value = cues[name]
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
 export function scheduleBeat(items: readonly ScheduleItem[], cues: Readonly<Record<string, number>>, sayMs: number, pause: number | undefined): BeatSchedule {
   let prevStart = 0
   let prevEnd = 0
   let last = 0
   const actions: [number, number][] = []
   for (const item of items) {
-    const start = item.at !== undefined ? (cues[cueKey(item.at)] ?? prevEnd) : item.with === true ? prevStart : prevEnd
+    const start = item.at !== undefined ? (cueTime(cues, cueKey(item.at)) ?? prevEnd) : item.with === true ? prevStart : prevEnd
     const dur = item.dur ?? Math.round(item.natural * SPEED_FACTOR[item.speed ?? 'normal'])
     const end = start + dur
     actions.push([Math.round(start), Math.round(end)])

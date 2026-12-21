@@ -210,16 +210,23 @@ export function frameAt(timed: TimedScene, t: number, options: FrameOptions = {}
     }
     if (el.geo !== undefined) geo.set(el.id, el.geo)
     let inks: readonly Ink[] | undefined
+    let inkRev: string | undefined
     if (el.params !== undefined && el.rebuild !== undefined && el.params.some(name => paramTracks.some(tr => tr.kind === 'param' && tr.name === name))) {
-      const rebuilt = el.rebuild(params, env)
-      inks = rebuilt.inks
+      // Acceptance samples every tween, but a log written by an older engine may not have been checked: an element
+      // that does not exist for these values is drawn as nothing rather than failing the whole frame.
+      try {
+        inks = el.rebuild(params, env).inks
+      } catch (_undefinedHere: unknown) {
+        inks = []
+      }
+      inkRev = el.params.map(name => `${name}=${params[name] ?? ''}`).join(',')
       if (paramTracks.some(tr => tr.end > time && el.params!.includes((tr as Track & { kind: 'param' }).name))) settled = false
     }
     const dim = focus.keys === null || focus.keys.has(key) || revealStart >= focus.since ? 0 : focus.amount
     if (dim > 0 && dim < 1) settled = false
     const opacity = fade * (1 - dim * 0.75)
     boxes.set(key, box)
-    items.push({ key, reveal: Math.max(0, reveal), erase, ...(eraseFront === undefined ? {} : { eraseFront }), box, opacity, ...(morph === undefined ? {} : { morph }), ...(inks === undefined ? {} : { inks }), settled })
+    items.push({ key, reveal: Math.max(0, reveal), erase, ...(eraseFront === undefined ? {} : { eraseFront }), box, opacity, ...(morph === undefined ? {} : { morph }), ...(inks === undefined ? {} : { inks }), ...(inkRev === undefined ? {} : { inkRev }), settled })
   }
   const beat = beatAt(timed, time)
   const pointer = pointerAt(timed, time, motion, (track, p) => {

@@ -34,6 +34,9 @@ export class BeatError extends Error {
 }
 
 const FULL_CAMERA: Rect = [0, 0, BOARD_W, BOARD_H]
+
+/** A cue name: a number or a word starting with a letter. */
+const CUE_NAME = /^(?:\d{1,2}|[A-Za-z][A-Za-z0-9_-]{0,31})$/u
 const TEXT_KINDS = new Set<ElementKind>(['text', 'math', 'list', 'code', 'table'])
 
 // ---------------------------------------------------------------- scenes
@@ -187,13 +190,32 @@ class Draft {
     return { el, map: currentFrame(el) }
   }
 
+  /**
+   * Key of the next creation of `id` in this beat inside `boxes`: the id itself, then `id~2`, `id~3`… when the beat
+   * erases and writes the same id again, so each creation replays with its own pinned box.
+   */
+  pinKey(id: Id): string {
+    const n = (this.#made.get(id) ?? 0) + 1
+    return n === 1 ? id : `${id}~${n}`
+  }
+
+  /** Pinned box of the next creation of `id`, when replaying a committed beat. */
+  pinnedBox(id: Id): Rect | undefined {
+    const key = this.pinKey(id)
+    // Own entries only: an id such as "constructor" must not read Object.prototype as a pinned box.
+    return this.pinned !== undefined && Object.hasOwn(this.pinned.boxes, key) ? this.pinned.boxes[key] : undefined
+  }
+
+  readonly #made = new Map<Id, number>()
+
   add(model: ElementModel, flow: string | undefined): LiveElement {
     if ([...this.live.values()].length >= LIMITS.liveElements) throw new BeatError('', `the board holds at most ${LIMITS.liveElements} elements; erase some first`)
     const live: LiveElement = { id: model.id, key: model.key, box: model.box, model, ...(flow === undefined ? {} : { flow }) }
     this.live.set(model.id, live)
     this.elements.set(model.key, model)
     this.created.push(model.key)
-    this.boxes[model.id] = model.box
+    this.boxes[this.pinKey(model.id)] = model.box
+    this.#made.set(model.id, (this.#made.get(model.id) ?? 0) + 1)
     if (model.geo !== undefined) this.geo.set(model.id, model.geo)
     this.panels = Math.max(this.panels, model.panel)
     if (this.panels > LIMITS.panels) throw new BeatError('', `a scene has at most ${LIMITS.panels} panels`)
@@ -230,6 +252,13 @@ function glyphRuns(model: ElementModel) {
   return model.inks.flatMap(ink => ink.t === 'glyphs' ? [ink.run] : [])
 }
 
+/** Number of addressable code lines (`L1`…`Ln` parts); 0 for elements without lines. */
+function lineCount(parts: Readonly<Record<string, Rect>>): number {
+  let count = 0
+  while (parts[`L${count + 1}`] !== undefined) count += 1
+  return count
+}
+
 function resolvePart(d: Draft, el: LiveElement, part: string, path: string): Resolved {
   const label = `${el.id}#${part}`
   const value = el.model.geo
@@ -245,12 +274,18 @@ function resolvePart(d: Draft, el: LiveElement, part: string, path: string): Res
     }
   }
   const parts = el.model.parts
-  const direct = parts[part] ?? parts[part.replace(/^#/u, '')]
+  const own = (name: string): Rect | undefined => Object.hasOwn(parts, name) ? parts[name] : undefined
+  const direct = own(part) ?? own(part.replace(/^#/u, ''))
   if (direct !== undefined) { const rect = partRect(el, direct); return { rect, point: center(rect), el, label } }
-  const range = /^L(\d+)\s*-\s*L?(\d+)$/u.exec(part)
-  if (range !== null) {
+  const range = /^L(\d{1,4})\s*-\s*L?(\d{1,4})$/u.exec(part)
+  const lines = lineCount(parts)
+  if (range !== null && lines > 0) {
+    // Model-given bounds: check them against the element's real lines before iterating.
+    const from = Number(range[1])
+    const to = Number(range[2])
+    if (from < 1 || to < from || to > lines) throw new BeatError(path, `"${el.id}" has lines L1-L${lines}; "${part}" is outside them`)
     const rects: Rect[] = []
-    for (let i = Number(range[1]); i <= Number(range[2]); i += 1) { const r = parts[`L${i}`]; if (r !== undefined) rects.push(r) }
+    for (let i = from; i <= to; i += 1) { const r = parts[`L${i}`]; if (r !== undefined) rects.push(r) }
     const u = unionAll(rects)
     if (u !== null) { const rect = partRect(el, u); return { rect, point: center(rect), el, label } }
   }
@@ -488,7 +523,7 @@ function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show',
   const kind = kindOf(el, path)
   const id = el.id ?? d.autoId(kind[0]!)
   const key = d.nextKey(id)
-  const pinnedBox = d.pinned?.boxes[id]
+  const pinnedBox = d.pinnedBox(id)
   const color: ColorToken = el.color ?? (kind === 'plot' ? 'blue' : 'chalk')
   const reveal: RevealMode = op === 'show' ? 'fade' : TEXT_KINDS.has(kind) ? 'write' : 'draw'
   const warnings: string[] = []
@@ -757,7 +792,7 @@ function createMark(d: Draft, action: ActionSpec, path: string): Created {
   const inks = [...m.inks]
   const exclude = new Set<Id>([id, ...(target.el === undefined ? [] : [target.el.id])])
   if (action.label !== undefined) inks.push(placeLabel(d, action.label, m.labelAnchor, color, fontSize('s', 's'), exclude, m.labelDir, undefined).ink)
-  const box = d.pinned?.boxes[id] ?? roundRect(expand(inkBounds(inks)!, 2))
+  const box = d.pinnedBox(id) ?? roundRect(expand(inkBounds(inks)!, 2))
   const model: ElementModel = {
     key, id, kind: 'mark', role: 'annotation', box, panel: panelOf(box), inks: localize(inks, box[0], box[1]), reveal: 'draw', color,
     text: `${as} ${target.label}${action.label === undefined ? '' : ` "${action.label}"`}`, parts: {},
@@ -834,7 +869,7 @@ function createArrow(d: Draft, action: ActionSpec, path: string): Created {
   const inks: Ink[] = [strokeInk(segs, width, color), strokeInk(arrowheadSegs(end.x, end.y, end.angle, 16), width, color)]
   const exclude = new Set<Id>([id, ...(a.el === undefined ? [] : [a.el.id]), ...(b.el === undefined ? [] : [b.el.id])])
   if (action.label !== undefined) inks.push(placeLabel(d, action.label, [mid[0] - 2, mid[1] - 2, 4, 4], color, fontSize('s', 's'), exclude, dirOf(nx * (bend < 0 ? -1 : 1), ny * (bend < 0 ? -1 : 1)), undefined).ink)
-  const box = d.pinned?.boxes[id] ?? roundRect(expand(inkBounds(inks)!, 2))
+  const box = d.pinnedBox(id) ?? roundRect(expand(inkBounds(inks)!, 2))
   const model: ElementModel = {
     key, id, kind: 'arrow', role: 'annotation', box, panel: panelOf(box), inks: localize(inks, box[0], box[1]), reveal: 'draw', color,
     text: `arrow ${a.label} → ${b.label}${action.label === undefined ? '' : ` "${action.label}"`}`, parts: {},
@@ -847,6 +882,45 @@ function createArrow(d: Draft, action: ActionSpec, path: string): Created {
 // ---------------------------------------------------------------- actions
 
 /** Elements that go with an element: annotations on it, frame members, group members. */
+/** Whether every number in built inks is finite (a degenerate rebuild produces NaN or Infinity in its paths). */
+function inksFinite(inks: readonly Ink[]): boolean {
+  for (const ink of inks) {
+    if (ink.t === 'stroke' && (/NaN|Infinity/u.test(ink.d) || !Number.isFinite(ink.length))) return false
+    if (ink.t === 'glyphs' && (!Number.isFinite(ink.run.x) || !Number.isFinite(ink.run.y))) return false
+  }
+  return true
+}
+
+/** Parameter values a tween passes through, endpoints and exact midpoint included. */
+function tweenSamples(from: number, to: number): number[] {
+  const out: number[] = []
+  for (let i = 0; i <= 32; i += 1) out.push(from + (to - from) * (i / 32))
+  return out
+}
+
+/**
+ * Check that every element driven by `param` exists at each value a `set` tween passes through, so playback, seeking
+ * and capture never sample an undefined curve or construction (for example `1/k` while k crosses 0).
+ */
+function checkTween(d: Draft, param: string, from: number, to: number, path: string): void {
+  const driven = [...d.live.values()].filter(el => el.model.rebuild !== undefined && el.model.params?.includes(param) === true)
+  if (driven.length === 0) return
+  for (const value of tweenSamples(from, to)) {
+    const params = { ...d.params, [param]: value }
+    const geo = new Map<Id, GeoValue>()
+    const env: RebuildEnv = { frame: () => undefined, geo: id => geo.get(id) ?? d.geo.get(id), setGeo: (id, v) => { geo.set(id, v) } }
+    for (const el of driven) {
+      let inks: readonly Ink[]
+      try {
+        inks = el.model.rebuild!(params, env).inks
+      } catch (error) {
+        throw new BeatError(path, `"${el.id}" does not exist at ${param} = ${fmt(value)} on the way from ${fmt(from)} to ${fmt(to)} (${error instanceof Error ? error.message : String(error)}); choose values where it exists`)
+      }
+      if (!inksFinite(inks)) throw new BeatError(path, `"${el.id}" is not finite at ${param} = ${fmt(value)} on the way from ${fmt(from)} to ${fmt(to)}; choose values where it exists`)
+    }
+  }
+}
+
 function dependents(d: Draft, ids: ReadonlySet<Id>): Set<Id> {
   const out = new Set(ids)
   let grew = true
@@ -1023,8 +1097,9 @@ function runAction(d: Draft, action: ActionSpec, index: number, path: string): A
     }
     case 'set': {
       if (action.param === undefined || action.value === undefined) throw new BeatError(path, 'set needs "param" and "value"')
-      if (!(action.param in d.params)) throw new BeatError(`${path}.param`, `parameter "${action.param}" is not declared in scene.params${Object.keys(d.params).length > 0 ? ` (declared: ${Object.keys(d.params).join(', ')})` : ''}`)
+      if (!Object.hasOwn(d.params, action.param)) throw new BeatError(`${path}.param`, `parameter "${action.param}" is not declared in scene.params${Object.keys(d.params).length > 0 ? ` (declared: ${Object.keys(d.params).join(', ')})` : ''}`)
       const from = d.params[action.param]!
+      checkTween(d, action.param, from, action.value, `${path}.value`)
       d.params = { ...d.params, [action.param]: action.value }
       return { natural: 1200, tracks: [{ kind: 'param', name: action.param, from, to: action.value }] }
     }
@@ -1094,7 +1169,13 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
   if (index >= LIMITS.beatsPerScene) return { ok: false, path, message: `a scene has at most ${LIMITS.beatsPerScene} beats; start a new scene`, beatId: id }
   const narration = parseNarration(spec.say)
   const actions = spec.do ?? []
-  const cueNames = new Set(narration.cues.map(c => c.name))
+  const cueNames = new Set<string>()
+  for (const cue of narration.cues) {
+    // Cue names become record keys in the pinned timing: names Object.prototype already has would read as data.
+    if (!CUE_NAME.test(cue.name) || cue.name in Object.prototype) return { ok: false, path: `${path}.say`, message: `cue [[${cue.name}]]: name cues with numbers, such as [[1]], or plain words`, beatId: id }
+    if (cueNames.has(cue.name)) return { ok: false, path: `${path}.say`, message: `cue [[${cue.name}]] appears twice; give each cue its own name`, beatId: id }
+    cueNames.add(cue.name)
+  }
   for (let i = 0; i < actions.length; i += 1) {
     const at = actions[i]!.at
     if (at !== undefined && !cueNames.has(cueKey(at))) {

@@ -87,6 +87,7 @@ export function narrationWeights(text: string): { readonly cumulative: Float64Ar
 export function narrationTiming(n: Narration): { readonly sayMs: number; readonly cues: Record<string, number>; readonly words: readonly (readonly [number, number])[] } {
   const { cumulative, total, words } = narrationWeights(n.text)
   const cues: Record<string, number> = {}
-  for (const cue of n.cues) cues[cue.name] = Math.round(cumulative[cue.offset] ?? total)
+  // Acceptance refuses names Object.prototype carries, so no assignment here reaches an inherited setter.
+  for (const cue of n.cues) if (!(cue.name in Object.prototype)) cues[cue.name] = Math.round(cumulative[cue.offset] ?? total)
   return { sayMs: total, cues, words: words.map(([o, ms]) => [o, Math.round(ms)] as const) }
 }

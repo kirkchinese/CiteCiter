@@ -81,7 +81,7 @@ export class RenderHost {
   #invalidate(): void {
     this.#timed = null
     this.#lastDrawn = -1
-    this.#draw()
+    this.#safeDraw()
   }
 
   #applyLive(beat: LiveBeat): void {
@@ -104,15 +104,17 @@ export class RenderHost {
         if (canvas === undefined) { this.#env.post({ type: 'error', message: 'no canvas' }); return }
         this.#theme = message.theme
         this.#motion = message.motion
-        this.#renderer = new CanvasRenderer(canvas, { theme: THEMES[this.#theme], loadAsset: key => this.#loadAsset(key), onAssetReady: () => { this.#lastDrawn = -1; this.#draw() } })
+        this.#renderer = new CanvasRenderer(canvas, { theme: THEMES[this.#theme], loadAsset: key => this.#loadAsset(key), onAssetReady: () => { this.#lastDrawn = -1; this.#safeDraw() } })
         this.#renderer.resize(message.width, message.height)
-        this.#draw()
+        this.#safeDraw()
         return
       }
       case 'calls': {
         this.#projection = new LectureProjection(this.#options)
         for (const call of message.legacy ?? []) this.#projection.applyLegacy(call)
         for (const call of message.calls) this.#projection.apply(call)
+        // Audio timing belongs to the lecture it was measured on; the player sends it again for the new one.
+        this.#overrides.clear()
         this.#live = null
         this.#liveCall = null
         this.#invalidate()
@@ -131,7 +133,7 @@ export class RenderHost {
         this.#clock = { t: message.t, at: message.at, rate: message.rate, playing: message.playing, until: message.until }
         this.#lastDrawn = -1
         this.#schedule()
-        this.#draw()
+        this.#safeDraw()
         return
       }
       case 'timing': {
@@ -142,12 +144,12 @@ export class RenderHost {
         this.#invalidate()
         return
       }
-      case 'resize': this.#renderer?.resize(message.width, message.height); this.#lastDrawn = -1; this.#draw(); return
-      case 'theme': this.#theme = message.theme; this.#renderer?.setTheme(THEMES[message.theme]); this.#lastDrawn = -1; this.#draw(); return
-      case 'motion': this.#motion = message.motion; this.#lastDrawn = -1; this.#draw(); return
+      case 'resize': this.#renderer?.resize(message.width, message.height); this.#lastDrawn = -1; this.#safeDraw(); return
+      case 'theme': this.#theme = message.theme; this.#renderer?.setTheme(THEMES[message.theme]); this.#lastDrawn = -1; this.#safeDraw(); return
+      case 'motion': this.#motion = message.motion; this.#lastDrawn = -1; this.#safeDraw(); return
       case 'visible': {
         this.#visible = message.visible
-        if (!message.visible) { this.#cancel(); this.#renderer?.releaseLayers() } else { this.#lastDrawn = -1; this.#schedule(); this.#draw() }
+        if (!message.visible) { this.#cancel(); this.#renderer?.releaseLayers() } else { this.#lastDrawn = -1; this.#schedule(); this.#safeDraw() }
         return
       }
       case 'capture': void this.#capture(message.id, message.at, message.width, message.height); return
@@ -168,10 +170,23 @@ export class RenderHost {
     if (this.#raf !== null || !this.#clock.playing || !this.#visible || this.#renderer === null) return
     this.#raf = this.#env.requestFrame(() => {
       this.#raf = null
-      this.#draw()
+      this.#safeDraw()
       if (this.#clock.playing && this.now() < this.#clock.until) this.#schedule()
     })
   }
+
+  /** Draw, keeping the frame loop alive when one frame fails; the first failure is reported once. */
+  #safeDraw(): void {
+    try {
+      this.#draw()
+    } catch (error) {
+      if (this.#reportedError) return
+      this.#reportedError = true
+      this.#env.post({ type: 'error', message: `frame failed: ${error instanceof Error ? error.message : String(error)}` })
+    }
+  }
+
+  #reportedError = false
 
   #cancel(): void {
     if (this.#raf !== null) { this.#env.cancelFrame(this.#raf); this.#raf = null }

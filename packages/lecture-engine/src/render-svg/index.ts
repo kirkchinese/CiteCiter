@@ -72,7 +72,8 @@ function dashArray(length: number, prefix: number, dashed: boolean): string | nu
   if (!dashed) return prefix >= 0.999 ? null : `${fmt(length * prefix)} ${fmt(length + 1)}`
   const pattern: number[] = []
   let at = 0
-  const limit = length * prefix
+  // Bounded like the canvas renderer: an enormous stroke stops dashing after 4096 dashes.
+  const limit = Math.min(length * prefix, 24 * 4096)
   while (at < limit) {
     const dash = Math.min(14, limit - at)
     pattern.push(dash, 10)

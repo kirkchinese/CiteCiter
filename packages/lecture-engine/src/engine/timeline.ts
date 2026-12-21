@@ -5,7 +5,8 @@
  */
 import type { BeatTiming, Id } from '../protocol/types.ts'
 import type { BeatModel, SceneModel, Track } from './model.ts'
-import { scheduleBeat } from '../timing/schedule.ts'
+import { LIMITS } from '../protocol/limits.ts'
+import { cueTime, scheduleBeat } from '../timing/schedule.ts'
 import { narrationTiming } from '../timing/narration.ts'
 
 export interface TimedScene {
@@ -33,9 +34,16 @@ export function canonicalTiming(beat: BeatModel): BeatTiming {
  */
 export function retimeBeat(beat: BeatModel, sayMs: number, cues: Readonly<Record<string, number>>, source: BeatTiming['source'], words?: BeatTiming['words']): BeatTiming {
   const canonical = beat.resolved
+  // Measured audio is outside input: non-finite lengths fall back to the canonical timing.
+  const said = Number.isFinite(sayMs) && sayMs >= 0 ? Math.min(sayMs, LIMITS.beatMs) : canonical.sayMs
+  sayMs = said
   const ratio = canonical.sayMs > 0 ? sayMs / canonical.sayMs : 1
   const allCues: Record<string, number> = {}
-  for (const [name, ms] of Object.entries(canonical.cues)) allCues[name] = Math.round(cues[name] ?? ms * ratio)
+  for (const [name, ms] of Object.entries(canonical.cues)) {
+    if (name in Object.prototype) continue
+    const measured = cueTime(cues, name)
+    allCues[name] = Math.round(Math.max(0, Math.min(sayMs, measured ?? ms * ratio)))
+  }
   const actions = beat.spec.do ?? []
   const items = actions.map((a, i) => {
     const [s, e] = canonical.actions[i] ?? [0, 0]
@@ -107,7 +115,7 @@ export function resolveAddress(timed: TimedScene, address: string): number | nul
   if (sub === undefined || sub === 'end') return start + timing.ms
   if (sub === 'start') return start
   if (sub.endsWith('%')) return start + timing.ms * Math.min(100, Number(sub.slice(0, -1))) / 100
-  const cue = timing.cues[sub]
+  const cue = cueTime(timing.cues, sub)
   return cue === undefined ? null : start + cue
 }
 

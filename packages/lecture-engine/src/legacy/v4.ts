@@ -38,9 +38,18 @@ function hexOf(css: string | undefined): InkColor | null {
   return `#${rgb.map(c => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('')}`
 }
 
+/** v4 coordinates are percentages of the old canvas; clamp logged values to a sane band around it. */
+const pct = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v))
+
 function legacyBox(e: V4Element): Rect {
-  return [X_OFFSET + e.x * 10 * SCALE, e.y * 6.8 * SCALE, Math.max(4, e.w * 10 * SCALE), Math.max(4, e.h * 6.8 * SCALE)]
+  return [X_OFFSET + pct(e.x, -50, 150) * 10 * SCALE, pct(e.y, -50, 150) * 6.8 * SCALE, Math.max(4, pct(e.w, 0, 200) * 10 * SCALE), Math.max(4, pct(e.h, 0, 200) * 6.8 * SCALE)]
 }
+
+/**
+ * Source of each legacy element, so a later `update` can merge into it. Model text stays display text; keying by the
+ * immutable model keeps the lookup valid in every state that shares it.
+ */
+const SOURCES = new WeakMap<ElementModel, V4Element>()
 
 function fontSizeOf(value: string | undefined): number {
   if (value === undefined) return LEGACY_SIZE
@@ -140,7 +149,10 @@ export function appendLegacyBatch(lecture: LectureState, call: LegacyBoardCall, 
     tracks.push({ kind: 'erase', keys: gone.map(e => e.key), sweep: unionAll(gone.map(e => e.box))!, beat: beatIndex, action })
   }
   const state = new Map<string, V4Element>()
-  for (const [id, el] of live) state.set(id, JSON.parse(el.model.text.startsWith('{') ? el.model.text : '{}') as V4Element)
+  for (const [id, el] of live) {
+    const source = SOURCES.get(el.model)
+    if (source !== undefined) state.set(id, source)
+  }
   ops.forEach((raw, action) => {
     actions.push([0, 0])
     if (!isObj(raw)) return
@@ -183,7 +195,8 @@ export function appendLegacyBatch(lecture: LectureState, call: LegacyBoardCall, 
     const key = `${id}:${generation}`
     const box = roundRect(legacyBox(merged))
     const { built, kind } = buildLegacy(merged, options)
-    const model: ElementModel = { key, id, kind, role: 'content', box, panel: 1, inks: built.inks, reveal: 'fade', color: 'chalk', text: JSON.stringify(merged).length < 4000 ? JSON.stringify(merged) : built.text, parts: built.parts, ...(built.minSize === undefined ? {} : { minSize: built.minSize }) }
+    const model: ElementModel = { key, id, kind, role: 'content', box, panel: 1, inks: built.inks, reveal: 'fade', color: 'chalk', text: built.text, parts: built.parts, ...(built.minSize === undefined ? {} : { minSize: built.minSize }) }
+    SOURCES.set(model, merged)
     elements.set(key, model)
     live.set(id, { id, key, box, model })
     state.set(id, merged)

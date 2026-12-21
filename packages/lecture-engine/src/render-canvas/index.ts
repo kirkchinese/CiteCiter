@@ -14,6 +14,9 @@ import { HAND_FONT_WOFF_BASE64 } from './font-data.ts'
 type AnyCanvas = OffscreenCanvas | HTMLCanvasElement
 type Ctx = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D
 
+/** Most dashes one stroke enumerates (about 98,000 board units, 60 board widths). */
+const MAX_DASHES = 4096
+
 export interface CanvasRendererOptions {
   readonly theme?: Theme
   /** Resolve an image asset key to a bitmap (called once per key). */
@@ -57,7 +60,10 @@ export class CanvasRenderer {
   readonly #canvas: AnyCanvas
   readonly #ctx: Ctx
   #theme: Theme
+  /** Settled ink without grain, appended to incrementally. */
   #static: AnyCanvas | null = null
+  /** `#static` with the grain applied once over all of it; recomputed whenever `#static` changes. */
+  #grained: AnyCanvas | null = null
   #staticSig = ''
   #staticKeys: string[] = []
   #active: AnyCanvas | null = null
@@ -84,6 +90,7 @@ export class CanvasRenderer {
     this.#canvas.width = w
     this.#canvas.height = h
     this.#static = null
+    this.#grained = null
     this.#active = null
     this.#staticSig = ''
   }
@@ -97,6 +104,7 @@ export class CanvasRenderer {
   /** Drop cached layers (hidden stage); they are rebuilt on the next frame. */
   releaseLayers(): void {
     this.#static = null
+    this.#grained = null
     this.#active = null
     this.#staticSig = ''
     this.#paths.clear()
@@ -214,7 +222,9 @@ export class CanvasRenderer {
     if (op.dash) {
       const pattern: number[] = []
       let at = 0
-      while (at < shown) { pattern.push(Math.min(14, shown - at), 10); at += 24 }
+      // Bounded: a degenerate, enormous stroke stops dashing after MAX_DASHES instead of building a huge pattern.
+      const end = Math.min(shown, 24 * MAX_DASHES)
+      while (at < end) { pattern.push(Math.min(14, end - at), 10); at += 24 }
       if (pattern.length > 0) pattern[pattern.length - 1] = total
       ctx.setLineDash(pattern.length > 0 ? pattern : [0, total])
     } else if (op.prefix < 0.999) ctx.setLineDash([shown, total])
@@ -303,11 +313,12 @@ export class CanvasRenderer {
     ctx.restore()
   }
 
-  #layer(which: 'static' | 'active'): AnyCanvas {
-    const current = which === 'static' ? this.#static : this.#active
+  #layer(which: 'static' | 'grained' | 'active'): AnyCanvas {
+    const current = which === 'static' ? this.#static : which === 'grained' ? this.#grained : this.#active
     if (current !== null && current.width === this.#canvas.width && current.height === this.#canvas.height) return current
     const layer = makeCanvas(this.#canvas.width, this.#canvas.height)
     if (which === 'static') this.#static = layer
+    else if (which === 'grained') this.#grained = layer
     else this.#active = layer
     return layer
   }
@@ -320,34 +331,46 @@ export class CanvasRenderer {
     const settled = list.elements.filter(e => e.settled)
     const active = list.elements.filter(e => !e.settled)
     const cameraSig = `${list.camera.join(',')}|${this.#canvas.width}x${this.#canvas.height}|${this.#theme.id}`
-    const sigOf = (e: ElementOp) => `${e.key}@${e.tx.toFixed(1)},${e.ty.toFixed(1)},${e.sx.toFixed(3)},${e.alpha.toFixed(3)}`
+    const sigOf = (e: ElementOp) => `${e.key}#${e.rev}@${e.tx.toFixed(1)},${e.ty.toFixed(1)},${e.sx.toFixed(3)},${e.sy.toFixed(3)},${e.alpha.toFixed(3)}`
     const keys = settled.map(sigOf)
     let rebuilt = false
     const staticLayer = this.#layer('static')
     const sctx = ctx2d(staticLayer)
     const prefixOk = this.#staticSig === cameraSig && keys.length >= this.#staticKeys.length && this.#staticKeys.every((k, i) => keys[i] === k)
+    let changed = false
     if (!prefixOk) {
       sctx.setTransform(1, 0, 0, 1, 0, 0)
       sctx.clearRect(0, 0, staticLayer.width, staticLayer.height)
       sctx.setTransform(s, 0, 0, s, ox, oy)
       for (const el of settled) this.#drawElement(sctx, el, s)
-      this.#applyGrain(sctx, 0, 0, staticLayer.width, staticLayer.height)
       this.#staticKeys = keys
       this.#staticSig = cameraSig
       rebuilt = true
+      changed = true
     } else if (keys.length > this.#staticKeys.length) {
       sctx.setTransform(s, 0, 0, s, ox, oy)
-      const added = settled.slice(this.#staticKeys.length)
-      for (const el of added) this.#drawElement(sctx, el, s)
-      for (const el of added) this.#applyGrain(sctx, el.box[0] * s + ox - 4, el.box[1] * s + oy - 4, el.box[2] * s + 8, el.box[3] * s + 8)
+      for (const el of settled.slice(this.#staticKeys.length)) this.#drawElement(sctx, el, s)
       this.#staticKeys = keys
+      changed = true
+    }
+    // Grain is applied once to the whole settled ink, so appending in steps and drawing at once give equal pixels.
+    const fresh = this.#grained === null || this.#grained.width !== staticLayer.width || this.#grained.height !== staticLayer.height
+    const grained = this.#layer('grained')
+    if (changed || fresh) {
+      const gctx = ctx2d(grained)
+      gctx.setTransform(1, 0, 0, 1, 0, 0)
+      gctx.globalCompositeOperation = 'source-over'
+      gctx.globalAlpha = 1
+      gctx.clearRect(0, 0, grained.width, grained.height)
+      gctx.drawImage(staticLayer as CanvasImageSource, 0, 0)
+      this.#applyGrain(gctx, 0, 0, grained.width, grained.height)
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.globalCompositeOperation = 'source-over'
     ctx.globalAlpha = 1
     ctx.fillStyle = this.#theme.background
     ctx.fillRect(0, 0, this.#canvas.width, this.#canvas.height)
-    ctx.drawImage(staticLayer as CanvasImageSource, 0, 0)
+    ctx.drawImage(grained as CanvasImageSource, 0, 0)
     if (active.length > 0) {
       const layer = this.#layer('active')
       const actx = ctx2d(layer)

@@ -13,7 +13,6 @@ import { RegisterHTMLHandler } from '@mathjax/src/js/handlers/html.js'
 import '@mathjax/src/js/input/tex/base/BaseConfiguration.js'
 import '@mathjax/src/js/input/tex/ams/AmsConfiguration.js'
 import '@mathjax/src/js/input/tex/html/HtmlConfiguration.js'
-import '@mathjax/src/js/input/tex/newcommand/NewcommandConfiguration.js'
 import '@mathjax/src/js/input/tex/configmacros/ConfigMacrosConfiguration.js'
 import '@mathjax/src/js/input/tex/cancel/CancelConfiguration.js'
 import '@mathjax/src/js/input/tex/color/ColorConfiguration.js'
@@ -27,6 +26,9 @@ import { advance } from '../text/metrics.ts'
 
 export const MATHJAX_VERSION = '4.1.3'
 
+/** TeX commands that define macros, environments or colors; each formula must stand alone. */
+const MACRO_DEFINITION = /\\(?:(?:re)?newcommand|(?:re)?newenvironment|newdelimiter|def|let|DeclareMathOperator|definecolor)(?![A-Za-z])/u
+
 type Node = LiteElement | LiteText
 
 interface Walk {
@@ -38,8 +40,10 @@ interface Walk {
 function createProvider(): MathProvider {
   const adaptor = liteAdaptor()
   RegisterHTMLHandler(adaptor)
+  // No `newcommand` package: a definition would outlive its formula inside this shared converter and change how
+  // later, unrelated formulas render, so layout would depend on history.
   const tex = new TeX({
-    packages: ['base', 'ams', 'newcommand', 'configmacros', 'html', 'cancel', 'color', 'boldsymbol'],
+    packages: ['base', 'ams', 'configmacros', 'html', 'cancel', 'color', 'boldsymbol'],
     macros: { part: ['\\class{part-#1}{#2}', 2] },
     formatError: (_jax: unknown, error: unknown) => { throw error },
   })
@@ -58,6 +62,9 @@ function createProvider(): MathProvider {
   return {
     id: `mathjax@${MATHJAX_VERSION}/tex`,
     layout(source: string, display: boolean): MathLayout {
+      if (MACRO_DEFINITION.test(source)) throw new Error('TeX: macro and color definitions are not supported; write the formula out and use \\color{yellow} and the other board colors')
+      // Labels and equation numbers must not carry over from earlier formulas.
+      tex.reset()
       let container: LiteElement
       try {
         container = doc.convert(source, { display, em: 16, ex: 8, containerWidth: 100_000 }) as LiteElement

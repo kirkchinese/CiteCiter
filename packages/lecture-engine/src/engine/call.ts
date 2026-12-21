@@ -37,6 +37,7 @@ export interface CallOutcome {
 
 /** Incremental driver of one call (the live tap and execute share it). */
 export class LiveCall {
+  readonly #base: LectureState
   #state: LectureState
   readonly #options: EngineOptions
   readonly #pinned: LectureCallMeta | undefined
@@ -49,6 +50,7 @@ export class LiveCall {
   #total = 0
 
   constructor(base: LectureState, options: EngineOptions, pinned?: LectureCallMeta) {
+    this.#base = base
     this.#state = base
     this.#options = options
     this.#pinned = pinned
@@ -115,26 +117,43 @@ export class LiveCall {
     return rejection
   }
 
-  /** Close the call: totals, visible elements and the meta to pin in the tool result. */
+  /**
+   * Refuse the whole call before any beat, for example when the arguments are not an object.
+   * @returns the outcome of a call without effect.
+   */
+  refuse(path: string, message: string, total = 0): CallOutcome {
+    this.#reject({ beat: -1, path, message })
+    return this.finish(total)
+  }
+
+  /**
+   * Close the call: totals, visible elements and the meta to pin in the tool result. A call that accepted no beat has
+   * no effect, whatever its meta claims: its new scene and its `replaceFrom` truncation are dropped, so the state is
+   * the base state.
+   */
   finish(total?: number): CallOutcome {
-    const scene = this.#state.scenes[this.#state.scenes.length - 1]
+    const empty = this.#accepted.length === 0
+    const state = empty ? this.#base : this.#state
+    const newScene = !empty && this.#newScene
+    const replaceFrom = empty ? undefined : this.#replaceFrom
+    const scene = state.scenes[state.scenes.length - 1]
     const meta: LectureCallMeta = {
       v: 1,
       engine: ENGINE_ID,
       timing: 1,
       scene: scene?.id ?? 's0',
-      newScene: this.#newScene,
-      ...(this.#replaceFrom === undefined ? {} : { replaceFrom: this.#replaceFrom }),
+      newScene,
+      ...(replaceFrom === undefined ? {} : { replaceFrom }),
       accepted: this.#accepted.length,
       beats: this.#accepted,
     }
     return {
-      state: this.#state,
+      state,
       accepted: this.#accepted.length,
       total: total ?? this.#total,
       sceneId: scene?.id ?? null,
       sceneTitle: scene?.spec.title ?? '',
-      newScene: this.#newScene,
+      newScene,
       durationMs: scene?.endMs ?? 0,
       beatIds: this.#accepted.map(b => b.id),
       visible: scene === undefined ? [] : [...scene.live.keys()].filter(id => !id.startsWith('_')),
@@ -157,18 +176,17 @@ export function argsBytes(args: unknown): number {
 export function acceptCall(state: LectureState, args: unknown, options: EngineOptions, pinned?: LectureCallMeta): CallOutcome {
   const call = new LiveCall(state, options, pinned)
   if (args === null || typeof args !== 'object' || Array.isArray(args)) {
-    call.begin(undefined, undefined)
-    return { ...call.finish(0), rejection: { beat: -1, path: 'arguments', message: 'arguments must be an object with "beats"' } }
+    return call.refuse('arguments', 'arguments must be an object with "beats"')
   }
   const record = args as { readonly scene?: unknown; readonly replaceFrom?: unknown; readonly beats?: unknown }
   if (pinned === undefined && argsBytes(args) > LIMITS.argsBytes) {
-    return { ...call.finish(0), rejection: { beat: -1, path: 'arguments', message: `arguments exceed ${LIMITS.argsBytes / 1024} KB; send fewer beats per call` } }
+    return call.refuse('arguments', `arguments exceed ${LIMITS.argsBytes / 1024} KB; send fewer beats per call`)
   }
-  const header = call.begin(record.scene, record.replaceFrom)
   const beats = Array.isArray(record.beats) ? record.beats : null
-  if (header !== null) return call.finish(beats?.length ?? 0)
-  if (beats === null || beats.length === 0) return { ...call.finish(0), rejection: { beat: -1, path: 'beats', message: 'beats must be a non-empty array' } }
-  if (beats.length > LIMITS.beatsPerCall) return { ...call.finish(beats.length), rejection: { beat: -1, path: 'beats', message: `at most ${LIMITS.beatsPerCall} beats per call` } }
+  if (beats === null || beats.length === 0) return call.refuse('beats', 'beats must be a non-empty array')
+  if (beats.length > LIMITS.beatsPerCall) return call.refuse('beats', `at most ${LIMITS.beatsPerCall} beats per call`, beats.length)
+  const header = call.begin(record.scene, record.replaceFrom)
+  if (header !== null) return call.finish(beats.length)
   const limit = pinned === undefined ? beats.length : Math.min(beats.length, pinned.accepted)
   for (let i = 0; i < limit; i += 1) {
     const outcome = call.beat(beats[i])

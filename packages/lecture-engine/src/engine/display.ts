@@ -37,6 +37,11 @@ export type DrawOp =
 
 export interface ElementOp {
   readonly key: string
+  /**
+   * Content identity: changes whenever the drawn content changes under the same key (a key reused after
+   * `replaceFrom` or in a later scene, inks rebuilt for new parameter values). Caches key on it, not on `key`.
+   */
+  readonly rev: string
   /** Local → board: x' = tx + x·sx, y' = ty + y·sy. */
   readonly tx: number
   readonly ty: number
@@ -185,14 +190,31 @@ function morphOps(from: ElementModel, fromBox: Rect, to: ElementModel, p: number
   return out
 }
 
+const contentRevs = new WeakMap<ElementModel, string>()
+
+/**
+ * Deterministic content digest of an element model, computed once per (immutable) model: equal inputs give equal
+ * revisions in every process, and a reused key with other content gives another one.
+ */
+function contentRev(model: ElementModel): string {
+  let rev = contentRevs.get(model)
+  if (rev === undefined) {
+    rev = hashString(JSON.stringify([model.key, model.kind, model.box, model.reveal, model.inks])).toString(36)
+    contentRevs.set(model, rev)
+  }
+  return rev
+}
+
 function elementOp(timed: TimedScene, item: FrameItem): ElementOp | null {
   const model = timed.model.elements.get(item.key)
   if (model === undefined) return null
   const seedBase = hashString(item.key)
+  // Parameter-driven inks are rebuilt every frame; the parameter values they were made for identify them.
+  const rev = item.inkRev === undefined ? contentRev(model) : `${contentRev(model)}:${item.inkRev}`
   if (item.morph !== undefined) {
     const next = timed.model.elements.get(item.morph.next)
     if (next !== undefined) {
-      return { key: item.key, tx: 0, ty: 0, sx: 1, sy: 1, alpha: item.opacity, box: item.box, settled: false, ops: morphOps(model, item.box, next, item.morph.p, seedBase) }
+      return { key: item.key, rev, tx: 0, ty: 0, sx: 1, sy: 1, alpha: item.opacity, box: item.box, settled: false, ops: morphOps(model, item.box, next, item.morph.p, seedBase) }
     }
   }
   const inks = item.inks ?? model.inks
@@ -201,7 +223,7 @@ function elementOp(timed: TimedScene, item: FrameItem): ElementOp | null {
   const sy = model.box[3] === 0 ? 1 : item.box[3] / model.box[3]
   const alpha = item.opacity * (model.reveal === 'fade' ? item.reveal : 1)
   return {
-    key: item.key, tx: item.box[0], ty: item.box[1], sx, sy, alpha, box: item.box,
+    key: item.key, rev, tx: item.box[0], ty: item.box[1], sx, sy, alpha, box: item.box,
     ...(item.eraseFront === undefined ? {} : { erasedBefore: item.eraseFront }),
     settled: item.settled, ops,
   }
