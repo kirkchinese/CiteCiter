@@ -1,6 +1,0 @@
-.reply { display: grid; gap: 8px; }
-.label { color: var(--dsw-alias-label-tertiary); font: var(--dsw-font-xxs-12, 12px/18px system-ui, sans-serif); }
-.pairs { display: grid; gap: 12px; margin: 0; }
-.question { overflow-wrap: anywhere; white-space: pre-wrap; color: var(--dsw-alias-label-secondary); }
-.answer { margin: 4px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.answer p { margin: 2px 0; }
