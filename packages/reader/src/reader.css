@@ -1,0 +1,46 @@
+.cr-reader {
+  box-sizing: border-box; position: relative; width: 100%; height: 100%; min-height: 0;
+  overflow: auto; overflow-anchor: none; overscroll-behavior: contain;
+  color: var(--dsw-alias-label-primary, #242629); background: var(--dsw-alias-bg-base, #fff);
+  font-family: var(--dsw-font-family, inherit); font-size: var(--dsh-content-font-size, 14px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  --cr-focus: var(--dsw-alias-state-business-primary, #54617b);
+}
+.cr-reader:focus-visible, .cr-region:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--cr-focus)); outline-offset: -2px; }
+.cr-track { position: relative; }
+.cr-pdf { background: var(--dsw-specific-sidebar-fill, #efeff1); }
+.cr-page { position: absolute; background: white; color-scheme: only light; box-shadow: 0 0 0 1px var(--dsw-alias-border-l2, #0002); }
+.cr-surface, .cr-region, .cr-text { position: absolute; inset: 0; overflow: clip; }
+.cr-surface > canvas { display: block; width: 100%; height: 100%; }
+/* PDF.js TextLayer geometry (Apache-2.0). Scale in CSS units, never in raster pixels. */
+.cr-text {
+  --scale-round-x: 1px; --scale-round-y: 1px; --min-font-size: 1;
+  transform-origin: 0 0; line-height: 1; text-align: initial; letter-spacing: normal; word-spacing: normal;
+  text-size-adjust: none; forced-color-adjust: none; caret-color: CanvasText;
+}
+.cr-text[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.cr-text[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.cr-text[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.cr-text :is(span,br) {
+  color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0 0; user-select: text;
+  font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height, 0px));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.cr-text span::selection { color: transparent; background: color-mix(in srgb, var(--cr-focus) 30%, transparent); }
+.cr-text br::selection { background: transparent; }
+.cr-region { cursor: crosshair; touch-action: none; user-select: none; }
+.cr-box, .cr-flow mark { color: inherit; background: color-mix(in srgb, var(--cr-focus) 22%, transparent); }
+.cr-box { position: absolute; pointer-events: none; outline: 1px solid var(--cr-focus); }
+.cr-error { color: var(--dsw-alias-state-error-primary, #842928); background: var(--dsw-alias-bg-layer-1, white); position: relative; }
+.cr-block, .cr-line { position: absolute; left: 0; right: 0; box-sizing: border-box; overflow-wrap: anywhere; }
+.cr-block { max-width: 78ch; margin: auto; padding: 6px 16px; overflow-x: auto; }
+.cr-block > :first-child { margin-top: 0; }
+.cr-block > :last-child { margin-bottom: 0; }
+.cr-block :is(h1,h2,h3,h4) { line-height: 1.3; }
+.cr-block table { border-collapse: collapse; }
+.cr-block td { padding: 4px 8px; border: 1px solid var(--dsw-alias-border-l2, #8886); }
+.cr-block blockquote { margin-inline: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--dsw-alias-border-l2, #8886); }
+.cr-line, .cr-block code { font-family: var(--ds-font-family-code, monospace); white-space: pre-wrap; }
+.cr-line { padding: 0 12px 0 8ch; min-height: 1lh; }
+.cr-line::before { content: attr(data-line); text-align: right; width: 6ch; position: absolute; left: 0; user-select: none; color: var(--dsw-alias-label-secondary, #777); }
+.cr-warning { display: block; color: var(--dsw-alias-label-secondary, #777); font-size: var(--dsh-content-font-size-secondary, 13px); }
