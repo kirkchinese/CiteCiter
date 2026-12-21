@@ -1,29 +1,7 @@
 {
+  "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2024",
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "allowImportingTsExtensions": true,
-    "rewriteRelativeImportExtensions": true,
-    "esModuleInterop": true,
-    "lib": ["ES2024", "DOM", "DOM.Iterable"],
-    "types": ["node"],
-    "jsx": "react-jsx",
-    "strict": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true,
-    "noImplicitOverride": true,
-    "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true,
-    "useUnknownInCatchVariables": true,
-    "skipLibCheck": true,
-    "verbatimModuleSyntax": false,
-    "declaration": true,
-    "declarationMap": false,
-    "sourceMap": false,
-    "outDir": "lib/types",
-    "rootDir": "src"
+    "types": ["node"]
   },
-  "include": []
+  "include": ["src/host", "src/shared", "tests", "scripts/*.ts"]
 }

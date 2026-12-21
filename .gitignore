@@ -2,8 +2,8 @@ node_modules/
 *.log
 *.tgz
 
-# tsc output consumed by the bundler; only lib/*.js and lib/types/**/*.d.ts are released
-packages/citeciter/lib/types/**/*.js
+# Build outputs of the workspace packages; the plugin build consumes them and commits only packages/citeciter/lib/
+packages/*/dist/
 
 # Local scratch space, editor settings and design drafts
 .refs/

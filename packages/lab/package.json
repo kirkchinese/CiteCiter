@@ -1,0 +1,18 @@
+{
+  "name": "@citeciter/lab",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Isolated DSH lab for Citer: install the packed plugin, run the lab host, drive Edge and check traffic budgets.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "lab": "node src/cli.ts"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "typescript": "6.0.3"
+  }
+}

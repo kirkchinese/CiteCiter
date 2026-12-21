@@ -1,0 +1,127 @@
+/**
+ * Wire contract between the Citer Host and its browser face: identities, Remote inputs, results and stream frames.
+ * Every Remote call is validated with these schemas at the wire boundary by the Typert strict codecs (see `typert.ts`).
+ */
+import { z } from 'zod'
+
+/** npm package that owns the Remote methods, the client bundle and the Typert type symbols. */
+export const PACKAGE = '@kirkchinese/dsh-citeciter'
+
+/** Cordis service key and Remote namespace of the Citer Host. */
+export const SERVICE = 'citeciter'
+
+/** A DSH Session id (Topic or source) at the wire boundary: no path separators or control characters. */
+export const sessionIdSchema = z.string().min(1).max(200).regex(/^[^/\\\u0000-\u001f]+$/u)
+
+/** Display text the Host stores for a Topic, such as its title. */
+const titleSchema = z.string().max(500)
+
+/** Who chose a Topic title: the quoted excerpt, the host title service, or the user. */
+export const titleSourceSchema = z.enum(['excerpt', 'provider', 'user'])
+
+/** One Topic as catalog rows and the Topic list show it. Times are epoch milliseconds. */
+export const topicSummarySchema = z.object({
+  topicId: sessionIdSchema,
+  sourceId: sessionIdSchema,
+  title: titleSchema,
+  titleSource: titleSourceSchema,
+  archived: z.boolean(),
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+  running: z.boolean(),
+  attention: z.boolean(),
+  document: z.object({ documentId: z.string().min(1).max(200), title: titleSchema }).optional(),
+  lecture: z.object({ scenes: z.number().int().nonnegative(), beats: z.number().int().nonnegative() }).optional(),
+})
+export type TopicSummary = z.infer<typeof topicSummarySchema>
+
+/** `topics` input: the catalog of one source Session. */
+export const topicsInputSchema = z.object({
+  sourceId: sessionIdSchema,
+  includeArchived: z.boolean(),
+})
+export type TopicsInput = z.infer<typeof topicsInputSchema>
+
+/** `topics` frames: one baseline per stream generation, then O(1) changes. */
+export const topicsFrameSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('baseline'), topics: z.array(topicSummarySchema), activeTopicId: sessionIdSchema.nullable() }),
+  z.object({ type: z.literal('upsert'), topic: topicSummarySchema }),
+  z.object({ type: z.literal('remove'), topicId: sessionIdSchema }),
+  z.object({ type: z.literal('active'), topicId: sessionIdSchema.nullable() }),
+])
+export type TopicsFrame = z.infer<typeof topicsFrameSchema>
+
+/** Evidence quoted from the source conversation. Document evidence arrives with the reader integration. */
+export const evidenceInputSchema = z.object({
+  kind: z.literal('chat'),
+  text: z.string().min(1).max(20_000),
+  messageId: z.string().min(1).max(200).optional(),
+})
+export type EvidenceInput = z.infer<typeof evidenceInputSchema>
+
+/** `prepare` input: find or create the Topic a draft goes to. Never sends. */
+export const prepareInputSchema = z.object({
+  sourceId: sessionIdSchema,
+  target: z.union([z.literal('active'), z.literal('new'), z.object({ topicId: sessionIdSchema })]),
+  evidence: evidenceInputSchema.optional(),
+  title: titleSchema.optional(),
+})
+export type PrepareInput = z.infer<typeof prepareInputSchema>
+
+/** `prepare` result. */
+export const prepareResultSchema = z.object({
+  topicId: sessionIdSchema,
+  created: z.boolean(),
+  evidenceId: z.string().min(1).max(200).optional(),
+})
+export type PrepareResult = z.infer<typeof prepareResultSchema>
+
+/** Input naming one Topic. */
+export const topicInputSchema = z.object({ topicId: sessionIdSchema })
+export type TopicInput = z.infer<typeof topicInputSchema>
+
+/** `attach` frames: `ready` once the Topic agent is resident for this lease, then residency changes. */
+export const attachFrameSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('ready'), topicId: sessionIdSchema, restored: z.boolean() }),
+  z.object({ type: z.literal('state'), residency: z.enum(['resident', 'running']) }),
+])
+export type AttachFrame = z.infer<typeof attachFrameSchema>
+
+/** Preset action identity, such as `explain`. */
+export const presetIdSchema = z.string().min(1).max(64).regex(/^[a-z][a-z0-9-]*$/u)
+
+/** `deliver` input: an explicit preset action with direct-send delivery. */
+export const deliverInputSchema = z.object({
+  topicId: sessionIdSchema,
+  preset: presetIdSchema,
+  evidenceId: z.string().min(1).max(200).optional(),
+  text: z.string().min(1).max(20_000).optional(),
+})
+export type DeliverInput = z.infer<typeof deliverInputSchema>
+
+/** `deliver` result: accepted with the host request id, or a typed refusal. Never retried by the Host. */
+export const deliverResultSchema = z.discriminatedUnion('accepted', [
+  z.object({ accepted: z.literal(true), requestId: z.string().min(1).max(200) }),
+  z.object({ accepted: z.literal(false), reason: z.enum(['running', 'unavailable', 'unknown-preset']) }),
+])
+export type DeliverResult = z.infer<typeof deliverResultSchema>
+
+/** `rename` input. */
+export const renameInputSchema = z.object({ topicId: sessionIdSchema, title: titleSchema.regex(/\S/u) })
+export type RenameInput = z.infer<typeof renameInputSchema>
+
+/** `archive` input. */
+export const archiveInputSchema = z.object({ topicId: sessionIdSchema, archived: z.boolean() })
+export type ArchiveInput = z.infer<typeof archiveInputSchema>
+
+/** Result of `rename` and `archive`: the updated catalog row. */
+export const topicResultSchema = z.object({ topic: topicSummarySchema })
+export type TopicResult = z.infer<typeof topicResultSchema>
+
+/** `delete` input: `confirm` must repeat the exact Topic id. */
+export const deleteInputSchema = z.object({ topicId: sessionIdSchema, confirm: sessionIdSchema })
+export type DeleteInput = z.infer<typeof deleteInputSchema>
+
+/** `delete` result. */
+export const deleteResultSchema = z.object({ deleted: z.literal(true) })
+export type DeleteResult = z.infer<typeof deleteResultSchema>
