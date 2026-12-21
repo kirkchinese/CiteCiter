@@ -1,0 +1,243 @@
+/**
+ * Placement: flow in regions, grid cells, absolute positions, relative placement and `near` labels, followed by
+ * deterministic repair (push flow elements down past collisions, continue an overflowing region on the next panel,
+ * clamp into the panel). Repairs are reported as warnings, never errors.
+ */
+import type { Anchor, Dir8, Id, PlacementSpec, Rect } from '../protocol/types.ts'
+import { BOARD_H, BOARD_W, EDGE, panelOf, panelRect, parseCells } from './grid.ts'
+import { bottom, center, overlapRatio, right } from '../util/rect.ts'
+import { besideRect } from '../engine/build-graphics.ts'
+
+/** Content boxes may overlap other content by at most 4% of the smaller area. */
+export const OVERLAP_LIMIT = 0.04
+export const DIR_ORDER: readonly Dir8[] = ['ne', 'e', 'se', 's', 'sw', 'w', 'nw', 'n']
+
+export interface Obstacle { readonly id: Id; readonly box: Rect }
+
+export interface PlaceEnv {
+  regionRect(name: string): { readonly rect: Rect; readonly panel: number; readonly base: string } | null
+  readonly main: string
+  /** Current flow cursor (y) of a region key such as "main@1". */
+  cursor(key: string): number | undefined
+  /** Content boxes that new content must not cover. */
+  obstacles(exclude: ReadonlySet<Id>): readonly Obstacle[]
+  /** Annotation boxes labels should avoid. */
+  annotations(exclude: ReadonlySet<Id>): readonly Obstacle[]
+  liveBox(id: Id): Rect | undefined
+  /** Panel the camera currently shows. */
+  readonly panel: number
+}
+
+export interface PlaceRequest {
+  readonly spec: PlacementSpec
+  readonly natural: (maxW: number, maxH: number) => readonly [number, number]
+  /** Gap below flow elements. */
+  readonly gap: number
+  readonly exclude: ReadonlySet<Id>
+  readonly label: string
+  /** Resolved `near` target rect and a preferred direction (polygon side normal). */
+  readonly near?: { readonly rect: Rect; readonly preferred?: Dir8 }
+  /** Region used when the spec names none (title-like defaults). */
+  readonly region?: string
+}
+
+export interface Placed {
+  readonly box: Rect
+  readonly panel: number
+  /** Flow region key ("main@1") when placed by flow. */
+  readonly flow?: string
+  readonly warnings: readonly string[]
+  /** Set when an overflowing region continued on another panel. */
+  readonly pannedTo?: number
+}
+
+const regionKey = (base: string, panel: number) => `${base}@${panel}`
+
+function collider(box: Rect, obstacles: readonly Obstacle[]): Obstacle | null {
+  let best: Obstacle | null = null
+  for (const o of obstacles) {
+    if (overlapRatio(box, o.box) > OVERLAP_LIMIT && (best === null || bottom(o.box) > bottom(best.box))) best = o
+  }
+  return best
+}
+
+export function clampToPanel(box: Rect, panel: number): { readonly box: Rect; readonly moved: boolean } {
+  const p = panelRect(panel)
+  let [x, y] = box
+  const [, , w, h] = box
+  const x0 = p[0] + EDGE
+  const x1 = p[0] + p[2] - EDGE
+  const y0 = EDGE
+  const y1 = BOARD_H - EDGE
+  if (x + w > x1) x = x1 - w
+  if (x < x0) x = x0
+  if (y + h > y1) y = y1 - h
+  if (y < y0) y = y0
+  return { box: [x, y, w, h], moved: Math.abs(x - box[0]) > 0.5 || Math.abs(y - box[1]) > 0.5 }
+}
+
+function anchored(pos: readonly [number, number], anchor: Anchor, w: number, h: number): Rect {
+  const [x, y] = pos
+  switch (anchor) {
+    case 'center': return [x - w / 2, y - h / 2, w, h]
+    case 'top': return [x - w / 2, y, w, h]
+    case 'bottom': return [x - w / 2, y - h, w, h]
+    case 'left': return [x, y - h / 2, w, h]
+    case 'right': return [x - w, y - h / 2, w, h]
+    case 'topLeft': return [x, y, w, h]
+    case 'topRight': return [x - w, y, w, h]
+    case 'bottomLeft': return [x, y - h, w, h]
+    case 'bottomRight': return [x - w, y - h, w, h]
+  }
+}
+
+function alignX(align: PlacementSpec['align'], x: number, width: number, w: number): number {
+  return align === 'center' ? x + (width - w) / 2 : align === 'end' ? x + width - w : x
+}
+
+function flowPlace(env: PlaceEnv, req: PlaceRequest, regionName: string, warnings: string[]): Placed {
+  const resolved = env.regionRect(regionName)
+  if (resolved === null) throw new PlacementError(`region "${regionName}" does not exist`)
+  let panel = resolved.panel
+  let region = resolved.rect
+  const base = resolved.base
+  let pannedTo: number | undefined
+  const obstacles = env.obstacles(req.exclude)
+  for (let guard = 0; guard < 8; guard += 1) {
+    const key = regionKey(base, panel)
+    const top = env.cursor(key) ?? region[1]
+    const maxH = Math.max(80, bottom(region) - top)
+    const [w, h] = req.natural(req.spec.w ?? region[2], maxH)
+    let y = top
+    const x = alignX(req.spec.align, region[0], region[2], Math.min(w, region[2]))
+    for (let k = 0; k < 40; k += 1) {
+      const hit = collider([x, y, w, h], obstacles)
+      if (hit === null) break
+      y = bottom(hit.box) + req.gap
+    }
+    const empty = env.cursor(key) === undefined || env.cursor(key) === region[1]
+    if (y + h <= bottom(region) + 1 || (empty && y === region[1])) {
+      if (y + h > bottom(region) + 1) warnings.push(`${req.label} is taller than region ${base}`)
+      return { box: [x, y, w, h], panel, flow: key, warnings, ...(pannedTo === undefined ? {} : { pannedTo }) }
+    }
+    if (panel >= 8) {
+      warnings.push(`${req.label} does not fit in region ${base}; placed below its content`)
+      return { box: [x, y, w, h], panel, flow: key, warnings }
+    }
+    panel += 1
+    const next = env.regionRect(`${base}@${panel}`)
+    if (next === null) break
+    region = next.rect
+    pannedTo = panel
+    warnings.push(`region ${base} is full; ${req.label} continues on panel ${panel} (camera pans)`)
+  }
+  throw new PlacementError(`no room for ${req.label}`)
+}
+
+export class PlacementError extends Error {}
+
+/** Resolve a placement. @throws PlacementError for unknown regions or references. */
+export function place(env: PlaceEnv, req: PlaceRequest): Placed {
+  const s = req.spec
+  const warnings: string[] = []
+  const finish = (box: Rect, panel: number, push?: 'down' | 'up' | 'right' | 'left'): Placed => {
+    let b = box
+    if (push !== undefined) {
+      const obstacles = env.obstacles(req.exclude)
+      for (let k = 0; k < 40; k += 1) {
+        const hit = collider(b, obstacles)
+        if (hit === null) break
+        if (k === 0) warnings.push(`${req.label} moved to avoid ${hit.id}`)
+        if (push === 'down') b = [b[0], bottom(hit.box) + 16, b[2], b[3]]
+        else if (push === 'up') b = [b[0], hit.box[1] - 16 - b[3], b[2], b[3]]
+        else if (push === 'right') b = [right(hit.box) + 16, b[1], b[2], b[3]]
+        else b = [hit.box[0] - 16 - b[2], b[1], b[2], b[3]]
+      }
+    } else {
+      const hit = collider(b, env.obstacles(req.exclude))
+      if (hit !== null) warnings.push(`${req.label} overlaps ${hit.id}`)
+    }
+    const clamped = clampToPanel(b, panel)
+    if (clamped.moved) warnings.push(`${req.label} was moved inside the board`)
+    return { box: clamped.box, panel, warnings }
+  }
+  if (s.cells !== undefined) {
+    const cells = parseCells(s.cells)
+    if (cells === null) throw new PlacementError(`cells "${s.cells}" are not like "B2:H4"`)
+    const [w, h] = req.natural(s.w ?? cells.rect[2], s.h ?? cells.rect[3])
+    const x = alignX(s.align, cells.rect[0], cells.rect[2], Math.min(w, cells.rect[2]))
+    if (h > cells.rect[3] + 1) warnings.push(`${req.label} is taller than cells ${s.cells}`)
+    return finish([x, cells.rect[1], w, h], cells.panel)
+  }
+  if (s.pos !== undefined) {
+    const panel = Math.max(1, Math.floor(s.pos[0] / BOARD_W) + 1)
+    const p = panelRect(panel)
+    const [w, h] = req.natural(s.w ?? Math.max(120, p[0] + p[2] - EDGE - s.pos[0]), s.h ?? BOARD_H)
+    return finish(anchored(s.pos, s.anchor ?? 'topLeft', w, h), panel)
+  }
+  const relative = s.below !== undefined ? 'below' : s.above !== undefined ? 'above' : s.rightOf !== undefined ? 'rightOf' : s.leftOf !== undefined ? 'leftOf' : null
+  if (relative !== null) {
+    const refId = (s.below ?? s.above ?? s.rightOf ?? s.leftOf)!
+    const ref = env.liveBox(refId)
+    if (ref === undefined) throw new PlacementError(`${relative} "${refId}" is not on the board`)
+    const gap = s.gap ?? 24
+    const panel = panelOf(ref)
+    const p = panelRect(panel)
+    if (relative === 'below' || relative === 'above') {
+      const region = [...['main', 'side', 'left', 'right', 'title', 'a', 'b', 'c', 'd']].map(n => env.regionRect(`${n}@${panel}`)).find(r => r !== null && center(ref)[0] >= r.rect[0] && center(ref)[0] <= right(r.rect))
+      const span = region?.rect ?? [p[0] + EDGE, 0, p[2] - 2 * EDGE, BOARD_H]
+      const maxW = s.w ?? Math.max(120, right(span) - (s.align === 'center' || s.align === 'end' ? span[0] : ref[0]))
+      const [w, h] = req.natural(maxW, BOARD_H)
+      const x = s.align === 'center' ? ref[0] + (ref[2] - w) / 2 : s.align === 'end' ? right(ref) - w : ref[0]
+      const y = relative === 'below' ? bottom(ref) + gap : ref[1] - gap - h
+      return finish([x, y, w, h], panel, relative === 'below' ? 'down' : 'up')
+    }
+    const maxW = s.w ?? Math.max(120, relative === 'rightOf' ? right(p) - EDGE - right(ref) - gap : ref[0] - gap - p[0] - EDGE)
+    const [w, h] = req.natural(maxW, BOARD_H)
+    const x = relative === 'rightOf' ? right(ref) + gap : ref[0] - gap - w
+    const y = s.align === 'center' ? ref[1] + (ref[3] - h) / 2 : s.align === 'end' ? bottom(ref) - h : ref[1]
+    return finish([x, y, w, h], panel, relative === 'rightOf' ? 'right' : 'left')
+  }
+  if (req.near !== undefined) {
+    const [w, h] = req.natural(s.w ?? 600, s.h ?? 300)
+    const target = req.near.rect
+    const panel = panelOf(target)
+    const gap = s.gap ?? 10
+    const dirs: Dir8[] = s.dir !== undefined ? [s.dir] : req.near.preferred !== undefined ? [req.near.preferred, ...DIR_ORDER.filter(d => d !== req.near?.preferred)] : [...DIR_ORDER]
+    const obstacles = [...env.obstacles(req.exclude), ...env.annotations(req.exclude)]
+    let best: { box: Rect; score: number; dir: Dir8 } | null = null
+    for (const dir of dirs) {
+      const candidate = clampToPanel(besideRect(target, dir, w, h, gap), panel).box
+      let score = 0
+      for (const o of obstacles) score += overlapRatio(candidate, o.box)
+      if (s.dir === undefined && overlapRatio(candidate, target) > 0.35) score += 1
+      if (best === null || score < best.score - 1e-9) best = { box: candidate, score, dir }
+      if (score <= OVERLAP_LIMIT) break
+    }
+    if (best !== null && best.score > OVERLAP_LIMIT && s.dir !== undefined) {
+      // A fixed direction moves the label further out instead of turning it.
+      for (let extra = 12; extra <= 72; extra += 12) {
+        const candidate = clampToPanel(besideRect(target, s.dir, w, h, gap + extra), panel).box
+        let score = 0
+        for (const o of obstacles) score += overlapRatio(candidate, o.box)
+        if (score < best.score) best = { box: candidate, score, dir: s.dir }
+        if (score <= OVERLAP_LIMIT) break
+      }
+    }
+    if (best !== null && s.dir === undefined && best.dir !== dirs[0]) warnings.push(`${req.label} placed ${best.dir} of its target to stay clear`)
+    if (best !== null && best.score > OVERLAP_LIMIT) warnings.push(`${req.label} overlaps nearby content`)
+    return { box: best!.box, panel, warnings }
+  }
+  const regionName = s.in ?? req.region ?? env.main
+  const named = /@\d$/u.test(regionName) ? regionName : `${regionName}@${env.panel}`
+  return flowPlace(env, req, named, warnings)
+}
+
+/** Nearest of the 8 directions to a vector (y down). */
+export function dirOf(dx: number, dy: number): Dir8 {
+  const a = Math.atan2(dy, dx) * 180 / Math.PI
+  const dirs: Dir8[] = ['e', 'se', 's', 'sw', 'w', 'nw', 'n', 'ne']
+  return dirs[((Math.round(a / 45) % 8) + 8) % 8]!
+}
+
+export { BOARD_W, BOARD_H }

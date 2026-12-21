@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Citer lecture engine demo</title>
+    <style>
+      body { margin: 0; background: #f4f4f2; color: #1f2430; font: 14px/22px system-ui, "Microsoft YaHei", sans-serif; }
+      main { max-width: 1120px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+      header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      header button, header select { height: 28px; border: 0.5px solid #c9ccd3; border-radius: 8px; background: #fff; padding: 0 10px; font: inherit; font-size: 13px; cursor: pointer; }
+      header button[aria-pressed="true"] { background: #1f2430; color: #fff; }
+      .meta { color: #5b6170; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

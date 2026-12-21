@@ -1,0 +1,537 @@
+/**
+ * Builders for graphic elements: shapes, axes, plots, geometric constructions, the SVG subset, images and the
+ * annotation elements created by `mark` and `arrow`. Geometry is computed in board units, then localized to the box.
+ */
+import type { AxesSpec, ColorToken, Dir8, Rect, Vec2 } from '../protocol/types.ts'
+import type { FrameMap, GeoValue, Glyph, GlyphRun, Ink, InkColor } from './model.ts'
+import { type Seg, arcSegs, arrowheadSegs, braceSegs, ellipseSegs, flatten, fmt, parsePath, pathBounds, pathToD, polylineSegs, rectSegs, transformPath, translate } from '../util/path.ts'
+import { compileExpression } from '../util/expr.ts'
+import { angleDegrees, clipLine } from '../geometry/geo.ts'
+import type { SvgDoc } from '../geometry/svg-subset.ts'
+import { cssToToken, parseCssColor } from '../util/colors.ts'
+import { BASELINE, LINE_HEIGHT, advance, writeMs } from '../text/metrics.ts'
+import { center, unionAll } from '../util/rect.ts'
+import type { Built, Sizer } from './build-text.ts'
+
+/** Ink in board coordinates before localization. */
+export type BoardInk = Ink
+
+const DRAW_MS_PER_UNIT = 0.6
+
+export function strokeInk(segs: readonly Seg[], width: number, color: InkColor, extra: { readonly dash?: boolean; readonly fill?: InkColor; readonly fillAlpha?: number; readonly part?: string } = {}): Ink {
+  const length = flatten(segs).length
+  return { t: 'stroke', d: pathToD(segs), length, width, color, ms: length * DRAW_MS_PER_UNIT, ...(extra.dash === true ? { dash: true } : {}), ...(extra.fill === undefined ? {} : { fill: extra.fill, fillAlpha: extra.fillAlpha ?? 0.22 }), ...(extra.part === undefined ? {} : { part: extra.part }) }
+}
+
+export function fillInk(segs: readonly Seg[], color: InkColor, alpha?: number): Ink {
+  return { t: 'fill', d: pathToD(segs), color, ms: 60, ...(alpha === undefined ? {} : { alpha }) }
+}
+
+/** A single-line label as a glyph run with its baseline-left origin chosen so the label box sits at `box`. */
+export function labelRun(text: string, size: number, color: InkColor, x: number, top: number): { readonly run: GlyphRun; readonly box: Rect } {
+  const glyphs: Glyph[] = []
+  let w = 0
+  let o = 0
+  for (const ch of text) {
+    const a = advance(ch, 'hand') * size
+    glyphs.push({ ch, x: w, w: a, o })
+    w += a
+    o += ch.length
+  }
+  return { run: { font: 'hand', size, x, y: top + BASELINE * size, glyphs, color }, box: [x, top, w, LINE_HEIGHT * size] }
+}
+
+export function labelSize(text: string, size: number): readonly [number, number] {
+  let w = 0
+  for (const ch of text) w += advance(ch, 'hand') * size
+  return [w, LINE_HEIGHT * size]
+}
+
+/** Place a w×h label next to an anchor rect in a direction, `gap` units away. */
+export function besideRect(anchor: Rect, dir: Dir8, w: number, h: number, gap: number): Rect {
+  const [cx, cy] = center(anchor)
+  const r = anchor[0] + anchor[2]
+  const b = anchor[1] + anchor[3]
+  switch (dir) {
+    case 'n': return [cx - w / 2, anchor[1] - gap - h, w, h]
+    case 's': return [cx - w / 2, b + gap, w, h]
+    case 'e': return [r + gap, cy - h / 2, w, h]
+    case 'w': return [anchor[0] - gap - w, cy - h / 2, w, h]
+    case 'ne': return [r + gap * 0.5, anchor[1] - h + gap * 0.2, w, h]
+    case 'nw': return [anchor[0] - gap * 0.5 - w, anchor[1] - h + gap * 0.2, w, h]
+    case 'se': return [r + gap * 0.5, b - gap * 0.2, w, h]
+    case 'sw': return [anchor[0] - gap * 0.5 - w, b - gap * 0.2, w, h]
+  }
+}
+
+/** Shift board-coordinate ink into element-local coordinates. */
+export function localize(inks: readonly Ink[], dx: number, dy: number): Ink[] {
+  if (dx === 0 && dy === 0) return [...inks]
+  const m = translate(-dx, -dy)
+  return inks.map((ink): Ink => {
+    switch (ink.t) {
+      case 'glyphs': return { ...ink, run: { ...ink.run, x: ink.run.x - dx, y: ink.run.y - dy } }
+      case 'stroke': return { ...ink, d: pathToD(transformPath(parsePath(ink.d), m)) }
+      case 'fill': return { ...ink, d: pathToD(transformPath(parsePath(ink.d), m)) }
+      case 'image': return { ...ink, rect: [ink.rect[0] - dx, ink.rect[1] - dy, ink.rect[2], ink.rect[3]] }
+      case 'placeholder': return { ...ink, rect: [ink.rect[0] - dx, ink.rect[1] - dy, ink.rect[2], ink.rect[3]] }
+    }
+  })
+}
+
+/** Bounds of board-coordinate ink. */
+export function inkBounds(inks: readonly Ink[]): Rect | null {
+  const rects: Rect[] = []
+  for (const ink of inks) {
+    if (ink.t === 'glyphs') {
+      const run = ink.run
+      const last = run.glyphs[run.glyphs.length - 1]
+      if (last === undefined) continue
+      const first = run.glyphs[0]!
+      rects.push([run.x + first.x, run.y - BASELINE * run.size, last.x + last.w - first.x, LINE_HEIGHT * run.size])
+    } else if (ink.t === 'stroke' || ink.t === 'fill') {
+      const b = pathBounds(parsePath(ink.d))
+      const pad = ink.t === 'stroke' ? ink.width / 2 + 1 : 0
+      rects.push([b[0] - pad, b[1] - pad, b[2] + 2 * pad, b[3] + 2 * pad])
+    } else rects.push(ink.rect)
+  }
+  return unionAll(rects)
+}
+
+// ---------------------------------------------------------------- frames (axes)
+
+function niceStep(span: number): number {
+  const raw = span / 8
+  const p = 10 ** Math.floor(Math.log10(raw))
+  const m = raw / p
+  return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p
+}
+
+export function frameToBoard(map: FrameMap, p: Vec2): [number, number] {
+  const [ax, ay, aw, ah] = map.area
+  return [ax + (p[0] - map.x0) / (map.x1 - map.x0) * aw, ay + ah - (p[1] - map.y0) / (map.y1 - map.y0) * ah]
+}
+
+export function boardToFrame(map: FrameMap, p: Vec2): [number, number] {
+  const [ax, ay, aw, ah] = map.area
+  return [map.x0 + (p[0] - ax) / aw * (map.x1 - map.x0), map.y0 + (ay + ah - p[1]) / ah * (map.y1 - map.y0)]
+}
+
+const AXIS_MARGIN = { left: 58, right: 30, top: 30, bottom: 46 }
+
+export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, labelSizePx: number, explicit: { readonly w?: number; readonly h?: number }): Sizer & { readonly frameFor: (box: Rect) => FrameMap } {
+  const [x0, x1] = spec.x.range[0] <= spec.x.range[1] ? spec.x.range : [spec.x.range[1], spec.x.range[0]]
+  const [y0, y1] = spec.y.range[0] <= spec.y.range[1] ? spec.y.range : [spec.y.range[1], spec.y.range[0]]
+  const hidden = spec.hidden === true
+  const m = hidden ? { left: 0, right: 0, top: 0, bottom: 0 } : AXIS_MARGIN
+  const ratio = (y1 - y0) / Math.max(1e-9, x1 - x0)
+  const frameFor = (box: Rect): FrameMap => {
+    let aw = Math.max(10, box[2] - m.left - m.right)
+    let ah = Math.max(10, box[3] - m.top - m.bottom)
+    if (spec.equal === true) {
+      if (ah / aw > ratio) ah = aw * ratio
+      else aw = ah / ratio
+    }
+    return { x0, x1, y0, y1, area: [box[0] + m.left, box[1] + m.top, aw, ah] }
+  }
+  return {
+    frameFor,
+    natural(maxW, maxH) {
+      let w = explicit.w ?? maxW
+      let h = explicit.h ?? Math.min(Number.isFinite(maxH) ? maxH : w * 0.62, w * 0.75)
+      if (spec.equal === true) {
+        const aw = w - m.left - m.right
+        const ah = h - m.top - m.bottom
+        if (ah / aw > ratio) h = aw * ratio + m.top + m.bottom
+        else w = ah / ratio + m.left + m.right
+      }
+      return [Math.ceil(w), Math.ceil(h)]
+    },
+    build(w, h) {
+      const map = frameFor([0, 0, w, h])
+      if (hidden) return { inks: [], parts: {}, text: 'frame', revealMs: 0 }
+      const inks: Ink[] = []
+      const [ax, ay, aw, ah] = map.area
+      const toB = (p: Vec2) => frameToBoard(map, p)
+      const xAxisY = y0 <= 0 && 0 <= y1 ? 0 : y0
+      const yAxisX = x0 <= 0 && 0 <= x1 ? 0 : x0
+      const sx = spec.x.step ?? niceStep(x1 - x0)
+      const sy = spec.y.step ?? niceStep(y1 - y0)
+      const ticks = (lo: number, hi: number, step: number) => {
+        const out: number[] = []
+        const first = Math.ceil(lo / step - 1e-9) * step
+        for (let v = first, k = 0; v <= hi + 1e-9 && k < 60; v += step, k += 1) out.push(Math.round(v / step) * step)
+        return out
+      }
+      const xt = ticks(x0, x1, sx)
+      const yt = ticks(y0, y1, sy)
+      if (spec.grid === true) {
+        for (const v of xt) { const [bx] = toB([v, 0]); inks.push(strokeInk([['M', bx, ay], ['L', bx, ay + ah]], 1.5, 'dim')) }
+        for (const v of yt) { const [, by] = toB([0, v]); inks.push(strokeInk([['M', ax, by], ['L', ax + aw, by]], 1.5, 'dim')) }
+      }
+      const [xa0, xay] = toB([x0, xAxisY])
+      const [xa1] = toB([x1, xAxisY])
+      const [yax, yay0] = toB([yAxisX, y0])
+      const [, yay1] = toB([yAxisX, y1])
+      inks.push(strokeInk([['M', xa0 - 6, xay], ['L', xa1 + 16, xay], ...arrowheadSegs(xa1 + 18, xay, 0, 14)], stroke, color))
+      inks.push(strokeInk([['M', yax, yay0 + 6], ['L', yax, yay1 - 16], ...arrowheadSegs(yax, yay1 - 18, -Math.PI / 2, 14)], stroke, color))
+      const tick = 7
+      for (const v of xt) {
+        const [bx, by] = toB([v, xAxisY])
+        inks.push(strokeInk([['M', bx, by - tick], ['L', bx, by + tick]], 2, color))
+        if (Math.abs(v - yAxisX) < 1e-9 && yAxisX === 0) continue
+        const label = fmt(v)
+        const [lw] = labelSize(label, labelSizePx)
+        const { run } = labelRun(label, labelSizePx, 'dim', bx - lw / 2, by + tick + 2)
+        inks.push({ t: 'glyphs', run, ms: 40 })
+      }
+      for (const v of yt) {
+        const [bx, by] = toB([yAxisX, v])
+        inks.push(strokeInk([['M', bx - tick, by], ['L', bx + tick, by]], 2, color))
+        if (Math.abs(v - xAxisY) < 1e-9 && xAxisY === 0) continue
+        const label = fmt(v)
+        const [lw, lh] = labelSize(label, labelSizePx)
+        const { run } = labelRun(label, labelSizePx, 'dim', bx - tick - 6 - lw, by - lh / 2)
+        inks.push({ t: 'glyphs', run, ms: 40 })
+      }
+      if (xAxisY === 0 && yAxisX === 0) {
+        const [ox, oy] = toB([0, 0])
+        const { run } = labelRun('O', labelSizePx, 'dim', ox - 22, oy + 4)
+        inks.push({ t: 'glyphs', run, ms: 40 })
+      }
+      if (spec.x.label !== undefined) {
+        const { run } = labelRun(spec.x.label, labelSizePx + 4, color, xa1 + 4, xay + 8)
+        inks.push({ t: 'glyphs', run, ms: 45 * spec.x.label.length })
+      }
+      if (spec.y.label !== undefined) {
+        const { run } = labelRun(spec.y.label, labelSizePx + 4, color, yax + 14, yay1 - 30)
+        inks.push({ t: 'glyphs', run, ms: 45 * spec.y.label.length })
+      }
+      return { inks, parts: {}, text: `axes x ${fmt(x0)}..${fmt(x1)}, y ${fmt(y0)}..${fmt(y1)}`, revealMs: 900 }
+    },
+  }
+}
+
+// ---------------------------------------------------------------- plots
+
+/** Sample a function plot or a parametric curve into board-space polylines clipped to the frame. */
+export function samplePlot(map: FrameMap, f: { readonly y?: string; readonly x?: string; readonly yt?: string; readonly t?: readonly [number, number]; readonly domain?: readonly [number, number] }, params: Readonly<Record<string, number>>): { readonly lines: Vec2[][]; readonly samples: number } {
+  const names = Object.keys(params)
+  const lines: Vec2[][] = []
+  let current: Vec2[] = []
+  const ySpan = map.y1 - map.y0
+  const lo = map.y0 - ySpan * 0.02
+  const hi = map.y1 + ySpan * 0.02
+  const N = 240
+  const push = (p: Vec2 | null) => {
+    if (p === null) { if (current.length > 1) lines.push(current); current = []; return }
+    current.push(p)
+  }
+  if (f.y !== undefined) {
+    const expr = compileExpression(f.y, ['x', ...names])
+    const [d0, d1] = f.domain ?? [map.x0, map.x1]
+    let prev: { x: number; y: number } | null = null
+    for (let i = 0; i <= N; i += 1) {
+      const x = d0 + (d1 - d0) * i / N
+      const y = expr.evaluate({ ...params, x })
+      const ok = Number.isFinite(y) && y >= lo && y <= hi
+      if (ok) {
+        if (prev !== null && !(prev.y >= lo && prev.y <= hi) && Number.isFinite(prev.y)) {
+          const edge = prev.y > hi ? hi : lo
+          const t = (edge - prev.y) / (y - prev.y)
+          push(frameToBoard(map, [prev.x + (x - prev.x) * t, edge]))
+        }
+        push(frameToBoard(map, [x, y]))
+      } else {
+        if (prev !== null && prev.y >= lo && prev.y <= hi && Number.isFinite(y)) {
+          const edge = y > hi ? hi : lo
+          const t = (edge - prev.y) / (y - prev.y)
+          push(frameToBoard(map, [prev.x + (x - prev.x) * t, edge]))
+        }
+        push(null)
+      }
+      prev = { x, y }
+    }
+  } else if (f.x !== undefined && f.yt !== undefined && f.t !== undefined) {
+    const ex = compileExpression(f.x, ['t', ...names])
+    const ey = compileExpression(f.yt, ['t', ...names])
+    for (let i = 0; i <= N; i += 1) {
+      const t = f.t[0] + (f.t[1] - f.t[0]) * i / N
+      const x = ex.evaluate({ ...params, t })
+      const y = ey.evaluate({ ...params, t })
+      push(Number.isFinite(x) && Number.isFinite(y) && y >= lo && y <= hi && x >= map.x0 - 1e-9 && x <= map.x1 + 1e-9 ? frameToBoard(map, [x, y]) : null)
+    }
+  }
+  push(null)
+  return { lines, samples: N + 1 }
+}
+
+export function plotInks(lines: readonly Vec2[][], color: ColorToken, width: number, dash: boolean): Ink[] {
+  return lines.map(points => ({ ...strokeInk(polylineSegs(points), width, color, dash ? { dash: true } : {}), ms: 0 }))
+}
+
+// ---------------------------------------------------------------- constructions
+
+export interface GeoDrawStyle {
+  readonly color: ColorToken
+  readonly width: number
+  readonly dash: boolean
+  readonly fill: ColorToken | 'none'
+  readonly labelSize: number
+}
+
+/** Board-space ink for a solved construction (labels excluded). */
+export function geoInks(value: GeoValue, map: FrameMap, style: GeoDrawStyle): { readonly inks: Ink[]; readonly parts: Record<string, Rect>; readonly anchor: Rect } {
+  const toB = (p: Vec2) => frameToBoard(map, p)
+  const parts: Record<string, Rect> = {}
+  switch (value.type) {
+    case 'point': {
+      const [x, y] = toB(value.p)
+      const r = Math.max(5, style.width + 2)
+      return { inks: [fillInk(ellipseSegs(x, y, r, r), style.color)], parts, anchor: [x - r, y - r, 2 * r, 2 * r] }
+    }
+    case 'line': {
+      const clipped = clipLine(value, map.x0, map.x1, map.y0, map.y1)
+      if (clipped === null) return { inks: [], parts, anchor: [toB(value.a)[0], toB(value.a)[1], 1, 1] }
+      const a = toB(clipped[0])
+      const b = toB(clipped[1])
+      return { inks: [strokeInk([['M', a[0], a[1]], ['L', b[0], b[1]]], style.width, style.color, style.dash ? { dash: true } : {})], parts, anchor: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])] }
+    }
+    case 'circle': {
+      const [cx, cy] = toB(value.c)
+      const rx = value.r / (map.x1 - map.x0) * map.area[2]
+      const ry = value.r / (map.y1 - map.y0) * map.area[3]
+      return { inks: [strokeInk(ellipseSegs(cx, cy, rx, ry, -Math.PI / 2), style.width, style.color, { ...(style.dash ? { dash: true } : {}), ...(style.fill === 'none' ? {} : { fill: style.fill }) })], parts, anchor: [cx - rx, cy - ry, 2 * rx, 2 * ry] }
+    }
+    case 'polygon': {
+      const pts = value.points.map(toB)
+      const n = pts.length
+      for (let i = 0; i < n; i += 1) {
+        const a = pts[i]!
+        const b = pts[(i + 1) % n]!
+        const name = value.names[i]! + value.names[(i + 1) % n]!
+        parts[name] = [Math.min(a[0], b[0]) - 6, Math.min(a[1], b[1]) - 6, Math.abs(b[0] - a[0]) + 12, Math.abs(b[1] - a[1]) + 12]
+      }
+      const ink = strokeInk(polylineSegs(pts, true), style.width, style.color, { ...(style.dash ? { dash: true } : {}), ...(style.fill === 'none' ? {} : { fill: style.fill }) })
+      const xs = pts.map(p => p[0])
+      const ys = pts.map(p => p[1])
+      return { inks: [ink], parts, anchor: [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)] }
+    }
+    case 'angle': {
+      const v = toB(value.vertex)
+      const a = toB(value.a)
+      const b = toB(value.b)
+      const a1 = Math.atan2(a[1] - v[1], a[0] - v[0])
+      let a2 = Math.atan2(b[1] - v[1], b[0] - v[0])
+      let delta = a2 - a1
+      while (delta > Math.PI) delta -= Math.PI * 2
+      while (delta < -Math.PI) delta += Math.PI * 2
+      a2 = a1 + delta
+      const degrees = angleDegrees(value)
+      if (Math.abs(degrees - 90) < 0.5) {
+        const s = 24
+        const p1: Vec2 = [v[0] + Math.cos(a1) * s, v[1] + Math.sin(a1) * s]
+        const p2: Vec2 = [v[0] + Math.cos(a2) * s, v[1] + Math.sin(a2) * s]
+        const p3: Vec2 = [p1[0] + Math.cos(a2) * s, p1[1] + Math.sin(a2) * s]
+        return { inks: [strokeInk(polylineSegs([p1, p3, p2]), Math.max(2, style.width - 1), style.color)], parts, anchor: [Math.min(v[0], p3[0]), Math.min(v[1], p3[1]), Math.abs(p3[0] - v[0]) + 1, Math.abs(p3[1] - v[1]) + 1] }
+      }
+      const r = 36
+      const segs = arcSegs(v[0], v[1], r, r, a1, a2)
+      const mid = (a1 + a2) / 2
+      return { inks: [strokeInk(segs, Math.max(2, style.width - 1), style.color)], parts, anchor: [v[0] + Math.cos(mid) * r - 4, v[1] + Math.sin(mid) * r - 4, 8, 8] }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- SVG subset
+
+export function svgSizer(doc: SvgDoc, legacy: boolean, defaultColor: ColorToken, explicit: { readonly w?: number; readonly h?: number }): Sizer {
+  const [vx, vy, vw, vh] = doc.viewBox
+  return {
+    natural(maxW, maxH) {
+      if (explicit.w !== undefined && explicit.h !== undefined) return [explicit.w, explicit.h]
+      const capH = Number.isFinite(maxH) ? maxH : 480
+      const k = Math.min((explicit.w ?? maxW) / vw, (explicit.h ?? capH) / vh, 1.6)
+      return [Math.ceil(vw * k), Math.ceil(vh * k)]
+    },
+    build(w, h) {
+      const k = Math.min(w / vw, h / vh)
+      const ox = (w - vw * k) / 2 - vx * k
+      const oy = (h - vh * k) / 2 - vy * k
+      const m: [number, number, number, number, number, number] = [k, 0, 0, k, ox, oy]
+      const color = (css: string | null): InkColor | null => {
+        if (css === null) return null
+        if (legacy) {
+          const rgb = parseCssColor(css)
+          if (rgb !== null) return `#${rgb.map(c => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('')}`
+        }
+        return cssToToken(css) ?? defaultColor
+      }
+      const inks: Ink[] = []
+      let ms = 0
+      for (const item of doc.items) {
+        if (item.kind === 'text') {
+          const fill = color(item.fill) ?? defaultColor
+          const size = Math.max(14, (item.size ?? 16) * k)
+          const tx = (item.x ?? 0) * k + ox
+          const ty = (item.y ?? 0) * k + oy
+          const glyphs: Glyph[] = []
+          let x = 0
+          for (const ch of item.text ?? '') { const a = advance(ch, 'hand') * size; glyphs.push({ ch, x, w: a }); x += a }
+          const shift = item.anchor === 'middle' ? -x / 2 : item.anchor === 'end' ? -x : 0
+          const run: GlyphRun = { font: 'hand', size, x: tx + shift, y: ty, glyphs, color: fill }
+          const t = glyphs.reduce((s, g) => s + writeMs(g.ch), 0)
+          inks.push({ t: 'glyphs', run, ms: t })
+          ms += t
+          continue
+        }
+        const segs = transformPath(item.segs ?? [], m)
+        const stroke = color(item.stroke)
+        const fill = color(item.fill)
+        const width = Math.max(1.5, item.width * k)
+        if (stroke !== null) {
+          const ink = strokeInk(segs, width, stroke, { ...(item.dash ? { dash: true } : {}), ...(fill !== null ? { fill, fillAlpha: legacy ? 1 : 0.25 } : {}) })
+          inks.push(ink)
+          ms += ink.ms
+          if (item.arrowEnd) {
+            const flat = flatten(segs)
+            const last = flat.lines[flat.lines.length - 1]
+            if (last !== undefined && last.xs.length > 1) {
+              const n = last.xs.length
+              const angle = Math.atan2(last.ys[n - 1]! - last.ys[n - 2]!, last.xs[n - 1]! - last.xs[n - 2]!)
+              inks.push(strokeInk(arrowheadSegs(last.xs[n - 1]!, last.ys[n - 1]!, angle, Math.max(10, width * 3)), width, stroke))
+            }
+          }
+        } else if (fill !== null) {
+          inks.push(fillInk(segs, fill, legacy ? 1 : 0.85))
+          ms += 120
+        }
+      }
+      return { inks, parts: {}, text: 'svg drawing', revealMs: ms }
+    },
+  }
+}
+
+// ---------------------------------------------------------------- images
+
+export function imageSizer(asset: string, width: number, height: number, fit: 'contain' | 'cover', explicit: { readonly w?: number; readonly h?: number }): Sizer {
+  return {
+    natural(maxW, maxH) {
+      if (explicit.w !== undefined && explicit.h !== undefined) return [explicit.w, explicit.h]
+      const capH = Number.isFinite(maxH) ? maxH : 600
+      const k = Math.min((explicit.w ?? maxW) / width, (explicit.h ?? capH) / height, 1.5)
+      return [Math.ceil(width * k), Math.ceil(height * k)]
+    },
+    build(w, h) {
+      const k = fit === 'cover' ? Math.max(w / width, h / height) : Math.min(w / width, h / height)
+      const iw = width * k
+      const ih = height * k
+      const rect: Rect = [(w - iw) / 2, (h - ih) / 2, iw, ih]
+      return { inks: [{ t: 'image', asset, rect, ms: 300 }], parts: {}, text: `image ${asset}`, revealMs: 300 }
+    },
+  }
+}
+
+export function placeholderBuilt(label: string, w: number, h: number): Built {
+  return { inks: [{ t: 'placeholder', rect: [0, 0, w, h], label, ms: 300 }], parts: {}, text: label, revealMs: 300 }
+}
+
+// ---------------------------------------------------------------- shapes, marks and arrows (board space)
+
+export interface ShapeOut {
+  readonly inks: Ink[]
+  /** Anchor geometry for labels and targets (board). */
+  readonly anchor: Rect
+  readonly trail?: Vec2[]
+}
+
+export function shapePaths(kind: string, points: readonly Vec2[], box: Rect | null, r: number | undefined, d: string | undefined): { readonly segs: Seg[]; readonly closed: boolean; readonly filled: boolean } {
+  switch (kind) {
+    case 'line': case 'arrow': case 'doubleArrow': case 'polyline':
+      return { segs: polylineSegs(points), closed: false, filled: false }
+    case 'polygon': return { segs: polylineSegs(points, true), closed: true, filled: false }
+    case 'rect': {
+      if (points.length >= 2) {
+        const [a, b] = [points[0]!, points[1]!]
+        return { segs: rectSegs(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])), closed: true, filled: false }
+      }
+      const bx = box ?? [0, 0, 240, 160]
+      return { segs: rectSegs(bx[0], bx[1], bx[2], bx[3]), closed: true, filled: false }
+    }
+    case 'circle': {
+      if (points.length >= 1) { const rr = r ?? 60; return { segs: ellipseSegs(points[0]![0], points[0]![1], rr, rr), closed: true, filled: false } }
+      const bx = box ?? [0, 0, 120, 120]
+      return { segs: ellipseSegs(bx[0] + bx[2] / 2, bx[1] + bx[3] / 2, bx[2] / 2, bx[3] / 2), closed: true, filled: false }
+    }
+    case 'ellipse': {
+      const bx = box ?? (points.length >= 1 ? [points[0]![0] - 120, points[0]![1] - 75, 240, 150] : [0, 0, 240, 150])
+      return { segs: ellipseSegs(bx[0] + bx[2] / 2, bx[1] + bx[3] / 2, bx[2] / 2, bx[3] / 2), closed: true, filled: false }
+    }
+    case 'path': return { segs: parsePath(d ?? 'M0 0'), closed: (d ?? '').toUpperCase().includes('Z'), filled: false }
+    case 'brace': {
+      const [a, b] = points.length >= 2 ? [points[0]!, points[1]!] : [[0, 0] as Vec2, [200, 0] as Vec2]
+      return { segs: braceSegs(a[0], a[1], b[0], b[1], -Math.max(16, Math.min(40, Math.hypot(b[0] - a[0], b[1] - a[1]) * 0.08))), closed: false, filled: false }
+    }
+    case 'dot': {
+      const p = points[0] ?? (box === null ? [0, 0] as Vec2 : center(box))
+      const rr = r ?? 7
+      return { segs: ellipseSegs(p[0], p[1], rr, rr), closed: true, filled: true }
+    }
+    default: return { segs: polylineSegs(points), closed: false, filled: false }
+  }
+}
+
+/** End tangent of a path (radians) and its end point. */
+export function endTangent(segs: readonly Seg[], atStart = false): { readonly x: number; readonly y: number; readonly angle: number } {
+  const flat = flatten(segs)
+  const line = atStart ? flat.lines[0] : flat.lines[flat.lines.length - 1]
+  if (line === undefined || line.xs.length < 2) return { x: 0, y: 0, angle: 0 }
+  if (atStart) return { x: line.xs[0]!, y: line.ys[0]!, angle: Math.atan2(line.ys[0]! - line.ys[1]!, line.xs[0]! - line.xs[1]!) }
+  const n = line.xs.length
+  return { x: line.xs[n - 1]!, y: line.ys[n - 1]!, angle: Math.atan2(line.ys[n - 1]! - line.ys[n - 2]!, line.xs[n - 1]! - line.xs[n - 2]!) }
+}
+
+/** Sampled points of a path (trace trails). */
+export function trailOf(segs: readonly Seg[]): Vec2[] {
+  const flat = flatten(segs)
+  const out: Vec2[] = []
+  for (const line of flat.lines) for (let i = 0; i < line.xs.length; i += 1) out.push([line.xs[i]!, line.ys[i]!])
+  return out
+}
+
+export type MarkKind = 'underline' | 'circle' | 'box' | 'highlight' | 'strike' | 'check' | 'cross' | 'brace'
+
+/** Annotation ink around a board rect. */
+export function markInks(kind: MarkKind, r: Rect, color: ColorToken, width: number): { readonly inks: Ink[]; readonly labelAnchor: Rect; readonly labelDir: Dir8 } {
+  const [x, y, w, h] = r
+  const right = x + w
+  const bottom = y + h
+  switch (kind) {
+    case 'underline': {
+      const yy = bottom + 6
+      return { inks: [strokeInk([['M', x - 4, yy + 1], ['Q', x + w * 0.5, yy + 5, right + 4, yy - 1]], width, color)], labelAnchor: [x, yy, w, 4], labelDir: 's' }
+    }
+    case 'circle': {
+      const rx = w / 2 + Math.max(8, Math.min(18, h * 0.16)) + w * 0.03
+      const ry = h / 2 + Math.max(6, Math.min(14, h * 0.12))
+      const [cx, cy] = center(r)
+      return { inks: [strokeInk(ellipseSegs(cx, cy, rx, ry, -Math.PI * 0.8), width, color)], labelAnchor: [cx - rx, cy - ry, 2 * rx, 2 * ry], labelDir: 'ne' }
+    }
+    case 'box': return { inks: [strokeInk(rectSegs(x - 8, y - 6, w + 16, h + 12), width, color)], labelAnchor: [x - 8, y - 6, w + 16, h + 12], labelDir: 'ne' }
+    case 'highlight': return { inks: [fillInk(rectSegs(x - 4, y + h * 0.08, w + 8, h * 0.88), color, 0.3)], labelAnchor: r, labelDir: 'ne' }
+    case 'strike': return { inks: [strokeInk([['M', x - 6, y + h * 0.55], ['L', right + 6, y + h * 0.45]], width, color)], labelAnchor: r, labelDir: 'e' }
+    case 'check': {
+      const s = Math.max(24, Math.min(60, h))
+      const bx = right + 12
+      const by = y + h / 2
+      return { inks: [strokeInk([['M', bx, by], ['L', bx + s * 0.35, by + s * 0.35], ['L', bx + s, by - s * 0.45]], width + 1, color)], labelAnchor: [bx, by - s * 0.45, s, s * 0.8], labelDir: 'e' }
+    }
+    case 'cross': {
+      return { inks: [strokeInk([['M', x - 4, y - 2], ['L', right + 4, bottom + 2], ['M', right + 4, y - 2], ['L', x - 4, bottom + 2]], width, color)], labelAnchor: r, labelDir: 'e' }
+    }
+    case 'brace': {
+      const depth = Math.max(14, Math.min(34, w * 0.08))
+      return { inks: [strokeInk(braceSegs(x, bottom + 8, right, bottom + 8, -depth), width, color)], labelAnchor: [x, bottom + 8, w, depth], labelDir: 's' }
+    }
+  }
+}

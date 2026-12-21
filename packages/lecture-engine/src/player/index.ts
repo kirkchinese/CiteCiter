@@ -1,0 +1,572 @@
+/**
+ * Lecture player (`@citeciter/lecture-engine/player`): the main-thread clock and state machine. It owns play, pause,
+ * seek, step and rate; holds at `wait`/`check` beats (waiting-student) and at the end of a lecture still being written
+ * (waiting-teacher); schedules optional narration audio per beat with cue-time alignment; and publishes low-frequency
+ * snapshots (≤10 Hz) for UI. Rendering happens in the render host (worker or inline); no animation frames run here.
+ * Paused, ended or hidden: no timers.
+ */
+import type { BeatTiming, CheckSpec, Id } from '../protocol/types.ts'
+import type { Motion } from '../engine/frame.ts'
+import { type FeedCall, type FeedScene, type LiveBeat, LectureFeed } from './feed.ts'
+import { retimeBeat } from '../engine/timeline.ts'
+import { narrationTiming } from '../timing/narration.ts'
+import type { RendererChannel } from '../worker/client.ts'
+import type { FromHost, HostStats } from '../worker/protocol.ts'
+import type { LegacyBoardCall } from '../legacy/v4.ts'
+
+export type PlayerState = 'idle' | 'buffering' | 'playing' | 'paused' | 'waiting-student' | 'waiting-teacher' | 'ended'
+
+export interface PlayerBeatInfo {
+  readonly scene: number
+  readonly sceneId: Id
+  readonly beat: Id
+  readonly index: number
+  /** Narration without cue marks. */
+  readonly text: string
+  readonly cues: readonly { readonly name: string; readonly offset: number }[]
+}
+
+/** Narration prepared for one beat (TTS or a system voice). */
+export interface PreparedNarration {
+  readonly sayMs: number
+  /** Cue times when known; missing cues scale proportionally from canonical timing. */
+  readonly cues?: Readonly<Record<string, number>>
+  readonly words?: readonly (readonly [number, number])[]
+  readonly source?: 'tts' | 'system-voice'
+  /** Start audio `offsetMs` into the narration at a playback rate. */
+  start(offsetMs: number, rate: number): void
+  stop(): void
+}
+
+/** Optional narration provider (the plugin's TTS bridge). Nothing is synthesized unless the player asks. */
+export interface NarrationSource {
+  prepare(beat: PlayerBeatInfo, signal: AbortSignal): Promise<PreparedNarration | null>
+}
+
+export interface PlayerSnapshot {
+  readonly state: PlayerState
+  readonly t: number
+  readonly duration: number
+  readonly rate: number
+  readonly motion: Motion
+  /** The host is still writing this lecture (provisional beats or an open stream). */
+  readonly live: boolean
+  readonly scene: { readonly index: number; readonly id: Id; readonly title: string } | null
+  readonly beat: { readonly index: number; readonly id: Id; readonly count: number; readonly chapter?: string } | null
+  /** Current sentence of the narration and the spoken part of it (karaoke). */
+  readonly caption: { readonly text: string; readonly spoken: number } | null
+  readonly check: CheckSpec | null
+  readonly ticks: readonly { readonly t: number; readonly id: Id; readonly chapter?: string; readonly scene: number }[]
+  readonly scenes: readonly { readonly t: number; readonly title: string }[]
+}
+
+/** What "ask about this moment" quotes (the plugin formats and escapes it). */
+export interface BoardMoment {
+  readonly sceneTitle: string
+  readonly beat: Id
+  readonly t: number
+  readonly narration: string
+}
+
+export interface PlayerOptions {
+  readonly narration?: NarrationSource
+  /** Absolute clock (ms), comparable with the worker's (performance.timeOrigin + now). */
+  readonly now?: () => number
+  readonly setTimer?: (fn: () => void, ms: number) => unknown
+  readonly clearTimer?: (handle: unknown) => void
+  /** Snapshot interval while playing, ms (default 100 = 10 Hz). */
+  readonly tickMs?: number
+  /** Max wait for late narration before playing a beat silently (default 3 s). */
+  readonly bufferMs?: number
+}
+
+interface Timeline {
+  readonly scenes: readonly FeedScene[]
+  readonly sceneStart: readonly number[]
+  /** Global beats in order. */
+  readonly beats: readonly { readonly scene: number; readonly local: number; readonly start: number; readonly timing: BeatTiming; readonly then: FeedScene['beats'][number]['spec']['then']; readonly info: PlayerBeatInfo; readonly chapter?: string; readonly provisional: boolean }[]
+  readonly duration: number
+}
+
+const HOLD = (then: unknown): boolean => then === 'wait' || (typeof then === 'object' && then !== null)
+
+export class LecturePlayer {
+  #feed = new LectureFeed()
+  #legacy: readonly LegacyBoardCall[] = []
+  #channel: RendererChannel | null = null
+  #unlisten: (() => void) | null = null
+  readonly #opts: Required<Omit<PlayerOptions, 'narration'>> & { readonly narration?: NarrationSource }
+  #state: PlayerState = 'idle'
+  #t0 = 0
+  #at = 0
+  #rate = 1
+  #motion: Motion = 'full'
+  #visible = true
+  #streaming = false
+  #passedHold = -1
+  #timeline: Timeline | null = null
+  readonly #overrides = new Map<string, BeatTiming>()
+  readonly #prepared = new Map<string, Promise<PreparedNarration | null> | PreparedNarration | null>()
+  #abort: AbortController | null = null
+  #speaking: PreparedNarration | null = null
+  #event: unknown = null
+  #tick: unknown = null
+  #listeners = new Set<() => void>()
+  #snapshot: PlayerSnapshot | null = null
+  #currentBeat = -1
+  #pendingStats = new Map<number, (stats: HostStats) => void>()
+  #statsId = 0
+
+  constructor(options: PlayerOptions = {}) {
+    this.#opts = {
+      now: options.now ?? (() => performance.timeOrigin + performance.now()),
+      setTimer: options.setTimer ?? ((fn, ms) => setTimeout(fn, ms)),
+      clearTimer: options.clearTimer ?? (h => clearTimeout(h as ReturnType<typeof setTimeout>)),
+      tickMs: options.tickMs ?? 100,
+      bufferMs: options.bufferMs ?? 3000,
+      ...(options.narration === undefined ? {} : { narration: options.narration }),
+    }
+  }
+
+  // ---------------------------------------------------------------- wiring
+
+  /** Connect a renderer channel; the current lecture and clock are sent to it. */
+  attach(channel: RendererChannel): void {
+    this.#unlisten?.()
+    this.#channel = channel
+    this.#unlisten = channel.listen(m => this.#onHost(m))
+    this.#sendLecture()
+    this.#sendClock()
+  }
+
+  #onHost(message: FromHost): void {
+    if (message.type === 'stats') { this.#pendingStats.get(message.id)?.(message.stats); this.#pendingStats.delete(message.id) }
+  }
+
+  /** Ask the render host for frame statistics. */
+  stats(): Promise<HostStats | null> {
+    if (this.#channel === null) return Promise.resolve(null)
+    const id = (this.#statsId += 1)
+    return new Promise(resolve => { this.#pendingStats.set(id, resolve); this.#channel!.send({ type: 'stats', id }) })
+  }
+
+  #sendLecture(): void {
+    const ch = this.#channel
+    if (ch === null) return
+    ch.send({ type: 'calls', calls: this.#calls.map(c => ({ callId: c.callId, args: c.args, meta: c.meta })), legacy: this.#legacy })
+    for (const [key, timing] of this.#overrides) ch.send({ type: 'timing', scene: Number(key.split('/')[0]), beat: key.split('/')[1]!, timing })
+  }
+
+  #calls: FeedCall[] = []
+
+  /** Replace the lecture with committed calls (log order). Resets to the start, paused. */
+  load(calls: readonly FeedCall[], legacy: readonly LegacyBoardCall[] = []): void {
+    this.#stopAudio()
+    this.#calls = [...calls]
+    this.#legacy = legacy
+    let feed = new LectureFeed()
+    for (const call of calls) feed = feed.commit(call)
+    const legacyScene: FeedScene = {
+      id: 's1', title: 'Board (earlier version)', spec: { title: 'Board (earlier version)' }, legacy: true,
+      beats: legacy.map((_, i) => ({ id: `b${i + 1}`, spec: { id: `b${i + 1}` }, resolved: { id: `b${i + 1}`, ms: 1500, sayMs: 0, cues: {}, actions: [], boxes: {} }, narration: { text: '', cues: [], sentences: [] }, provisional: false })),
+    }
+    this.#feed = legacy.length > 0 ? new LectureFeed([legacyScene, ...feed.committed.map((s, i) => ({ ...s, id: `s${i + 2}` }))]) : feed
+    this.#overrides.clear()
+    this.#prepared.clear()
+    this.#timeline = null
+    this.#t0 = 0
+    this.#passedHold = -1
+    this.#state = this.timeline().beats.length > 0 ? 'paused' : 'idle'
+    this.#sendLecture()
+    this.#sendClock()
+    this.#emit()
+  }
+
+  /** A call committed (its provisional beats become permanent). */
+  commit(call: FeedCall): void {
+    this.#calls.push(call)
+    this.#feed = this.#feed.commit(call)
+    this.#timeline = null
+    this.#channel?.send({ type: 'commit', call: { callId: call.callId, args: call.args, meta: call.meta } })
+    this.#resumeIfWaiting()
+  }
+
+  /** A provisional beat from the live stream. */
+  live(beat: LiveBeat): void {
+    this.#streaming = true
+    this.#feed = this.#feed.live(beat)
+    this.#timeline = null
+    this.#channel?.send({ type: 'live', beat })
+    if (this.#state === 'idle') { this.#state = 'paused'; this.play() }
+    this.#resumeIfWaiting()
+  }
+
+  /** The stream for a call was abandoned: drop its provisional beats and return to the last committed beat. */
+  abort(callId: string): void {
+    this.#feed = this.#feed.abort(callId)
+    this.#timeline = null
+    this.#channel?.send({ type: 'abort', callId })
+    const tl = this.timeline()
+    if (this.now() > tl.duration) this.seek(tl.duration)
+    this.#emit()
+  }
+
+  /** The model stopped writing (stream closed); waiting-teacher becomes ended at the end. */
+  streamEnded(): void {
+    this.#streaming = false
+    if (this.#state === 'waiting-teacher') this.#state = 'ended'
+    this.#emit()
+  }
+
+  // ---------------------------------------------------------------- timeline
+
+  timeline(): Timeline {
+    if (this.#timeline !== null) return this.#timeline
+    const scenes = this.#feed.scenes
+    const sceneStart: number[] = []
+    const beats: Timeline['beats'][number][] = []
+    let t = 0
+    scenes.forEach((scene, s) => {
+      sceneStart.push(t)
+      const models = this.#feed.beatModels(s)
+      models.forEach((b, i) => {
+        const timing = this.#overrides.get(`${s}/${b.id}`) ?? { beat: b.id, source: 'canonical' as const, sayMs: b.resolved.sayMs, cues: b.resolved.cues, actions: b.resolved.actions, ms: b.resolved.ms }
+        beats.push({ scene: s, local: i, start: t, timing, then: b.spec.then, info: { scene: s, sceneId: scene.id, beat: b.id, index: i, text: b.narration.text, cues: b.narration.cues }, ...(b.chapter === undefined ? {} : { chapter: b.chapter }), provisional: scene.beats[i]?.provisional === true })
+        t += timing.ms
+      })
+    })
+    this.#timeline = { scenes, sceneStart, beats, duration: t }
+    return this.#timeline
+  }
+
+  /** Index of the beat playing at global time t. */
+  beatAt(t: number): number {
+    const beats = this.timeline().beats
+    let found = -1
+    for (let i = 0; i < beats.length; i += 1) { if (beats[i]!.start <= t + 1e-6) found = i; else break }
+    return found
+  }
+
+  // ---------------------------------------------------------------- clock
+
+  now(): number {
+    const tl = this.timeline()
+    if (this.#state !== 'playing') return Math.min(this.#t0, tl.duration)
+    return Math.min(this.#until(), this.#t0 + (this.#opts.now() - this.#at) * this.#rate)
+  }
+
+  /** Next time playback must stop: a hold beat end (not yet continued) or the end of what is available. */
+  #until(): number {
+    const tl = this.timeline()
+    for (const b of tl.beats) {
+      const end = b.start + b.timing.ms
+      if (end > this.#t0 + 0.5 && HOLD(b.then) && end > this.#passedHold + 0.5) return end
+    }
+    return tl.duration
+  }
+
+  #sendClock(): void {
+    this.#channel?.send({ type: 'clock', t: this.#state === 'playing' ? this.#t0 : this.now(), at: this.#at, rate: this.#rate, playing: this.#state === 'playing' && this.#visible, until: this.#until() })
+  }
+
+  #clearTimers(): void {
+    if (this.#event !== null) { this.#opts.clearTimer(this.#event); this.#event = null }
+    if (this.#tick !== null) { this.#opts.clearTimer(this.#tick); this.#tick = null }
+  }
+
+  #armTimers(): void {
+    this.#clearTimers()
+    if (this.#state !== 'playing' || !this.#visible) return
+    const t = this.now()
+    const tl = this.timeline()
+    const until = this.#until()
+    const nextBeat = tl.beats.find(b => b.start > t + 0.5)
+    const target = Math.min(until, nextBeat?.start ?? Infinity)
+    const wait = Math.max(0, (target - t) / this.#rate)
+    this.#event = this.#opts.setTimer(() => { this.#event = null; this.#onEvent() }, wait)
+    const tick = () => { this.#tick = this.#opts.setTimer(() => { this.#emit(); if (this.#state === 'playing') tick() }, this.#opts.tickMs) }
+    tick()
+  }
+
+  #onEvent(): void {
+    if (this.#state !== 'playing') return
+    const t = this.now()
+    const until = this.#until()
+    if (t >= until - 0.5) {
+      this.#t0 = until
+      this.#stopAudio()
+      const tl = this.timeline()
+      const beat = tl.beats.find(b => Math.abs(b.start + b.timing.ms - until) < 1)
+      if (beat !== undefined && HOLD(beat.then) && until < tl.duration + 0.5 && until > this.#passedHold + 0.5) this.#state = 'waiting-student'
+      else this.#state = this.#streaming || this.#feed.hasLive ? 'waiting-teacher' : 'ended'
+      this.#sendClock()
+      this.#clearTimers()
+      this.#emit()
+      return
+    }
+    this.#enterBeat(this.beatAt(t))
+    this.#armTimers()
+    this.#emit()
+  }
+
+  #enterBeat(index: number): void {
+    if (index === this.#currentBeat) return
+    this.#currentBeat = index
+    const tl = this.timeline()
+    const beat = tl.beats[index]
+    if (beat === undefined) return
+    const next = tl.beats[index + 1]
+    if (next !== undefined) void this.#prepare(next.info)
+    void this.#narrate(index, this.now() - beat.start)
+  }
+
+  // ---------------------------------------------------------------- narration
+
+  #prepare(info: PlayerBeatInfo): Promise<PreparedNarration | null> {
+    const source = this.#opts.narration
+    const key = `${info.scene}/${info.beat}`
+    const existing = this.#prepared.get(key)
+    if (existing !== undefined) return Promise.resolve(existing)
+    if (source === undefined) return Promise.resolve(null)
+    this.#abort ??= new AbortController()
+    const promise = source.prepare(info, this.#abort.signal).then(result => { this.#prepared.set(key, result); return result }, () => { this.#prepared.set(key, null); return null })
+    this.#prepared.set(key, promise)
+    return promise
+  }
+
+  async #narrate(index: number, offset: number): Promise<void> {
+    if (this.#opts.narration === undefined) return
+    const tl = this.timeline()
+    const beat = tl.beats[index]
+    if (beat === undefined) return
+    const key = `${beat.info.scene}/${beat.info.beat}`
+    let prepared = this.#prepared.get(key)
+    if (prepared === undefined || prepared instanceof Promise) {
+      const pending = prepared instanceof Promise ? prepared : this.#prepare(beat.info)
+      // Hold the clock while late audio arrives, at most bufferMs; then play the beat silently.
+      const resumeAt = this.now()
+      this.#state = 'buffering'
+      this.#t0 = resumeAt
+      this.#sendClock()
+      this.#emit()
+      const timeout = new Promise<null>(resolve => { this.#opts.setTimer(() => resolve(null), this.#opts.bufferMs) })
+      prepared = await Promise.race([pending, timeout])
+      if (this.#state !== 'buffering') return
+      this.#state = 'playing'
+      this.#at = this.#opts.now()
+      if (prepared === null) this.#prepared.set(key, null)
+    }
+    if (prepared === null || prepared === undefined) { this.#sendClock(); this.#armTimers(); return }
+    if (!this.#overrides.has(key)) {
+      const models = this.#feed.beatModels(beat.scene)
+      const model = models[beat.local]!
+      const canonicalWords = narrationTiming(model.narration).words
+      const timing = retimeBeat(model, prepared.sayMs, prepared.cues ?? {}, prepared.source ?? 'tts', prepared.words ?? canonicalWords.map(([o, ms]) => [o, Math.round(ms * prepared!.sayMs / Math.max(1, model.resolved.sayMs))] as const))
+      this.#overrides.set(key, timing)
+      this.#timeline = null
+      this.#channel?.send({ type: 'timing', scene: beat.scene, beat: beat.info.beat, timing })
+    }
+    this.#speaking?.stop()
+    this.#speaking = prepared
+    if (offset < prepared.sayMs) prepared.start(Math.max(0, offset), this.#rate)
+    this.#sendClock()
+    this.#armTimers()
+    this.#emit()
+  }
+
+  #stopAudio(): void {
+    this.#speaking?.stop()
+    this.#speaking = null
+  }
+
+  // ---------------------------------------------------------------- transport
+
+  play(): void {
+    if (this.timeline().beats.length === 0) return
+    if (this.#state === 'ended' || (this.#state !== 'waiting-student' && this.now() >= this.timeline().duration - 0.5 && !this.#streaming)) { this.#t0 = 0; this.#passedHold = -1 }
+    if (this.#state === 'waiting-student') this.#passedHold = this.#t0
+    this.#state = 'playing'
+    this.#at = this.#opts.now()
+    this.#currentBeat = -1
+    this.#sendClock()
+    this.#enterBeat(this.beatAt(this.#t0))
+    this.#armTimers()
+    this.#emit()
+  }
+
+  pause(): void {
+    if (this.#state !== 'playing' && this.#state !== 'buffering' && this.#state !== 'waiting-teacher') return
+    this.#t0 = this.now()
+    this.#state = 'paused'
+    this.#stopAudio()
+    this.#clearTimers()
+    this.#sendClock()
+    this.#emit()
+  }
+
+  toggle(): void {
+    if (this.#state === 'playing' || this.#state === 'buffering') this.pause()
+    else this.play()
+  }
+
+  /** Continue after a wait or check. */
+  continue(): void {
+    if (this.#state === 'waiting-student') this.play()
+  }
+
+  /** Seek to a global time; playback state is kept (a scrub should pause first). */
+  seek(t: number): void {
+    const tl = this.timeline()
+    const wasPlaying = this.#state === 'playing' || this.#state === 'buffering'
+    this.#t0 = Math.max(0, Math.min(tl.duration, t))
+    this.#at = this.#opts.now()
+    this.#passedHold = -1
+    for (const b of tl.beats) { const end = b.start + b.timing.ms; if (end <= this.#t0 + 0.5) this.#passedHold = end }
+    this.#stopAudio()
+    this.#currentBeat = -1
+    if (!wasPlaying && this.#state !== 'idle') this.#state = this.#t0 >= tl.duration - 0.5 && !this.#streaming ? 'ended' : 'paused'
+    this.#sendClock()
+    if (wasPlaying) { this.#state = 'playing'; this.#enterBeat(this.beatAt(this.#t0)); this.#armTimers() }
+    this.#emit()
+  }
+
+  /** Jump to the start of a beat (global index). */
+  seekBeat(index: number): void {
+    const beat = this.timeline().beats[Math.max(0, index)]
+    if (beat !== undefined) this.seek(beat.start)
+  }
+
+  next(): void {
+    const i = this.beatAt(this.now())
+    const tl = this.timeline()
+    if (i + 1 < tl.beats.length) this.seekBeat(i + 1)
+    else this.seek(tl.duration)
+  }
+
+  previous(): void {
+    const t = this.now()
+    const i = this.beatAt(t)
+    const beat = this.timeline().beats[i]
+    if (beat !== undefined && t - beat.start > 1200) this.seekBeat(i)
+    else this.seekBeat(i - 1)
+  }
+
+  setRate(rate: number): void {
+    const t = this.now()
+    this.#rate = Math.max(0.5, Math.min(2, rate))
+    this.#t0 = t
+    this.#at = this.#opts.now()
+    if (this.#speaking !== null) { const beat = this.timeline().beats[this.beatAt(t)]; this.#speaking.stop(); if (beat !== undefined) this.#speaking.start(t - beat.start, this.#rate) }
+    this.#sendClock()
+    this.#armTimers()
+    this.#emit()
+  }
+
+  setMotion(motion: Motion): void {
+    this.#motion = motion
+    this.#channel?.send({ type: 'motion', motion })
+    this.#emit()
+  }
+
+  /** Stage visibility (tab hidden, panel closed): hidden pauses playback and stops all frame work. */
+  setVisible(visible: boolean): void {
+    if (this.#visible === visible) return
+    if (!visible && (this.#state === 'playing' || this.#state === 'buffering')) this.pause()
+    this.#visible = visible
+    this.#channel?.send({ type: 'visible', visible })
+    this.#sendClock()
+  }
+
+  /** Release audio, timers and the renderer subscription. */
+  dispose(): void {
+    this.#stopAudio()
+    this.#abort?.abort()
+    this.#clearTimers()
+    this.#unlisten?.()
+    this.#listeners.clear()
+  }
+
+  // ---------------------------------------------------------------- snapshots
+
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener)
+    return () => { this.#listeners.delete(listener) }
+  }
+
+  #emit(): void {
+    this.#snapshot = null
+    for (const l of this.#listeners) l()
+  }
+
+  #resumeIfWaiting(): void {
+    if (this.#state === 'waiting-teacher') { this.#state = 'playing'; this.#at = this.#opts.now(); this.#sendClock(); this.#armTimers() }
+    this.#sendClock()
+    this.#emit()
+  }
+
+  getSnapshot(): PlayerSnapshot {
+    // Stable between notifications (useSyncExternalStore requires it); the playing tick refreshes it at ≤10 Hz.
+    if (this.#snapshot !== null) return this.#snapshot
+    const tl = this.timeline()
+    const t = this.now()
+    const i = this.beatAt(t)
+    const beat = tl.beats[i]
+    const scene = beat === undefined ? (tl.scenes.length > 0 ? 0 : -1) : beat.scene
+    let caption: PlayerSnapshot['caption'] = null
+    if (beat !== undefined) {
+      const models = this.#feed.beatModels(beat.scene)
+      const model = models[beat.local]
+      if (model !== undefined && model.narration.text !== '') {
+        const local = t - beat.start
+        const words = beat.timing.words ?? narrationTiming(model.narration).words
+        let offset = 0
+        for (const [o, ms] of words) if (ms <= local) offset = o
+        if (local >= beat.timing.sayMs) offset = model.narration.text.length
+        const sentence = model.narration.sentences.find(([s, e]) => offset >= s && offset < e) ?? model.narration.sentences[model.narration.sentences.length - 1]
+        if (sentence !== undefined) caption = { text: model.narration.text.slice(sentence[0], sentence[1]).trim(), spoken: Math.max(0, Math.min(1, (offset - sentence[0]) / Math.max(1, sentence[1] - sentence[0]))) }
+      }
+    }
+    const check = this.#state === 'waiting-student' && beat !== undefined && typeof beat.then === 'object' ? beat.then.check : this.#state === 'waiting-student' ? (tl.beats.find(b => Math.abs(b.start + b.timing.ms - this.#t0) < 1 && typeof b.then === 'object')?.then as { check: CheckSpec } | undefined)?.check ?? null : null
+    const snap: PlayerSnapshot = {
+      state: this.#state,
+      t,
+      duration: tl.duration,
+      rate: this.#rate,
+      motion: this.#motion,
+      live: this.#streaming || this.#feed.hasLive,
+      scene: scene < 0 ? null : { index: scene, id: tl.scenes[scene]!.id, title: tl.scenes[scene]!.title },
+      beat: beat === undefined ? null : { index: i, id: beat.info.beat, count: tl.beats.length, ...(beat.chapter === undefined ? {} : { chapter: beat.chapter }) },
+      caption,
+      check,
+      ticks: tl.beats.map(b => ({ t: b.start, id: b.info.beat, scene: b.scene, ...(b.chapter === undefined ? {} : { chapter: b.chapter }) })),
+      scenes: tl.scenes.map((s, k) => ({ t: tl.sceneStart[k]!, title: s.title })),
+    }
+    this.#snapshot = snap
+    return snap
+  }
+
+  /** The moment under the playhead, for an "ask about this moment" draft. */
+  moment(): BoardMoment | null {
+    const tl = this.timeline()
+    const t = this.now()
+    const beat = tl.beats[this.beatAt(t)]
+    if (beat === undefined) return null
+    return { sceneTitle: tl.scenes[beat.scene]!.title, beat: beat.info.beat, t: t - (tl.sceneStart[beat.scene] ?? 0), narration: beat.info.text }
+  }
+
+  /** Request PNG frames at global times from the render host. */
+  capture(at: readonly number[], width = 1280, height = 720): Promise<readonly Blob[]> {
+    const ch = this.#channel
+    if (ch === null) return Promise.reject(new Error('no renderer'))
+    const id = (this.#statsId += 1)
+    return new Promise((resolve, reject) => {
+      const off = ch.listen(m => {
+        if (m.type === 'captured' && m.id === id) { off(); resolve(m.images) }
+        if (m.type === 'capture-failed' && m.id === id) { off(); reject(new Error(m.message)) }
+      })
+      ch.send({ type: 'capture', id, at, width, height })
+    })
+  }
+}
+
+export { LectureFeed, type FeedCall, type FeedScene, type LiveBeat } from './feed.ts'

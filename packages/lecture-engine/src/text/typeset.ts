@@ -1,0 +1,286 @@
+/**
+ * Rich board text: `**bold**`, `$inline TeX$` and line breaks, wrapped greedily with simple CJK line-breaking rules
+ * (no closing punctuation at a line start, no opening punctuation at a line end). Output is glyph runs in
+ * element-local coordinates; widths come from the deterministic metrics.
+ */
+import type { Align, FontToken } from '../protocol/types.ts'
+import type { Glyph, GlyphRun, InkColor } from '../engine/model.ts'
+import type { MathLayout, MathProvider } from '../math/provider.ts'
+import { BASELINE, LINE_HEIGHT, advance, charClass, writeMs } from './metrics.ts'
+import { fmt } from '../util/path.ts'
+
+export type RichSegment =
+  | { readonly t: 'text'; readonly s: string; readonly bold: boolean; readonly o: number }
+  | { readonly t: 'math'; readonly tex: string; readonly o: number }
+
+/** Parse rich text into lines of segments. Offsets index the plain text (markup removed, TeX kept). */
+export function parseRich(source: string): { readonly lines: readonly (readonly RichSegment[])[]; readonly plain: string } {
+  const lines: RichSegment[][] = [[]]
+  let plain = ''
+  let bold = false
+  let i = 0
+  let buffer = ''
+  let bufferStart = 0
+  const flush = () => {
+    if (buffer !== '') lines[lines.length - 1]!.push({ t: 'text', s: buffer, bold, o: bufferStart })
+    buffer = ''
+  }
+  const add = (ch: string) => {
+    if (buffer === '') bufferStart = plain.length
+    buffer += ch
+    plain += ch
+  }
+  while (i < source.length) {
+    const ch = source[i]!
+    if (ch === '\\' && (source[i + 1] === '$' || source[i + 1] === '*')) { add(source[i + 1]!); i += 2; continue }
+    if (ch === '\r') { i += 1; continue }
+    if (ch === '\n') { flush(); lines.push([]); plain += '\n'; i += 1; continue }
+    if (ch === '*' && source[i + 1] === '*') { flush(); bold = !bold; i += 2; continue }
+    if (ch === '$') {
+      const end = source.indexOf('$', i + 1)
+      if (end > i + 1) {
+        flush()
+        const tex = source.slice(i + 1, end)
+        lines[lines.length - 1]!.push({ t: 'math', tex, o: plain.length })
+        plain += tex
+        i = end + 1
+        continue
+      }
+    }
+    add(ch)
+    i += 1
+  }
+  flush()
+  return { lines, plain }
+}
+
+const NO_START = new Set([...'，。、；：！？）」』】》〉”’,.;:!?)]}%…—·'])
+const NO_END = new Set([...'（「『【《〈“‘([{'])
+
+interface Atom {
+  readonly kind: 'chars' | 'space' | 'math'
+  readonly width: number
+  readonly chars?: readonly { readonly ch: string; readonly w: number; readonly o: number }[]
+  readonly bold: boolean
+  readonly math?: MathLayout
+  readonly o: number
+  readonly tex?: string
+}
+
+export interface TypesetOptions {
+  readonly font: FontToken
+  /** Font size in board units. */
+  readonly size: number
+  /** Wrap width in board units; Infinity disables wrapping. */
+  readonly maxWidth: number
+  readonly align: Align
+  readonly color: InkColor
+  readonly math: MathProvider
+  readonly bold?: boolean
+  /** Part name attached to every glyph (list items, table cells, code lines). */
+  readonly part?: string
+}
+
+export interface TypesetResult {
+  readonly runs: readonly GlyphRun[]
+  readonly width: number
+  readonly height: number
+  /** Write-on time at normal speed, ms (CJK 120, other 45, math glyph 90). */
+  readonly writeMs: number
+  readonly lines: number
+  /** Longest unbreakable atom exceeded the wrap width. */
+  readonly overflow: boolean
+  readonly plain: string
+}
+
+function atomsOf(segments: readonly RichSegment[], opts: TypesetOptions): Atom[] {
+  const atoms: Atom[] = []
+  const em = opts.size
+  for (const seg of segments) {
+    if (seg.t === 'math') {
+      const layout = opts.math.layout(seg.tex, false)
+      atoms.push({ kind: 'math', width: layout.width * em, bold: false, math: layout, o: seg.o, tex: seg.tex })
+      continue
+    }
+    const bold = seg.bold || opts.bold === true
+    let word: { ch: string; w: number; o: number }[] = []
+    let offset = seg.o
+    const flushWord = () => {
+      if (word.length > 0) atoms.push({ kind: 'chars', width: word.reduce((s, c) => s + c.w, 0), chars: word, bold, o: word[0]!.o })
+      word = []
+    }
+    for (const ch of seg.s) {
+      const cls = charClass(ch)
+      const w = advance(ch, opts.font) * em * (bold && opts.font !== 'mono' ? 1.03 : 1)
+      if (cls === 'space') {
+        flushWord()
+        atoms.push({ kind: 'space', width: w, bold, o: offset })
+      } else if (cls === 'cjk') {
+        // A CJK character is its own atom; closing punctuation sticks to the previous atom.
+        if (NO_START.has(ch) && word.length === 0 && atoms.length > 0 && atoms[atoms.length - 1]!.kind === 'chars') {
+          const prev = atoms.pop()!
+          atoms.push({ ...prev, width: prev.width + w, chars: [...prev.chars!, { ch, w, o: offset }] })
+        } else {
+          flushWord()
+          word = [{ ch, w, o: offset }]
+          if (!NO_END.has(ch)) flushWord()
+        }
+      } else if (NO_START.has(ch) && word.length === 0 && atoms.length > 0 && atoms[atoms.length - 1]!.kind === 'chars') {
+        const prev = atoms.pop()!
+        atoms.push({ ...prev, width: prev.width + w, chars: [...prev.chars!, { ch, w, o: offset }] })
+      } else {
+        word.push({ ch, w, o: offset })
+      }
+      offset += ch.length
+    }
+    flushWord()
+  }
+  return atoms
+}
+
+/** Split an atom that is wider than the line into character chunks. */
+function splitAtom(atom: Atom, maxWidth: number): Atom[] {
+  if (atom.kind !== 'chars' || atom.chars === undefined || atom.chars.length < 2) return [atom]
+  const out: Atom[] = []
+  let chunk: { ch: string; w: number; o: number }[] = []
+  let width = 0
+  for (const c of atom.chars) {
+    if (chunk.length > 0 && width + c.w > maxWidth) {
+      out.push({ ...atom, chars: chunk, width, o: chunk[0]!.o })
+      chunk = []
+      width = 0
+    }
+    chunk.push(c)
+    width += c.w
+  }
+  if (chunk.length > 0) out.push({ ...atom, chars: chunk, width, o: chunk[0]!.o })
+  return out
+}
+
+/** Lay out rich text. @throws for invalid inline TeX (the message starts with "TeX:"). */
+export function typeset(source: string, opts: TypesetOptions): TypesetResult {
+  const { lines: richLines, plain } = parseRich(source)
+  const em = opts.size
+  const lineGap = LINE_HEIGHT * em
+  const runs: GlyphRun[] = []
+  let y = 0
+  let maxW = 0
+  let ms = 0
+  let lineCount = 0
+  let overflow = false
+  const laid: { atoms: Atom[]; width: number }[] = []
+  for (const segments of richLines) {
+    const atoms = atomsOf(segments, opts).flatMap(a => a.width > opts.maxWidth ? splitAtom(a, opts.maxWidth) : [a])
+    let line: Atom[] = []
+    let width = 0
+    const push = () => {
+      while (line.length > 0 && line[line.length - 1]!.kind === 'space') { width -= line[line.length - 1]!.width; line.pop() }
+      laid.push({ atoms: line, width })
+      line = []
+      width = 0
+    }
+    for (const atom of atoms) {
+      if (atom.kind === 'space' && line.length === 0) continue
+      if (line.length > 0 && width + atom.width > opts.maxWidth + 0.01 && atom.kind !== 'space') push()
+      if (atom.width > opts.maxWidth + 0.01) overflow = true
+      line.push(atom)
+      width += atom.width
+    }
+    push()
+  }
+  for (const { atoms, width } of laid) {
+    let ascent = BASELINE * em
+    let descent = (LINE_HEIGHT - BASELINE) * em
+    for (const a of atoms) {
+      if (a.math !== undefined) {
+        ascent = Math.max(ascent, a.math.ascent * em + 0.12 * em)
+        descent = Math.max(descent, a.math.descent * em + 0.12 * em)
+      }
+    }
+    const baseline = y + ascent
+    const shift = opts.align === 'center' ? 'center' : opts.align === 'end' ? 'end' : 'start'
+    lineCount += 1
+    maxW = Math.max(maxW, width)
+    let x = 0
+    let current: { glyphs: Glyph[]; bold: boolean; x: number } | null = null
+    const lineRuns: GlyphRun[] = []
+    const closeText = () => {
+      if (current !== null && current.glyphs.length > 0) {
+        lineRuns.push({ font: opts.font, size: em, x: current.x, y: baseline, glyphs: current.glyphs, color: opts.color, ...(current.bold ? { bold: true } : {}) })
+      }
+      current = null
+    }
+    for (const atom of atoms) {
+      if (atom.kind === 'math' && atom.math !== undefined) {
+        closeText()
+        const glyphs: Glyph[] = atom.math.glyphs.map(g => {
+          const base = {
+            ch: g.ch,
+            x: g.box[0] * em,
+            w: g.box[2] * em,
+            v: [g.box[1] * em, g.box[3] * em] as const,
+            o: atom.o,
+            ...(g.part === undefined ? {} : { part: g.part }),
+            ...(g.color === undefined ? {} : { color: g.color }),
+          }
+          return g.d === undefined ? base : { ...base, d: scalePath(g.d, em) }
+        })
+        lineRuns.push({ font: 'math', size: em, x, y: baseline, glyphs, color: opts.color })
+        ms += glyphs.length * 90
+        x += atom.width
+        continue
+      }
+      if (atom.kind === 'space') {
+        if (current !== null) (current as { glyphs: Glyph[] }).glyphs.push({ ch: ' ', x: x - (current as { x: number }).x, w: atom.width, o: atom.o })
+        x += atom.width
+        continue
+      }
+      if (current === null || (current as { bold: boolean }).bold !== atom.bold) { closeText(); current = { glyphs: [], bold: atom.bold, x } }
+      const run = current as { glyphs: Glyph[]; bold: boolean; x: number }
+      for (const c of atom.chars ?? []) {
+        run.glyphs.push({ ch: c.ch, x: x - run.x, w: c.w, o: c.o, ...(opts.part === undefined ? {} : { part: opts.part }) })
+        ms += writeMs(c.ch)
+        x += c.w
+      }
+    }
+    closeText()
+    for (const run of lineRuns) runs.push(shiftRun(run, shift === 'start' ? 0 : 0))
+    // Alignment is applied once the final box width is known (see alignRuns).
+    y += Math.max(lineGap, ascent + descent)
+  }
+  return { runs, width: maxW, height: Math.max(y, lineGap), writeMs: ms, lines: lineCount, overflow, plain }
+}
+
+function shiftRun(run: GlyphRun, dx: number): GlyphRun {
+  return dx === 0 ? run : { ...run, x: run.x + dx }
+}
+
+/** Re-align typeset runs inside a box of width `boxWidth` (lines are grouped by baseline). */
+export function alignRuns(runs: readonly GlyphRun[], boxWidth: number, align: Align): GlyphRun[] {
+  if (align === 'start') return [...runs]
+  const byLine = new Map<number, GlyphRun[]>()
+  for (const run of runs) {
+    const list = byLine.get(run.y) ?? []
+    list.push(run)
+    byLine.set(run.y, list)
+  }
+  const out: GlyphRun[] = []
+  for (const list of byLine.values()) {
+    const last = list[list.length - 1]!
+    const lastGlyph = last.glyphs[last.glyphs.length - 1]
+    const lineWidth = last.x + (lastGlyph === undefined ? 0 : lastGlyph.x + lastGlyph.w)
+    const dx = align === 'center' ? (boxWidth - lineWidth) / 2 : boxWidth - lineWidth
+    for (const run of list) out.push(shiftRun(run, dx))
+  }
+  return out
+}
+
+/** Translate all runs (used when an element's content is offset inside its box). */
+export function offsetRuns(runs: readonly GlyphRun[], dx: number, dy: number): GlyphRun[] {
+  return runs.map(run => ({ ...run, x: run.x + dx, y: run.y + dy }))
+}
+
+/** Scale a path of absolute M/L/C/Q/Z commands by a factor without reparsing curves. */
+export function scalePath(d: string, factor: number): string {
+  return d.replace(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/gu, n => fmt(Number(n) * factor, 2))
+}
