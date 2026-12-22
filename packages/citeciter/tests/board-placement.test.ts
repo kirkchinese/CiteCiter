@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { READABLE_BOARD_WIDTH, readableFloatRect } from '../src/client/board/board-placement.ts'
+import { sceneNames, sceneTitle } from '../src/client/board/board-model.ts'
+
+test('an implicit scene leaves the tab free to fall back to the Topic title and uses a localized outline name', () => {
+  for (const title of [undefined, '', '  ', 'Lecture']) {
+    assert.equal(sceneTitle(title) ?? 'Topic title', 'Topic title')
+    for (const base of ['板书', 'Board']) assert.deepEqual(sceneNames([{ title }], base), [base])
+  }
+  assert.equal(sceneTitle('Lecture notes'), 'Lecture notes')
+})
+
+test('only multiple unnamed scenes need numbering in outlines and moment quotes', () => {
+  const scenes = [{ title: 'Lecture' }, { title: '例题' }, {}]
+  assert.deepEqual(sceneNames(scenes, '板书'), ['板书 1', '例题', '板书 2'])
+  assert.deepEqual(sceneNames(scenes, 'Board'), ['Board 1', '例题', 'Board 2'])
+  assert.deepEqual(sceneNames(scenes.slice(0, 2), 'Board'), ['Board', '例题'])
+})
 
 test('a floating board is readable, 16:9 and inside the window', () => {
   for (const viewport of [{ width: 1680, height: 1050 }, { width: 1280, height: 720 }, { width: 900, height: 600 }, { width: 2560, height: 1440 }]) {

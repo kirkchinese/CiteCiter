@@ -1,5 +1,19 @@
 /** Pure board view logic for the lazy board chunks: the lecture card's view model and time labels. No DOM, no Cordis. */
 
+/** The engine's implicit title also occurs in old pinned lectures. It is not a teacher-authored title. */
+export function sceneTitle(raw: string | undefined): string | undefined {
+  const title = raw?.trim()
+  return title && title !== 'Lecture' ? title : undefined
+}
+
+/** Use the same localized names in the outline and moment quotes. Only unnamed scenes share a counter. */
+export function sceneNames(scenes: readonly { readonly title?: string | undefined }[], fallback: string): string[] {
+  const titles = scenes.map(scene => sceneTitle(scene.title))
+  const numbered = titles.filter(title => title === undefined).length > 1
+  let number = 0
+  return titles.map(title => title ?? (numbered ? `${fallback} ${++number}` : fallback))
+}
+
 /** What the lecture card shows for one `board_lecture` call. */
 export interface LectureCardModel {
   readonly state: 'writing' | 'ok' | 'partial' | 'error' | 'stopped'

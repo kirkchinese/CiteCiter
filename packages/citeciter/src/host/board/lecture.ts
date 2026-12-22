@@ -4,12 +4,13 @@
  * through the feature fold in order and cost O(event); layout runs only when a call is folded, once per call.
  */
 import {
-  BeatStreamScanner, LectureProjection, LiveCall, acceptCall, checkMeta, type CallOutcome, type EngineOptions,
+  BeatStreamScanner, LectureProjection, LiveCall, acceptCall, checkMeta, plainMath, type CallOutcome, type EngineOptions,
   type LectureCallMeta, type LectureState, type LegacyBoardCall, type MathProvider,
 } from '@citeciter/lecture-engine'
 import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { BOARD_TOOLS, LEGACY_BOARD_TOOLS, type CaptureJob, type LectureFrame, type WireFeedCall, type WireLiveBeat } from '../../shared/board.ts'
+import { BOARD_TOOLS, LEGACY_BOARD_TOOLS, type CaptureJob, type LectureFrame, type Speaker, type WireFeedCall, type WireLiveBeat } from '../../shared/board.ts'
+import { SpeechPool } from './speech.ts'
 
 /** A committed call as followers receive it: arguments plus the normalized pinned resolution. */
 export interface CommittedCall {
@@ -96,9 +97,15 @@ export class TopicLecture {
   /** Live tap state of the current model attempt, by tool-call index. */
   #attempt: string | null = null
   readonly #streaming = new Map<number, StreamingCall & { name: string }>()
+  /** The assistant message committed but its tools have not yet logged their results. */
+  readonly #pendingLive = new Map<string, StreamingCall>()
   /** Live input that arrived before the math provider was ready. */
   #backlog: (() => void)[] | null = null
-  readonly #followers = new Set<Follower>()
+  readonly #followers = new Map<Follower, string>()
+  #speaker: string | undefined
+  readonly audio = new SpeechPool()
+  #turnOpen = false
+  #teaching = false
   readonly #narrations = new Map<string, number>()
   readonly #captures = new Map<string, (reply: { frames: { at: number; png: string }[]; failure?: string }) => void>()
   #ready: Promise<void> | null = null
@@ -116,10 +123,17 @@ export class TopicLecture {
    * @returns whether the event changed the committed lecture.
    */
   fold(event: SessionEvent): boolean {
+    if (event.type === 'turn/start') { this.#turnOpen = true; this.#teaching = false }
+    if (event.type === 'turn/end') {
+      this.#turnOpen = false
+      if (this.#teaching && this.#folded === this.#queue.length) this.#emit({ type: 'writing', active: false })
+      this.#teaching = false
+    }
     if (event.type === 'tool/call') {
       const { callId, name, arguments: args } = event.data
       if (name === BOARD_TOOLS.lecture || LEGACY_BOARD_TOOLS.includes(name)) this.#calls.set(callId, { name, args })
       if (name === BOARD_TOOLS.inspect) this.#inspectTurn = event.data.turn
+      if (name === BOARD_TOOLS.lecture) this.#teaching = true
       return false
     }
     if (event.type !== 'tool/result') return false
@@ -158,8 +172,9 @@ export class TopicLecture {
     const run = async (): Promise<void> => {
       if (this.#options === null) {
         const math = await this.#host.math()
-        this.#options = { math }
-        this.#projection = new LectureProjection(this.#options)
+        // No Topic asset resolver yet. Refuse new image references but preserve placeholders in older replays.
+        this.#options = { math, images: () => null }
+        this.#projection = new LectureProjection({ math })
       }
       this.#drain()
     }
@@ -184,7 +199,7 @@ export class TopicLecture {
       const pinned = this.#executed.get(item.callId)
       this.#executed.delete(item.callId)
       const { outcome } = projection.apply({ callId: item.callId, args: item.args as never, meta: checkMeta(item.meta) ?? pinned?.meta })
-      if (outcome.accepted === 0) continue
+      if (outcome.accepted === 0) { this.#dropLive(item.callId); continue }
       const committed: CommittedCall = { callId: item.callId, args: item.args as Record<string, unknown>, meta: outcome.meta }
       this.#committed.push(committed)
       this.#count(committed)
@@ -198,7 +213,7 @@ export class TopicLecture {
       for (const work of backlog) work()
     }
     if (changed) this.#host.counted(this.counts())
-    if (changed && this.#streaming.size === 0) this.#emit({ type: 'writing', active: false })
+    if (changed && !this.#writing()) this.#emit({ type: 'writing', active: false })
   }
 
   #count(call: CommittedCall): void {
@@ -309,8 +324,14 @@ export class TopicLecture {
 
   /** Whether `text` is the spoken narration of a committed or live beat (the only text the Host speaks). */
   says(text: string): boolean {
-    return this.#narrations.has(spoken(text))
+    const target = spoken(text)
+    if (this.#narrations.has(target)) return true
+    // Provisional text is authorized only until its own call is dropped or committed.
+    return this.#activeCalls().some(call => call.sent.some(({ spec }) => typeof spec['say'] === 'string' && spoken(spec['say']) === target))
   }
+
+  #activeCalls(): StreamingCall[] { return [...this.#pendingLive.values(), ...this.#streaming.values()] }
+  #writing(): boolean { return (this.#turnOpen && this.#teaching) || this.#activeCalls().some(call => call.announced) }
 
   // ---------------------------------------------------------------- live tap
 
@@ -331,7 +352,10 @@ export class TopicLecture {
       // without a message (failed, retried, cancelled) never runs them.
       const runs = frame.outcome.kind === 'committed' && frame.outcome.eventType === 'assistant/message'
       if (!runs) this.#abandonAttempt()
-      else this.#streaming.clear()
+      else {
+        for (const call of this.#streaming.values()) if (call.name === BOARD_TOOLS.lecture) this.#pendingLive.set(call.callId, call)
+        this.#streaming.clear()
+      }
       this.#attempt = null
       return
     }
@@ -361,6 +385,7 @@ export class TopicLecture {
     if (!call.announced && delta !== '') {
       // Followers hear once that a lecture is being written, on the call's first argument text.
       call.announced = true
+      this.#teaching = true
       this.#emit({ type: 'writing', active: true })
     }
     for (const event of call.scanner.push(delta)) {
@@ -406,7 +431,6 @@ export class TopicLecture {
       resolved: outcome.resolved as unknown as Record<string, unknown>,
     }
     call.sent.push(beat)
-    this.#addNarration(outcome.beat.spec)
     this.#emit({ type: 'live', beat })
   }
 
@@ -417,50 +441,72 @@ export class TopicLecture {
 
   /** Drop the live beats of one call (its result failed or the attempt ended without running it). */
   #dropLive(callId: string, announce = true): void {
+    const pending = this.#pendingLive.get(callId)
+    this.#pendingLive.delete(callId)
+    if (pending !== undefined) {
+      pending.held = true
+      if (announce && pending.sent.length > 0) this.#emit({ type: 'abort', callId })
+    }
     for (const [index, call] of this.#streaming) {
       if (call.callId !== callId) continue
+      call.held = true
       this.#streaming.delete(index)
       if (announce && call.sent.length > 0) this.#emit({ type: 'abort', callId })
     }
-    if (announce) this.#emitAbortIfOrphan(callId)
-  }
-
-  /** Live beats of `callId` already left the streaming table (the attempt ended); tell followers once. */
-  readonly #orphans = new Set<string>()
-
-  #emitAbortIfOrphan(callId: string): void {
-    if (!this.#orphans.delete(callId)) return
-    this.#emit({ type: 'abort', callId })
-    if (this.#streaming.size === 0) this.#emit({ type: 'writing', active: false })
+    if (announce && !this.#writing()) this.#emit({ type: 'writing', active: false })
   }
 
   #abandonAttempt(): void {
     let any = false
     for (const call of this.#streaming.values()) {
+      call.held = true
       if (call.sent.length > 0) { this.#emit({ type: 'abort', callId: call.callId }); any = true }
     }
     this.#streaming.clear()
-    if (any || this.#attempt !== null) this.#emit({ type: 'writing', active: false })
+    if ((any || this.#attempt !== null) && !this.#writing()) this.#emit({ type: 'writing', active: false })
   }
 
   // ---------------------------------------------------------------- followers
+
+  speaker(peer: string): Speaker {
+    return this.#speaker === peer ? 'here' : this.#speaker === undefined ? 'available' : 'elsewhere'
+  }
+
+  #transfer(peer: string | undefined): void {
+    if (this.#speaker === peer) return
+    this.#speaker = peer
+    for (const [send, id] of this.#followers) send({ type: 'speaker', speaker: this.speaker(id) })
+  }
+
+  /** A connected board may ask for exclusive narration after an explicit Play or speaker action. */
+  claimVoice(peer: string): boolean {
+    if (![...this.#followers.values()].includes(peer)) return false
+    this.#transfer(peer)
+    return true
+  }
 
   /**
    * Follow the lecture: a baseline, then deltas until `signal` aborts.
    * @param signal - stream lifetime.
    * @yields lecture frames.
    */
-  async *follow(signal: AbortSignal): AsyncGenerator<LectureFrame> {
+  async *follow(signal: AbortSignal, peer: string = crypto.randomUUID()): AsyncGenerator<LectureFrame> {
     await this.ready()
+    if (signal.aborted || this.#disposed) return
     const queue: LectureFrame[] = []
     let wake: (() => void) | null = null
     const follower: Follower = (frame) => { queue.push(frame); wake?.() }
-    this.#followers.add(follower)
-    const stop = (): void => { wake?.() }
+    if (this.#speaker === undefined) this.#transfer(peer)
+    this.#followers.set(follower, peer)
+    const stop = (): void => {
+      wake?.()
+      if (this.#followers.delete(follower) && this.#speaker === peer && ![...this.#followers.values()].includes(peer)) this.#transfer(undefined)
+      if (this.#followers.size === 0) this.audio.dispose()
+    }
     signal.addEventListener('abort', stop, { once: true })
     try {
-      const live = [...this.#streaming.values()].flatMap(call => call.sent)
-      yield { type: 'baseline', calls: this.#committed.map(wireCall), legacy: this.#legacy, live, writing: this.#streaming.size > 0 }
+      const live = this.#activeCalls().flatMap(call => call.sent)
+      yield { type: 'baseline', calls: this.#committed.map(wireCall), legacy: this.#legacy, live, writing: this.#writing(), speaker: this.speaker(peer) }
       while (!signal.aborted && !this.#disposed) {
         if (queue.length === 0) await new Promise<void>((resolve) => { wake = resolve })
         wake = null
@@ -468,19 +514,21 @@ export class TopicLecture {
       }
     } finally {
       signal.removeEventListener('abort', stop)
-      this.#followers.delete(follower)
+      stop()
     }
   }
 
   #emit(frame: LectureFrame): void {
-    for (const follower of this.#followers) follower(frame)
+    for (const follower of this.#followers.keys()) follower(frame)
   }
 
   /** The Topic left residency or was deleted: end followers and pending captures. */
   dispose(): void {
     this.#disposed = true
     for (const finish of [...this.#captures.values()]) finish({ frames: [], failure: 'the Topic closed' })
-    for (const follower of this.#followers) follower({ type: 'writing', active: false })
+    this.#speaker = undefined
+    this.audio.dispose()
+    for (const follower of this.#followers.keys()) follower({ type: 'writing', active: false })
     this.#followers.clear()
   }
 }
@@ -491,5 +539,7 @@ export class TopicLecture {
  * @returns the spoken text.
  */
 export function spoken(say: string): string {
-  return say.replace(/\[\[\s*[A-Za-z0-9_-]{1,32}\s*\]\]/gu, '').replace(/\s+/gu, ' ').trim()
+  return say.replace(/\[\[\s*[A-Za-z0-9_-]{1,32}\s*\]\]/gu, '')
+    .replace(/\$([^$]+)\$/gu, (_, tex: string) => plainMath(tex).replace(/_/gu, ' '))
+    .replace(/\s+/gu, ' ').trim()
 }

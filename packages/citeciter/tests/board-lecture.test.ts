@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { acceptCall, EMPTY_LECTURE, textMathProvider } from '@citeciter/lecture-engine'
 import type { LectureFrame } from '../src/shared/board.ts'
 import { spoken, TopicLecture } from '../src/host/board/lecture.ts'
+import { BoardHost } from '../src/host/board/feature.ts'
 
 const LECTURE = {
   scene: { title: 'Right triangles', layout: 'full' },
@@ -94,6 +95,13 @@ test('execute accepts a prefix and builds on calls not yet logged', async () => 
   assert.equal(none.accepted, 0)
 })
 
+test('new lectures cannot silently draw an unavailable image as a placeholder', async () => {
+  const { lecture: board } = lecture()
+  const outcome = await board.execute('image', { beats: [{ do: [{ op: 'show', el: { image: { asset: 'unknown' } } }] }] })
+  assert.equal(outcome.accepted, 0)
+  assert.match(outcome.rejection?.message ?? '', /not available/u)
+})
+
 const frame = (attemptId: string, body: Record<string, unknown>) => ({ attemptId, revision: 1, ...body }) as never
 const delta = (attemptId: string, text: string, name?: string) =>
   frame(attemptId, { type: 'chunk', index: 0, time: 0, chunk: { type: 'tool-call-delta', index: 0, id: 'live1', ...(name === undefined ? {} : { name }), argumentsDelta: text } })
@@ -149,4 +157,113 @@ test('an abandoned attempt aborts its live beats; a late header holds the call',
 
 test('spoken narration drops cue marks and collapses spaces', () => {
   assert.equal(spoken('最长的边[[1]]叫  斜边。 [[ 2 ]]'), '最长的边叫 斜边。')
+  assert.equal(spoken('记作 $f_s$，周期是 $T_s$。'), '记作 f s，周期是 T s。')
+})
+
+test('a failed tool result after a committed attempt releases the waiting board', async () => {
+  const { lecture: board } = lecture()
+  await board.ready()
+  board.stream(frame('a', { type: 'start', turn: 1, step: 1 }))
+  board.stream(delta('a', JSON.stringify(LECTURE), 'board_lecture'))
+  board.stream(frame('a', { type: 'end', index: 1, outcome: { kind: 'committed', eventType: 'assistant/message', seq: 3 } }))
+  const controller = new AbortController()
+  const iterator = board.follow(controller.signal)[Symbol.asyncIterator]()
+  const baseline = (await iterator.next()).value
+  assert.ok(baseline?.type === 'baseline' && baseline.writing && baseline.live.length === 2)
+  board.fold(call('live1', 'board_lecture', LECTURE))
+  board.fold(result('live1', undefined, true))
+  assert.equal((await iterator.next()).value?.type, 'abort')
+  assert.deepEqual((await iterator.next()).value, { type: 'writing', active: false })
+  assert.equal(board.says('先看这个直角三角形。'), false)
+  controller.abort()
+  await iterator.return?.(undefined)
+})
+
+test('one speaker per Topic shares in-flight synthesis and transfers or releases on disconnect', async () => {
+  let billed = 0
+  const provider = { id: 'mock', availability: { phase: 'available' }, name: 'mock', voices: [], info: { audio: { sampleRate: 8000 } } }
+  const tts = {
+    snapshot: () => ({ selected: 'mock', providers: [provider] }), resolve: () => ({ provider }),
+    async *synthesize() { billed++; await new Promise(resolve => setImmediate(resolve)); yield Buffer.alloc(16) },
+  }
+  const host = new BoardHost({ ctx: { get: () => tts, logger: { warn() {} } } as never, topicHost: { decorate() {} } as never, voiceEnabled: () => true })
+  host.feature().fold!.restored('topic', [])
+  const board = host.lecture('topic')!
+  await board.ready()
+  board.stream(frame('turn', { type: 'start', turn: 1, step: 1 }))
+  board.stream(delta('turn', JSON.stringify(LECTURE), 'board_lecture'))
+  const a = new AbortController(), b = new AbortController()
+  const left = host.follow('topic', a.signal, 'left'), right = host.follow('topic', b.signal, 'right')
+  const baseline = (await left.next()).value, other = (await right.next()).value
+  assert.ok(baseline?.type === 'baseline' && baseline.speaker === 'here')
+  assert.ok(other?.type === 'baseline' && other.speaker === 'elsewhere')
+  const request = async (peer: string, text = '先看这个直角三角形。') => {
+    const frames = []
+    for await (const f of host.speak({ topicId: 'topic', text }, new AbortController().signal, peer)) frames.push(f)
+    return frames
+  }
+  const [first, second, refused] = await Promise.all([request('left'), request('left'), request('right')])
+  assert.deepEqual(first.map(f => f.type), ['format', 'audio'])
+  assert.deepEqual(first, second)
+  assert.equal(refused[0]?.type, 'failed')
+  assert.equal(billed, 1)
+  assert.equal(host.claimVoice('topic', 'absent'), false)
+  assert.equal(host.claimVoice('topic', 'right'), true)
+  assert.deepEqual((await left.next()).value, { type: 'speaker', speaker: 'elsewhere' })
+  assert.deepEqual((await right.next()).value, { type: 'speaker', speaker: 'here' })
+  assert.deepEqual(await request('right'), first)
+  assert.equal(billed, 1)
+  assert.equal((await request('left'))[0]?.type, 'failed')
+  b.abort()
+  assert.deepEqual((await left.next()).value, { type: 'speaker', speaker: 'available' })
+  assert.equal((await request('right'))[0]?.type, 'failed')
+  assert.equal(host.claimVoice('topic', 'left'), true)
+  assert.equal((await request('left', '最长的边叫斜边。'))[1]?.type, 'audio')
+  assert.equal(billed, 2)
+  a.abort()
+  await Promise.all([left.return(undefined), right.return(undefined)])
+  host.close()
+})
+
+test('a lecture remains live between tool calls until its model turn ends', async () => {
+  const { lecture: board } = lecture()
+  board.fold({ type: 'turn/start', data: { turn: 1 } } as never)
+  board.fold(call('lecture', 'board_lecture', LECTURE))
+  board.fold(result('lecture', undefined))
+  await board.ready()
+  const { frames, stop } = await first(board)
+  assert.ok(frames[0]?.type === 'baseline' && frames[0].writing)
+  stop()
+  board.fold({ type: 'turn/end', data: { turn: 1 } } as never)
+  const ended = await first(board)
+  assert.ok(ended.frames[0]?.type === 'baseline' && !ended.frames[0].writing)
+  ended.stop()
+})
+
+test('closing the last board aborts unfinished synthesis even if the Topic stays open', async () => {
+  let production: AbortSignal | undefined
+  const provider = { id: 'mock', availability: { phase: 'available' }, name: 'mock', voices: [], info: { audio: { sampleRate: 8000 } } }
+  const tts = {
+    snapshot: () => ({ selected: 'mock', providers: [provider] }), resolve: () => ({ provider }),
+    async *synthesize(_spec: unknown, signal: AbortSignal) {
+      production = signal
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+    },
+  }
+  const host = new BoardHost({ ctx: { get: () => tts, logger: { warn() {} } } as never, topicHost: { decorate() {} } as never, voiceEnabled: () => true })
+  host.feature().fold!.restored('topic', [])
+  const board = host.lecture('topic')!
+  const controller = new AbortController()
+  const seat = host.follow('topic', controller.signal, 'owner')
+  await seat.next()
+  board.stream(frame('turn', { type: 'start', turn: 1, step: 1 }))
+  board.stream(delta('turn', JSON.stringify(LECTURE), 'board_lecture'))
+  const audio = host.speak({ topicId: 'topic', text: '先看这个直角三角形。' }, new AbortController().signal, 'owner')
+  await audio.next()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(production && !production.aborted)
+  controller.abort()
+  assert.equal(production.aborted, true)
+  await Promise.all([audio.return(undefined), seat.return(undefined)])
+  host.close()
 })

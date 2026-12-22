@@ -10,7 +10,7 @@ import type { RetainedSummary } from '../host-seams.ts'
 import { Button } from '../ui/controls.tsx'
 import { BoardIcon } from '../ui/icons.tsx'
 import css from './card.module.css'
-import { lectureCardModel, type LectureCardModel } from './board-model.ts'
+import { lectureCardModel, sceneTitle, type LectureCardModel } from './board-model.ts'
 import type { BoardAnchor } from './board-placement.ts'
 import type { BoardSettings } from './board-settings.ts'
 
@@ -77,6 +77,7 @@ export default function LectureCard(props: LectureCardProps) {
     model = { state: 'writing', scene: '', accepted: 0, total: 0, message: '' }
   }
 
+  const scene = sceneTitle(model.scene) ?? t('untitled')
   const summary = model.state === 'writing'
     ? t('cardWriting')
     : model.state === 'stopped'
@@ -84,8 +85,8 @@ export default function LectureCard(props: LectureCardProps) {
       : model.state === 'error'
         ? t('cardFailed', { message: model.message })
         : model.state === 'partial'
-          ? t('cardPartial', { scene: model.scene, accepted: model.accepted, total: model.total })
-          : t('cardSteps', { scene: model.scene, count: model.accepted })
+          ? t('cardPartial', { scene, accepted: model.accepted, total: model.total })
+          : t('cardSteps', { scene, count: model.accepted })
   const playable = topic && sourceId !== undefined && (model.state === 'ok' || model.state === 'partial' || model.state === 'writing')
   return (
     <div ref={root} className={css.card} data-tool="board_lecture" data-state={model.state}>
@@ -94,7 +95,7 @@ export default function LectureCard(props: LectureCardProps) {
       <span className={css.separator} aria-hidden="true" />
       <span className={css.summary} title={summary}>{summary.replace(/^ · /u, '')}</span>
       {playable && (
-        <Button size="sm" className={css.play} onClick={() => { open(sourceId, sessionId, model.state === 'writing' ? undefined : props.callId, anchor()) }}>
+        <Button variant="outline" size="sm" className={css.play} onClick={() => { open(sourceId, sessionId, model.state === 'writing' ? undefined : props.callId, anchor()) }}>
           {t('cardPlay')}
         </Button>
       )}

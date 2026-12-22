@@ -7,9 +7,9 @@ import type {} from '@deepseek-ai/dsh-agent'
 import { LECTURE_PROMPT_SECTION } from '@citeciter/lecture-engine'
 import { BOARD_TOOLS, type CaptureReplyInput, type LectureFrame, type SpeakFrame, type SpeakInput, type SpeechInfo } from '../../shared/board.ts'
 import type { TopicFeature, TopicHost } from '../feature.ts'
-import { TopicLecture } from './lecture.ts'
+import { spoken, TopicLecture } from './lecture.ts'
 import { hostMath } from './math.ts'
-import { speak, speechInfo } from './speech.ts'
+import { speechInfo } from './speech.ts'
 import { registerBoardTools } from './tools.ts'
 
 /** What the board needs from the Remote service. */
@@ -96,11 +96,13 @@ export class BoardHost {
    * @param signal - stream lifetime.
    * @yields a baseline, then deltas; the stream ends when the Topic leaves residency.
    */
-  async *follow(topicId: string, signal: AbortSignal): AsyncGenerator<LectureFrame> {
+  async *follow(topicId: string, signal: AbortSignal, peer: string): AsyncGenerator<LectureFrame> {
     const lecture = this.#lectures.get(topicId)
     if (lecture === undefined) throw new Error(`citeciter: Topic ${topicId} has no board`)
-    yield* lecture.follow(signal)
+    yield* lecture.follow(signal, peer)
   }
+
+  claimVoice(topicId: string, peer: string): boolean { return this.#lectures.get(topicId)?.claimVoice(peer) ?? false }
 
   /**
    * Deliver frames a board rendered for an inspection.
@@ -123,7 +125,7 @@ export class BoardHost {
    * @param signal - stops synthesis.
    * @yields audio frames, or one `failed` frame.
    */
-  async *speak(input: SpeakInput, signal: AbortSignal): AsyncGenerator<SpeakFrame> {
+  async *speak(input: SpeakInput, signal: AbortSignal, peer: string | undefined): AsyncGenerator<SpeakFrame> {
     if (!this.#options.voiceEnabled()) {
       yield { type: 'failed', code: 'disabled', message: 'narration voice is off in Citer settings' }
       return
@@ -133,7 +135,15 @@ export class BoardHost {
       yield { type: 'failed', code: 'text-rejected', message: 'only narration of this Topic\'s lecture is spoken' }
       return
     }
-    yield* speak(this.#options.ctx, input.text, input.voice, signal)
+    if (peer === undefined || lecture.speaker(peer) !== 'here') {
+      yield { type: 'failed', code: 'other-window', message: 'another window holds narration' }
+      return
+    }
+    const transferred = () => lecture.speaker(peer) === 'elsewhere'
+    for await (const frame of lecture.audio.read(this.#options.ctx, spoken(input.text), input.voice, signal, transferred)) {
+      if (lecture.speaker(peer) !== 'here' || !this.#options.voiceEnabled()) return
+      yield frame
+    }
   }
 
   /** The service stops: end every follower. */

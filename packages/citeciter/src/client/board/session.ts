@@ -3,14 +3,15 @@
  * captures `board_inspect` asks for. Lecture content from the wire is checked with the engine before the player sees
  * it. Lives in the board page's chunk.
  */
-import { checkMeta, parseBeat, parseScene, textMathProvider, type LegacyBoardCall } from '@citeciter/lecture-engine'
+import { checkMeta, parseBeat, parseScene, textMathProvider, type LegacyBoardCall, type MathLayout } from '@citeciter/lecture-engine'
 import { LecturePlayer, type FeedCall, type LiveBeat } from '@citeciter/lecture-engine/player'
 import { createRenderer, type RendererChannel } from '@citeciter/lecture-engine/worker'
 import workerSource from '@citeciter/lecture-engine/worker-bundle?raw'
-import type { CaptureJob, LectureFrame, WireFeedCall, WireLiveBeat } from '../../shared/board.ts'
+import type { CaptureJob, LectureFrame, Speaker, WireFeedCall, WireLiveBeat } from '../../shared/board.ts'
 import { failureText } from '../streams.ts'
 import type { BoardClient, LectureStream } from './board-client.ts'
-import { SpeechNarration } from './speech.ts'
+import type { PlayRequest } from './index.tsx'
+import { SpeechNarration, type VoiceStatus } from './speech.ts'
 
 /** What the board page shows besides the player's own snapshot. */
 export interface BoardView {
@@ -22,11 +23,11 @@ export interface BoardView {
   readonly writing: boolean
   /** Why the step being written was rejected, until the call settles. */
   readonly held: string | null
-  /** Why narration plays silently, once voice failed: the Host's code and message. */
-  readonly voiceFailure: { readonly code: string; readonly message: string } | null
+  readonly voice: VoiceStatus
+  readonly speaker: Speaker
 }
 
-const INITIAL: BoardView = { status: 'connecting', failure: '', empty: true, writing: false, held: null, voiceFailure: null }
+const INITIAL: BoardView = { status: 'connecting', failure: '', empty: true, writing: false, held: null, voice: { state: 'off' }, speaker: 'available' }
 
 /** Largest PNG a capture reply carries (the wire limit). */
 const MAX_PNG_BYTES = 2 * 1024 * 1024
@@ -40,10 +41,16 @@ function feedCall(call: WireFeedCall): FeedCall | undefined {
   const meta = checkMeta(call.meta)
   const beats = call.args['beats']
   if (meta === null || !Array.isArray(beats) || beats.length < meta.accepted) return undefined
-  for (let i = 0; i < meta.accepted; i += 1) if ('issue' in parseBeat(beats[i], `beats[${i}]`)) return undefined
+  const accepted = []
+  for (let i = 0; i < meta.accepted; i += 1) {
+    const parsed = parseBeat(beats[i], `beats[${i}]`, true)
+    if ('issue' in parsed) return undefined
+    // Keep written actions for the renderer's own expansion, but use the replay-safe check on both sides.
+    accepted.push(parsed.beat.then === undefined ? beats[i] : { ...beats[i], then: parsed.beat.then })
+  }
   const scene = call.args['scene']
   if (scene !== undefined && 'issue' in parseScene(scene)) return undefined
-  return { callId: call.callId, args: call.args as unknown as FeedCall['args'], meta }
+  return { callId: call.callId, args: { ...call.args, beats: accepted } as FeedCall['args'], meta }
 }
 
 /**
@@ -93,10 +100,13 @@ export class BoardSession {
   #view: BoardView = INITIAL
   #stream: LectureStream | null = null
   #channel: RendererChannel | null = null
+  #formulaId = 0
+  readonly #formulas = new Map<number, { tex: string; ready: (layout: MathLayout | null) => void }>()
+  #size: { width: number; height: number } | undefined
   #calls: FeedCall[] = []
-  #legacy: readonly LegacyBoardCall[] = []
   #loaded = false
-  #pendingPlay: string | null = null
+  #voiceOn = false
+  #pendingPlay: PlayRequest | null = null
   #visible = true
 
   /**
@@ -106,8 +116,12 @@ export class BoardSession {
   constructor(client: BoardClient, topicId: string) {
     this.#client = client
     this.#topicId = topicId
-    this.#speech = new SpeechNarration(client, topicId, (code, message) => { this.#set({ voiceFailure: { code, message } }) })
-    this.player = new LecturePlayer({ narration: this.#speech })
+    this.#speech = new SpeechNarration(client, topicId, voice => {
+      const changed = (voice.state === 'on') !== (this.#view.voice.state === 'on')
+      this.#set({ voice })
+      if (changed) this.player.narrationChanged()
+    })
+    this.player = new LecturePlayer({ narration: this.#speech, bufferMs: 10_000 })
   }
 
   // ---------------------------------------------------------------- view
@@ -151,23 +165,21 @@ export class BoardSession {
   #frame(frame: LectureFrame): void {
     switch (frame.type) {
       case 'baseline': {
-        const snapshot = this.player.getSnapshot()
-        const resume = this.#loaded && (snapshot.state === 'playing' || snapshot.state === 'buffering')
+        const position = this.#loaded ? this.player.position(true) : this.#client.positions.get(this.#topicId)
         this.#calls = frame.calls.flatMap(call => feedCall(call) ?? [])
         const legacy = frame.legacy as LegacyBoardCall[]
-        this.#legacy = legacy
-        this.player.load(this.#calls, legacy)
+        this.player.load(this.#calls, legacy, { reconnect: this.#loaded })
+        this.#set({ speaker: frame.speaker })
+        this.setVoice(this.#voiceOn)
+        if (frame.writing) this.player.streamStarted()
         let live = 0
         for (const wire of frame.live) {
           const beat = liveBeat(wire)
-          if (beat !== undefined) { this.player.live(beat); live += 1 }
+          if (beat !== undefined) { this.player.live(beat, position === undefined); live += 1 }
         }
         if (!frame.writing) this.player.streamEnded()
-        // A reconnect keeps the student's place; the first baseline starts at the beginning.
-        if (this.#loaded) {
-          this.player.seek(snapshot.t)
-          if (resume) this.player.play()
-        }
+        // A reconnect keeps playing; a closed board always restores paused, even during a live lecture.
+        if (position !== undefined) this.player.restore(position)
         this.#loaded = true
         this.#set({ status: 'ready', failure: '', empty: this.#calls.length === 0 && legacy.length === 0 && live === 0, writing: frame.writing, held: null })
         this.#playPending()
@@ -197,8 +209,13 @@ export class BoardSession {
         this.#set({ held: frame.reason })
         return
       case 'writing':
-        if (!frame.active) this.player.streamEnded()
+        if (frame.active) this.player.streamStarted()
+        else this.player.streamEnded()
         this.#set({ writing: frame.active })
+        return
+      case 'speaker':
+        this.#set({ speaker: frame.speaker })
+        this.setVoice(this.#voiceOn)
         return
       case 'capture':
         void this.#capture(frame.job)
@@ -210,57 +227,70 @@ export class BoardSession {
 
   /**
    * Play one committed call from its first step; waits for the call when it has not arrived yet.
-   * @param callId - a `board_lecture` call.
+   * @param request - an explicit transcript-card action; never repeat it on tab remount.
    */
-  playCall(callId: string): void {
-    this.#pendingPlay = callId
+  playCall(request: PlayRequest): void {
+    if (this.#client.played.get(this.#topicId) === request.seq) return
+    this.#pendingPlay = request
     this.#playPending()
   }
 
   #playPending(): void {
-    const callId = this.#pendingPlay
-    if (callId === null || !this.#loaded) return
-    const call = this.#calls.find(candidate => candidate.callId === callId)
+    const request = this.#pendingPlay
+    if (request === null || !this.#loaded) return
+    const call = this.#calls.find(candidate => candidate.callId === request.callId)
     const first = call?.meta.beats[0]
     if (call === undefined || first === undefined) return
     const timeline = this.player.timeline()
     const beat = timeline.beats.find(candidate => timeline.scenes[candidate.scene]?.id === call.meta.scene && candidate.info.beat === first.id)
     if (beat === undefined) return
     this.#pendingPlay = null
+    this.#client.played.set(this.#topicId, request.seq)
+    this.player.pause()
     this.player.seek(beat.start)
     this.play()
   }
 
   /** Play from a user gesture (also unlocks audio). */
   play(): void {
-    this.#speech.unlock()
+    if (this.#voiceOn && this.#view.speaker !== 'here') void this.takeVoice()
+    this.#tryUnlock()
     this.player.play()
   }
 
   /** Toggle from a user gesture. */
   toggle(): void {
-    this.#speech.unlock()
-    this.player.toggle()
+    const { state } = this.player.getSnapshot()
+    if (state === 'playing' || state === 'buffering' || state === 'waiting-teacher') this.player.pause()
+    else this.play()
   }
 
   /** Continue after a question from a user gesture. */
   continue(): void {
-    this.#speech.unlock()
+    this.#tryUnlock()
     this.player.continue()
   }
 
-  /** Narration voice on or off; a change reloads timing so beats are measured again. */
-  setVoice(on: boolean): void {
-    if (this.#speech.enabled === on) return
-    this.#speech.enabled = on
-    this.#set({ voiceFailure: null })
-    if (!this.#loaded) return
-    const snapshot = this.player.getSnapshot()
-    this.player.load(this.#calls, this.#legacy)
-    this.player.seek(snapshot.t)
+  #tryUnlock(): void {
+    if (this.#view.voice.state === 'blocked') this.#speech.unlock()
   }
 
-  /** Stage visibility: the tab, the viewport and the page. Hidden pauses playback and frame work. */
+  /** Call synchronously on the speaker click, before writing the setting, or to retry blocked/failed narration. */
+  unlockVoice(): void { this.#speech.unlock(true) }
+
+  /** Prime synchronously, but only the Host's speaker frame can authorize this window. */
+  takeVoice(): Promise<boolean> {
+    this.unlockVoice()
+    return this.#client.claimVoice(this.#topicId).catch((_disconnected: unknown) => false)
+  }
+
+  /** Apply the setting only once the host has authorized synthesis. */
+  setVoice(on: boolean): void {
+    this.#voiceOn = on
+    this.#speech.setEnabled(on && this.#view.speaker === 'here', navigator.userActivation?.hasBeenActive === true)
+  }
+
+  /** Stage visibility: the tab, the viewport and the page. Hidden narration continues without drawing. */
   setVisible(visible: boolean): void {
     if (visible === this.#visible) return
     this.#visible = visible
@@ -268,6 +298,14 @@ export class BoardSession {
   }
 
   // ---------------------------------------------------------------- renderer
+
+  /** Ask the board worker for safe inline glyph geometry. Unmount cancels delivery. */
+  formula(tex: string, ready: (layout: MathLayout | null) => void): () => void {
+    const id = ++this.#formulaId
+    this.#formulas.set(id, { tex, ready })
+    this.#channel?.send({ type: 'formula', id, tex })
+    return () => { this.#formulas.delete(id) }
+  }
 
   /**
    * Hand a fresh canvas to a renderer (a worker when the page allows it).
@@ -284,7 +322,14 @@ export class BoardSession {
       if (detached || this.#lifetime.signal.aborted) { channel.dispose(); return }
       current = channel
       this.#channel = channel
+      if (this.#size !== undefined && (this.#size.width !== width || this.#size.height !== height)) channel.send({ type: 'resize', ...this.#size })
+      channel.listen(message => {
+        if (message.type !== 'formula') return
+        this.#formulas.get(message.id)?.ready(message.layout)
+        this.#formulas.delete(message.id)
+      })
       this.player.attach(channel)
+      for (const [id, { tex }] of this.#formulas) channel.send({ type: 'formula', id, tex })
     }, (error: unknown) => {
       if (!detached) this.#set({ status: 'failed', failure: failureText(error) })
     })
@@ -301,6 +346,7 @@ export class BoardSession {
    * @param height - device pixels.
    */
   resize(width: number, height: number): void {
+    this.#size = { width, height }
     this.#channel?.send({ type: 'resize', width, height })
   }
 
@@ -324,6 +370,8 @@ export class BoardSession {
 
   /** Close the stream, the renderer and audio. */
   dispose(): void {
+    const position = this.player.position()
+    if (position !== undefined) this.#client.positions.set(this.#topicId, position)
     this.#lifetime.abort()
     void this.#stream?.dispose()
     this.#stream = null
@@ -331,6 +379,7 @@ export class BoardSession {
     this.#channel?.dispose()
     this.#channel = null
     this.#speech.dispose()
+    this.#formulas.clear()
     this.#listeners.clear()
   }
 }

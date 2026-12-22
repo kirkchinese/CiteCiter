@@ -1,14 +1,26 @@
 /* Board tab: the chalkboard canvas, the question seat, captions and the transport, stacked so nothing overlays the board. */
 
 .root {
+  box-sizing: border-box;
+  container: board / size;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  height: 100%;
+  min-height: 0;
   min-width: 0;
+  overflow: auto;
   /* The extra bottom room keeps the transport clear of a floating panel's 20px resize corner. */
   padding: 12px 12px 20px;
   color: var(--dsw-alias-label-primary);
   outline: none;
+}
+
+.root > * {
+  flex: none;
+}
+
+.root > * + * {
+  margin-top: 8px;
 }
 
 .root:focus-visible {
@@ -16,9 +28,18 @@
   border-radius: var(--dsw-radius-md);
 }
 
+/* Only the drawing area can shrink. It receives whatever is left after the actual (possibly wrapped) controls. */
+.root > .stage {
+  flex: 0 1 56.25cqw;
+  min-height: 48px;
+  container-type: size;
+  display: grid;
+  place-items: center;
+}
+
 .frame {
   position: relative;
-  width: 100%;
+  width: min(100cqw, 100cqh * 16 / 9);
   aspect-ratio: 16 / 9;
   overflow: hidden;
   border-radius: var(--dsw-radius-md);
@@ -45,20 +66,42 @@
   text-align: center;
 }
 
+.expand { display: none; }
+
+@container board (width < 616px) {
+  .expand {
+    display: block;
+    position: absolute;
+    inset: 0;
+    border: none;
+    background: transparent;
+    cursor: zoom-in;
+  }
+}
+
+.seatSlot { overflow: hidden; }
+.seatSlot:empty { display: none; }
+.seatSlot .seat + .caption { margin-top: 8px; }
+.result { display: flex; align-items: center; gap: 8px; }
+.result > span { display: flex; }
+.result .feedback { color: var(--dsw-alias-label-primary); }
+
 .seat {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 40vh;
+  max-height: 40cqh;
   overflow: auto;
-  padding: 12px;
+  padding: 8px 12px;
   border: 0.5px solid var(--dsw-alias-border-l1);
   border-radius: var(--dsw-radius-lg);
   background: var(--dsw-alias-bg-layer-1);
 }
 
 .seatLabel {
-  color: var(--dsw-alias-label-caption);
+  margin-right: auto;
+  color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 16px;
 }
@@ -85,12 +128,11 @@
   text-align: start;
 }
 
-.choice[aria-pressed='true'] {
-  box-shadow: inset 0 0 0 1px var(--dsw-alias-state-business-primary);
-}
-
 .feedback {
   min-height: 20px;
+  max-height: 3lh;
+  overflow: auto;
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--dsw-alias-label-secondary);
   font-size: var(--dsh-content-font-size-secondary, 13px);
@@ -99,12 +141,19 @@
 
 .seatActions {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
+.seat > * { flex: none; }
+.timer { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
+
 .caption {
-  min-height: calc(2 * (22px + var(--dsh-content-font-delta, 0px)));
   margin: 0;
+  max-height: 2lh;
+  min-height: 1lh;
+  overflow: auto;
   font-size: var(--dsh-content-font-size, 14px);
   line-height: calc(22px + var(--dsh-content-font-delta, 0px));
   overflow-wrap: anywhere;
@@ -116,6 +165,9 @@
 
 .status {
   margin: 0;
+  max-height: 3lh;
+  overflow: auto;
+  overflow-wrap: anywhere;
   color: var(--dsw-alias-label-secondary);
   font-size: var(--dsh-content-font-size-secondary, 13px);
   line-height: 20px;
@@ -128,6 +180,25 @@
 .status[data-tone='error'] {
   color: var(--dsw-alias-state-error-primary);
 }
+
+.voiceNote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.voiceNote span:first-child {
+  flex: 1;
+  max-height: 3lh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.voice[data-voice='on'] { color: var(--dsw-alias-state-business-primary); }
+.voice[data-voice='failed'], .voice[data-voice='blocked'] { color: var(--dsw-alias-state-warn-label); }
 
 .transport {
   display: flex;
@@ -166,3 +237,70 @@
 .ask {
   flex: none;
 }
+
+/* Keep a complete control row on narrow panes, with a second row for the timeline. */
+@container board (width < 540px) {
+  .transport { justify-content: space-between; }
+  .seek { order: 1; flex-basis: calc(100% - 104px); }
+  .time { order: 2; }
+}
+
+@container board (height < 320px) {
+  .caption { max-height: 1lh; }
+}
+
+@container board (height < 230px) {
+  .caption { display: none; }
+}
+
+.root > .remainder {
+  flex: 1 0 0;
+  container: outline / size;
+  min-height: 0;
+  margin-top: 0;
+}
+
+.outline {
+  display: none;
+  box-sizing: border-box;
+  height: 100%;
+  padding-top: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+@container outline (height >= 92px) {
+  .outline { display: block; }
+}
+
+.scene {
+  margin: 0;
+  padding: 12px 8px 6px;
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+  font-size: var(--dsh-content-font-size, 14px);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.step {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 8px;
+  padding: 8px;
+  border-radius: var(--dsw-radius-md);
+  width: 100%;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  text-align: left;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.step > :first-child { font-variant-numeric: tabular-nums; }
+.step:hover { background: var(--dsw-alias-bg-layer-1); }
+.step[aria-current] { color: var(--dsw-alias-label-primary); font-weight: 500; background: var(--dsw-alias-bg-layer-1); }
+.step[aria-current] > :first-child { color: var(--dsw-alias-state-business-primary); }

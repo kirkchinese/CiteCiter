@@ -23,12 +23,23 @@ export function withBoard<B extends TopicRemoteClass>(Base: B) {
      */
     @Remote({ name: 'lecture', mode: 'stream' })
     async *lecture(input: { readonly topicId: string }, signal: AbortSignal): AsyncGenerator<LectureFrame> {
-      const lease = await this.topicHost.lease(input.topicId, signal)
+      const peer = this.ctx.invocation?.peer
+      if (!peer) throw new Error('A board needs a connected window')
+      const lifetime = AbortSignal.any([signal, peer.signal])
+      const lease = await this.topicHost.lease(input.topicId, lifetime)
       try {
-        yield* this.board.follow(input.topicId, signal)
+        yield* this.board.follow(input.topicId, lifetime, peer.id)
       } finally {
         lease.release()
       }
+    }
+
+    /** Transfer narration to this connection, not a window id supplied over the wire. */
+    @Remote('claimVoice')
+    async claimVoice(input: { readonly topicId: string }, signal: AbortSignal): Promise<{ ok: boolean }> {
+      signal.throwIfAborted()
+      const peer = this.ctx.invocation?.peer
+      return { ok: !!peer && !peer.signal.aborted && this.board.claimVoice(input.topicId, peer.id) }
     }
 
     /** Frames an open board rendered for `board_inspect`. */
@@ -46,7 +57,7 @@ export function withBoard<B extends TopicRemoteClass>(Base: B) {
      */
     @Remote({ name: 'speak', mode: 'stream' })
     async *speak(input: SpeakInput, signal: AbortSignal): AsyncGenerator<SpeakFrame> {
-      yield* this.board.speak(input, signal)
+      yield* this.board.speak(input, signal, this.ctx.invocation?.peer?.id)
     }
 
     /** What the speech provider offers, for the settings notice. */

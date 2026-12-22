@@ -58,6 +58,7 @@ export interface BoardTabInjected {
     readonly playRequests: ObservableSnapshot<Readonly<Record<string, PlayRequest>>>
   }
   readonly client: BoardClient
+  scene(topicId: string, title: string | undefined): void
   /** Put a quote of the current moment in the Topic composer; never sends. */
   ask(sourceId: string, topicId: string, quote: string, summary: TopicQuoteSummary): Promise<TopicDraftResult>
   /** Title of a Topic, for the board's accessible name. */
@@ -83,6 +84,16 @@ export type BoardTabProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsLocale
 
 const BoardPage = lazy(() => import('./board-page.tsx'))
 const LectureCard = lazy(() => import('./card.tsx'))
+
+interface BoardTitleInjected { readonly hooks: { readonly sceneTitles: ObservableSnapshot<Readonly<Record<string, string>>> } }
+
+function BoardTitle({ useTabInfo, useSceneTitles, useSessions, t }: PropsRuntime<'sidebar.right.pane.tab.title'> & PropsLocale<'citeciterBoard'> & InjectFace<BoardTitleInjected>) {
+  const id = parseBoardAddress(useTabInfo().tab.contentId)
+  const scene = useSceneTitles(titles => id === undefined ? undefined : titles[id])
+  const topic = useSessions(state => id === undefined ? undefined : state.byId[id as SessionId]?.title)
+  const title = scene?.trim() || topic?.trim()
+  return <>{title ? t('titleOf', { title }) : t('title')}</>
+}
 
 /**
  * The `board_lecture` transcript row; its body loads in its own chunk on the first lecture a transcript shows.
@@ -147,7 +158,7 @@ function BoardTab(props: BoardTabProps) {
     },
   }
   return (
-    <div ref={root} style={{ minWidth: 0 }}>
+    <div ref={root} style={{ minWidth: 0, minHeight: 0, height: '100%' }}>
       <Suspense fallback={<p>{props.t('loading')}</p>}>
         <BoardPage
           key={topicId}
@@ -157,6 +168,14 @@ function BoardTab(props: BoardTabProps) {
           settings={settings}
           playRequest={request}
           client={props.client}
+          scene={props.scene}
+          expand={panel.isFloating ? undefined : () => {
+            const el = root.current
+            const win = el?.ownerDocument.defaultView
+            if (!el || !win) return
+            if (sidebar.fullscreen) layout.exitFullscreen()
+            layout.float(tab.id, readableFloatRect({ width: win.innerWidth, height: win.innerHeight }, el.getBoundingClientRect().left))
+          }}
           ask={props.ask}
           classMode={classMode}
           portal={portal}
@@ -179,6 +198,12 @@ export function registerBoard(ctx: Context, host: CiterClientHost, config: Synce
   const t = ctx.locale.bind(BOARD_LOCALE)
   const settings = boardSettings(config)
   const client = boardClient(ctx)
+  let titles: Readonly<Record<string, string>> = {}
+  const titleListeners = new Set<() => void>()
+  const sceneTitles: ObservableSnapshot<Readonly<Record<string, string>>> = {
+    getSnapshot: () => titles,
+    subscribe(listener) { titleListeners.add(listener); return () => { titleListeners.delete(listener) } },
+  }
 
   let requests: Readonly<Record<string, PlayRequest>> = {}
   let seq = 0
@@ -222,6 +247,8 @@ export function registerBoard(ctx: Context, host: CiterClientHost, config: Synce
   ctx.effect(() => ctx.sidebarRightTabs.register({
     id: BOARD_TAB_ID,
     kind: BOARD_TAB_KIND,
+    // Hidden tabs must retain the player for narrated playback and automatic silent resume.
+    keepMounted: true,
     patterns: [BOARD_ADDRESS_PATTERN],
     canOpen: address => parseBoardAddress(address) !== undefined,
     title: (address) => {
@@ -234,6 +261,14 @@ export function registerBoard(ctx: Context, host: CiterClientHost, config: Synce
   const tabInjected: BoardTabInjected = {
     hooks: { settings, playRequests },
     client,
+    scene(topicId, title) {
+      if (title === titles[topicId]) return
+      const next = { ...titles }
+      if (title) next[topicId] = title
+      else delete next[topicId]
+      titles = next
+      for (const listener of titleListeners) listener()
+    },
     ask: (sourceId, topicId, quote, summary) => host.draft({ sourceId, topicId, quote, summary }),
     topicTitle,
     takePlacement: (sourceId, topicId) => {
@@ -254,6 +289,10 @@ export function registerBoard(ctx: Context, host: CiterClientHost, config: Synce
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: BOARD_TAB_ID, locale: BOARD_LOCALE, inject: () => tabInjected,
   }, BoardTab))
+  ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
+    name: 'sidebar.right.pane.tab.title', key: BOARD_TAB_ID, locale: BOARD_LOCALE,
+    inject: (): BoardTitleInjected => ({ hooks: { sceneTitles } }),
+  }, BoardTitle))
 
   const autoOpened = new Map<string, number>()
   const cardInjected: LectureCardInjected = {

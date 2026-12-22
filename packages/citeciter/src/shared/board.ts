@@ -33,6 +33,8 @@ const captureJob = z.strictObject({
   height: z.int().min(180).max(1080),
 })
 
+const speaker = z.enum(['here', 'elsewhere', 'available'])
+
 /** `lecture` frames: one baseline per stream generation, then deltas. */
 const lectureFrame = z.discriminatedUnion('type', [
   z.strictObject({
@@ -42,7 +44,9 @@ const lectureFrame = z.discriminatedUnion('type', [
     live: z.array(liveBeat).max(24),
     /** The model is writing a `board_lecture` call right now. */
     writing: z.boolean(),
+    speaker,
   }),
+  z.strictObject({ type: z.literal('speaker'), speaker }),
   z.strictObject({ type: z.literal('commit'), call: feedCall }),
   z.strictObject({ type: z.literal('live'), beat: liveBeat }),
   z.strictObject({ type: z.literal('abort'), callId }),
@@ -89,12 +93,14 @@ export const BOARD_SCHEMAS = {
 
 export const BOARD_METHODS = {
   lecture: { mode: 'stream', input: 'BoardTopicInput', result: 'BoardLectureFrame' },
+  claimVoice: { mode: 'unary', input: 'BoardTopicInput', result: 'BoardCaptureResult' },
   captureReply: { mode: 'unary', input: 'BoardCaptureReply', result: 'BoardCaptureResult' },
   speak: { mode: 'stream', input: 'BoardSpeakInput', result: 'BoardSpeakFrame' },
   speechInfo: { mode: 'unary', input: 'BoardEmpty', result: 'BoardSpeechInfo' },
 } as const satisfies Record<string, MethodSpec>
 
 export type LectureFrame = z.infer<typeof lectureFrame>
+export type Speaker = z.infer<typeof speaker>
 export type WireFeedCall = z.infer<typeof feedCall>
 export type WireLegacyCall = z.infer<typeof legacyCall>
 export type WireLiveBeat = z.infer<typeof liveBeat>

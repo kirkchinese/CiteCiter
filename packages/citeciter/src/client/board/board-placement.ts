@@ -4,11 +4,10 @@
 export const READABLE_BOARD_WIDTH = 640
 
 /**
- * Height of everything around the 16:9 canvas: the panel header (36), the page padding (12 + 20), captions (44), the
- * status line (20), the transport (32) and the gaps between them. Too little scrolls the transport under the panel's
- * resize corner.
+ * Height around the 16:9 canvas: panel header and border (38), page padding (32), caption (22), transport (28)
+ * and two gaps (16). Extra lines and questions take space from the canvas only while visible.
  */
-const CHROME_HEIGHT = 200
+const CHROME_HEIGHT = 136
 /** Horizontal padding around the canvas. */
 const PADDING = 24
 /** Clearance kept from the window edges and the app header. */

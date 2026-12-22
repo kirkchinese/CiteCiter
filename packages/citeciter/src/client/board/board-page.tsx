@@ -2,14 +2,15 @@
  * The board page (its own chunk): the chalkboard canvas drawn by the render worker, then the question seat, the
  * captions and the transport in normal flow below it, so a narrow sidebar never hides a question behind the board.
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
+import { parseRich, plainMath, type MathLayout } from '@citeciter/lecture-engine'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { PlayerSnapshot } from '@citeciter/lecture-engine/player'
+import type { LecturePlayer, PlayerSnapshot } from '@citeciter/lecture-engine/player'
 import type { TopicDraftResult, TopicQuoteSummary } from '../host-seams.ts'
-import { Button, IconButton, type Portal } from '../ui/controls.tsx'
+import { Button, IconButton, TextInput, Tooltip, type Portal } from '../ui/controls.tsx'
 import type { BoardClient } from './board-client.ts'
 import type { PlayRequest } from './index.tsx'
-import { clock } from './board-model.ts'
+import { clock, sceneNames, sceneTitle } from './board-model.ts'
 import type { BoardSettings } from './board-settings.ts'
 import css from './board-page.module.css'
 import { BoardSession, type BoardView } from './session.ts'
@@ -23,6 +24,8 @@ export interface BoardPageProps {
   readonly settings: BoardSettings
   readonly playRequest: PlayRequest | undefined
   readonly client: BoardClient
+  scene(topicId: string, title: string | undefined): void
+  readonly expand: (() => void) | undefined
   ask(sourceId: string, topicId: string, quote: string, summary: TopicQuoteSummary): Promise<TopicDraftResult>
   /** DSH's own fullscreen for the board ("class mode"). */
   readonly classMode: { readonly active: boolean; toggle(): void }
@@ -47,6 +50,15 @@ const PREVIOUS = 'M4 3.5v9M12 3.5 6.5 8l5.5 4.5v-9Z'
 const NEXT = 'M12 3.5v9M4 3.5 9.5 8 4 12.5v-9Z'
 const ENTER_CLASS = 'M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10'
 const LEAVE_CLASS = 'M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5'
+const SPEAKER = 'M2 6h2.5L8 3v10l-3.5-3H2Z'
+const VOICE_ICONS = {
+  off: `${SPEAKER} M10.5 6.5l3 3m0-3-3 3`,
+  elsewhere: `${SPEAKER} M10 5h4v6h-4Z`,
+  on: `${SPEAKER} M10.5 6a3 3 0 0 1 0 4M12.5 4a6 6 0 0 1 0 8`,
+  preparing: `${SPEAKER} M10 8h.1m2 0h.1m2 0h.1`,
+  blocked: `${SPEAKER} M11 6v4m2.5-4v4`,
+  failed: `${SPEAKER} M12 4v4.5m0 2.5v.1`,
+}
 
 /**
  * Board page.
@@ -66,7 +78,47 @@ export default function BoardPage(props: BoardPageProps) {
     }
   }, [client, topicId])
   if (session === null) return <p className={css.status}>{props.t('loading')}</p>
-  return <Board {...props} session={session} />
+  return <RenderSession.Provider value={session}><Board {...props} session={session} /></RenderSession.Provider>
+}
+
+const RenderSession = createContext<BoardSession | null>(null)
+
+/** Never insert generated markup: the worker returns glyph paths and positions, React renders only these tags. */
+function Formula({ tex }: { tex: string }) {
+  const session = useContext(RenderSession)
+  const [layout, setLayout] = useState<MathLayout | null>(null)
+  useEffect(() => session?.formula(tex, setLayout), [session, tex])
+  const label = plainMath(tex)
+  if (!layout?.width || !layout.glyphs.length) return <>{label}</>
+  const height = layout.ascent + layout.descent
+  return <svg role="img" aria-label={label} viewBox={`0 ${-layout.ascent} ${layout.width} ${height}`}
+    style={{ width: `${layout.width}em`, height: `${height}em`, verticalAlign: `${-layout.descent}em`, maxWidth: '100%' }} fill="currentColor">
+    {layout.glyphs.map((g, i) => g.d ? <path key={i} d={g.d} /> : g.text && <text key={i} x={g.text.x} y={g.text.y} fontSize={g.text.size}>{g.text.value}</text>)}
+  </svg>
+}
+
+function Rich({ text }: { text: string }) {
+  return <>{parseRich(text).lines.map((line, i) => <span key={i}>{i > 0 && <br />}{line.map((segment, j) => segment.t === 'math'
+    ? <Formula key={`${j}:${segment.tex}`} tex={segment.tex} /> : segment.bold ? <strong key={j}>{segment.s}</strong> : segment.s)}</span>)}</>
+}
+
+/** Animate only a change of seats, never each resize or karaoke tick. The canvas takes the remaining height. */
+function Seat({ kind, motion, children }: { kind: string; motion: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const height = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (el === null) return
+    const before = height.current
+    const after = el.offsetHeight
+    height.current = after
+    const observer = new ResizeObserver(() => { height.current = el.offsetHeight })
+    observer.observe(el)
+    const animation = motion && before !== undefined && before !== after && !matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? el.animate([{ height: `${before}px` }, { height: `${after}px` }], { duration: 200, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' }) : null
+    return () => { observer.disconnect(); animation?.cancel() }
+  }, [kind, motion])
+  return <div className={css.seatSlot} ref={ref}>{children}</div>
 }
 
 function Board(props: BoardPageProps & { readonly session: BoardSession }) {
@@ -76,15 +128,25 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
   const view = useSyncExternalStore(session.subscribe, session.getView)
   const frame = useRef<HTMLDivElement>(null)
   const [inView, setInView] = useState(true)
-  const [pageVisible, setPageVisible] = useState(true)
+  const [pageVisible, setPageVisible] = useState(() => document.visibilityState === 'visible')
   const [notice, setNotice] = useState<string | null>(null)
+  const [billing, setBilling] = useState(false)
+  const [acknowledged, setAcknowledged] = useState(settings.boardVoice)
+  const [saving, setSaving] = useState(false)
+  const [feedback, setFeedback] = useState<{ text: string; start: number; correct: boolean | undefined } | null>(null)
+  const board = useRef<HTMLDivElement>(null)
+  const timeline = player.timeline()
+  const fallback = t('untitled')
+  const names = useMemo(() => sceneNames(timeline.scenes, fallback), [timeline.scenes, fallback])
 
   useEffect(() => { session.setVoice(settings.boardVoice) }, [session, settings.boardVoice])
+  useEffect(() => { props.scene(props.topicId, sceneTitle(snapshot.scene?.title)) }, [props.scene, props.topicId, snapshot.scene?.title])
+  useEffect(() => () => { props.scene(props.topicId, undefined) }, [props.scene, props.topicId])
   useEffect(() => { player.setRate(settings.boardSpeed) }, [player, settings.boardSpeed])
   useEffect(() => { player.setMotion(settings.boardMotion) }, [player, settings.boardMotion])
   useEffect(() => { session.setVisible(props.visible && inView && pageVisible) }, [session, props.visible, inView, pageVisible])
   useEffect(() => {
-    if (props.playRequest !== undefined) session.playCall(props.playRequest.callId)
+    if (props.playRequest !== undefined) session.playCall(props.playRequest)
   }, [session, props.playRequest])
 
   // A fresh canvas per attachment: a canvas handed to a worker cannot be handed again.
@@ -118,8 +180,42 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
     }
   }, [session])
 
-  const playing = snapshot.state === 'playing' || snapshot.state === 'buffering'
+  const playing = snapshot.state === 'playing' || snapshot.state === 'buffering' || snapshot.state === 'waiting-teacher'
   const waiting = snapshot.state === 'waiting-student'
+  const timeout = snapshot.check === null && settings.boardCheckTimeout !== 0 ? 10 : settings.boardCheckTimeout
+  const respond = (answer?: string, correct?: boolean): void => {
+    const { scene, beat, check } = snapshot
+    if (!waiting || player.getSnapshot().state !== 'waiting-student') return
+    if (check !== null && scene !== null && beat !== null) {
+      const expected = check.answer === undefined ? undefined : check.choices?.[check.answer]
+      const text = [correct === undefined ? '' : correct ? t('correct') : t('wrong'),
+        expected === undefined || correct ? '' : t('answer', { answer: expected }), check.explain].filter(Boolean).join(' ')
+      setFeedback(text ? { text, start: snapshot.t, correct } : null)
+      if (answer !== undefined) {
+        void props.client.answer({ topicId: props.topicId, sceneId: scene.id, beatId: beat.id, question: check.ask, answer, correct })
+          .catch((_lost: unknown) => false).then(saved => { if (!saved) setNotice(t('answerFailed')) })
+      }
+    }
+    if (board.current?.contains(document.activeElement)) board.current.focus({ preventScroll: true })
+    session.continue()
+  }
+  const showFeedback = feedback !== null && snapshot.t >= feedback.start && snapshot.t < feedback.start + 5000 && !waiting
+  useEffect(() => { if (feedback && !showFeedback && !waiting) setFeedback(null) }, [feedback, showFeedback, waiting])
+  const remoteVoice = settings.boardVoice && view.speaker !== 'here'
+  const voice = saving || snapshot.state === 'buffering' ? 'preparing' : remoteVoice ? 'elsewhere' : view.voice.state
+  const voiceLabel = remoteVoice ? t(view.speaker === 'elsewhere' ? 'otherWindow' : 'takeVoice') : settings.boardVoice ? t('mute') : t('unmute')
+  const changeVoice = async (on: boolean): Promise<void> => {
+    if (saving) return
+    if (on && !settings.boardVoice && !acknowledged && !billing) { setBilling(true); return }
+    setBilling(false)
+    setSaving(true)
+    setNotice(null)
+    const granted = !on || await session.takeVoice()
+    const accepted = granted && (on === settings.boardVoice || await props.client.voice(on).catch((_unavailable: unknown) => false))
+    if (accepted) setAcknowledged(true)
+    else setNotice(t('voiceSaveFailed'))
+    setSaving(false)
+  }
 
   const ask = async (): Promise<void> => {
     const moment = player.moment()
@@ -127,7 +223,8 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
     player.pause()
     const time = clock(moment.t)
     const beat = snapshot.beat === null ? moment.beat : String(snapshot.beat.index + 1)
-    const title = t('quoteTitle', { scene: moment.sceneTitle })
+    const name = sceneTitle(moment.sceneTitle)
+    const title = name === undefined ? names[player.getSnapshot().scene?.index ?? 0] ?? fallback : t('quoteTitle', { scene: name })
     const detail = t('quoteDetail', { beat, time })
     // What was on the board then, as the render worker sees it: one bounded line with quoted text.
     const visible = await player.describe()
@@ -144,19 +241,43 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
     else if (event.key === 'ArrowLeft') { event.preventDefault(); player.previous() }
   }
 
-  const status = statusLine(view, snapshot, notice, t)
+  const status = statusLine(view, snapshot, t)
   return (
-    <div className={css.root} tabIndex={0} onKeyDown={onKey} aria-label={snapshot.scene?.title ?? t('title')} data-citeciter-board={props.topicId}
+    <div ref={board} className={css.root} tabIndex={0} onKeyDown={onKey} aria-label={names[snapshot.scene?.index ?? 0] ?? t('title')} data-citeciter-board={props.topicId}
       data-state={snapshot.state} data-beats={snapshot.ticks.length} data-live={snapshot.live ? 'true' : 'false'} data-connection={view.status}>
-      <div ref={frame} className={css.frame}>
-        {view.status === 'ready' && view.empty && <div className={css.empty}>{t('empty')}</div>}
+      <div className={css.stage}>
+        <div ref={frame} className={css.frame}>
+          {view.status === 'ready' && view.empty && <div className={css.empty}>{t('empty')}</div>}
+          {props.expand && <Tooltip label={t('expand')} portal={props.portal}><button type="button" aria-label={t('expand')} className={css.expand} onClick={props.expand} /></Tooltip>}
+        </div>
       </div>
-      {waiting && snapshot.check !== null && (
-        <QuestionSeat key={`${snapshot.beat?.id ?? ''}@${Math.round(snapshot.t)}`} check={snapshot.check} done={() => { session.continue() }} t={t} />
-      )}
-      {settings.boardCaptions && <Caption snapshot={snapshot} />}
+      <Seat kind={waiting ? 'question' : showFeedback ? 'feedback' : 'caption'} motion={settings.boardMotion === 'full'}>
+        {waiting ? <QuestionSeat key={`${snapshot.scene?.id}:${snapshot.beat?.id}`} check={snapshot.check} seconds={timeout}
+          hidden={!(props.visible && inView && pageVisible) && view.voice.state !== 'on'} done={respond} t={t} /> : <>
+          {showFeedback && <section className={css.seat} role="status"><div className={css.result}>
+            {feedback.correct !== undefined && <span aria-hidden="true"><Glyph d={feedback.correct ? 'M3 8l3.2 3.5L13 4' : 'M4 4l8 8M12 4l-8 8'} /></span>}
+            <p className={css.feedback}><Rich text={feedback.text} /></p>
+          </div></section>}
+          {settings.boardCaptions && <Caption snapshot={snapshot} />}
+        </>}
+      </Seat>
+      {billing && !settings.boardVoice && <div className={css.voiceNote} role="status">
+        <span>{t('billing')}</span>
+        <Button size="sm" onClick={() => { setBilling(false) }}>{t('cancel')}</Button>
+        <Button variant="primary" size="sm" onClick={() => { void changeVoice(true) }}>{t('enable')}</Button>
+      </div>}
+      {(view.voice.state === 'blocked' || view.voice.state === 'failed') && <div className={css.voiceNote} role="status" data-tone="warn">
+        <span>{view.voice.state === 'failed' ? t('voiceFailed', { message: voiceReason(view.voice, t) }) : t('voiceBlocked')}</span>
+        <Button size="sm" variant="outline" onClick={() => { session.unlockVoice() }}>{view.voice.state === 'blocked' ? t('unlock') : t('retry')}</Button>
+      </div>}
+      {snapshot.renderFailure !== null && <div className={css.voiceNote} role="alert"><span>{t('renderFailed', { message: snapshot.renderFailure })}</span>
+        <IconButton label={t('dismiss')} icon={<Glyph d="M4 4l8 8M12 4l-8 8" />} onClick={() => { player.dismissRenderFailure() }} />
+      </div>}
+      {notice && <div className={css.voiceNote} role="status"><span>{notice}</span>
+        <IconButton label={t('dismiss')} icon={<Glyph d="M4 4l8 8M12 4l-8 8" />} onClick={() => { setNotice(null) }} />
+      </div>}
       {status !== null && <p className={css.status} data-tone={status.tone} role={status.tone === 'error' ? 'alert' : undefined}>{status.text}</p>}
-      <div className={css.transport}>
+      <div className={css.transport} data-board-transport="">
         <IconButton label={t('previous')} portal={props.portal} tooltipSide="top" icon={<Glyph d={PREVIOUS} />} onClick={() => { player.previous() }} />
         <IconButton
           label={playing ? t('pause') : waiting ? t('continue') : snapshot.state === 'ended' ? t('replay') : t('play')}
@@ -182,6 +303,9 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
         <select className={css.speed} aria-label={t('speed')} value={String(snapshot.rate)} onChange={(event) => { player.setRate(Number(event.currentTarget.value)) }}>
           {RATES.map(rate => <option key={rate} value={String(rate)}>{rate}×</option>)}
         </select>
+        <IconButton label={voiceLabel} tooltipSide="top" portal={props.portal}
+          data-voice={voice} className={css.voice} disabled={saving || view.status !== 'ready'} aria-pressed={settings.boardVoice && !remoteVoice}
+          icon={<Glyph d={VOICE_ICONS[voice]} />} onClick={() => { void changeVoice(remoteVoice || !settings.boardVoice) }} />
         <Button size="sm" className={css.ask} disabled={snapshot.beat === null} onClick={() => { void ask() }}>{t('ask')}</Button>
         <IconButton
           label={props.classMode.active ? t('classModeExit') : t('classMode')}
@@ -192,25 +316,50 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
           onClick={() => { props.classMode.toggle() }}
         />
       </div>
+      {!view.empty && <Outline player={player} timeline={timeline} names={names} current={snapshot.beat?.index} t={t} />}
     </div>
   )
 }
+
+/** The timeline reference is stable between feed or timing changes; don't rebuild the outline at 10 Hz. */
+const Outline = memo(function Outline({ player, timeline, names, current, t }: {
+  readonly player: LecturePlayer
+  readonly names: readonly string[]
+  readonly timeline: ReturnType<LecturePlayer['timeline']>
+  readonly current: number | undefined
+  readonly t: TranslateNS<'citeciterBoard'>
+}) {
+  return (
+    <div className={css.remainder}>
+      <nav className={css.outline} data-board-outline="" aria-label={t('outline')}>
+        {timeline.beats.map((beat, index) => (
+          <div key={`${beat.scene}:${beat.info.beat}`}>
+            {beat.local === 0 && <h3 className={css.scene}>{names[beat.scene]}</h3>}
+            <button type="button" aria-current={current === index ? 'step' : undefined} className={css.step} onClick={() => { player.seekBeat(index) }}>
+              <span>{clock(beat.start)}</span>
+              <span>{beat.info.text.replace(/\$([^$]+)\$/gu, (_, tex: string) => plainMath(tex)) || beat.chapter || t('step', { number: index + 1 })}</span>
+            </button>
+          </div>
+        ))}
+      </nav>
+    </div>
+  )
+})
 
 /**
  * The line under the board: connection failures, a rejected step, writing, voice problems and notices.
  * @returns the text and its tone, or `null` when there is nothing to say.
  */
-function statusLine(view: BoardView, snapshot: PlayerSnapshot, notice: string | null, t: TranslateNS<'citeciterBoard'>): { text: string; tone: 'info' | 'warn' | 'error' } | null {
+function statusLine(view: BoardView, snapshot: PlayerSnapshot, t: TranslateNS<'citeciterBoard'>): { text: string; tone: 'info' | 'warn' | 'error' } | null {
   if (view.status === 'failed') return { text: t('failed', { message: view.failure }), tone: 'error' }
   if (view.held !== null) return { text: t('held'), tone: 'warn' }
-  if (view.voiceFailure !== null) return { text: t('voiceFailed', { message: voiceReason(view.voiceFailure, t) }), tone: 'warn' }
-  if (notice !== null) return { text: notice, tone: 'info' }
+  if (snapshot.state === 'buffering') return { text: t('preparing'), tone: 'info' }
+  if (snapshot.state === 'waiting-teacher') return { text: t('teacher'), tone: 'info' }
   if (view.writing || (snapshot.live && snapshot.state !== 'ended')) return { text: t('writing'), tone: 'info' }
   if (snapshot.state === 'ended' && snapshot.duration > 0) return { text: t('ended'), tone: 'info' }
   return null
 }
 
-/** Narration caption: the spoken part, then the rest of the sentence in a quieter tone. */
 /**
  * Why narration is silent, in the student's language when the Host gave a known code.
  * @returns the reason text.
@@ -220,12 +369,15 @@ function voiceReason(failure: { readonly code: string; readonly message: string 
   if (failure.code === 'sign-in-required' || failure.code === 'api-key-invalid') return t('voiceSignIn')
   if (failure.code === 'rate-limited' || failure.code === 'quota-exceeded') return t('voiceQuota')
   if (failure.code === 'disabled') return t('voiceOff')
+  if (failure.code === 'timeout') return t('voiceTimeout')
+  if (failure.code === 'invalid-audio') return t('voiceInvalid')
   return failure.message
 }
 
 function Caption({ snapshot }: { readonly snapshot: PlayerSnapshot }) {
   const caption = snapshot.caption
   if (caption === null) return <p className={css.caption} aria-live="off" />
+  if (caption.text.includes('$')) return <p className={css.caption} aria-live="off"><Rich text={caption.text} /></p>
   const cut = Math.round(caption.text.length * caption.spoken)
   return (
     <p className={css.caption} aria-live="off">
@@ -235,32 +387,60 @@ function Caption({ snapshot }: { readonly snapshot: PlayerSnapshot }) {
   )
 }
 
-/** A check question below the board: choices with feedback, the hint, and Continue. */
-function QuestionSeat({ check, done, t }: { readonly check: NonNullable<PlayerSnapshot['check']>; readonly done: () => void; readonly t: TranslateNS<'citeciterBoard'> }) {
-  const [chosen, setChosen] = useState<number | null>(null)
-  const continueRef = useRef<HTMLButtonElement>(null)
-  const valid = check.answer !== undefined && check.choices !== undefined && check.answer >= 0 && check.answer < check.choices.length
-  const feedback = chosen === null
-    ? (check.hint === undefined ? '' : t('hint', { hint: check.hint }))
-    : `${valid ? (chosen === check.answer ? t('correct') : t('wrong')) : ''}${check.explain === undefined ? '' : ` ${check.explain}`}`.trim()
+/** One countdown per hold. Preserve the remaining fraction of a second while the student reads or types. */
+function QuestionSeat({ check, done, t, seconds, hidden }: {
+  readonly check: PlayerSnapshot['check']
+  readonly done: (answer?: string, correct?: boolean) => void
+  readonly t: TranslateNS<'citeciterBoard'>
+  readonly seconds: number
+  readonly hidden: boolean
+}) {
+  const [answer, setAnswer] = useState('')
+  const [hover, setHover] = useState(false)
+  const [focus, setFocus] = useState(false)
+  const [left, setLeft] = useState(seconds)
+  const remaining = useRef(seconds * 1000)
+  const frozen = hover || focus || hidden
+  const finish = useRef(done)
+  useEffect(() => { finish.current = done }, [done])
+  useEffect(() => { remaining.current = seconds * 1000; setLeft(seconds) }, [seconds])
+  useEffect(() => {
+    if (frozen || seconds === 0) return
+    const deadline = performance.now() + remaining.current
+    let timer: ReturnType<typeof setTimeout>
+    const tick = (): void => {
+      const ms = deadline - performance.now()
+      if (ms <= 0) { finish.current(); return }
+      const next = Math.ceil(ms / 1000)
+      setLeft(next)
+      timer = setTimeout(tick, Math.ceil(ms - (next - 1) * 1000))
+    }
+    tick()
+    return () => { clearTimeout(timer); remaining.current = Math.max(0, deadline - performance.now()) }
+  }, [frozen, seconds])
+  const submit = (): void => { done(answer.trim() || undefined) }
   return (
-    <section className={css.seat} aria-label={t('check')}>
-      <span className={css.seatLabel}>{t('check')}</span>
-      <p className={css.question}>{check.ask}</p>
-      {check.choices !== undefined && (
-        <div className={css.choices}>
-          {check.choices.map((choice, i) => (
-            <Button key={i} variant="outline" size="sm" className={css.choice} aria-pressed={chosen === i}
-              onClick={() => { setChosen(i); continueRef.current?.focus() }}>
-              {choice}
-            </Button>
-          ))}
-        </div>
-      )}
-      <p className={css.feedback} aria-live="polite">{feedback}</p>
+    <section className={css.seat} aria-label={check ? t('check') : t('think')} data-board-question={check ? 'check' : 'wait'}
+      onPointerEnter={event => { if (event.pointerType !== 'touch') setHover(true) }} onPointerLeave={() => { setHover(false) }}
+      onFocus={() => { setFocus(true) }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false) }}>
       <div className={css.seatActions}>
-        <Button ref={continueRef} variant="primary" size="sm" onClick={done}>{t('continue')}</Button>
+        <span className={css.seatLabel}>{check ? t('check') : t('think')}</span>
+        {seconds !== 0 && <span className={css.timer} role="timer">{t(frozen ? 'frozen' : 'countdown', { seconds: left })}</span>}
+        <Button size="sm" variant="outline" onClick={submit}>{answer.trim() ? t('reply') : t('continue')}</Button>
       </div>
+      {check !== null && <>
+        <p className={css.question}><Rich text={check.ask} /></p>
+        {check.choices !== undefined ? (
+          <div className={css.choices}>
+            {check.choices.map((choice, i) => (
+              <Button key={i} variant="outline" size="sm" className={css.choice}
+                onClick={() => { done(choice, check.answer === undefined ? undefined : check.answer === i) }}><Rich text={choice} /></Button>
+            ))}
+          </div>
+        ) : <TextInput aria-label={t('answerLabel')} placeholder={t('answerPlaceholder')} value={answer} maxLength={500}
+          onChange={event => { setAnswer(event.currentTarget.value) }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) submit() }} />}
+        {check.hint !== undefined && <p className={css.feedback}><Rich text={t('hint', { hint: check.hint })} /></p>}
+      </>}
     </section>
   )
 }

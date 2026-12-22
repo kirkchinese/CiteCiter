@@ -10,6 +10,83 @@ import type { SpeakFrame, SpeechInfo } from '../../shared/board.ts'
 /** Milliseconds of audio per `audio` frame. */
 const FRAME_MS = 250
 
+interface Synthesis {
+  readonly controller: AbortController
+  readonly frames: SpeakFrame[]
+  readonly listeners: Set<() => void>
+  done: boolean
+}
+
+/** One producer per spoken text in this resident Topic. Replay recent frames across takeovers and reconnects. */
+export class SpeechPool {
+  readonly #jobs = new Map<string, Synthesis>()
+
+  async *read(ctx: Context, text: string, voice: string | undefined, signal: AbortSignal, transferred: () => boolean): AsyncGenerator<SpeakFrame> {
+    if (signal.aborted) return
+    const key = JSON.stringify([ctx.get('textToSpeech')?.snapshot().selected, voice, text])
+    let job = this.#jobs.get(key)
+    if (!job) {
+      // Two playing/prefetched beats plus two recent ones. Never let a slow consumer grow an unbounded queue.
+      if (this.#jobs.size >= 4) {
+        const oldest = [...this.#jobs].find(([, other]) => other.done)
+        if (!oldest) { yield { type: 'failed', code: 'rate-limited', message: 'too many pending beats' }; return }
+        this.#jobs.delete(oldest[0])
+      }
+      job = { controller: new AbortController(), frames: [], listeners: new Set(), done: false }
+      this.#jobs.set(key, job)
+      void this.#produce(key, job, ctx, text, voice)
+    }
+    const current = job
+    let wake: (() => void) | undefined
+    const notify = (): void => { wake?.() }
+    current.listeners.add(notify)
+    const release = (): void => {
+      notify()
+      if (current.listeners.delete(notify) && !current.listeners.size && !current.done && !transferred()) {
+        current.controller.abort()
+        if (this.#jobs.get(key) === current) this.#jobs.delete(key)
+      }
+    }
+    signal.addEventListener('abort', release, { once: true })
+    try {
+      let cursor = 0
+      while (!signal.aborted && !current.controller.signal.aborted) {
+        const frame = current.frames[cursor]
+        if (frame) { cursor++; yield frame }
+        else if (current.done) break
+        else await new Promise<void>(resolve => { wake = resolve })
+      }
+    } finally { signal.removeEventListener('abort', release); release() }
+  }
+
+  async #produce(key: string, job: Synthesis, ctx: Context, text: string, voice: string | undefined): Promise<void> {
+    let bytes = 0
+    try {
+      for await (const frame of speak(ctx, text, voice, job.controller.signal)) {
+        if (job.controller.signal.aborted) break
+        if (frame.type === 'audio') bytes += frame.data.length
+        if (bytes > 12 * 1024 * 1024) throw new Error('audio exceeds the per-beat limit')
+        job.frames.push(frame)
+        for (const notify of job.listeners) notify()
+      }
+    } catch (error: unknown) {
+      job.frames.push({ type: 'failed', code: 'service-error', message: String(error).slice(0, 500) })
+    } finally {
+      job.done = true
+      if ((!bytes || job.frames.at(-1)?.type === 'failed') && this.#jobs.get(key) === job) this.#jobs.delete(key)
+      for (const notify of job.listeners) notify()
+    }
+  }
+
+  dispose(): void {
+    for (const job of this.#jobs.values()) {
+      job.controller.abort()
+      for (const notify of job.listeners) notify()
+    }
+    this.#jobs.clear()
+  }
+}
+
 /**
  * What the selected speech provider offers.
  * @param ctx - a context that may inject `textToSpeech`.

@@ -4,7 +4,9 @@
  * needs, so nothing is synthesized while the board is paused or closed.
  */
 import type { NarrationSource, PlayerBeatInfo, PreparedNarration } from '@citeciter/lecture-engine/player'
-import type { BoardClient } from './board-client.ts'
+import type { SpeakFrame, SpeakInput } from '../../shared/board.ts'
+
+interface SpeechClient { speak(input: SpeakInput, signal: AbortSignal): AsyncIterable<SpeakFrame> }
 
 /** Most PCM bytes kept for one beat (about 80 s at 48 kHz). */
 const MAX_BYTES = 8 * 1024 * 1024
@@ -21,69 +23,99 @@ function decodeBase64(data: string): Uint8Array {
   return bytes
 }
 
+export type VoiceStatus = { readonly state: 'on' | 'off' | 'blocked' } | { readonly state: 'failed'; readonly code: string; readonly message: string }
+
 export class SpeechNarration implements NarrationSource {
-  readonly #client: BoardClient
+  readonly #client: SpeechClient
   readonly #topicId: string
-  readonly #failed: (code: string, message: string) => void
+  readonly #changed: (status: VoiceStatus) => void
+  readonly #create: () => AudioContext
   #enabled = false
-  #broken = false
+  #status: VoiceStatus = { state: 'off' }
   #audio: AudioContext | null = null
 
   /**
    * @param client - board calls.
    * @param topicId - the Topic whose narration is spoken.
-   * @param failed - reports the first synthesis failure (its code and message); later beats then play silently.
+   * @param changed - report transitions even when the browser suspends audio after playback began.
    */
-  constructor(client: BoardClient, topicId: string, failed: (code: string, message: string) => void) {
+  constructor(client: SpeechClient, topicId: string, changed: (status: VoiceStatus) => void, create = () => new AudioContext()) {
     this.#client = client
     this.#topicId = topicId
-    this.#failed = failed
+    this.#changed = changed
+    this.#create = create
   }
 
-  /** Whether narration is spoken (the voice setting). */
-  set enabled(on: boolean) {
+  get status(): VoiceStatus { return this.#status }
+
+  #publish(status: VoiceStatus): void {
+    if (this.#status.state === status.state) return
+    this.#status = status
+    this.#changed(status)
+  }
+
+  /** Apply the synced (Host-authorized) setting. An activated page can start live narration without another Play. */
+  setEnabled(on: boolean, activated: boolean): void {
     this.#enabled = on
-    if (on) this.#broken = false
+    if (!on) this.#publish({ state: 'off' })
+    else if (activated || this.#audio !== null) this.unlock()
+    else this.#publish({ state: 'blocked' })
   }
 
-  get enabled(): boolean {
-    return this.#enabled && !this.#broken
-  }
-
-  /** Whether the player should wait for narration: voice is on and a user gesture unlocked audio. */
   get active(): boolean {
-    return this.enabled && this.#audio !== null
+    return this.#enabled && this.#status.state === 'on' && this.#audio?.state === 'running'
   }
 
-  /** Create or resume the audio context; call from a user gesture such as Play, which browsers require. */
-  unlock(): void {
-    if (!this.#enabled || typeof AudioContext === 'undefined') return
-    this.#audio ??= new AudioContext()
-    if (this.#audio.state === 'suspended') void this.#audio.resume().catch((_blocked: unknown) => undefined)
+  /** Prime on the button's click, before the asynchronous config write consumes the gesture. Never synthesize here. */
+  unlock(prime = false): void {
+    if (!this.#enabled && !prime) return
+    try {
+      if (this.#audio === null || this.#audio.state === 'closed') this.#audio = this.#create()
+      const audio = this.#audio
+      const update = (): void => {
+        if (audio === this.#audio && this.#enabled && this.#status.state !== 'failed') this.#publish({ state: audio.state === 'running' ? 'on' : 'blocked' })
+      }
+      audio.onstatechange = update
+      if (this.#enabled) this.#publish({ state: audio.state === 'running' ? 'on' : 'blocked' })
+      // resume() can stay pending indefinitely under autoplay policy. Report the suspended state synchronously.
+      if (audio.state !== 'running') void audio.resume().then(update, update)
+    } catch (error: unknown) { this.#fail('audio', String(error)) }
   }
+
+  #fail(code: string, message: string): null {
+    if (this.#enabled) this.#publish({ state: 'failed', code, message })
+    return null
+  }
+
+  timedOut(): void { this.#fail('timeout', '') }
 
   async prepare(beat: PlayerBeatInfo, signal: AbortSignal): Promise<PreparedNarration | null> {
+    try { return await this.#prepare(beat, signal) }
+    catch (error: unknown) { return signal.aborted ? null : this.#fail('speech', String(error)) }
+  }
+
+  async #prepare(beat: PlayerBeatInfo, signal: AbortSignal): Promise<PreparedNarration | null> {
     const audio = this.#audio
-    if (!this.enabled || audio === null || beat.text.trim() === '') return null
+    if (!this.active || audio === null || signal.aborted || beat.text.trim() === '') return null
     let sampleRate = 0
     const parts: Uint8Array[] = []
     let length = 0
     for await (const frame of this.#client.speak({ topicId: this.#topicId, text: beat.text.slice(0, 400) }, signal)) {
+      if (signal.aborted || !this.active) return null
       if (frame.type === 'format') sampleRate = frame.sampleRate
       else if (frame.type === 'audio') {
         const bytes = decodeBase64(frame.data)
-        if (length + bytes.length > MAX_BYTES) break
+        if (length + bytes.length > MAX_BYTES) return this.#fail('invalid-audio', '')
         parts.push(bytes)
         length += bytes.length
       } else {
         // Disabled voice, sign-in, quota, rate limits: report once and play the rest of the lecture silently.
-        this.#broken = true
-        this.#failed(frame.code, frame.message)
-        return null
+        return this.#fail(frame.code, frame.message)
       }
     }
     const samples = Math.floor(length / 2)
-    if (signal.aborted || sampleRate === 0 || samples === 0) return null
+    if (signal.aborted || !this.active) return null
+    if (sampleRate === 0 || samples === 0 || length % 2 !== 0) return this.#fail('invalid-audio', '')
     const buffer = audio.createBuffer(1, samples, sampleRate)
     const channel = buffer.getChannelData(0)
     let at = 0
@@ -114,11 +146,13 @@ export class SpeechNarration implements NarrationSource {
       source: 'tts',
       start: (offsetMs, rate) => {
         stop()
-        node = audio.createBufferSource()
-        node.buffer = buffer
-        node.playbackRate.value = rate
-        node.connect(audio.destination)
-        node.start(0, Math.max(0, offsetMs / 1000))
+        try {
+          node = audio.createBufferSource()
+          node.buffer = buffer
+          node.playbackRate.value = rate
+          node.connect(audio.destination)
+          node.start(0, Math.max(0, offsetMs / 1000))
+        } catch (error: unknown) { stop(); this.#fail('audio', String(error)) }
       },
       stop,
     }
@@ -126,6 +160,8 @@ export class SpeechNarration implements NarrationSource {
 
   /** Release the audio context. */
   dispose(): void {
+    this.#enabled = false
+    if (this.#audio !== null) this.#audio.onstatechange = null
     void this.#audio?.close().catch((_closed: unknown) => undefined)
     this.#audio = null
   }
