@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { CDPSession, Page } from 'playwright-core'
 import { dockFloatingPanels, openLab, type LabPage } from '../browser.ts'
@@ -72,8 +73,9 @@ const MIB = 1024 * 1024
 
 /** The lab's own conversation and its JSONL folder. */
 const LAB_SOURCE = 'session-4c7e3e18-641c-460e-bc0c-5c157af963dd'
-const LAB_CWD = 'C:\\Users\\13642\\Documents\\deepseek-harness\\default-workspace'
-const LAB_CWD_DIR = '--C-Users-13642-Documents-deepseek-harness-default-workspace--'
+const LAB_CWD = join(homedir(), 'Documents', 'deepseek-harness', 'default-workspace')
+/** The folder name DSH's JSONL backend derives from that working directory. */
+const LAB_CWD_DIR = `--${LAB_CWD.replace(/[:\\/]+/gu, '-')}--`
 
 /**
  * Copy the largest migrated Topic into a new lab-owned Topic of the lab conversation, so it opens from the lab's home

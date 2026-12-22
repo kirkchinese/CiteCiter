@@ -60,7 +60,7 @@
   ],
   "name": "@kirkchinese/dsh-citeciter",
   "version": "1.0.0-alpha.0",
-  "description": "Understand agent work, papers and textbooks in private Topics, with a blackboard that teaches in time and a reader that cites the exact page.",
+  "description": "Understand agent work, papers and textbooks in private Topics, with a blackboard that writes as it explains and a reader whose citations open the exact page.",
   "keywords": [
     "deepseek-harness",
     "dsh",

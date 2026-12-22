@@ -15,10 +15,11 @@ Targets DSH `>=0.3.0-rc.4 <0.3.1-0`.
 - Teacher mode switched from automatic model calls to local markers with a review preview.
 - Moved Topic storage out of source conversations. Added resumable conversion that kept earlier files intact.
 - Removed the desktop pet, selection wheel and floating panel. Idle views stopped polling.
+- Removed learning cards, the learning route, suggested follow-up questions, workspace change notices and Topic search. `0.9.0-beta.17` still has them.
 
 ## 0.9.0 — 2026-09-28 to 2026-12-08
 
-Prerelease series only. The final beta targeted DSH `>=0.2.0-rc.2 <0.2.3-0`.
+Prerelease series only. Use `0.9.0-beta.14` on DSH `>=0.2.0-rc.2 <0.2.3-0`. Betas 15 to 17 targeted DSH `>=0.3.0-alpha.1 <0.3.1-0`.
 
 ### Added
 
