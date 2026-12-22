@@ -1,4 +1,4 @@
-import { fork } from 'node:child_process'
+import { fork, type ForkOptions, type SpawnOptions } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -83,11 +83,14 @@ function start(workerUrl: URL, options: ExtractOptions, request: OpenRequest,
   receive: (reply: unknown) => void, fail: (reason: PdfExtractError) => void) {
   const exited = () => fail(new PdfExtractError('WORKER_EXIT', 'PDF extractor exited'))
   if (options.isolation === 'process') {
-    const child = fork(workerUrl, [], {
+    // Node forwards fork options to spawn. ForkOptions omits windowsHide even on Windows.
+    const childOptions: ForkOptions & Pick<SpawnOptions, 'windowsHide'> = {
+      windowsHide: true,
       execPath: options.execPath ?? process.execPath, env: options.env ?? {}, serialization: 'advanced',
       execArgv: ['--no-addons', '--max-old-space-size=128', '--max-semi-space-size=8'],
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
-    })
+    }
+    const child = fork(workerUrl, [], childOptions)
     const closed = new Promise<void>(resolve => child.once('close', () => resolve()))
     forwardErrors(child.stderr!)
     child.on('message', receive).on('error', exited).on('exit', exited)

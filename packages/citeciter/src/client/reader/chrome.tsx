@@ -1,0 +1,146 @@
+/** Reader-only controls live with the lazy viewer, not the workspace entry. */
+import { useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
+import type { ReadingPlace } from '@citeciter/reader'
+import { Button, IconButton, Tooltip, type Portal } from '../ui/controls.tsx'
+import { BookIcon, ChevronDownIcon, Glyph, PlusIcon, SendBackIcon } from '../ui/icons.tsx'
+import { BackIcon, CheckIcon, SearchIcon } from '../topic/icons.tsx'
+import type { ReaderT } from './locale.ts'
+import css from './page.module.css'
+
+export function CloseIcon() { return <Glyph><path d="M4 4l8 8m0-8-8 8" /></Glyph> }
+export function DeleteIcon() { return <Glyph><path d="M2 4h12M6 4V2.3h4V4M3.5 4l.6 9.2a1 1 0 0 0 1 .9h5.8a1 1 0 0 0 1-.9l.6-9.2M6.6 6.6v5m2.8-5v5" /></Glyph> }
+export function DocumentIcon() { return <Glyph><path d="M9.3 1.6H4A1.4 1.4 0 0 0 2.6 3v10A1.4 1.4 0 0 0 4 14.4h8a1.4 1.4 0 0 0 1.4-1.4V5.7zM9 2v4h4M5.5 8.5h5m-5 2.7h3.3" /></Glyph> }
+function AreaIcon() { return <Glyph><path d="M1.8 5V2h3m6 0h3v3m0 6v3h-3m-6 0h-3v-3M1.8 8H2m12 0h.2M8 2h.2M8 14h.2" /></Glyph> }
+function HighlightIcon() { return <Glyph><path d="m3.3 9.3 4 3.9 7-7L10.4 2l-7.1 7.3Zm1 1.1-2 2V14H4l2-2M8.8 14h5" /></Glyph> }
+function NoteIcon() { return <Glyph><path d="M9 2H3.8A1.8 1.8 0 0 0 2 3.8v8.4A1.8 1.8 0 0 0 3.8 14h8.4a1.8 1.8 0 0 0 1.8-1.8V8m-1.5-6.6L6 8l-.6 2.7 2.6-.8 6.5-6.5z" /></Glyph> }
+function QuoteIcon() { return <Glyph><path d="M2 4h4.5v4.5c0 2.6-1.3 3.6-3.4 4.1M2 4v4.5h4M9.5 4H14v4.5c0 2.6-1.3 3.6-3.4 4.1M9.5 4v4.5h4" /></Glyph> }
+const more = <Glyph><path strokeWidth="2.4" d="M3 8h.01M8 8h.01M13 8h.01" /></Glyph>
+const outline = <Glyph><path d="M2.3 3.5h.4M2.3 8h.4m-.4 4.5h.4M6 3.5h8M6 8h8m-8 4.5h8" /></Glyph>
+const fit = <Glyph><path d="M1.5 3v10m13-10v10M4 8h8m-6-2.3L3.7 8 6 10.3m4-4.6L12.3 8 10 10.3" /></Glyph>
+const minus = <Glyph><path d="M3 8h10" /></Glyph>
+const rotate = <Glyph><path d="M13.5 6A5.8 5.8 0 1 0 13 11M13.5 2.5V6H10" /></Glyph>
+
+interface Common { t: ReaderT; portal: Portal }
+interface Item { label: string; icon: ReactNode; action(): void; className?: string | undefined; selected?: boolean }
+
+/** Native popovers handle dismissal and Escape without installing page-level listeners. */
+function Actions({ label, items, portal, target }: { label: string; items: Item[]; portal: Portal; target?: string }) {
+  const id = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  return <>
+    <Tooltip label={label} portal={portal} side={target ? 'top' : 'bottom'}>
+      <Button ref={trigger} size="sm" className={target ? css.target : css.more} popoverTarget={id} aria-haspopup="menu" aria-expanded={open} aria-label={label}>
+        {target ? <><span>{target}</span><ChevronDownIcon /></> : more}
+      </Button>
+    </Tooltip>
+    <div id={id} role="menu" className={css.menu} popover="auto" aria-label={label}
+      onBeforeToggle={event => {
+        if (event.newState !== 'open' || !trigger.current) return
+        const rect = trigger.current.getBoundingClientRect(), style = event.currentTarget.style
+        if (target) { style.left = `${rect.left}px`; style.bottom = `${window.innerHeight - rect.top + 4}px` }
+        else { style.right = `${window.innerWidth - rect.right}px`; style.top = `${rect.bottom + 4}px` }
+      }} onToggle={event => {
+        setOpen(event.newState === 'open')
+        if (event.newState === 'open') [...event.currentTarget.querySelectorAll('button')].find(b => b.offsetWidth)?.focus()
+      }} onKeyDown={event => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+        event.preventDefault()
+        const rows = [...event.currentTarget.querySelectorAll('button')].filter(b => b.offsetWidth)
+        const index = rows.indexOf(event.target as HTMLButtonElement)
+        rows[(index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus()
+      }}>
+      {items.map(item => <button type="button" key={item.label} className={item.className}
+        role={target ? 'menuitemradio' : 'menuitem'} aria-checked={item.selected} onClick={e => {
+          e.currentTarget.parentElement?.hidePopover(); item.action()
+        }}>{item.icon}<span className={css.menuLabel}>{item.label}</span>{item.selected && <CheckIcon />}</button>)}
+    </div>
+  </>
+}
+
+export type Rail = 'outline' | 'find' | 'notes'
+interface HeaderProps extends Common {
+  title: string; fixed: boolean; region: boolean; page: number; total: number | undefined
+  field: RefObject<HTMLInputElement | null>; zoom: ReadingPlace['zoom']; rail: Rail | undefined
+  setRail(value: Rail | undefined): void; setZoom(value: ReadingPlace['zoom']): void
+  previous: (() => void) | undefined; library(): void; rotate(): void; area(): void; jump(e: FormEvent): void
+}
+
+export function ReaderHeader(props: HeaderProps) {
+  const { t, portal, region, fixed, title, field, zoom, rail, setRail, setZoom } = props
+  const railButton = (key: Rail, icon: ReactNode, className?: string): Item => ({ label: t(key), icon, className,
+    action: () => setRail(rail === key ? undefined : key) })
+  const contents = railButton('outline', outline, css.hiddenRail)
+  const notes = railButton('notes', <NoteIcon />, css.hiddenRail)
+  const search = railButton('find', <SearchIcon />)
+  const zooms: Item[] = [
+    { icon: minus, label: t('zoomOut'), action: () => setZoom(Math.max(0.25, (zoom === 'fit' ? 1 : zoom) - 0.25)) },
+    { icon: zoom === 'fit' ? <span style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>1:1</span> : fit,
+      label: zoom === 'fit' ? t('actual') : t('fit'), action: () => setZoom(zoom === 'fit' ? 1 : 'fit') },
+    { icon: <PlusIcon />, label: t('zoomIn'), action: () => setZoom(Math.min(5, (zoom === 'fit' ? 1 : zoom) + 0.25)) },
+  ]
+  const choices: Item[] = [contents, notes]
+  if (props.previous) choices.push({ label: t('previous'), icon: <SendBackIcon />, action: props.previous })
+  if (fixed) choices.push(...zooms.map(item => ({ ...item, className: css.hiddenZoom })),
+    { label: t('rotate'), icon: rotate, action: props.rotate })
+  const area = t('area')
+  return <header className={css.header} data-citer-reader-bar="">
+    <IconButton portal={portal} label={t('library')} icon={<BackIcon />} onClick={props.library} />
+    <Tooltip portal={portal} label={title}><strong className={css.title} tabIndex={0}>{title}</strong></Tooltip>
+    <div className={css.tools}>
+      {[contents, search, notes].map((item, i) => <IconButton key={item.label} label={item.label} portal={portal}
+        className={i === 1 ? undefined : css.railAction} icon={item.icon} aria-pressed={rail === (['outline', 'find', 'notes'] as const)[i]} onClick={item.action} />)}
+      <form className={css.jump} onSubmit={props.jump}>
+        <input ref={field} aria-label={fixed ? t('page') : t('line')} placeholder={String(props.page)} autoComplete="off" />
+        <span>/ {props.total ?? '…'}</span>
+      </form>
+      {fixed && <>
+        <div className={css.zoom}>{zooms.map(item => <IconButton label={item.label} portal={portal} icon={item.icon} key={item.label} onClick={item.action} />)}</div>
+        <Tooltip label={area} portal={portal}><Button size="sm" className={css.area} aria-label={area} aria-pressed={region} onClick={props.area}>
+          <AreaIcon /><span>{area}</span>
+        </Button></Tooltip>
+      </>}
+      <Actions portal={portal} label={t('more')} items={choices} />
+    </div>
+  </header>
+}
+
+interface SelectionProps extends Common {
+  fresh: boolean; setFresh(fresh: boolean): void; working: boolean; pending: boolean
+  note: string; setNote(note: string): void; act(action: 'ask' | 'quote' | 'highlight'): void
+}
+
+export function SelectionActions({ portal, t, fresh, setFresh, working, pending, act, note, setNote }: SelectionProps) {
+  const [editing, setEditing] = useState(false)
+  const target = t(fresh ? 'fresh' : 'current')
+  return <>
+    <div className={css.selectionBar} data-citer-selection-actions="">
+      <Actions portal={portal} target={target} label={`${t('to')}: ${target}`} items={[
+        { label: t('current'), icon: <SendBackIcon />, selected: !fresh, action: () => setFresh(false) },
+        { label: t('fresh'), icon: <PlusIcon />, selected: fresh, action: () => setFresh(true) },
+      ]} />
+      <Button size="sm" variant="primary" disabled={working || pending} onClick={() => act('ask')}>{t('ask')}</Button>
+      <div className={css.actions}>
+        <Tooltip portal={portal} label={t('quote')} side="top"><Button size="sm" aria-label={t('quote')} disabled={working || pending}
+          onClick={() => act('quote')}><QuoteIcon /><span>{t('quote')}</span></Button></Tooltip>
+        <Tooltip portal={portal} label={t('highlight')} side="top"><Button size="sm" aria-label={t('highlight')} disabled={working}
+          onClick={() => act('highlight')}><HighlightIcon /><span>{t('highlight')}</span></Button></Tooltip>
+        <Tooltip portal={portal} label={t('addNote')} side="top"><Button size="sm" aria-label={t('note')} aria-expanded={editing}
+          disabled={working} onClick={() => setEditing(!editing)}><NoteIcon /><span>{t('note')}</span></Button></Tooltip>
+      </div>
+    </div>
+    {editing && <form className={css.note} onSubmit={e => { e.preventDefault(); if (note.trim()) act('highlight') }}>
+      <input autoFocus className={css.field} aria-label={t('note')} placeholder={t('addNote')} value={note} onChange={e => setNote(e.target.value)} />
+      <Button size="sm" type="submit" variant="outline" disabled={working || !note.trim()}>{t('saveNote')}</Button>
+    </form>}
+  </>
+}
+
+export function ReaderStatus({ t, error, retry, message }: { t: ReaderT; error?: boolean; retry?: () => void; message?: string }) {
+  return <div className={css.status} role={error ? 'alert' : 'status'}>
+    <div className={css.symbol}><BookIcon /></div>
+    <strong>{error ? t('errorTitle') : message ?? t('opening')}</strong>
+    {error && <p>{t('failed')}</p>}
+    {retry && <Button size="sm" variant="outline" onClick={retry}>{t('retry')}</Button>}
+  </div>
+}

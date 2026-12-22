@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { ZodType } from 'zod'
+import { movePath } from '../move-path.ts'
 
 /** All child names come from schemas or random ids, never a document title or a source path. */
 export async function directory(path: string): Promise<string> {
@@ -34,7 +35,7 @@ export async function atomic(path: string, value: unknown, cap = 2 * 1024 * 1024
   const pending = join(dirname(path), `${randomUUID()}.part`)
   try {
     await writeFile(pending, data, { flag: 'wx', mode: 0o600 })
-    await rename(pending, path)
+    await movePath(pending, path)
     return data.length
   } catch (error) { await rm(pending, { force: true }); throw error }
 }

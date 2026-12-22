@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { open, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { open, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { AnnotationSchema, EditionSchema, FLOW_PROJECTION, MAX_FLOW_BYTES, MAX_PDF_BYTES, PDF_PROJECTION,
   ReadingPlaceSchema, sameRevision, textHash, validateAnchor, type Anchor, type Annotation, type Coverage,
   type Edition, type Query, type ReadingPlace, type Shard, type Unit } from '@citeciter/reader'
 import { z } from 'zod'
-import { readerFormat, UPLOAD_CHUNK, type ReaderFormat, type ReaderInput, type ReaderResult, type ReaderRow } from '../../shared/reader.ts'
+import { readerFolder, readerFormat, UPLOAD_CHUNK, type ReaderFormat, type ReaderInput, type ReaderResult, type ReaderRow } from '../../shared/reader.ts'
+import { movePath } from '../move-path.ts'
 import { absent, atomic, digest, directory, fileSize, readJson, Serial, windowBytes } from './files.ts'
 import { infoSchema, type IndexBook, type Info } from './index-contract.ts'
 import { IndexScheduler } from './scheduler.ts'
@@ -16,6 +17,30 @@ const progressSchema = z.string().max(2000).regex(/^[0txb]*$/u)
 const manifestSchema = z.strictObject({ edition: EditionSchema, total: z.int().positive().max(250_000) })
 type Frame = ReaderResult<'library'>
 type State = z.infer<typeof stateSchema>
+const metadata = z.strictObject({ folder: readerFolder })
+
+async function folderHint(root: string): Promise<string | undefined> {
+  const data = await readJson(join(root, 'meta.json'), metadata, 2048).catch((_missingHint: unknown) => undefined)
+  return data?.folder
+}
+
+/** Read only the place prefix of a note-heavy file on a cold catalog load. Earlier versions wrote small files in either order. */
+async function lastRead(root: string, edition: Edition): Promise<number | undefined> {
+  try {
+    const path = join(root, 'state.json')
+    const size = await fileSize(path, 2 * 1024 * 1024)
+    const fd = await open(path, 'r')
+    try {
+      const data = Buffer.alloc(Math.min(size, 4096))
+      const { bytesRead } = await fd.read(data, 0, data.length, 0)
+      const text = data.toString('utf8', 0, bytesRead)
+      const end = text.indexOf(',"notes":')
+      const record: unknown = JSON.parse(bytesRead === size ? text : end > 0 ? `${text.slice(0, end)}}` : '{}')
+      const { place } = z.object({ place: ReadingPlaceSchema.optional() }).parse(record)
+      return place && sameRevision(edition, place) ? place.updatedAt : undefined
+    } finally { await fd.close() }
+  } catch (missingPlace) { return undefined }
+}
 
 function counts(edition: Edition, total: number, status: string): Coverage {
   const pending = edition.layout === 'flow' ? 0 : status.split('0').length - 1
@@ -37,6 +62,7 @@ export class ReaderBook {
   readonly transient: boolean
   readonly #scheduler: IndexScheduler
   readonly #notify: (row: ReaderRow) => void
+  readonly #folder: string | undefined
   #markers: string[]
   #state: State | undefined
   #background: Promise<void> | undefined
@@ -44,12 +70,22 @@ export class ReaderBook {
   #users = 0
 
   constructor(root: string, edition: Edition, info: Info, status: string, scheduler: IndexScheduler,
-    transient: boolean, notify: (row: ReaderRow) => void) {
+    transient: boolean, notify: (row: ReaderRow) => void, folder?: string) {
     this.root = root; this.edition = edition; this.info = info; this.transient = transient
     this.#scheduler = scheduler; this.#notify = notify; this.#markers = [...status]
+    this.#folder = folder
     this.index = { edition, total: info.total, path: join(revisionPath(root, edition), 'source.bin'), derived: derivedPath(root, edition) }
   }
-  row(): ReaderRow { return { edition: this.edition, progress: counts(this.edition, this.info.total, this.#markers.join('')) } }
+  row(): ReaderRow {
+    return { edition: this.edition, progress: counts(this.edition, this.info.total, this.#markers.join('')),
+      folder: this.#folder, readAt: this.#state?.place?.updatedAt }
+  }
+
+  /** Save only a basename beside the existing strict manifest and state. Failure must not prevent saving a document. */
+  async rememberFolder(name: string | undefined) {
+    const parsed = metadata.safeParse({ folder: name })
+    if (parsed.success) await atomic(join(this.root, 'meta.json'), parsed.data, 2048).catch((_unavailableHint: unknown) => undefined)
+  }
 
   async state(): Promise<State> {
     this.stop.signal.throwIfAborted()
@@ -71,8 +107,9 @@ export class ReaderBook {
       ? this.edition.layout !== 'fixed' || place.unit > this.info.total
       : this.edition.layout !== 'flow' || !/^u\d+$/u.test(place.unit))) throw new Error('Invalid reading place')
     return this.writes.run(async () => {
-      const state = { ...await this.state(), place: { ...place, updatedAt: Date.now() } }
+      const state = { place: { ...place, updatedAt: Date.now() }, notes: (await this.state()).notes }
       await atomic(join(this.root, 'state.json'), state); this.#state = state
+      this.#notify(this.row())
     })
   }
   note(id: string, note: Annotation | null, expected: number) {
@@ -198,7 +235,8 @@ export class ReaderLibrary {
         const { edition, total } = await readJson(join(root, 'manifest.json'), manifestSchema)
         if (edition.documentId !== item.name) continue
         const status = await this.#status(root, edition, total)
-        this.#catalog.set(item.name, { edition, progress: counts(edition, total, status) })
+        this.#catalog.set(item.name, { edition, progress: counts(edition, total, status),
+          folder: await folderHint(root), readAt: await lastRead(root, edition) })
       } catch (corruptManifest) { /* One damaged entry must not hide unrelated documents. */ }
     }
   }
@@ -249,7 +287,7 @@ export class ReaderLibrary {
     await directory(derivedPath(root, edition))
     return new ReaderBook(root, edition, info, markers, this.#scheduler, transient, row => {
       if (!transient && this.#catalog.has(edition.documentId)) this.#upsert(row)
-    })
+    }, await folderHint(root))
   }
 
   async begin(owner: string, request: ReaderInput<'importBegin'>) {
@@ -329,7 +367,7 @@ export class ReaderLibrary {
     await atomic(join(folder, 'info.json'), info, 12 * 1024 * 1024)
     await atomic(join(root, 'manifest.json'), { edition, total: info.total })
     signal.throwIfAborted()
-    await rename(path, join(folder, 'source.bin'))
+    await movePath(path, join(folder, 'source.bin'), signal)
     return edition
   }
   /** Legacy UUIDs are already cited in Topic logs, so identical bytes under different UUIDs must stay distinct. */
@@ -356,7 +394,7 @@ export class ReaderLibrary {
         return this.open(existing.edition.documentId, edition.revision)
       }
       const target = join(this.root, 'books', edition.documentId)
-      await rename(root, target)
+      await movePath(root, target, signal)
       const book = await this.#loadBook(target, edition, false)
       this.#open.set(edition.documentId, Promise.resolve(book))
       this.#upsert(book.row())
@@ -374,7 +412,7 @@ export class ReaderLibrary {
       const book = await this.open(id, revision)
       await book.close()
       const trash = join(this.root, 'staging', randomUUID())
-      await rename(book.root, trash)
+      await movePath(book.root, trash)
       this.#open.delete(id); this.#catalog.delete(id)
       this.#emit({ type: 'remove', documentId: id, revision })
       await rm(trash, { recursive: true, force: true })

@@ -43,13 +43,14 @@ export function makeClient(ctx: Context, host: CiterClientHost) {
       }
     } finally { signal.removeEventListener('abort', close); await stream.dispose() }
   }
-  async function draft(sourceId: string, validated: ReaderResult<'readerValidate'>, intent: 'ask' | 'quote', fresh: boolean, signal: AbortSignal) {
+  async function draft(sourceId: string, validated: ReaderResult<'readerValidate'>, intent: 'ask' | 'quote', fresh: boolean,
+    signal: AbortSignal, location: string) {
     const prepared = await value(service.prepare({ sourceId, target: fresh ? 'new' : 'active', title: validated.title,
       evidence: { kind: 'document', selectionId: validated.selectionId, intent } }, signal))
     if (!prepared.draft) throw new Error('Missing document draft')
-    const { quote, summary } = prepared.draft
+    const { quote } = prepared.draft
     const result = await host.draft({ sourceId, topicId: prepared.topicId, quote,
-      summary: { title: validated.title, label: summary ?? validated.title, body: validated.excerpt || quote } })
+      summary: { title: validated.title, label: `${validated.title} · ${location}`, body: validated.excerpt || location } })
     if (!result.ok) throw new Error('Draft unavailable')
   }
   return { call, follow, draft }

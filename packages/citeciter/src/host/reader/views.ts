@@ -14,7 +14,7 @@ import { assets } from './scheduler.ts'
 type Job = ReaderResult<'readerFollow'>
 interface View {
   id: string; owner: string; sourceId: string; book: ReaderBook; seq: number; release(): void
-  onClose: AbortController; verify?: (signal: AbortSignal) => Promise<void>; send?: (job: Job) => void
+  onClose: AbortController; verify?: (signal: AbortSignal) => Promise<void>; send?: (job: Job) => void; folder?: string | undefined
 }
 interface Selection {
   owner: string; sourceId: string; anchor: Anchor; excerpt: string; title: string; png?: string; created: number
@@ -75,7 +75,7 @@ export class ReaderViews {
       }
       await verify(signal)
       const book = await this.library.finish(ownerId, upload.uploadId, signal, true)
-      return { book, verify }
+      return { book, verify, folder: stat.absolutePath.split(/[\\/]/u).at(-2) }
     } catch (error) { await this.library.cancel(ownerId, upload.uploadId); throw error }
   }
   async open(peer: PeerScope, input: ReaderInput<'readerOpen'>, signal: AbortSignal): Promise<ReaderEntryInfo> {
@@ -105,6 +105,7 @@ export class ReaderViews {
     await view.verify?.(signal)
     const old = view.book
     view.release(); await old.close()
+    await old.rememberFolder(view.folder)
     view.book = await this.library.publish(old.root, old.edition, signal)
     view.release = view.book.acquire()
     delete view.verify

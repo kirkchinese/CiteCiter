@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -21,9 +21,18 @@ function readerTitleKey(address: string) {
   return address === prefix + 'library' ? 'library' : 'title'
 }
 
-/** Restored tabs otherwise keep the title saved in the language used when they opened. */
-function ReaderTitle({ useTabInfo, t }: PropsRuntime<'sidebar.right.pane.tab.title'> & PropsLocale<'citeciterReader'>) {
-  return <>{t(readerTitleKey(useTabInfo().tab.contentId))}</>
+interface Titles {
+  getTitle(address: string): string | undefined
+  setTitle(address: string, title: string): void
+  subscribeTitle(listener: () => void): () => void
+}
+
+/** Resolve names from the same opened edition as the viewer, without a second metadata request. */
+function ReaderTitle({ useTabInfo, t, subscribeTitle, getTitle }: PropsRuntime<'sidebar.right.pane.tab.title'> &
+  PropsLocale<'citeciterReader'> & InjectFace<Titles>) {
+  const { tab } = useTabInfo()
+  const value = useSyncExternalStore(subscribeTitle, () => getTitle(tab.contentId)) ?? t(readerTitleKey(tab.contentId))
+  return <span title={value} data-citer-doc-title="" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value}</span>
 }
 
 /** Entry points used by the file menu, document-preview header, Citer home and citation actions. */
@@ -31,7 +40,7 @@ export interface ReaderEntry {
   canRead(path: string): boolean
   openWorkspace(sourceId: string, path: string): void
   openLibrary(sourceId: string): void
-  openDocument(sourceId: string, documentId: string, revision: string, anchor?: Anchor): void
+  openDocument(sourceId: string, documentId: string, revision: string, anchor?: Anchor, title?: string): void
 }
 
 declare module '../resources.ts' {
@@ -45,6 +54,17 @@ export function registerReader(ctx: Context, host: CiterClientHost): ReaderEntry
   const client = makeClient(ctx, host)
   const workspaces = new Map<string, { sourceId: string; path: string }>()
   const anchors = new Map<string, Anchor>()
+  const names = new Map<string, string>()
+  const listeners = new Set<() => void>()
+  const titles: Titles = {
+    getTitle: address => names.get(address),
+    setTitle(address, title) {
+      if (names.get(address) === title) return
+      names.set(address, title)
+      for (const listener of listeners) listener()
+    },
+    subscribeTitle(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+  }
   const open = (sourceId: string, address: string) => {
     ctx.sidebarRight.openResourceIn(sourceId as SessionId, address, { kind: DOC_TAB_KIND })
   }
@@ -54,11 +74,13 @@ export function registerReader(ctx: Context, host: CiterClientHost): ReaderEntry
       if (!entry.canRead(path)) return
       const address = prefix + 'workspace/' + crypto.randomUUID()
       workspaces.set(address, { sourceId, path })
+      titles.setTitle(address, path.split(/[\\/]/u).at(-1)!)
       open(sourceId, address)
     },
     openLibrary(sourceId) { open(sourceId, prefix + 'library') },
-    openDocument(sourceId, documentId, revision, anchor) {
+    openDocument(sourceId, documentId, revision, anchor, title) {
       const address = `${prefix}${documentId}/${revision}`
+      if (title) titles.setTitle(address, title)
       if (anchor) anchors.set(address, anchor)
       else anchors.delete(address)
       open(sourceId, address)
@@ -69,13 +91,13 @@ export function registerReader(ctx: Context, host: CiterClientHost): ReaderEntry
     else yield { ok: true, value: { address } }
   }), 'citeciter: document resources')
   ctx.effect(() => ctx.sidebarRightTabs.register({ id, kind: DOC_TAB_KIND, patterns: [`${prefix}**`],
-    title: address => t(readerTitleKey(address)),
+    title: address => titles.getTitle(address) ?? t(readerTitleKey(address)),
   }), 'citeciter: reader tab type')
   ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
-    name: 'sidebar.right.pane.tab.title', key: id, locale: 'citeciterReader',
+    name: 'sidebar.right.pane.tab.title', key: id, locale: 'citeciterReader', inject: () => titles,
   }, ReaderTitle))
   const injected: Injected = {
-    client, entry, isTopic: host.isTopicSession,
+    client, entry, isTopic: host.isTopicSession, setTitle: titles.setTitle,
     route(sourceId, address) {
       const workspace = workspaces.get(address)
       if (workspace?.sourceId === sourceId) return { sourceId, path: workspace.path }
@@ -84,13 +106,13 @@ export function registerReader(ctx: Context, host: CiterClientHost): ReaderEntry
       return { sourceId, documentId, revision }
     },
     destination: address => anchors.get(address),
-    forget(address) { anchors.delete(address); workspaces.delete(address) },
+    forget(address) { names.delete(address); anchors.delete(address); workspaces.delete(address) },
   }
   ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab', key: id, locale: 'citeciterReader', inject: () => injected,
   }, ReaderTab))
   ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
-    name: 'conversation.chat.assistant-actions', id: 'citeciter.citations', order: 32, inject: () => injected,
+    name: 'conversation.chat.assistant-actions', id: 'citeciter.citations', order: 32, locale: 'citeciterReader', inject: () => injected,
   }, Citations))
   return entry
 }
@@ -102,10 +124,12 @@ interface Injected {
   destination(address: string): Anchor | undefined
   forget(address: string): void
   isTopic: CiterClientHost['isTopicSession']
+  setTitle: Titles['setTitle']
 }
-function ReaderTab({ useTabInfo, sessionId, client, entry, route, destination, forget, t }: PropsRuntime<'sidebar.right.pane.tab'> &
+function ReaderTab({ useTabInfo, useDocumentPortal, sessionId, client, entry, route, destination, forget, setTitle, t }: PropsRuntime<'sidebar.right.pane.tab'> &
   PropsLocale<'citeciterReader'> & InjectFace<Injected>) {
   const { tab } = useTabInfo()
+  const portal = useDocumentPortal()
   const address = tab.contentId
   useEffect(() => {
     const close = () => forget(address)
@@ -117,12 +141,12 @@ function ReaderTab({ useTabInfo, sessionId, client, entry, route, destination, f
   const input = route(sessionId, address)
   if (!isLibrary && !input) return <p role="alert">{t('failed')}</p>
   return <Suspense fallback={<p>{t('loading')}</p>}>
-    <Page key={address} sourceId={sessionId} client={client} entry={entry} input={input}
+    <Page key={address} sourceId={sessionId} client={client} entry={entry} input={input} portal={portal} title={name => setTitle(address, name)}
       destination={destination(address)} revision={tab.navigation.revision} t={t} />
   </Suspense>
 }
 
-function Citations({ sessionId, messageId, useSessions, isTopic, client, entry }: PropsRuntime<'conversation.chat.assistant-actions'> & InjectFace<Injected>) {
+function Citations({ sessionId, messageId, useSessions, isTopic, client, entry, t }: PropsRuntime<'conversation.chat.assistant-actions'> & InjectFace<Injected> & PropsLocale<'citeciterReader'>) {
   const topic = useSessions(state => isTopic(state.byId[sessionId]))
   const parent = useSessions(state => state.byId[sessionId]?.parentId)
   const [rows, setRows] = useState<ReaderCitation[]>([])
@@ -137,9 +161,10 @@ function Citations({ sessionId, messageId, useSessions, isTopic, client, entry }
   if (!topic || !parent) return null
   return <>{rows.map(({ citationId, title, anchor }) => {
     const part = anchor.parts[0]!
-    return <Button size="sm" key={citationId} title={title} data-citer-citation={citationId}
-      onClick={() => entry.openDocument(parent, anchor.documentId, anchor.revision, anchor)}>
-      {title.slice(0, 24)} · {part.kind === 'page' ? `PDF ${part.page}` : `L${part.line ?? 1}`}
+    const name = title.split(/[\\/]/u).at(-1) || title
+    return <Button size="sm" key={citationId} title={name} data-citer-citation={citationId}
+      onClick={() => entry.openDocument(parent, anchor.documentId, anchor.revision, anchor, name)}>
+      {name.slice(0, 24)} · {part.kind === 'page' ? t('pageNumber', { n: part.page }) : t('lineNumber', { n: part.line ?? 1 })}
     </Button>
   })}</>
 }

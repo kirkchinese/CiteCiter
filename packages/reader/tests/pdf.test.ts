@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import childProcess, { type SpawnOptions } from 'node:child_process'
+import { syncBuiltinESMExports } from 'node:module'
 import { book } from './book.ts'
 import { openPdf, PdfExtractError } from '../src/node.ts'
 import { PDF_ASSET_VERSION, PDF_PROJECTION, PDFJS_VERSION } from '../src/model.ts'
@@ -79,4 +81,17 @@ test('malformed, timed-out and cancelled inputs do not hang the worker', async (
   const promise = openPdf(data, { signal: abort.signal })
   abort.abort()
   await assert.rejects(promise, /abort/iu)
+})
+
+test('the isolated PDF parser never requests a visible console from a GUI host', async t => {
+  const fork = t.mock.method(childProcess, 'fork')
+  syncBuiltinESMExports()
+  try {
+    const pdf = await openPdf(await book(4), { isolation: 'process' })
+    try {
+      assert.equal(fork.mock.callCount(), 1)
+      const options = fork.mock.calls[0]!.arguments[2] as SpawnOptions
+      assert.equal(options.windowsHide, true)
+    } finally { await pdf.close() }
+  } finally { fork.mock.restore(); syncBuiltinESMExports() }
 })

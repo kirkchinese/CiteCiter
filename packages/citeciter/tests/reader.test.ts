@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { anchor, flowPart } from '@citeciter/reader'
+import { anchor, flowPart, AnnotationSchema, EditionSchema, ReadingPlaceSchema } from '@citeciter/reader'
+import { z } from 'zod'
+import { snippetParts } from '../src/client/reader/presentation.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -76,11 +78,23 @@ test('chunk receipts, catalog deltas, peer handles, exact source ranges and stat
     assert.equal((await first.note(id, note, 0))[0]?.rev, 1)
     await assert.rejects(first.note(id, note, 0), /changed/u)
     await first.place({ documentId, revision, rendition: revision, unit: hit.unit, zoom: 'fit', rotation: 0, yFraction: 0.3, updatedAt: 0 })
+    const oldState = z.strictObject({ place: ReadingPlaceSchema.optional(), notes: z.array(AnnotationSchema).max(256) })
+    const oldManifest = z.strictObject({ edition: EditionSchema, total: z.int().positive().max(250_000) })
+    const persisted = oldState.parse(JSON.parse(await readFile(join(first.root, 'state.json'), 'utf8')))
+    oldManifest.parse(JSON.parse(await readFile(join(first.root, 'manifest.json'), 'utf8')))
+    assert.equal(first.row().readAt, persisted.place!.updatedAt)
+    await writeFile(join(first.root, 'meta.json'), '{broken')
     await views.closeView(view)
     await stream.return(undefined)
     await views.close()
     const restored = new ReaderLibrary(root)
     try {
+      const catalog = restored.follow(signal)
+      const baseline = (await catalog.next()).value
+      assert(baseline && baseline.type === 'baseline')
+      assert.equal(baseline.documents[0]!.readAt, persisted.place!.updatedAt)
+      assert.equal(baseline.documents[0]!.folder, undefined)
+      await catalog.return(undefined)
       const state = await (await restored.open(documentId, revision)).state()
       assert.equal(state.notes[0]?.anchor.parts[0]?.quote?.exact, 'bold')
       assert.equal(state.place?.unit, hit.unit)
@@ -168,7 +182,7 @@ test('workspace previews stay unpublished, reject drift, and close without leavi
   await fixture(async (root, views) => {
     const bytes = new TextEncoder().encode('A sample workspace file')
     let version = 'v1'
-    const stat = () => ({ version, bytes: bytes.length, absolutePath: 'demo.txt' })
+    const stat = () => ({ version, bytes: bytes.length, absolutePath: 'D:\\private\\Lectures\\demo.txt' })
     views.workspace = { scopeOf: async () => ({}), stat: async () => stat(),
       readBytes: async () => ({ ...stat(), data: bytes, offset: 0, eof: true }) } as unknown as NonNullable<ReaderViews['workspace']>
     const preview = await views.open(peer, { sourceId, path: 'demo.txt' }, signal)
@@ -182,8 +196,23 @@ test('workspace previews stay unpublished, reject drift, and close without leavi
     const second = await views.open(peer, { sourceId, path: 'demo.txt' }, signal)
     const saved = await views.save(views.view(peer, second.handle), signal)
     assert.equal(saved.transient, false)
+    assert.equal(saved.folder, 'Lectures')
+    assert.equal(saved.edition.title, 'demo.txt')
+    const dir = join(root, 'library', 'books', saved.edition.documentId)
+    assert.deepEqual(JSON.parse(await readFile(join(dir, 'meta.json'), 'utf8')), { folder: 'Lectures' })
+    z.strictObject({ edition: EditionSchema, total: z.int().positive().max(250_000) }).parse(JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')))
     assert.equal((await readdir(join(root, 'library', 'books'))).length, 1)
   })
+})
+
+test('snippets drop partial boundary words and keep the canonical match intact', () => {
+  const text = 'ing. 2 Derivation\nWe measure the period of a simple oscillator.\nAssume a small displacement from equilibrium. More.'
+  const start = text.indexOf('oscillator')
+  const parts = snippetParts({ text, snippet: { start: 5, end: text.length + 5 }, match: { start: start + 5, end: start + 15 } })
+  assert.equal(parts.match, 'oscillator')
+  assert(!parts.before.startsWith('ing.'))
+  assert(parts.before.endsWith('simple '))
+  assert(parts.after.startsWith('. Assume'))
 })
 
 test('wire limits and owner gate reject untrusted ids, oversized windows and malformed images', () => {
