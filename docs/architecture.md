@@ -13,7 +13,7 @@ DSH runs and renders a Topic as a native session. Citer owns its files, evidence
 | Reader | [Document model](../packages/reader/src/model.ts), [extraction](../packages/reader/src/node.ts), [viewers](../packages/reader/src/react.ts) |
 | Lab | [CLI](../packages/lab/src/cli.ts), [browser](../packages/lab/src/browser.ts), [traffic recorder](../packages/lab/src/traffic.ts) |
 
-The plugin translates between DSH and the two independent libraries. The [build](../packages/citeciter/scripts/build.ts) bundles both libraries. The browser loads the board and reader views on demand.
+The plugin translates between DSH and the two independent libraries. The [build](../packages/citeciter/scripts/build.ts) bundles both libraries. The browser loads the workspace, profile editor, board and reader views on demand.
 
 ## Storage
 
@@ -26,18 +26,28 @@ $DSH_HOME/citeciter/v1/
   assets/<topic>/                     Topic-local assets and recovery data
     reader/                           citation receipts and selected images
   receipts/deleted/                   completed Topic deletions
+  profile/
+    profile.md                        teaching style, background and subject index
+    <subject>.md                      knowledge, uncertainties and preferences
+    answers-<digest>.md               pending board answers for one Topic
   library/
     staging/                          uploads and temporary workspace copies
     books/<id>/
       manifest.json                   edition and unit count
       state.json                      position and annotations
       revisions/<digest>/             source.bin, parser metadata and derived index
-  migration/                          conversion receipts, quarantine reports and completion marker
+  migration/                          conversion receipts, diagnostics and state markers
 ```
 
 The [catalog](../packages/citeciter/src/host/catalog.ts) publishes records atomically. Deletion marks the record, revokes leases, removes the Topic's log and assets, then leaves a receipt. Loading the catalog finishes interrupted deletions. DSH owns its projection caches.
 
-## Topic lifetime
+## Workspace and Topic lifetime
+
+The [workspace](../packages/citeciter/src/client/workspace.ts) pins one selected Topic per source. Back, switching Topics and closing the page release its pin. Simply hiding the page does not. Separate tabs keep their own pins for side-by-side reading.
+
+The list and [switcher](../packages/citeciter/src/client/topic/topic-bar.tsx) search catalog titles and first-quote excerpts, not logs. The [catalog fold](../packages/citeciter/src/host/catalog-facts.ts) derives missing facts on restore and updates them from new events.
+
+DSH persists drafts. The [draft index](../packages/citeciter/src/client/drafts.ts) stores only `empty` or `draft` per Topic without turns in browser storage. Short previews stay in a bounded per-window memory cache. A missing marker cannot establish that a Topic is empty.
 
 1. [Prepare](../packages/citeciter/src/host/topics.ts) resolves the source and target. A new Topic starts as a catalog record with a model choice and excerpt title. Preparing a quote does not send it.
 2. The [tab resource](../packages/citeciter/src/client/topic-lease.ts) opens an `attach` stream. The first [lease](../packages/citeciter/src/host/residency.ts) creates or restores the agent with `createFromData`. Concurrent leases share that work.
@@ -53,9 +63,19 @@ The [persistence mount](../packages/citeciter/src/host/persistence.ts) isolates 
 
 [Agent composition](../packages/citeciter/src/host/composition.ts) installs a tutor prompt and an allowlist, not the source agent's entire preset. The [source reader](../packages/citeciter/src/host/source-reader.ts) returns bounded windows from that source only.
 
-A manual send or a configured direct-send preset admits a message. The pre-step listener matches its quotes and appends an [evidence notice](../packages/citeciter/src/host/evidence.ts) to the Topic. Unmatched text stays unverified. The source log is never the destination.
+A manual send or a configured direct-send preset admits a message. The pre-step listener matches its quotes and appends an [evidence notice](../packages/citeciter/src/host/evidence.ts) to the Topic. Unmatched text stays unverified.
+
+Starters append to the native draft. Sending back inserts an attributed quote in the source composer, not the source log. [Source links](../packages/citeciter/src/client/entry/source-links.ts) locate a cited message through host history and Citer's own action rows.
 
 [Teacher mode](../packages/citeciter/src/host/teacher/feed.ts) watches new source events while the [review control](../packages/citeciter/src/client/teacher/index.tsx) is active. Bounded local rules produce markers. Accepting one adds a quote and question to the draft.
+
+## Profile and Obsidian
+
+The [profile store](../packages/citeciter/src/host/profile/store.ts) supplies a bounded index when a Topic becomes resident. The model reads subjects on demand. The [profile tool](../packages/citeciter/src/host/profile/feature.ts) can revise a point only during a user-started turn.
+
+Preference and vault changes reach resident Topics as logged notices on the next submission. Board answers wait for a submission in their own Topic. Acknowledgement follows the committed notice, so a failed send cannot silently discard an answer. Deletion clears pending answers.
+
+The [vault adapter](../packages/citeciter/src/host/profile/vault.ts) supplies the selected path to the prompt, not a copy of the vault. Topic file tools search and read notes. Their mutation guard protects the vault and profile directories, not the entire host filesystem.
 
 ## Blackboard
 
@@ -63,6 +83,12 @@ A manual send or a configured direct-send preset admits a message. The pre-step 
 2. The [lecture](../packages/citeciter/src/host/board/lecture.ts) streams accepted beats provisionally. On commit, the [projection](../packages/lecture-engine/src/projection/fold.ts) pairs arguments with result metadata. An abort drops the provisional beats.
 3. The [board session](../packages/citeciter/src/client/board/session.ts) feeds the player. The rendering worker draws to OffscreenCanvas, with an inline fallback. The player coordinates captions, controls and optional [speech](../packages/citeciter/src/host/board/speech.ts).
 4. `board_inspect` reports layout and timing. For image-capable models an open board can return requested frames through the same stream and a capture reply.
+
+The [board page](../packages/citeciter/src/client/board/board-page.tsx) fits the canvas around controls and questions. The outline seeks by beat. A per-window bookmark restores a paused position; explicit playback from a lecture card starts at that call instead.
+
+The host authorizes one speaker per Topic. A connected board can request a transfer with `claimVoice`. The lecture stream carries the initial speaker state and changes. Closing the speaker's last stream releases ownership.
+
+When hidden, narrated playback keeps its clock without drawing. Silent playback pauses and resumes on return unless the user paused it. A question countdown stops on hover, focus or a hidden silent board. Answers go to the profile store without calling the model.
 
 ## Reader
 
@@ -73,9 +99,11 @@ A manual send or a configured direct-send preset admits a message. The pre-step 
 
 ## Conversion
 
-The home tab checks a completion marker. Only an explicit start triggers [discovery](../packages/citeciter/src/host/migration/discover.ts) across source-local and central legacy stores. [Conversion](../packages/citeciter/src/host/migration/migration.ts) publishes copies and records each success.
+The Topic list checks conversion state without scanning source sessions. Only an explicit start or retry triggers [discovery](../packages/citeciter/src/host/migration/discover.ts) across source-local and central legacy stores.
 
-Stopping closes the stream. Receipts prevent duplicate imports, and conflicts produce quarantine reports rather than overwrites. The [legacy board adapter](../packages/lecture-engine/src/legacy/v4.ts) interprets earlier drawing calls on replay.
+[Conversion](../packages/citeciter/src/host/migration/migration.ts) records each copy and marks a finished pass complete even with unresolved items. Settings expose diagnostics and retries. Receipts prevent duplicate imports. Stopping closes the stream without completing the pass.
+
+The [legacy board adapter](../packages/lecture-engine/src/legacy/v4.ts) interprets earlier drawing calls on replay.
 
 ## Runtime cost
 

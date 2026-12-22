@@ -12,16 +12,39 @@ For a whole reply, choose **Explain in Citer** below it. This uses the **Explain
 
 Ask the model to check the source conversation and cite the relevant entries. It can read nearby records without including the entire history in every question. A quote that Citer couldn't locate is an excerpt, not proof of origin.
 
+## Choose a teaching style
+
+On first use, Citer asks how you'd like things explained. To describe your experience, expand **Add background (optional)** before picking a style. For example, “I write Python and I'm new to statistics.” Leave out sensitive details because your background goes to the model with each Topic.
+
+| Choice | Teaching style |
+| --- | --- |
+| Engineering | Assume the basics, give the conclusion first and explain why. No quizzes unless you ask. |
+| Learning | Start from first principles and ask questions along the way. |
+| Balanced | Adapt to the question and check understanding when useful. |
+
+Choosing a style saves it immediately without sending a message. **Skip** selects Balanced and discards any background you just typed.
+
 ## Choose or create a Topic
 
-Choose **Citer** in the conversation header or on the right sidebar's start page. The home tab lists Topics for this source conversation only. To find an older question, return to its source and check **Archived**.
+Choose **Citer** in the conversation header or on the right sidebar's start page. Browse, create and switch Topics in the same Citer tab. The arrow beside a Topic in the session panel also opens it here.
 
 | Goal | Action |
 | --- | --- |
 | Continue a discussion | Select text in the main conversation and choose **Ask Citer**. It uses the most recent unarchived Topic or creates one. |
 | Start a separate discussion | Open the menu beside **Ask Citer** and choose **Ask in new Topic**. |
-| Ask without a quote | Choose **New Topic** on the Citer home tab. |
+| Ask without a quote | Choose **New Topic** in the list or at the top of a Topic. |
 | Discuss a particular reply | Open its Topic, select text there and choose **Ask Citer**. |
+| Compare two Topics | Choose **Open in new tab** from a Topic's menu, then select another Topic in Citer. DSH prefers a separate pane when space allows. |
+
+A new Topic offers **Explain the latest answer**, **Teach it on the blackboard**, **Find potential problems** and **Quiz me**. These starters refer to the latest reply in the main conversation. They only append to the draft, regardless of your selection action settings.
+
+## Find a Topic or its original quote
+
+Click the title to switch Topics or the back arrow to see the list. Both search titles and the beginning of each Topic's first submitted quote, not full transcripts. If a Topic seems missing, check the source conversation and the **Archived** filter.
+
+The header shows details such as start time, turns, duration and token usage. Duration measures time from creation to the last activity, not model compute time. A **From … ↗** link takes you back to the quoted message in the main conversation.
+
+## Open Citer with the keyboard
 
 These are the default shortcuts. On macOS, use `⌘` for `Ctrl` and `Option` for `Alt`.
 
@@ -51,7 +74,7 @@ New Topics start read-only. Disable **Start new Topics read-only** to inherit th
 
 ## Bring a conclusion back to the main conversation
 
-Choose **Send to main conversation** below a Topic reply, or select a passage and choose **Send to main**. Return to the source conversation, check the quote in the composer and add instructions before sending.
+Choose **Send to main conversation** below a Topic reply, or select a passage and choose **Send to main**. The quote in the main composer starts with Citer, the Topic title and the time you sent it back. Check it and add instructions before sending.
 
 For example, quote “Both requests read the old value” and add “Please verify that with a concurrency test.” Inserting the quote does not start work in the main conversation.
 
@@ -59,17 +82,55 @@ For example, quote “Both requests read the old value” and add “Please veri
 
 Ask in a Topic: “Draw two timelines on the Blackboard. Show each read and write in order.” Each stretch of narration and its drawing actions form a beat. Playback can start as the model produces beats.
 
-By default, the Blackboard opens beside the Topic when a lecture starts. In a narrow sidebar, the tabs share a pane. To revisit the lecture, choose **Play on the board** in its card or **Open board** from the Topic tab menu.
+By default, the Blackboard opens beside the Topic or floats in DSH if the sidebar is too narrow. Click a narrow docked canvas to enlarge it. Choose **Class mode** for a full-screen view and **Leave class mode** to return.
+
+Drag a corner of the floating window to resize it. The canvas fits both dimensions, leaving room for the controls. Make the window taller to reveal the **Lecture outline** below. Choose a step there to jump to it.
 
 - Drag the timeline or choose **Previous step** and **Next step**. With the Blackboard focused, press Space to toggle playback or the left and right arrow keys to move between beats.
 - **Ask about this moment** pauses playback. Check the beat, time, narration and visible board summary in the draft, then add your question.
 - Under **Settings → Citer → Blackboard**, adjust automatic opening, captions, speed and motion. **Reduced** keeps the sequence but uses fades and cuts instead of continuous movement.
 
-Voice narration is off by default. Enabling it sends narration text to the speech service configured in DSH, which charges per character. If the service is unavailable, you can still follow the captions silently.
+After closing the Blackboard, reopen it from the Topic header or list. The board button appears only for Topics with a lecture. In the same window, the lecture reopens paused where you left it. To replay a particular explanation from its start, choose **Play on the board** on its card.
+
+## Turn on voice narration
+
+Click the speaker in the playback controls, read the billing notice and choose **Enable**. DSH sends narration text to its speech service, **billed per character**. This switch mirrors **Settings → Citer → Blackboard** and affects all boards. It's off by default.
+
+Enabling narration during playback starts it at the current beat. If the browser blocks audio, choose **Allow sound**. For a service error, check the indicated cause, such as the DSH Read Aloud bundle, sign-in or quota, then choose **Retry**. Captions work without audio.
+
+Only one window narrates a given Topic at a time to avoid duplicate playback. Click **Play** or the speaker in the window where you want the sound. Closing the speaking board or disconnecting releases audio for other windows.
+
+When you switch tabs or hide the window, audible narration continues. Silent playback pauses automatically and resumes when you return. If you paused the lecture yourself, it stays paused.
+
+## Answer a Blackboard question
+
+Choose an option or enter text and choose **Answer**. The lecture continues immediately and briefly shows any feedback. Choose **Continue** to skip. Hovering over the card or moving keyboard focus into it pauses the countdown.
+
+Unanswered questions advance after 30 seconds by default. A simple **Continue when ready** pause lasts 10 seconds. Set **Settings → Citer → Blackboard → Continue after a question** to 15, 30 or 60 seconds. Turning it off makes both pauses wait for you.
+
+Answering doesn't call the model. Citer saves your answer on the host and sends it with your next message in **that same Topic**. Delete it under **My profile → Pending answers** to cancel. Skips and timeouts don't record an answer.
+
+## Review and edit your profile
+
+Choose **My profile** in an open Topic's menu or go to **Settings → Citer → My profile**. After changing your teaching style or background, choose **Save**. Your changes apply with your next message.
+
+**All Topics share one profile.** The model receives your teaching style, background and subject index. It reads individual notes on demand. It can add or revise points only during a turn you start, and the changes appear in that Topic.
+
+Under **Subjects**, review **Understood**, **Still unclear** and **Preferences**. Edit or delete points, or delete the subject. **Delete profile and focus** clears your background and teaching style, not subject notes. Deleting an entry doesn't rewrite past conversations.
+
+## Connect an Obsidian vault
+
+1. In **Settings → Citer**, find **Obsidian vault** under **My profile**. No vault is connected by default.
+2. Choose a detected vault or enter the absolute path of its folder on the DSH host. Choose **Save**.
+3. Try “Check my notes first, explain sampling frequency and link to the note.” You can follow the link if your local Obsidian app can access that path.
+
+Citer uses the vault read-only, without copying or indexing it. **The model provider receives the vault path and excerpts the model reads.** Connect only a vault you're willing to share with that provider.
+
+Choose **Disconnect** in the same settings when you're done. Excerpts already sent remain in the Topic history.
 
 ## Open and annotate a document
 
-Open **Library** from Citer home, choose **Import** and select a PDF, Markdown document or text file. Importing copies the file to the DSH host. Later edits to the original won't change this copy.
+Open **Library** from the Topic list or an open Topic's menu. Choose **Import** and select a PDF, Markdown document or text file. Importing copies the file to the DSH host. Later edits to the original won't change this copy.
 
 For a workspace file, choose **Read with Citer** in the file menu or preview header. Previewing alone doesn't add it to the Library. Citer saves that version when you choose **Save copy**, ask, quote or highlight.
 
@@ -97,7 +158,7 @@ Ask the model for a document citation. If the reply contains a verifiable citati
 ## Review with Teacher mode
 
 1. Enable **Mark moments worth reviewing** under **Settings → Citer → Teacher mode**. It's off by default.
-2. Stay in the source conversation with Citer home, a Topic, the Reader or the Blackboard open. Only new events count, not earlier history.
+2. Stay in the source conversation with Citer, a separate Topic tab, the Reader or the Blackboard open. Only new events count, not earlier history.
 3. Choose **Review** below the main composer to see the reason, source entries, excerpt and question. The byte count covers the draft addition, not the cost of the whole request.
 4. Choose **Dismiss** or **Add to Topic draft**. Edit the question in the composer. The model runs only when you send it.
 
@@ -105,27 +166,31 @@ Local rules flag events such as a failed command followed by success, repeated e
 
 ## Convert earlier data
 
-Choose **Start conversion** on Citer home. This covers earlier Topics, boards and documents across all source conversations, not just the one on screen. Conversion creates copies, so the originals still use disk space.
+Choose **Start conversion** in the Topic list. This covers earlier Topics, boards and documents across all source conversations, not just the one on screen. Conversion creates copies, so the originals still use disk space.
 
-Choose **Stop** or close the home tab to interrupt conversion. Starting again skips completed copies. Check the copied and skipped counts at the end. If anything was skipped, check the data folder and choose **Continue conversion**.
+Choose **Stop** to interrupt conversion. Starting again skips completed copies. After a complete pass, the list won't prompt again, even if some items failed.
+
+Open **Settings → Citer → Earlier Citer data** for the location and reason for each unresolved item. Fix the problem and choose **Retry conversion**. You can also start here if you dismissed the original prompt.
 
 Open a converted Topic. When available, **Restore draft text** puts recovered text in the composer and **Open earlier citation** opens the associated document. Some drafts and links won't transfer. Earlier boards don't replay their original animations.
 
 ## Organize or delete data
 
-Open a Topic's menu on Citer home. Renaming prevents automatic titles from replacing your choice. Archiving moves the Topic to **Archived**, where **Restore** brings it back.
+Open a Topic's menu in the list. Renaming prevents automatic titles from replacing your choice. Archiving moves the Topic to **Archived**, where **Restore** brings it back.
 
-**Deleting a Topic is permanent.** Citer removes that Topic's log and assets and keeps a deletion record. The source conversation, other Topics, Library and DSH-managed caches are unaffected.
+**Deleting a Topic is permanent.** Citer removes that Topic's log, assets and pending answers and keeps a deletion record. The source conversation, other Topics, shared subject notes, Library and DSH-managed caches are unaffected.
 
 Deleting a Library copy removes its annotations. Topics that cited it keep their excerpts and stored image selections, but citations can no longer reopen the deleted copy.
 
 ## Understand data and permissions
 
-Citer stores data under `$DSH_HOME/citeciter/v1/` on the DSH host, not just in your browser. With remote DSH, Library copies live on the remote host. See the [storage layout](architecture.md#storage).
+Citer stores Topic logs, your learning profile and the Library under `$DSH_HOME/citeciter/v1/` on the DSH host. With remote DSH, that data lives on the remote host. See the [storage layout](architecture.md#storage).
+
+The DSH composer saves the full draft. For Topics without sent messages, Citer stores only a draft status flag in the browser. Preview text stays in the current window's memory. After a reload, reopen the Topic to see the draft.
 
 Topics stay out of the ordinary session list and search results. The host can see a Topic while its tab or Blackboard is open, or while a turn is running. It may appear in `@` suggestions or session tools.
 
-By default, a Topic unloads when both tabs close and its turn has finished. **Settings → Citer → Advanced** lets you keep it loaded longer. Unloading doesn't erase the conversation.
+Returning to the list or switching Topics normally unloads the previous Topic immediately. A separate tab, open Blackboard or running turn keeps it loaded. **Settings → Citer → Advanced** lets you extend that time. Unloading doesn't erase the conversation.
 
 Citer excludes Topics from DSH session-log uploads and session telemetry. That doesn't make a conversation offline. When you send a question, the model service still receives the question, quotes, relevant history and tool results.
 

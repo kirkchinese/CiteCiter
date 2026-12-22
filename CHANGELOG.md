@@ -15,7 +15,21 @@ Targets DSH `>=0.3.0-rc.4 <0.3.1-0`.
 - Teacher mode switched from automatic model calls to local markers with a review preview.
 - Moved Topic storage out of source conversations. Added resumable conversion that kept earlier files intact.
 - Removed the desktop pet, selection wheel and floating panel. Idle views stopped polling.
-- Removed learning cards, the learning route, suggested follow-up questions, workspace change notices and Topic search. `0.9.0-beta.17` still has them.
+- Removed learning cards, the learning route, suggested follow-up questions and workspace change notices. `0.9.0-beta.17` still has them.
+
+### Changed since 1.0.0-alpha.0
+
+- Combined the Topic list and conversation in one Citer tab. Added a title switcher and an option to open a separate tab for comparison.
+- Restored Topic search by title and first quote. Added draft starters and links back to quoted messages.
+- Added the Topic title and time to quotes sent back to the main composer.
+- Added a choice of teaching style and an editable learning profile shared across Topics.
+- Added optional read-only Obsidian lookup. The model provider receives the vault path and excerpts the model reads.
+- Made the Blackboard fit resized windows and added a clickable lecture outline. Reopening a board in the same window restored its paused position.
+- Added a speaker button, a billing notice and recovery options for unavailable audio. Limited narration to one window per Topic and added a way to switch windows.
+- Kept audible lectures playing while hidden. Silent playback paused and resumed automatically without overriding manual pauses.
+- Added timed question cards. Answering continued the lecture immediately and saved the answer for the next message in that Topic.
+- Fixed misplaced plot labels and missed highlights in lists, tables and code.
+- Stopped prompting after a completed conversion. Settings now show unresolved items and let you retry.
 
 ## 0.9.0 — 2026-09-28 to 2026-12-08
 
