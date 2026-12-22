@@ -22,6 +22,7 @@ import * as ToolFs from "@deepseek-ai/dsh-tool-fs";
 import * as ToolFsSearch from "@deepseek-ai/dsh-tool-fs-search";
 import * as ToolWeb from "@deepseek-ai/dsh-tool-web";
 import { NativeToolRegistry } from "@deepseek-ai/dsh-tools/pipeline";
+import { dshHomePath } from "@deepseek-ai/dsh-home-paths";
 import z$1 from "@deepseek-ai/schemastery";
 import { HarnessError } from "@deepseek-ai/dsh-error";
 import { ReadonlyArraySessionData, SESSION_DATA_SERVICE_UNAVAILABLE } from "@deepseek-ai/dsh-session-data";
@@ -29311,7 +29312,7 @@ const preset = z$1.object({
 });
 /** Loader schema of the Citer row; the volatile fields arrive as live references. */
 const Config = z$1.object({
-	root: z$1.string().required().description("Citer data root; Topic logs live in its topics folder."),
+	root: z$1.string().default(dshHomePath("citeciter", "v1")).description("Citer data root; Topic logs live in its topics folder."),
 	topicModel: z$1.string().default("").volatile().description("Model of new Topics as provider/model; empty follows the source."),
 	topicPermission: z$1.union(["read-only", "inherit"]).default("read-only").volatile().description("Sandbox of new Topics."),
 	presets: z$1.array(preset).volatile().description("Ask menu presets."),

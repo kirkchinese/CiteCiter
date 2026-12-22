@@ -5,6 +5,7 @@
  */
 import { join } from 'node:path'
 import type { Volatile } from '@deepseek-ai/cordis'
+import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import z from '@deepseek-ai/schemastery'
 
 /** One selection preset of the Ask menu. */
@@ -21,7 +22,11 @@ export interface Preset {
 
 /** Validated row configuration. */
 export interface Config {
-  /** Citer's data root, `$DSH_HOME/citeciter/v1` from the bundle patch. Citer owns everything below it. */
+  /**
+   * Citer's data root, `$DSH_HOME/citeciter/v1` unless configured. Citer owns everything below it. The default lives
+   * in the schema, not in the bundle patch: a profile row replaces the bundle's `config` wholesale, so settings saved
+   * by an earlier Citer would drop it.
+   */
   readonly root: string
   /** Model of new Topics as `<provider>/<model>`; empty follows the source composer's model (product rule 9). */
   readonly topicModel: Volatile<string>
@@ -54,7 +59,8 @@ const preset = z.object({
 
 /** Loader schema of the Citer row; the volatile fields arrive as live references. */
 export const Config = z.object({
-  root: z.string().required().description('Citer data root; Topic logs live in its topics folder.'),
+  root: z.string().default(dshHomePath('citeciter', 'v1'))
+    .description('Citer data root; Topic logs live in its topics folder.'),
   topicModel: z.string().default('').volatile().description('Model of new Topics as provider/model; empty follows the source.'),
   topicPermission: z.union(['read-only', 'inherit'] as const).default('read-only').volatile()
     .description('Sandbox of new Topics.'),

@@ -1,6 +1,3 @@
-# Citer owns one data root; Topic logs live in its topics/ folder (see src/host/config.ts).
 - insert:
     - id: citeciter
       name: '@kirkchinese/dsh-citeciter'
-      config:
-        root: !!js dshHomePath('citeciter', 'v1')
