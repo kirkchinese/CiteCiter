@@ -1,0 +1,211 @@
+/**
+ * Citer's entry points inside host surfaces: the selection pill (Ask Citer with its menu, Send back), the reply action
+ * row (Explain, or Send back inside a Topic), the conversation header button and the document preview header action.
+ * Components receive callbacks through their registration's `inject` and never look up services.
+ */
+import { useId, type MouseEvent } from 'react'
+import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client'
+import type {} from '@deepseek-ai/dsh-message-quotes/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { AskOrigin, AskRequest } from '../controller.ts'
+import { isTopicSession, replyText, type CiterPreset } from '../model.ts'
+import { IconButton } from '../ui/controls.tsx'
+import { BookIcon, ChevronDownIcon, CiterIcon, ExplainIcon, SendBackIcon } from '../ui/icons.tsx'
+import css from './actions.module.css'
+
+/** Longest quote `prepare` accepts. */
+const MAX_QUOTE = 20_000
+
+/** What the Ask menu captures when it opens. */
+export interface AskMenuRequest {
+  readonly origin: AskOrigin
+  readonly text: string
+  /** Clear the selection and close the pill once an entry ran. */
+  readonly done: () => void
+}
+
+/** Verbs injected into the selection and reply entries. */
+export interface EntryInjected {
+  ask(request: AskRequest): void
+  openAskMenu(request: AskMenuRequest, point: { readonly x: number; readonly y: number }, opener: string): void
+  sendBack(topicId: string, text: string): void
+  /** The preset a reply's Explain action applies. */
+  explainPreset(): CiterPreset | undefined
+  notify(text: string): void
+}
+
+type SessionFacts = {
+  readonly visible: boolean
+  readonly origin: AskOrigin
+}
+
+/** Read whether Citer acts in this Session and where an Ask from it goes. */
+function useSessionFacts(props: Pick<PropsRuntime<'conversation.chat.selection-actions'>, 'sessionId' | 'useSession' | 'useSessions'>): SessionFacts {
+  const { sessionId, useSession, useSessions } = props
+  const subagent = useSession(session => session.subagent !== null)
+  const topic = useSessions(state => isTopicSession(state.byId[sessionId]))
+  const side = useSessions(state => state.byId[sessionId]?.origin === 'side')
+  const parentId = useSessions(state => state.byId[sessionId]?.parentId)
+  return {
+    // Side conversations of other plugins and subagents keep their own tools; Citer's Topics are side Sessions too.
+    visible: !subagent && (topic || !side),
+    origin: { sessionId, topic, parentId },
+  }
+}
+
+/** Full props of the Ask Citer selection entry. */
+export type AskActionProps = PropsRuntime<'conversation.chat.selection-actions'> & InjectFace<EntryInjected> & PropsLocale<'citeciter'>
+
+/**
+ * "Ask Citer" after Quote in the selection pill, with a chevron opening the preset menu.
+ * @param props - pill callbacks, Session hooks and injected verbs.
+ * @returns the two pill buttons, or nothing where Citer does not act.
+ */
+export function AskAction(props: AskActionProps) {
+  const { readText, clearSelection, dismiss, ask, openAskMenu, t } = props
+  const facts = useSessionFacts(props)
+  const opener = useId()
+  if (!facts.visible) return null
+  const read = (): string | undefined => {
+    const text = readText()
+    if (text === null || text.trim() === '') {
+      dismiss()
+      return undefined
+    }
+    return text.slice(0, MAX_QUOTE)
+  }
+  const keep = (event: { preventDefault(): void }): void => { event.preventDefault() }
+  return (
+    <>
+      <button type="button" className={css.pillAction} onPointerDown={keep} onClick={() => {
+        const text = read()
+        if (text === undefined) return
+        ask({ origin: facts.origin, text })
+        clearSelection()
+        dismiss()
+      }}>
+        {t('ask.button')}
+      </button>
+      <button
+        type="button"
+        className={`${css.pillAction} ${css.pillChevron}`}
+        aria-label={t('ask.more')}
+        aria-haspopup="menu"
+        onPointerDown={keep}
+        onClick={(event: MouseEvent<HTMLButtonElement>) => {
+          const text = read()
+          if (text === undefined) return
+          const rect = event.currentTarget.getBoundingClientRect()
+          openAskMenu({ origin: facts.origin, text, done: () => { clearSelection(); dismiss() } }, { x: rect.left, y: rect.bottom + 4 }, opener)
+        }}
+      >
+        <ChevronDownIcon />
+      </button>
+    </>
+  )
+}
+
+/**
+ * "Send back" in the selection pill of a Topic: the selection becomes a quote in the main conversation's composer.
+ * @param props - pill callbacks, Session hooks and injected verbs.
+ * @returns the button inside Topics only.
+ */
+export function SendBackSelection(props: AskActionProps) {
+  const { readText, clearSelection, dismiss, sendBack, sessionId, useSessions, t } = props
+  const topic = useSessions(state => isTopicSession(state.byId[sessionId]))
+  if (!topic) return null
+  return (
+    <button type="button" className={css.pillAction} onPointerDown={(event) => { event.preventDefault() }} onClick={() => {
+      const text = readText()
+      if (text === null || text.trim() === '') {
+        dismiss()
+        return
+      }
+      sendBack(sessionId, text.slice(0, MAX_QUOTE))
+      clearSelection()
+      dismiss()
+    }}>
+      {t('sendBack.button')}
+    </button>
+  )
+}
+
+/** Full props of the reply action entry. */
+export type ReplyActionProps = PropsRuntime<'conversation.chat.assistant-actions'> & InjectFace<EntryInjected> & PropsLocale<'citeciter'>
+
+/**
+ * One finalized reply's Citer action: Explain in the main conversation, Send back inside a Topic.
+ * @param props - the reply's message id, Session and Chat hooks, injected verbs.
+ * @returns an icon button in the reply's action row.
+ */
+export function ReplyAction(props: ReplyActionProps) {
+  const { messageId, useChat, useDocumentPortal, ask, sendBack, explainPreset, notify, t } = props
+  const facts = useSessionFacts(props)
+  // The node store is a stable live reader: selecting it never re-renders, and the click reads the reply.
+  const nodes = useChat(snapshot => snapshot.nodes)
+  const portal = useDocumentPortal()
+  if (!facts.visible) return null
+  const text = (): string | undefined => {
+    const found = replyText(nodes.values(), messageId)
+    if (found === undefined) notify(t('notice.noReply'))
+    return found?.slice(0, MAX_QUOTE)
+  }
+  if (facts.origin.topic) {
+    return (
+      <IconButton look="message" label={t('sendBack.action')} icon={<SendBackIcon />} portal={portal} tooltipSide="top" onClick={() => {
+        const found = text()
+        if (found !== undefined) sendBack(facts.origin.sessionId, found)
+      }} />
+    )
+  }
+  return (
+    <IconButton look="message" label={t('explain.action')} icon={<ExplainIcon />} portal={portal} tooltipSide="top" onClick={() => {
+      const found = text()
+      if (found !== undefined) ask({ origin: facts.origin, text: found, messageId, preset: explainPreset() })
+    }} />
+  )
+}
+
+/** Verb of the header button. */
+export interface HeaderInjected {
+  openHome(sourceId: string): void
+}
+
+/** Full props of the header button. */
+export type HeaderButtonProps = PropsRuntime<'conversation.session.header.utilities'> & InjectFace<HeaderInjected> & PropsLocale<'citeciter'>
+
+/**
+ * Conversation header button opening the Citer home tab of this conversation.
+ * @param props - Session hooks and the injected verb.
+ * @returns a toolbar icon button, hidden in subagent Sessions and Topics.
+ */
+export function HeaderButton({ sessionId, useSession, useSessions, useDocumentPortal, openHome, t }: HeaderButtonProps) {
+  const subagent = useSession(session => session.subagent !== null)
+  const topic = useSessions(state => isTopicSession(state.byId[sessionId]))
+  const portal = useDocumentPortal()
+  if (subagent || topic) return null
+  return <IconButton label={t('header.open')} icon={<CiterIcon />} portal={portal} onClick={() => { openHome(sessionId) }} />
+}
+
+/** Verbs of the document preview action. */
+export interface DocumentActionInjected {
+  canRead(path: string): boolean
+  openWorkspace(sourceId: string, path: string): void
+}
+
+/** Full props of the document preview header action. */
+export type ReadActionProps = PropsRuntime<'sidebar.right.tab.document.actions'> & InjectFace<DocumentActionInjected> & PropsLocale<'citeciter'>
+
+/**
+ * "Read with Citer" in a document preview's header, for files the reader supports.
+ * @param props - the previewed file's path and the injected reader verbs.
+ * @returns a toolbar icon button, or nothing.
+ */
+export function ReadAction({ absolutePath, sessionId, useDocumentPortal, canRead, openWorkspace, t }: ReadActionProps) {
+  const portal = useDocumentPortal()
+  if (!canRead(absolutePath)) return null
+  return <IconButton label={t('reader.open')} icon={<BookIcon />} portal={portal} onClick={() => { openWorkspace(sessionId, absolutePath) }} />
+}

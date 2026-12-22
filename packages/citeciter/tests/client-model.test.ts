@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  askRoute, DEFAULT_SETTINGS, isTopicSession, nextPresetId, readPreset, readPresets, readSettings, relativeAge, replyText,
+  topicStatus,
+} from '../src/client/model.ts'
+
+test('readSettings takes each valid field and defaults the rest', () => {
+  assert.deepEqual(readSettings(undefined), DEFAULT_SETTINGS)
+  assert.deepEqual(readSettings([]), DEFAULT_SETTINGS)
+  const settings = readSettings({
+    topicModel: ' deepseek/flash ', topicPermission: 'inherit', boardSpeed: 9, boardMotion: 'reduced',
+    boardVoice: 'yes', teacherMarkers: true, residencyGraceMs: 1500.4,
+  })
+  assert.equal(settings.topicModel, 'deepseek/flash')
+  assert.equal(settings.topicPermission, 'inherit')
+  assert.equal(settings.boardSpeed, DEFAULT_SETTINGS.boardSpeed, 'out-of-range speed falls back')
+  assert.equal(settings.boardMotion, 'reduced')
+  assert.equal(settings.boardVoice, false, 'a non-boolean keeps the default')
+  assert.equal(settings.teacherMarkers, true)
+  assert.equal(settings.residencyGraceMs, 1500)
+  assert.equal(settings.presets, undefined)
+})
+
+test('readPresets drops invalid rows and repeated ids', () => {
+  assert.equal(readPresets('x'), undefined)
+  assert.equal(readPresets([]), undefined, 'an empty list leaves the defaults in force')
+  assert.equal(readPresets([{ id: 'Bad Id', label: 'x' }]), undefined)
+  assert.equal(readPreset({ id: 'Bad Id', label: 'x' }), undefined)
+  assert.equal(readPreset({ id: 'ok', label: '  ' }), undefined)
+  const presets = readPresets([
+    { id: 'explain', label: ' Explain ', prompt: 'Why?', delivery: 'send' },
+    { id: 'explain', label: 'Again' },
+    { id: 'plain', label: 'Plain', delivery: 'other' },
+    null,
+  ])
+  assert.deepEqual(presets, [
+    { id: 'explain', label: 'Explain', prompt: 'Why?', delivery: 'send' },
+    { id: 'plain', label: 'Plain', prompt: '', delivery: 'draft' },
+  ])
+  assert.equal(readPresets(Array.from({ length: 20 }, (_, index) => ({ id: `p${String(index)}`, label: 'x' })))?.length, 12)
+})
+
+test('nextPresetId skips used ids', () => {
+  assert.equal(nextPresetId([]), 'action-1')
+  assert.equal(nextPresetId([
+    { id: 'action-2', label: 'a', prompt: '', delivery: 'draft' },
+    { id: 'x', label: 'b', prompt: '', delivery: 'draft' },
+  ]), 'action-3')
+})
+
+test('replyText finds a reply by its durable message id', () => {
+  const nodes = [
+    { kind: 'user', data: { text: 'q' } },
+    { kind: 'assistant-step', data: { finalNode: { messageId: 'm1', blocks: [{ kind: 'reasoning', text: 'hmm' }, { kind: 'text', text: 'One ' }, { kind: 'text', text: 'two' }] } } },
+    { kind: 'turn-tail', data: { closing: { finalNode: { messageId: 'm2' }, blocks: [{ kind: 'tool-call' }, { kind: 'text', text: 'Final' }] } } },
+    { kind: 'turn-tail', data: { closing: null } },
+  ]
+  assert.equal(replyText(nodes, 'm1'), 'One two')
+  assert.equal(replyText(nodes, 'm2'), 'Final')
+  assert.equal(replyText(nodes, 'missing'), undefined)
+  assert.equal(replyText([{ data: { finalNode: { messageId: 'm3', blocks: [{ kind: 'text', text: '  ' }] } } }], 'm3'), undefined)
+})
+
+test('relativeAge buckets without ticking', () => {
+  const now = 10 * 24 * 3_600_000
+  assert.deepEqual(relativeAge(now, now - 30_000), { key: 'time.now', count: 0 })
+  assert.deepEqual(relativeAge(now, now - 5 * 60_000), { key: 'time.minutes', count: 5 })
+  assert.deepEqual(relativeAge(now, now - 3 * 3_600_000), { key: 'time.hours', count: 3 })
+  assert.deepEqual(relativeAge(now, now - 50 * 3_600_000), { key: 'time.days', count: 2 })
+  assert.deepEqual(relativeAge(now, now + 60_000), { key: 'time.now', count: 0 })
+})
+
+test('topicStatus prefers attention over running', () => {
+  assert.equal(topicStatus({ running: true, attention: true }), 'attention')
+  assert.equal(topicStatus({ running: true, attention: false }), 'running')
+  assert.equal(topicStatus({ running: false, attention: false }), 'done')
+})
+
+test('a Session retained by a Citer tab is a Topic', () => {
+  assert.equal(isTopicSession(undefined), false)
+  assert.equal(isTopicSession({ retainedBy: { mainView: 1 } }), false)
+  assert.equal(isTopicSession({ retainedBy: { citeciter: 1 } }), true)
+})
+
+test('askRoute keeps Topic selections in their Topic and sends main ones to the source', () => {
+  assert.deepEqual(askRoute({ sessionId: 's', topic: false, parentId: undefined }, false), { sourceId: 's', target: 'active' })
+  assert.deepEqual(askRoute({ sessionId: 's', topic: false, parentId: undefined }, true), { sourceId: 's', target: 'new' })
+  assert.deepEqual(askRoute({ sessionId: 't', topic: true, parentId: 's' }, false), { sourceId: 's', target: { topicId: 't' } })
+  assert.deepEqual(askRoute({ sessionId: 't', topic: true, parentId: 's' }, true), { sourceId: 's', target: 'new' })
+  assert.equal(askRoute({ sessionId: 't', topic: true, parentId: undefined }, false), undefined)
+})

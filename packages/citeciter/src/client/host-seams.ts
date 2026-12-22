@@ -1,0 +1,68 @@
+/**
+ * The seam between Citer's composition root (`index.tsx`) and its feature modules (reader, board). A feature module
+ * receives a {@link CiterClientHost} and returns its entry points; it never reaches into the root's internals.
+ */
+import type { CiteciterResources } from './resources.ts'
+
+/** Readable form of a quote in the composer; mirrors `QuoteSummary` of the host primitives. */
+export interface TopicQuoteSummary {
+  /** Short inline label shown instead of the exact text. */
+  readonly label: string
+  /** First popover line, such as a file path. */
+  readonly title: string
+  /** Secondary popover line, such as a page or line range. */
+  readonly detail?: string | undefined
+  /** Main text shown after the label and in full in the popover. */
+  readonly body: string
+}
+
+/** A reference chip for the composer; mirrors `ReferenceInsert` of the host conversation contract. */
+export interface TopicDraftReference {
+  readonly source: string
+  readonly ref: string
+  readonly label: string
+  readonly appearance?: 'session' | 'file' | 'folder' | undefined
+  readonly clipboardText: string
+}
+
+/** A draft to place in a Topic's composer. Ids are plain Session id strings, as on the wire. */
+export interface TopicDraftRequest {
+  /** The source conversation whose right sidebar shows the Topic tab. */
+  readonly sourceId: string
+  /** The Topic, already prepared by the caller. */
+  readonly topicId: string
+  /** Exact quoted text; the sent message carries it as a Markdown blockquote. Empty when `prompt` is the whole draft. */
+  readonly quote: string
+  readonly summary?: TopicQuoteSummary | undefined
+  readonly references?: readonly TopicDraftReference[] | undefined
+  /** Editable text appended after the quote, such as a review instruction; it is never sent by Citer. */
+  readonly prompt?: string | undefined
+}
+
+/** Outcome of {@link CiterClientHost.draft}. `refused`: the composer is busy sending; `unavailable`: no Topic tab could open. */
+export type TopicDraftResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: 'unavailable' | 'refused' | 'aborted' }
+
+/** Local retain counts of one Session, as the Session list rows carry them. */
+export interface RetainedSummary {
+  readonly retainedBy: Readonly<Partial<Record<string, number>>>
+}
+
+/** What the composition root offers feature modules. */
+export interface CiterClientHost {
+  /** Serve `dsh-resource://citeciter/<kind>/…` addresses of one kind; see {@link CiteciterResources.route}. */
+  readonly routeResources: CiteciterResources['route']
+  /**
+   * Open or focus the Topic tab in the source's sidebar and put a quote in the Topic's composer. Never sends.
+   * @param request - Topic, quote and optional references.
+   * @returns whether the composer took the quote.
+   */
+  draft(request: TopicDraftRequest): Promise<TopicDraftResult>
+  /**
+   * Whether a Session is a Citer Topic: Topic tabs retain their Session under the `citeciter` source.
+   * @param summary - the Session's list row, from `useSessions(state => state.byId[id])`.
+   * @returns true inside a Topic tab.
+   */
+  isTopicSession(summary: RetainedSummary | undefined): boolean
+}
