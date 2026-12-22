@@ -27,7 +27,7 @@ export interface InspectReport {
 }
 
 const sec = (ms: number): string => `${(ms / 1000).toFixed(1)} s`
-const pad = (s: string, n: number): string => s.length >= n ? s : s + ' '.repeat(n - s.length)
+const pad = (s: string, n: number): string => s.padEnd(Math.max(s.length + 1, n))
 
 function summary(model: ElementModel): string {
   const clip = (s: string, n = 28) => {
@@ -100,13 +100,13 @@ export function describeMoment(timed: TimedScene, t: number, limit = 1200): stri
   }
   const parts: string[] = []
   for (const item of frame.items) {
-    if (item.reveal <= 0 && item.opacity <= 0) continue
+    if (item.reveal <= 0 || item.opacity <= 0 || item.inks?.length === 0) continue
     const m = timed.model.elements.get(item.key)
     if (m === undefined || m.kind === 'group' || (m.kind === 'axes' && m.inks.length === 0)) continue
     const name = m.id.startsWith('_') ? m.kind : m.id
     const body = m.kind === 'text' || m.kind === 'list' || m.kind === 'code' || m.kind === 'table' || m.kind === 'math'
       ? `${m.id.startsWith('_') ? '' : `${m.kind} `}${quote(m.text, 80)}`
-      : quote(m.text, 60).slice(1, -1)
+      : quote(item.text ?? m.text, 60).slice(1, -1)
     const pointed = pointer !== null && m.role === 'content' && pointer[0] >= item.box[0] - 8 && pointer[0] <= item.box[0] + item.box[2] + 8 && pointer[1] >= item.box[1] - 8 && pointer[1] <= item.box[1] + item.box[3] + 8
     parts.push(`${name} ${body}${pointed || focus.has(item.key) ? ' (pointed)' : ''}`.trim())
   }
@@ -136,7 +136,7 @@ export function inspect(timed: TimedScene, at: readonly string[] = ['end']): Ins
     // The end of a beat is the start of the next: sample just before it, so the next beat's instant actions do not show.
     const t = momentTime(address, resolved)
     const frame = frameAt(timed, t)
-    const items = frame.items.filter(i => i.reveal > 0 || i.opacity > 0)
+    const items = frame.items.filter(i => i.reveal > 0 && i.opacity > 0 && (i.inks ?? model.elements.get(i.key)?.inks)?.length !== 0)
     const panel = panelOf(frame.camera)
     const beat = beatAt(timed, t)
     const where = address === 'end' ? 'end' : address
@@ -148,8 +148,9 @@ export function inspect(timed: TimedScene, at: readonly string[] = ['end']): Ins
     const rows: string[] = []
     const byId = new Map(items.flatMap(i => { const m = model.elements.get(i.key); return m === undefined ? [] : [[m.id, m] as const] }))
     for (const item of items) {
-      const m = model.elements.get(item.key)
-      if (m === undefined) continue
+      const original = model.elements.get(item.key)
+      if (original === undefined) continue
+      const m = item.text === undefined ? original : { ...original, text: item.text }
       const notes: string[] = []
       for (const other of items) {
         if (other.key === item.key) continue
@@ -165,7 +166,8 @@ export function inspect(timed: TimedScene, at: readonly string[] = ['end']): Ins
       }
       const p = panelRect(panelOf(item.box))
       if (item.box[0] < p[0] - 1 || item.box[1] < -1 || item.box[0] + item.box[2] > p[0] + p[2] + 1 || item.box[1] + item.box[3] > BOARD_H + 1) { notes.push('off-board'); offBoard += 1 }
-      if (m.minSize !== undefined && (m.kind === 'text' || m.kind === 'list' || m.kind === 'code' || m.kind === 'table' || m.kind === 'math')) smallest = smallest === null ? m.minSize : Math.min(smallest, m.minSize)
+      const scale = item.inks === undefined && m.box[3] > 0 ? item.box[3] / m.box[3] : 1
+      for (const ink of item.inks ?? m.inks) if (ink.t === 'glyphs') smallest = Math.min(smallest ?? Infinity, ink.run.size * scale)
       if (m.id.startsWith('_') && notes.length === 0 && m.role === 'annotation') continue
       // The board's own ids (`_t4`) are not stable across calls, so elements written without an id are listed as such.
       rows.push(`  ${pad(m.id.startsWith('_') ? '(no id)' : m.id, 8)}${pad(m.kind, 6)}${pad(cellRange(item.box), 8)}${summary(m)}${notes.length > 0 ? `   ${notes.join(', ')}` : ''}`)

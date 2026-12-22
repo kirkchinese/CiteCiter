@@ -9,14 +9,14 @@ export const projectile: readonly BoardLectureArgs[] = [{
       chapter: '现象',
       do: [
         { op: 'write', el: { id: 'title', text: '平抛运动', in: 'title', size: 'l', color: 'yellow' } },
-        { op: 'draw', el: { id: 'ax', axes: { x: { range: [0, 30], step: 5, label: 'x / m' }, y: { range: [0, 20], step: 5, label: 'y / m' }, grid: true }, in: 'main' }, at: 1 },
+        { op: 'draw', el: { id: 'ax', axes: { x: { range: [0, 35], step: 5, label: 'x / m' }, y: { range: [0, 25], step: 5, label: 'y / m' }, grid: true }, in: 'main' }, at: 1 },
       ],
     },
     {
       say: '从二十米高、以每秒十米的速度抛出，[[1]]轨迹是这样一条抛物线。',
       do: [
         { op: 'draw', el: { id: 'ball', shape: 'dot', points: [[0, 20]], frame: 'ax', r: 12, color: 'orange' } },
-        { op: 'draw', el: { id: 'path', plot: '20 - 4.9*(x/v)^2', frame: 'ax', domain: [0, 30], color: 'blue', label: '轨迹' }, at: 1 },
+        { op: 'draw', el: { id: 'path', plot: '20 - 4.9*(x/v)^2', frame: 'ax', domain: [0, 35], color: 'blue', label: '轨迹', dir: 'n' }, at: 1 },
         { op: 'trace', target: 'ball', along: 'path', with: true },
       ],
     },
@@ -43,7 +43,7 @@ export const projectile: readonly BoardLectureArgs[] = [{
       chapter: '变化',
       do: [
         { op: 'set', param: 'v', value: 15, at: 1 },
-        { op: 'point', target: { el: 'ax', xy: [30, 0] }, with: true },
+        { op: 'trace', target: 'ball', along: 'path' },
       ],
       then: { check: { ask: '速度加倍，落地时间会怎样？', choices: ['也加倍', '不变', '减半'], answer: 1, explain: '落地时间只由高度决定：t = √(2h/g)。' } },
     },

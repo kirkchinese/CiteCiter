@@ -219,8 +219,9 @@ function elementOp(timed: TimedScene, item: FrameItem): ElementOp | null {
   }
   const inks = item.inks ?? model.inks
   const ops = sliceInks(inks, model.reveal, item.reveal, seedBase)
-  const sx = model.box[2] === 0 ? 1 : item.box[2] / model.box[2]
-  const sy = model.box[3] === 0 ? 1 : item.box[3] / model.box[3]
+  // Rebuilt ink is already localized to the new box, unlike a scaled copy of the creation ink.
+  const sx = item.inks !== undefined || model.box[2] === 0 ? 1 : item.box[2] / model.box[2]
+  const sy = item.inks !== undefined || model.box[3] === 0 ? 1 : item.box[3] / model.box[3]
   const alpha = item.opacity * (model.reveal === 'fade' ? item.reveal : 1)
   return {
     key: item.key, rev, tx: item.box[0], ty: item.box[1], sx, sy, alpha, box: item.box,

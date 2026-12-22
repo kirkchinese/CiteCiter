@@ -16,6 +16,7 @@ import { CanvasRenderer, captureFrame } from '../render-canvas/index.ts'
 import { THEMES } from '../engine/style.ts'
 import type { FromHost, HostStats, ThemeId, ToHost } from './protocol.ts'
 import type { LiveBeat } from '../player/feed.ts'
+import { LIMITS } from '../protocol/limits.ts'
 
 export interface HostEnvironment {
   readonly math: MathProvider
@@ -36,6 +37,7 @@ export class RenderHost {
   #projection: LectureProjection
   #live: LectureState | null = null
   #liveCall: string | null = null
+  #provisional: LiveBeat[] = []
   #renderer: CanvasRenderer | null = null
   #theme: ThemeId = 'chalk'
   #motion: Motion = 'full'
@@ -89,12 +91,21 @@ export class RenderHost {
     let state = this.state
     if (beat.callId !== this.#liveCall) {
       this.#liveCall = beat.callId
-      if (beat.scene !== undefined) state = startScene(state, beat.scene)
+      if (beat.scene !== undefined || state.scenes.length === 0 || state.scenes.at(-1)?.legacy === true) state = startScene(state, beat.scene ?? { title: 'Lecture' })
       else if (beat.replaceFrom !== undefined) state = truncateScene(state, beat.replaceFrom) ?? state
     }
     const outcome = acceptBeat(state, beat.spec, 'beats[live]', this.#options, beat.resolved)
     if (outcome.ok) this.#live = outcome.state
     else this.#env.post({ type: 'error', message: `live beat ${beat.resolved.id}: ${outcome.message}` })
+  }
+
+  /** Rebase only the still-provisional calls, never the committed log. */
+  #settle(callId: string): void {
+    this.#live = null
+    this.#liveCall = null
+    this.#provisional = this.#provisional.filter(beat => beat.callId !== callId)
+    for (const beat of this.#provisional) this.#applyLive(beat)
+    this.#invalidate()
   }
 
   handle(message: ToHost): void {
@@ -116,6 +127,7 @@ export class RenderHost {
         for (const call of message.calls) this.#projection.apply(call)
         // Audio timing belongs to the lecture it was measured on; the player sends it again for the new one.
         this.#overrides.clear()
+        this.#provisional = []
         this.#live = null
         this.#liveCall = null
         this.#invalidate()
@@ -123,17 +135,16 @@ export class RenderHost {
       }
       case 'commit': {
         this.#projection.apply(message.call)
-        this.#live = null
-        this.#liveCall = null
-        this.#invalidate()
+        this.#settle(message.call.callId)
         return
       }
-      case 'live': this.#applyLive(message.beat); this.#invalidate(); return
-      case 'abort': this.#live = null; this.#liveCall = null; this.#invalidate(); return
+      case 'live': this.#provisional.push(message.beat); this.#applyLive(message.beat); this.#invalidate(); return
+      case 'abort': this.#settle(message.callId); return
       case 'clock': {
         this.#clock = { t: message.t, at: message.at, rate: message.rate, playing: message.playing, until: message.until }
         this.#lastDrawn = -1
-        this.#schedule()
+        if (message.playing) this.#schedule()
+        else this.#cancel()
         this.#safeDraw()
         return
       }
@@ -155,6 +166,14 @@ export class RenderHost {
       }
       case 'capture': void this.#capture(message.id, message.at, message.width, message.height); return
       case 'stats': this.#env.post({ type: 'stats', id: message.id, stats: this.stats() }); return
+      case 'formula': {
+        let layout = null
+        try {
+          if (message.tex.length <= LIMITS.texChars) layout = this.#env.math.layout(message.tex, false)
+        } catch (_invalidTex: unknown) { /* The UI keeps its readable plain-text version. */ }
+        this.#env.post({ type: 'formula', id: message.id, layout })
+        return
+      }
       case 'describe': {
         const { scene, local } = this.locate(message.t)
         const timed = this.timed()[scene]

@@ -266,22 +266,83 @@ function expandMarks(action: unknown): unknown[] {
 /** Most marks one multi-target mark expands into. */
 const MARKS_PER_ACTION = 24
 
+const STYLE_KEYS = new Set(['color', 'fill', 'font', 'size', 'stroke', 'dash', 'emphasis', 'bold', 'italic', 'opacity', 'style'])
+const LEGAL_KEYS = [...new Set([...ELEMENT_KEYS, ...Object.keys(actionSchema.shape), 'answer', 'choices', 'position', ...STYLE_KEYS])]
+
+/** Suggest a close key, but never apply a spelling correction to authored content. */
+function nearest(key: string, value?: unknown): string | undefined {
+  if (key.length < 3 || key.length > 16) return undefined
+  const source = key.toLowerCase()
+  let best: string | undefined
+  let score = key.length < 5 ? 2 : 3
+  for (const candidate of LEGAL_KEYS) {
+    if (Math.abs(key.length - candidate.length) > score) continue
+    let row = Array.from({ length: key.length + 1 }, (_, i) => i)
+    for (const ch of candidate.toLowerCase()) {
+      const next = [row[0]! + 1]
+      for (let i = 0; i < key.length; i++) next.push(Math.min(next[i]! + 1, row[i + 1]! + 1, row[i]! + Number(ch !== source[i])))
+      row = next
+    }
+    const distance = row[key.length]!
+    // An ambiguous typo such as cellor is as close to cells as to color. Only prefer a style that fits the value.
+    const fitsStyle = distance === score && best !== undefined && value !== undefined && STYLE_KEYS.has(candidate)
+      && (elementSchema.shape as Record<string, z.ZodType>)[candidate]?.safeParse(value).success
+    if (distance < score || fitsStyle) { score = distance; best = candidate }
+  }
+  return best
+}
+
+/** Cosmetic mistakes cannot cost the rest of a lecture. Unknown semantic and placement fields remain strict. */
+function styles(value: unknown, schema: typeof actionSchema | typeof elementSchema, warnings: string[]): unknown {
+  if (!plainObject(value) || Object.keys(value).length > 64) return value
+  const out = { ...value }
+  for (const [key, field] of Object.entries(value)) {
+    const known = Object.hasOwn(schema.shape, key)
+    if (known && !STYLE_KEYS.has(key)) continue
+    const match = known || STYLE_KEYS.has(key) ? key : nearest(key, field)
+    if (match === undefined || !STYLE_KEYS.has(match)) continue
+    if (known && (schema.shape as Record<string, z.ZodType>)[key]!.safeParse(field).success) continue
+    delete out[key]
+    if (schema === elementSchema && key === 'stroke' && (field === 'dash' || field === 'dashed') && out['dash'] === undefined) {
+      out['dash'] = true
+      warnings.push(`stroke:${field} interpreted as dash:true`)
+    } else {
+      const suggestion = ELEMENT_KEYS.has(match) ? match : match === 'emphasis' || match === 'bold' ? '**bold** in text' : 'color or stroke'
+      warnings.push(`ignored style ${key.slice(0, 24)}; use ${suggestion} with a supported value`)
+    }
+  }
+  if (schema === actionSchema && out['el'] !== undefined) out['el'] = styles(out['el'], elementSchema, warnings)
+  return out
+}
+
 /** A beat with its actions normalized by {@link normalizeAction} and multi-target marks expanded. */
-function normalizeBeat(value: unknown): unknown {
+function normalizeBeat(value: unknown, warnings: string[]): unknown {
   if (!plainObject(value) || !Array.isArray(value['do'])) return value
   const actions = value['do'] as unknown[]
-  const normalized = actions.flatMap(expandMarks).map(normalizeAction)
-  return normalized.length !== actions.length || normalized.some((action, i) => action !== actions[i]) ? { ...value, do: normalized } : value
+  const normalized = actions.flatMap(expandMarks).map(action => styles(normalizeAction(action), actionSchema, warnings))
+  return { ...value, do: normalized }
 }
 
 /** Check one beat's shape. @returns the parsed beat or the first issue. */
-export function parseBeat(value: unknown, prefix: string): { readonly beat: BeatSpec } | { readonly issue: ShapeIssue } {
+export function parseBeat(value: unknown, prefix: string, replay = false): { readonly beat: BeatSpec; readonly warnings: string[] } | { readonly issue: ShapeIssue } {
   // The action limit counts what the model wrote; an expanded multi-target mark counts once.
   if (plainObject(value) && Array.isArray(value['do']) && value['do'].length > LIMITS.actionsPerBeat) {
     return { issue: { path: `${prefix}.do`, message: `at most ${LIMITS.actionsPerBeat} actions per beat; split it into two beats` } }
   }
-  const result = beatSchema.safeParse(normalizeBeat(value))
-  return result.success ? { beat: result.data as BeatSpec } : { issue: firstIssue(prefix, result.error) }
+  const warnings: string[] = []
+  const result = beatSchema.safeParse(normalizeBeat(value, warnings))
+  const problem = result.error?.issues[0]
+  if (problem?.code === 'unrecognized_keys' && problem.keys[0]) {
+    const suggestion = nearest(problem.keys[0])
+    if (suggestion) return { issue: { path: formatPath(prefix, problem.path), message: `${problem.message}; did you mean ${suggestion}?` } }
+  }
+  const then = result.data?.then
+  if (typeof then === 'object' && then.check.answer !== undefined && then.check.answer >= (then.check.choices?.length ?? 0)) {
+    if (!replay) return { issue: { path: `${prefix}.then.check.answer`, message: 'answer must be a zero-based index into choices' } }
+    // Older pins accepted any index in 0..4. Strip only the invalid grade from the parsed copy, never the log.
+    delete then.check.answer
+  }
+  return result.success ? { beat: result.data as BeatSpec, warnings } : { issue: firstIssue(prefix, result.error) }
 }
 
 /** Check a scene header. */

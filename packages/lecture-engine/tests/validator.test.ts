@@ -32,7 +32,7 @@ test('checks cues, content keys, duplicate ids, TeX and geometry', () => {
     [{ do: [{ op: 'write', el: { text: 'x', math: 'y' } }] }, /use exactly one content key/u],
     [{ do: [{ op: 'write', el: { id: 'a', text: 'x' } }, { op: 'write', el: { id: 'a', text: 'y' } }] }, /"a" is already on the board/u],
     [{ do: [{ op: 'write', el: { math: '\\frac{1}{' } }] }, /^TeX:/u],
-    [{ do: [{ op: 'write', el: { text: 'x' }, colour: 'red' }] }, /Unrecognized key/u],
+    [{ do: [{ op: 'write', el: { text: 'x' }, positon: [0, 0] }] }, /Unrecognized key/u],
     [{ do: [
       { op: 'draw', el: { id: 'g', axes: { x: { range: [0, 4] }, y: { range: [0, 4] }, hidden: true } } },
       { op: 'draw', el: { id: 'A', geo: { point: [0, 0] }, frame: 'g' } },

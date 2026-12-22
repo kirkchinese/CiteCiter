@@ -4,7 +4,7 @@
  * into cuts, the pointer into a static marker and erasing into an instant removal.
  */
 import type { Rect, Vec2 } from '../protocol/types.ts'
-import type { ElementModel, FrameItem, FrameMap, FrameState, GeoValue, Ink, RebuildEnv, Track } from './model.ts'
+import type { ElementModel, FrameItem, FrameMap, FrameState, GeoValue, Ink, RebuildEnv, SolvedGeometry, Track } from './model.ts'
 import type { TimedScene } from './timeline.ts'
 import { beatAt } from './timeline.ts'
 import { lerpRect } from '../util/rect.ts'
@@ -137,8 +137,17 @@ export function frameAt(timed: TimedScene, t: number, options: FrameOptions = {}
   const boxes = new Map<string, Rect>()
   const frames = new Map<string, FrameMap>()
   const geo = new Map<string, GeoValue>()
+  const solved = new Map<string, SolvedGeometry>()
   const env: RebuildEnv = { frame: id => frames.get(id), geo: id => geo.get(id), setGeo: (id, v) => { geo.set(id, v) } }
   const paramTracks = timed.tracks.filter(tr => tr.kind === 'param' && tr.start <= time)
+  const changed = (el: ElementModel): boolean => el.rebuild !== undefined && el.params?.some(name => paramTracks.some(tr => tr.kind === 'param' && tr.name === name)) === true
+  const solve = (el: ElementModel): SolvedGeometry => {
+    const cached = solved.get(el.key)
+    if (cached !== undefined) return cached
+    const value = el.rebuild!(params, env)
+    solved.set(el.key, value)
+    return value
+  }
   let eraser: { at: Vec2; alpha: number } | null = null
   for (const [key, el] of model.elements) {
     const tracks = timed.byKey.get(key) ?? []
@@ -146,6 +155,7 @@ export function frameAt(timed: TimedScene, t: number, options: FrameOptions = {}
     let erase = 0
     let eraseFront: number | undefined
     let box = el.box
+    let movedAt = -1
     let morph: { next: string; p: number } | undefined
     let settled = true
     let visible = kept.has(key)
@@ -177,6 +187,7 @@ export function frameAt(timed: TimedScene, t: number, options: FrameOptions = {}
         if (time < track.start) continue
         const p = motion === 'reduced' ? 1 : easeInOut(progress(time, track))
         box = p >= 1 ? track.to : lerpRect(track.from, track.to, p)
+        movedAt = track.start
         if (p < 1) settled = false
       } else if (track.kind === 'morph') {
         if (track.key === key) {
@@ -193,11 +204,17 @@ export function frameAt(timed: TimedScene, t: number, options: FrameOptions = {}
       } else if (track.kind === 'trace') {
         if (time < track.start) continue
         const along = model.elements.get(track.along)
-        const trail = along?.trail
+        if (along === undefined) continue
+        let trail = along.trail
+        // A dot can have been drawn before the curve. Its path must not depend on iteration order.
+        if (changed(along)) {
+          try { trail = solve(along).trail } catch (_undefinedHere: unknown) { continue }
+        }
         if (trail === undefined || trail.length === 0) continue
         const p = motion === 'reduced' ? 1 : progress(time, track)
-        const at = pointOnTrail(trail, p)
+        const at = pointOnTrail(trail, p, along.plotSpec?.y !== undefined)
         box = [at[0] - el.box[2] / 2, at[1] - el.box[3] / 2, el.box[2], el.box[3]]
+        movedAt = track.start
         if (p < 1) settled = false
       }
     }
@@ -210,12 +227,16 @@ export function frameAt(timed: TimedScene, t: number, options: FrameOptions = {}
     }
     if (el.geo !== undefined) geo.set(el.id, el.geo)
     let inks: readonly Ink[] | undefined
+    let text: string | undefined
     let inkRev: string | undefined
-    if (el.params !== undefined && el.rebuild !== undefined && el.params.some(name => paramTracks.some(tr => tr.kind === 'param' && tr.name === name))) {
+    if (el.params !== undefined && changed(el)) {
       // Acceptance samples every tween, but a log written by an older engine may not have been checked: an element
       // that does not exist for these values is drawn as nothing rather than failing the whole frame.
       try {
-        inks = el.rebuild(params, env).inks
+        const current = solve(el)
+        inks = current.inks
+        if (movedAt < 0 || paramTracks.some(tr => tr.kind === 'param' && tr.start > movedAt && el.params!.includes(tr.name))) box = current.box
+        text = current.text
       } catch (_undefinedHere: unknown) {
         inks = []
       }
@@ -226,28 +247,32 @@ export function frameAt(timed: TimedScene, t: number, options: FrameOptions = {}
     if (dim > 0 && dim < 1) settled = false
     const opacity = fade * (1 - dim * 0.75)
     boxes.set(key, box)
-    items.push({ key, reveal: Math.max(0, reveal), erase, ...(eraseFront === undefined ? {} : { eraseFront }), box, opacity, ...(morph === undefined ? {} : { morph }), ...(inks === undefined ? {} : { inks }), ...(inkRev === undefined ? {} : { inkRev }), settled })
+    items.push({ key, reveal: Math.max(0, reveal), erase, ...(eraseFront === undefined ? {} : { eraseFront }), box, opacity, ...(morph === undefined ? {} : { morph }), ...(inks === undefined ? {} : { inks }), ...(text === undefined ? {} : { text }), ...(inkRev === undefined ? {} : { inkRev }), settled })
   }
   const beat = beatAt(timed, time)
   const pointer = pointerAt(timed, time, motion, (track, p) => {
     const el = model.elements.get(track.key)
     if (el === undefined) return null
-    const local = revealFront(el, p)
+    const current = solved.get(el.key)
+    const source = current === undefined ? el : { ...el, ...current }
+    const local = revealFront(source, p)
     if (local === null) return null
-    return boxTransform(el, boxes.get(track.key) ?? el.box)(local)
+    return boxTransform(source, boxes.get(track.key) ?? source.box)(local)
   })
   return { t: time, beat, camera, pointer, eraser: motion === 'reduced' ? null : eraser, focus: focus.keys === null ? null : [...focus.keys], params, items }
 }
 
-function pointOnTrail(trail: readonly Vec2[], p: number): Vec2 {
+function pointOnTrail(trail: readonly Vec2[], p: number, byX: boolean): Vec2 {
   if (trail.length === 1 || p <= 0) return trail[0]!
+  // On y(x), advance the independent variable uniformly, not the screen arc length.
+  const distance = (a: Vec2, b: Vec2) => byX ? Math.abs(b[0] - a[0]) : Math.hypot(b[0] - a[0], b[1] - a[1])
   let total = 0
-  for (let i = 1; i < trail.length; i += 1) total += Math.hypot(trail[i]![0] - trail[i - 1]![0], trail[i]![1] - trail[i - 1]![1])
+  for (let i = 1; i < trail.length; i += 1) total += distance(trail[i - 1]!, trail[i]!)
   let target = total * Math.min(1, p)
   for (let i = 1; i < trail.length; i += 1) {
     const a = trail[i - 1]!
     const b = trail[i]!
-    const seg = Math.hypot(b[0] - a[0], b[1] - a[1])
+    const seg = distance(a, b)
     if (target <= seg || i === trail.length - 1) {
       const k = seg === 0 ? 0 : Math.min(1, target / seg)
       return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]

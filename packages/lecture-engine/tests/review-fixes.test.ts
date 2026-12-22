@@ -170,7 +170,11 @@ test('element keys written beside el, and a move placement on the action, land w
   assert.ok(scene.live.get('s')!.box[1] >= scene.live.get('box')!.box[1] + scene.live.get('box')!.box[3])
   // A key given twice is still an error, and so is a key no action or element has.
   assert.match(acceptCall(EMPTY_LECTURE, { scene: { title: 'K' }, beats: [{ do: [{ op: 'write', el: { text: 'a', pos: [1, 1] }, pos: [2, 2] }] }] }, options).rejection?.message ?? '', /Unrecognized key/u)
-  assert.match(acceptCall(EMPTY_LECTURE, { scene: { title: 'K' }, beats: [{ do: [{ op: 'write', el: { text: 'a' }, sizee: 'l' }] }] }, options).rejection?.message ?? '', /Unrecognized key/u)
+  for (const style of [{ sizee: 'l' }, { colour: 'red' }]) {
+    const warning = acceptCall(EMPTY_LECTURE, { scene: { title: 'K' }, beats: [{ do: [{ op: 'write', el: { text: 'a' }, ...style }] }] }, options)
+    assert.equal(warning.accepted, 1)
+    assert.match(warning.warnings.join(' '), /ignored style (sizee|colour).*use (size|color)/u)
+  }
 })
 
 test('board points are targets, and target and part mistakes say how to fix them', () => {

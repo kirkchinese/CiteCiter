@@ -67,6 +67,9 @@ async function startWorker(options: RendererOptions): Promise<RendererChannel> {
     }
     for (const l of listeners) l(data)
   })
+  worker.addEventListener('error', event => {
+    for (const listener of listeners) listener({ type: 'error', message: event.message || 'lecture worker failed' })
+  })
   const offscreen = options.canvas.transferControlToOffscreen()
   worker.postMessage({ type: 'init', canvas: offscreen, width: options.width, height: options.height, theme: options.theme ?? 'chalk', motion: options.motion ?? 'full' } satisfies ToHost, [offscreen])
   return {

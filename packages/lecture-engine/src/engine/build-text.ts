@@ -35,6 +35,11 @@ function glyphInks(runs: readonly GlyphRun[]): Ink[] {
   return runs.map(run => ({ t: 'glyphs', run, ms: run.glyphs.reduce((s, g) => s + (run.font === 'math' ? 90 : writeMs(g.ch)), 0) }))
 }
 
+/** Each cell or list item was typeset independently. Its glyph offsets must address the combined plain text. */
+function rebase(run: GlyphRun, offset: number): GlyphRun {
+  return { ...run, glyphs: run.glyphs.map(g => g.o === undefined ? g : { ...g, o: offset + g.o }) }
+}
+
 function runBounds(runs: readonly GlyphRun[], pick: (g: Glyph) => boolean): Rect | null {
   let x0 = Infinity
   let y0 = Infinity
@@ -148,6 +153,7 @@ export function listSizer(items: readonly string[], ordered: boolean, style: Tex
     let y = 0
     let width = 0
     let ms = 0
+    let text = ''
     const runs: GlyphRun[] = []
     const parts: Record<string, Rect> = {}
     items.forEach((item, i) => {
@@ -156,19 +162,21 @@ export function listSizer(items: readonly string[], ordered: boolean, style: Tex
       let bx = 0
       for (const ch of bullets[i]!) { const w = advance(ch, style.font) * em; bulletGlyphs.push({ ch, x: bx, w, part: String(i + 1) }); bx += w }
       runs.push({ font: style.font, size: em, x: 0, y: y + BASELINE * em, glyphs: bulletGlyphs, color: ordered ? style.color : 'yellow' })
-      for (const run of offsetRuns(ts.runs, indent, y)) runs.push({ ...run, glyphs: run.glyphs.map(g => ({ ...g, part: String(i + 1) })) })
+      text += `${i === 0 ? '' : '\n'}${bullets[i]} `
+      for (const run of offsetRuns(ts.runs, indent, y)) runs.push(rebase(run, text.length))
+      text += ts.plain
       parts[String(i + 1)] = [-6, y - 4, indent + ts.width + 12, ts.height + 8]
       width = Math.max(width, indent + ts.width)
       ms += ts.writeMs + 120
       y += ts.height + gap
     })
-    return { runs, parts, width, height: y - gap, ms }
+    return { runs, parts, width, height: y - gap, ms, text }
   }
   return {
     natural(maxW) { const l = lay(maxW); return [Math.ceil(l.width + 1), Math.ceil(l.height)] },
     build(w) {
       const l = lay(w + 0.5)
-      return { inks: glyphInks(l.runs), parts: l.parts, text: items.map((s, i) => `${bullets[i]} ${s}`).join('\n'), minSize: em, revealMs: l.ms }
+      return { inks: glyphInks(l.runs), parts: l.parts, text: l.text, minSize: em, revealMs: l.ms }
     },
   }
 }
@@ -221,6 +229,7 @@ export function codeSizer(code: string, lang: string, style: TextStyle): Sizer &
       const inks: Ink[] = []
       const parts: Record<string, Rect> = {}
       let ms = 0
+      let offset = 0
       lines.forEach((line, i) => {
         const y = i * l.lineH + BASELINE * size
         const numberGlyphs: Glyph[] = []
@@ -233,7 +242,7 @@ export function codeSizer(code: string, lang: string, style: TextStyle): Sizer &
         let k = 0
         for (const ch of line) {
           const w = advance(ch, 'mono') * size
-          glyphs.push({ ch, x, w, o: k, color: colors[k] ?? 'chalk', part: `L${i + 1}` })
+          glyphs.push({ ch, x, w, o: offset + k, color: colors[k] ?? 'chalk', part: `L${i + 1}` })
           x += w
           k += ch.length
         }
@@ -241,9 +250,10 @@ export function codeSizer(code: string, lang: string, style: TextStyle): Sizer &
         inks.push({ t: 'glyphs', run: { font: 'mono', size, x: 0, y, glyphs: numberGlyphs, color: 'dim' }, ms: 40 })
         inks.push({ t: 'glyphs', run: { font: 'mono', size, x: l.gutter, y, glyphs, color: 'chalk' }, ms: lineMs })
         ms += lineMs + 40
+        offset += line.length + 1
         parts[`L${i + 1}`] = [l.gutter - 8, i * l.lineH, Math.max(l.cell * 4, x + 16), l.lineH]
       })
-      return { inks, parts, text: code, minSize: size, revealMs: ms }
+      return { inks, parts, text: lines.join('\n'), minSize: size, revealMs: ms }
     },
   }
 }
@@ -265,17 +275,16 @@ export function tableSizer(rows: readonly (readonly string[])[], header: boolean
     let widths = natural.slice()
     const total = widths.reduce((s, w) => s + w, 0)
     if (total > available) {
-      // Shrink the widest columns first until the table fits, never below 3 em.
-      const floor = 3 * em
+      // Share each reduction across all equally wide columns, stopping at the next distinct width.
+      const floor = 2 * em
       let excess = total - available
-      for (let guard = 0; guard < 200 && excess > 0.5; guard += 1) {
+      for (let guard = 0; guard < cols && excess > 0.01; guard += 1) {
         const max = Math.max(...widths)
         if (max <= floor) break
-        const idx = widths.indexOf(max)
-        const next = Math.max(floor, Math.max(...widths.filter((_, j) => j !== idx), floor), max - excess)
-        excess -= max - next
-        widths = widths.map((w, j) => j === idx ? next : w)
-        if (next === max) break
+        const tied = widths.filter(w => w === max).length
+        const next = Math.max(floor, ...widths.filter(w => w < max), max - excess / tied)
+        excess -= (max - next) * tied
+        widths = widths.map(w => Math.min(w, next))
       }
     }
     const cells = rows.map((r, i) => Array.from({ length: cols }, (_, c) => typeset(r[c] ?? '', { font: style.font, size: em, maxWidth: widths[c]!, align: 'start', color: style.color, math, bold: header && i === 0, part: `r${i + 1}c${c + 1}` })))
@@ -284,7 +293,11 @@ export function tableSizer(rows: readonly (readonly string[])[], header: boolean
     return { cells, heights, colW, width: colW.reduce((s, w) => s + w, 0), height: heights.reduce((s, h) => s + h, 0) }
   }
   return {
-    natural(maxW) { const l = lay(maxW); return [Math.ceil(l.width + 1), Math.ceil(l.height + 1)] },
+    natural(maxW) {
+      const l = lay(maxW)
+      if (l.width > maxW + 1) throw new Error('table columns cannot fit this width; use fewer columns or a wider region')
+      return [Math.ceil(Math.min(maxW, l.width + 1)), Math.ceil(l.height + 1)]
+    },
     build(w) {
       const l = lay(w + 0.5)
       const inks: Ink[] = []
@@ -305,11 +318,14 @@ export function tableSizer(rows: readonly (readonly string[])[], header: boolean
       for (let r = 1; r < ys.length - 1; r += 1) inks.push(line([[0, ys[r]!], [width, ys[r]!]], header && r === 1 ? 4 : 2, header && r === 1 ? 'chalk' : 'dim'))
       for (let c = 1; c < xs.length - 1; c += 1) inks.push(line([[xs[c]!, 0], [xs[c]!, height]], 2, 'dim'))
       let ms = 0
+      let text = ''
       l.cells.forEach((row, r) => {
         row.forEach((cell, c) => {
+          text += c > 0 ? ' | ' : r > 0 ? '\n' : ''
           for (const run of offsetRuns(cell.runs, xs[c]! + padX, ys[r]! + padY + (l.heights[r]! - 2 * padY - cell.height) / 2)) {
-            inks.push({ t: 'glyphs', run: header && r === 0 ? { ...run, color: 'yellow' } : run, ms: run.glyphs.reduce((s, g) => s + writeMs(g.ch), 0) * 0.6 })
+            inks.push({ t: 'glyphs', run: rebase(header && r === 0 ? { ...run, color: 'yellow' } : run, text.length), ms: run.glyphs.reduce((s, g) => s + writeMs(g.ch), 0) * 0.6 })
           }
+          text += cell.plain
           ms += cell.writeMs * 0.6
           parts[`r${r + 1}c${c + 1}`] = [xs[c]!, ys[r]!, l.colW[c]!, l.heights[r]!]
         })
@@ -317,7 +333,7 @@ export function tableSizer(rows: readonly (readonly string[])[], header: boolean
       })
       for (let c = 0; c < cols; c += 1) parts[`c${c + 1}`] = [xs[c]!, 0, l.colW[c]!, height]
       const lineMs = inks.filter(i => i.t === 'stroke').reduce((s, i) => s + i.ms, 0)
-      return { inks, parts, text: rows.map(r => r.join(' | ')).join('\n'), minSize: em, revealMs: lineMs + ms }
+      return { inks, parts, text, minSize: em, revealMs: lineMs + ms }
     },
   }
 }

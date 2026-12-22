@@ -12,14 +12,14 @@ import type { EngineOptions, LectureState, LiveElement, SceneState } from './sta
 import { BOARD_H, BOARD_W, panelOf, panelRect, regionRect, sceneRegions } from '../layout/grid.ts'
 import { type PlaceEnv, PlacementError, dirOf, place } from '../layout/place.ts'
 import { codeSizer, listSizer, mathSizer, substringRect, tableSizer, textSizer, type Built, type Sizer, type TextStyle } from './build-text.ts'
-import { axesSizer, besideRect, endTangent, frameToBoard, geoInks, imageSizer, inkBounds, labelRun, labelSize, localize, markInks, placeholderBuilt, plotInks, samplePlot, shapePaths, strokeInk, svgSizer, trailOf, type MarkKind } from './build-graphics.ts'
+import { axesSizer, besideRect, endTangent, frameToBoard, geoInks, imageSizer, inkBounds, layoutLabel, localize, markInks, placeholderBuilt, plotInks, samplePlot, shapePaths, strokeInk, svgSizer, trailOf, type MarkKind } from './build-graphics.ts'
 import { fontSize, strokeWidth } from './style.ts'
 import { type GeoEnv, angleDegrees, geoDependencies, geoParams, solveGeo } from '../geometry/geo.ts'
 import { parseSvg } from '../geometry/svg-subset.ts'
 import { compileExpression } from '../util/expr.ts'
 import { arrowheadSegs, flatten, fmt, parsePath, polylineSegs, type Seg } from '../util/path.ts'
 import { borderPoint, bottom, center, expand, roundRect, unionAll } from '../util/rect.ts'
-import { narrationTiming, parseNarration } from '../timing/narration.ts'
+import { narrationTiming, parseNarration, resolveThen } from '../timing/narration.ts'
 import { type ScheduleItem, clampMs, cueKey, scheduleBeat } from '../timing/schedule.ts'
 import { textMathProvider } from '../math/provider.ts'
 import { OVERLAP_LIMIT } from '../layout/place.ts'
@@ -307,6 +307,11 @@ function resolvePart(d: Draft, el: LiveElement, part: string, path: string): Res
     if (u !== null) { const rect = partRect(el, u); return { rect, point: center(rect), el, label } }
   }
   if (/^\d+$/u.test(part) && parts[`L${part}`] !== undefined) { const rect = partRect(el, parts[`L${part}`]!); return { rect, point: center(rect), el, label } }
+  // A structural part takes precedence over the shorthand for visible text.
+  if (part !== '' && TEXT_KINDS.has(el.model.kind) && el.model.kind !== 'math') {
+    const local = substringRect(glyphRuns(el.model), el.model.text, part)
+    if (local !== null) { const rect = partRect(el, local); return { rect, point: center(rect), el, label } }
+  }
   const names = Object.keys(parts)
   if (value?.type === 'polygon') names.push(...value.names.map((n, i) => n + value.names[(i + 1) % value.names.length]!))
   const hint = names.length > 0
@@ -456,7 +461,7 @@ function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle
     }
     case 'table': return { sizer: tableSizer(el.table!, el.header === true, style, d.math), natural: b => clampMs(b.revealMs, 300, 6000), gap: lineGap }
     case 'axes': {
-      const sizer = axesSizer(el.axes!, style.color, strokeWidth(el.stroke, 'thin'), 24, { ...(el.w === undefined ? {} : { w: el.w }), ...(el.h === undefined ? {} : { h: el.h }) })
+      const sizer = axesSizer(el.axes!, style.color, strokeWidth(el.stroke, 'thin'), 24, { ...(el.w === undefined ? {} : { w: el.w }), ...(el.h === undefined ? {} : { h: el.h }) }, d.math)
       const [x0, x1] = el.axes!.x.range
       const [y0, y1] = el.axes!.y.range
       if (x0 === x1 || y0 === y1) throw new BeatError(`${path}.axes`, 'axis ranges need two different numbers')
@@ -494,8 +499,8 @@ function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle
             const inks: Ink[] = shape === 'dot' ? [{ t: 'fill', d: polyD(segs), color: style.color, ms: 120 }] : [strokeInk(segs, sw, style.color, { ...(el.dash === true ? { dash: true } : {}), ...(fill === undefined ? {} : { fill }) })]
             if (el.label !== undefined && shape !== 'dot') {
               const size = fontSize(el.size, 's')
-              const [lw, lh] = labelSize(el.label, size)
-              inks.push({ t: 'glyphs', run: labelRun(el.label, size, style.color, (bw - lw) / 2, (bh - lh) / 2).run, ms: 300 })
+              const label = layoutLabel(el.label, size, style.color, d.math)
+              inks.push(...label.at((bw - label.width) / 2, (bh - label.height) / 2, 300))
             }
             const len = inks.reduce((s, i) => s + (i.t === 'stroke' ? i.length : 0), 0)
             return { inks, parts: {}, text: `${shape}${el.label === undefined ? '' : ` "${el.label}"`}`, revealMs: len }
@@ -524,21 +529,25 @@ function baseModel(id: Id, key: string, kind: ElementKind, role: ElementRole, bo
 }
 
 /** Label glyph ink beside a board anchor, choosing a clear direction. */
-function placeLabel(d: Draft, text: string, anchor: Rect, color: ColorToken, size: number, exclude: ReadonlySet<Id>, prefer: Dir8 | undefined, fixed: Dir8 | undefined): { readonly ink: Ink; readonly box: Rect; readonly dir: Dir8 } {
-  const [w, h] = labelSize(text, size)
-  const order: Dir8[] = fixed !== undefined ? [fixed] : [...(prefer === undefined ? [] : [prefer]), 'ne', 'e', 'se', 's', 'sw', 'w', 'nw', 'n']
+function placeLabel(d: Draft, text: string, anchor: Rect, color: ColorToken, size: number, exclude: ReadonlySet<Id>, prefer: Dir8 | undefined, fixed: Dir8 | undefined, ticks: readonly Rect[] = []) {
+  const { width: w, height: h, at } = layoutLabel(text, size, color, d.math)
+  const first = fixed ?? prefer
+  const order: Dir8[] = fixed !== undefined && ticks.length === 0 ? [fixed] : [...(first === undefined ? [] : [first]), 'ne', 'e', 'se', 's', 'sw', 'w', 'nw', 'n']
   const env = d.env()
   const obstacles = [...env.obstacles(exclude), ...env.annotations(exclude)]
   let best: { box: Rect; score: number; dir: Dir8 } | null = null
-  for (const dir of order) {
-    const box = besideRect(anchor, dir, w, h, 8)
-    let score = 0
-    for (const o of obstacles) score += overlapRatio(box, o.box)
-    if (best === null || score < best.score - 1e-9) best = { box, score, dir }
-    if (score <= OVERLAP_LIMIT) break
+  candidates: for (const gap of ticks.length === 0 ? [8] : [8, 24, 48, 72, 96, 120]) {
+    for (const dir of order) {
+      const box = besideRect(anchor, dir, w, h, gap)
+      let score = 0
+      for (const tick of ticks) if (overlapRatio(box, tick) > 0) score += 1
+      for (const o of obstacles) score += overlapRatio(box, o.box)
+      if (best === null || score < best.score - 1e-9) best = { box, score, dir }
+      if (score <= OVERLAP_LIMIT) break candidates
+    }
   }
   const chosen = best!
-  return { ink: { t: 'glyphs', run: labelRun(text, size, color, chosen.box[0], chosen.box[1]).run, ms: 200 }, box: chosen.box, dir: chosen.dir }
+  return { inks: at(chosen.box[0], chosen.box[1]), at, box: chosen.box, dir: chosen.dir }
 }
 
 /**
@@ -641,7 +650,7 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
   let trail: Vec2[] | undefined
   let geo: GeoValue | undefined
   let params: string[] = []
-  let rebuild: ((p: Readonly<Record<string, number>>, env?: RebuildEnv) => { readonly inks: readonly Ink[] }) | undefined
+  let rebuild: ((p: Readonly<Record<string, number>>, env?: RebuildEnv) => { readonly inks: readonly Ink[]; readonly trail?: readonly Vec2[]; readonly geo?: GeoValue; readonly parts?: Record<string, Rect>; readonly text?: string }) | undefined
   let natural = 500
   let text: string = kind
   let parts: Record<string, Rect> = {}
@@ -664,26 +673,29 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
     anchor = inkBounds(inks)!
     natural = 1400
     text = el.plot !== undefined ? `y = ${el.plot}` : `x = ${el.param!.x}, y = ${el.param!.y}`
+    let movingLabel: ((end: Vec2) => Ink[]) | undefined
+    if (el.label !== undefined) {
+      const last = trail[trail.length - 1]!
+      const ticks = frame!.el.model.inks.flatMap(ink => {
+        if (ink.t !== 'glyphs') return []
+        const tick = partRect(frame!.el, expand(inkBounds([ink])!, 4))
+        // A y(x) endpoint slides vertically. Pick one clear lane rather than switching sides during the tween.
+        return params.length > 0 && f.y !== undefined ? [[tick[0], 0, tick[2], BOARD_H] as Rect] : [tick]
+      })
+      const placed = placeLabel(d, el.label, [last[0] - 4, last[1] - 4, 8, 8], color, labelSizePx, exclude, 'ne', el.dir, ticks)
+      movingLabel = end => placed.at(placed.box[0] + end[0] - last[0], placed.box[1] + end[1] - last[1])
+      inks.push(...placed.inks)
+    }
     if (params.length > 0) {
       const frameId = frame!.el.id
-      const plotLabel = el.label
       rebuild = (p, env) => {
         const fr = env?.frame(frameId) ?? map
         const lines = samplePlot(fr, f, p).lines
         const out = plotInks(lines, color, sw, el.dash === true)
         const end = lines[lines.length - 1]?.[lines[lines.length - 1]!.length - 1]
-        if (plotLabel !== undefined && end !== undefined) {
-          const [lw, lh] = labelSize(plotLabel, labelSizePx)
-          const b = besideRect([end[0] - 4, end[1] - 4, 8, 8], 'ne', lw, lh, 8)
-          out.push({ t: 'glyphs', run: labelRun(plotLabel, labelSizePx, color, b[0], b[1]).run, ms: 200 })
-        }
-        return { inks: out }
+        if (movingLabel !== undefined && end !== undefined) out.push(...movingLabel(end))
+        return { inks: out, trail: lines.flat() }
       }
-    }
-    if (el.label !== undefined) {
-      const last = trail[trail.length - 1]!
-      const placed = placeLabel(d, el.label, [last[0] - 4, last[1] - 4, 8, 8], color, labelSizePx, exclude, 'ne', el.dir)
-      inks.push(placed.ink)
     }
   } else if (kind === 'geo') {
     const spec = el.geo!
@@ -706,14 +718,14 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
     anchor = g.anchor
     natural = geo.type === 'point' ? 300 : 500
     if (geo.type === 'line' || geo.type === 'circle') trail = trailOf(parsePath(inks[0]?.t === 'stroke' ? inks[0].d : 'M0 0'))
-    text = geo.type === 'point' ? `point (${fmt(geo.p[0])}, ${fmt(geo.p[1])})` : geo.type === 'polygon' ? `polygon ${geo.names.join(' ')}` : geo.type === 'angle' ? `angle ${fmt(angleDegrees(geo), 1)}°` : geo.type
+    const describe = (value: GeoValue) => value.type === 'point' ? `point (${fmt(value.p[0])}, ${fmt(value.p[1])})` : value.type === 'polygon' ? `polygon ${value.names.join(' ')}` : value.type === 'angle' ? `angle ${fmt(angleDegrees(value), 1)}°` : value.type
+    text = describe(geo)
     const labelText = el.label ?? (geo.type === 'angle' && 'angle' in spec && spec.value === true ? `${fmt(angleDegrees(geo), 0)}°` : undefined)
-    let labelDir: Dir8 | undefined
+    let label: ReturnType<typeof placeLabel> | undefined
     if (labelText !== undefined) {
       const prefer = geo.type === 'point' ? preferredDir(d, { rect: anchor, point: center(anchor), label: id, el: { id, key, box: anchor, model: { key, id, kind, role: 'member', box: anchor, panel: 1, inks: [], reveal, color, text, parts: {}, frame: frame!.el.id, geo } } }) : undefined
-      const placed = placeLabel(d, labelText, geo.type === 'angle' ? anchor : anchor, color, labelSizePx, exclude, prefer, el.dir)
-      inks.push(placed.ink)
-      labelDir = placed.dir
+      label = placeLabel(d, labelText, anchor, color, labelSizePx, exclude, prefer, el.dir)
+      inks.push(...label.inks)
     }
     if (params.length > 0) {
       const frameId = frame!.el.id
@@ -723,12 +735,15 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
         renv?.setGeo(id, value)
         const out = geoInks(value, fr, style)
         const extraInks = [...out.inks]
-        if (labelText !== undefined && labelDir !== undefined) {
-          const [lw, lh] = labelSize(labelText, labelSizePx)
-          const b = besideRect(out.anchor, labelDir, lw, lh, 8)
-          extraInks.push({ t: 'glyphs', run: labelRun(labelText, labelSizePx, color, b[0], b[1]).run, ms: 200 })
+        if (label !== undefined) {
+          const measured = el.label === undefined && value.type === 'angle'
+            ? layoutLabel(`${fmt(angleDegrees(value), 0)}°`, labelSizePx, color, d.math) : undefined
+          const b = besideRect(out.anchor, label.dir, measured?.width ?? label.box[2], measured?.height ?? label.box[3], 8)
+          extraInks.push(...(measured ?? label).at(b[0], b[1]))
         }
-        return { inks: extraInks }
+        const curve = out.inks[0]
+        return { inks: extraInks, parts: out.parts, geo: value, text: describe(value),
+          ...(curve?.t === 'stroke' && (value.type === 'line' || value.type === 'circle') ? { trail: trailOf(parsePath(curve.d)) } : {}) }
       }
     }
   } else {
@@ -747,6 +762,11 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
     if (shape !== 'path' && points.length === 0) throw new BeatError(path, `shape "${shape}" needs points (or from/to)`)
     if ((shape === 'line' || shape === 'arrow' || shape === 'doubleArrow' || shape === 'brace' || shape === 'polyline') && points.length < 2) throw new BeatError(`${path}.points`, `shape "${shape}" needs at least two points`)
     if (shape === 'polygon' && points.length < 3) throw new BeatError(`${path}.points`, 'a polygon needs at least three points')
+    if (pinnedBox === undefined) {
+      if ((shape === 'brace' || shape === 'rect') && points.length !== 2) throw new BeatError(`${path}.points`, `${shape} takes exactly two points; give its two endpoints or opposite corners`)
+      if ((shape === 'circle' || shape === 'ellipse') && points.length > 1) throw new BeatError(`${path}.points`, `${shape} takes one center; use separate shapes for multiple points`)
+      if (shape === 'path' && points.length > 0) throw new BeatError(`${path}.points`, 'path uses d, not points; use polyline to connect a list of points')
+    }
     let segs: Seg[]
     try { segs = shapePaths(shape, points, null, el.r === undefined ? undefined : frame === undefined || shape === 'dot' ? el.r : el.r / (frame.map.x1 - frame.map.x0) * frame.map.area[2], el.d).segs } catch (error) { throw new BeatError(`${path}.d`, error instanceof Error ? error.message : String(error)) }
     if (shape === 'path' && frame !== undefined) warnings.push(`${id}: path data is in board units; frame ignored`)
@@ -777,34 +797,40 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
         const ny = (b[0] - a[0]) / len
         const tip: Rect = [mid[0] + nx * depth - 2, mid[1] + ny * depth - 2, 4, 4]
         const placed = placeLabel(d, el.label, tip, color, labelSizePx, exclude, dirOf(nx, ny), el.dir)
-        inks.push(placed.ink)
+        inks.push(...placed.inks)
       } else if (shape === 'line' || shape === 'arrow' || shape === 'doubleArrow' || shape === 'polyline') {
         const a = points[0]!
         const b = points[points.length - 1]!
         const mid: Rect = [(a[0] + b[0]) / 2 - 2, (a[1] + b[1]) / 2 - 2, 4, 4]
         const placed = placeLabel(d, el.label, mid, color, labelSizePx, exclude, dirOf(-(b[1] - a[1]), b[0] - a[0]), el.dir)
-        inks.push(placed.ink)
+        inks.push(...placed.inks)
       } else if (shape === 'dot') {
         const placed = placeLabel(d, el.label, anchor, color, labelSizePx, exclude, undefined, el.dir)
-        inks.push(placed.ink)
+        inks.push(...placed.inks)
       } else {
-        const [lw, lh] = labelSize(el.label, labelSizePx)
+        const label = layoutLabel(el.label, labelSizePx, color, d.math)
         const [cx, cy] = center(anchor)
-        inks.push({ t: 'glyphs', run: labelRun(el.label, labelSizePx, color, cx - lw / 2, cy - lh / 2).run, ms: 300 })
+        inks.push(...label.at(cx - label.width / 2, cy - label.height / 2, 300))
       }
     }
   }
   const bounds = inkBounds(inks) ?? anchor!
   const box = pinnedBox ?? roundRect(expand(bounds, 2))
   const local = localize(inks, box[0], box[1])
+  const localParts = (source: Record<string, Rect>, origin: Rect) => Object.fromEntries(Object.entries(source).map(([k, r]) => [k, [r[0] - origin[0], r[1] - origin[1], r[2], r[3]] as Rect]))
   const role: ElementRole = frame !== undefined ? 'member' : target !== undefined ? 'annotation' : 'content'
   const model: ElementModel = {
-    key, id, kind, role, box, panel: panelOf(box), inks: local, reveal, color, text, parts: Object.fromEntries(Object.entries(parts).map(([k, r]) => [k, [r[0] - box[0], r[1] - box[1], r[2], r[3]] as Rect])),
+    key, id, kind, role, box, panel: panelOf(box), inks: local, reveal, color, text, parts: localParts(parts, box),
     ...(frame === undefined ? {} : { frame: frame.el.id }),
     ...(target === undefined ? {} : { target }),
     ...(trail === undefined ? {} : { trail }),
     ...(geo === undefined ? {} : { geo }),
-    ...(params.length > 0 && rebuild !== undefined ? { params, rebuild: (p: Readonly<Record<string, number>>, env?: RebuildEnv) => ({ inks: localize(rebuild!(p, env).inks, box[0], box[1]), box }) } : {}),
+    ...(params.length > 0 && rebuild !== undefined ? { params, rebuild: (p: Readonly<Record<string, number>>, env?: RebuildEnv) => {
+      const solved = rebuild!(p, env)
+      const bounds = inkBounds(solved.inks)
+      const current = bounds === null ? box : roundRect(expand(bounds, 2))
+      return { ...solved, text: solved.text ?? text, box: current, parts: localParts(solved.parts ?? {}, current), inks: localize(solved.inks, current[0], current[1]) }
+    } } : {}),
     ...(kind === 'plot' ? { plotSpec: el.plot !== undefined ? { y: el.plot } : { x: el.param!.x, yt: el.param!.y } } : {}),
     ...(kind === 'shape' && el.shape === 'dot' ? { dot: true } : {}),
   }
@@ -826,7 +852,7 @@ function createMark(d: Draft, action: ActionSpec, path: string): Created {
   const m = target.side !== undefined ? sideMarkInks(as, target.side, d, target, color, width) : markInks(as, target.rect, color, width)
   const inks = [...m.inks]
   const exclude = new Set<Id>([id, ...(target.el === undefined ? [] : [target.el.id])])
-  if (action.label !== undefined) inks.push(placeLabel(d, action.label, m.labelAnchor, color, fontSize('s', 's'), exclude, m.labelDir, undefined).ink)
+  if (action.label !== undefined) inks.push(...placeLabel(d, action.label, m.labelAnchor, color, fontSize('s', 's'), exclude, m.labelDir, undefined).inks)
   const box = d.pinnedBox(id) ?? roundRect(expand(inkBounds(inks)!, 2))
   const model: ElementModel = {
     key, id, kind: 'mark', role: 'annotation', box, panel: panelOf(box), inks: localize(inks, box[0], box[1]), reveal: 'draw', color,
@@ -903,7 +929,7 @@ function createArrow(d: Draft, action: ActionSpec, path: string): Created {
   const end = endTangent(segs)
   const inks: Ink[] = [strokeInk(segs, width, color), strokeInk(arrowheadSegs(end.x, end.y, end.angle, 16), width, color)]
   const exclude = new Set<Id>([id, ...(a.el === undefined ? [] : [a.el.id]), ...(b.el === undefined ? [] : [b.el.id])])
-  if (action.label !== undefined) inks.push(placeLabel(d, action.label, [mid[0] - 2, mid[1] - 2, 4, 4], color, fontSize('s', 's'), exclude, dirOf(nx * (bend < 0 ? -1 : 1), ny * (bend < 0 ? -1 : 1)), undefined).ink)
+  if (action.label !== undefined) inks.push(...placeLabel(d, action.label, [mid[0] - 2, mid[1] - 2, 4, 4], color, fontSize('s', 's'), exclude, dirOf(nx * (bend < 0 ? -1 : 1), ny * (bend < 0 ? -1 : 1)), undefined).inks)
   const box = d.pinnedBox(id) ?? roundRect(expand(inkBounds(inks)!, 2))
   const model: ElementModel = {
     key, id, kind: 'arrow', role: 'annotation', box, panel: panelOf(box), inks: localize(inks, box[0], box[1]), reveal: 'draw', color,
@@ -943,11 +969,17 @@ function checkTween(d: Draft, param: string, from: number, to: number, path: str
   for (const value of tweenSamples(from, to)) {
     const params = { ...d.params, [param]: value }
     const geo = new Map<Id, GeoValue>()
-    const env: RebuildEnv = { frame: () => undefined, geo: id => geo.get(id) ?? d.geo.get(id), setGeo: (id, v) => { geo.set(id, v) } }
+    const env: RebuildEnv = { frame: id => d.frameOf(id, path).map, geo: id => geo.get(id) ?? d.geo.get(id), setGeo: (id, v) => { geo.set(id, v) } }
     for (const el of driven) {
       let inks: readonly Ink[]
       try {
-        inks = el.model.rebuild!(params, env).inks
+        const solved = el.model.rebuild!(params, env)
+        inks = solved.inks
+        // Later actions target the solved endpoint; the immutable creation model remains available for earlier frames.
+        if (value === to) {
+          d.live.set(el.id, { ...el, box: solved.box, model: { ...el.model, ...solved } })
+          if (solved.geo !== undefined) d.geo.set(el.id, solved.geo)
+        }
       } catch (error) {
         throw new BeatError(path, `"${el.id}" does not exist at ${param} = ${fmt(value)} on the way from ${fmt(from)} to ${fmt(to)} (${error instanceof Error ? error.message : String(error)}); choose values where it exists`)
       }
@@ -1200,7 +1232,7 @@ export type BeatOutcome = BeatAccepted | BeatRejected
 export function acceptBeat(lecture: LectureState, raw: unknown, path: string, options: EngineOptions, pinned?: ResolvedBeat): BeatOutcome {
   const scene = lecture.scenes[lecture.scenes.length - 1]
   if (scene === undefined) return { ok: false, path, message: 'no scene yet: start one with "scene": {"title": …}' }
-  const parsed = parseBeat(raw, path)
+  const parsed = parseBeat(raw, path, pinned !== undefined)
   if ('issue' in parsed) return { ok: false, path: parsed.issue.path, message: parsed.issue.message }
   const spec = parsed.beat
   const index = scene.beats.length
@@ -1253,7 +1285,9 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
   }
   if (schedule.ms > LIMITS.beatMs) return { ok: false, path, message: `beat lasts ${(schedule.ms / 1000).toFixed(1)} s; split it (at most ${LIMITS.beatMs / 1000} s)`, beatId: id }
   if (scene.endMs + schedule.ms > LIMITS.sceneMs) return { ok: false, path, message: 'the scene is longer than 30 minutes; start a new scene', beatId: id }
-  const warnings = draft.warnings.map(w => `${id} ${w}`)
+  const warnings = [...new Set([...parsed.warnings, ...draft.warnings])].map(w => `${id} ${w}`)
+  const then = resolveThen(spec.then, narration)
+  if (spec.then === 'wait' && typeof then === 'object') warnings.unshift(`${id} shown as an open question; use check with choices instead of wait for questions`)
   const resolved: ResolvedBeat = {
     id,
     ms: schedule.ms,
@@ -1271,7 +1305,7 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
     spec,
     resolved,
     narration,
-    then: spec.then ?? 'go',
+    then,
     ...(spec.chapter === undefined ? {} : { chapter: spec.chapter }),
     created: draft.created,
   }

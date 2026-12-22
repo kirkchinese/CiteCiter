@@ -42,7 +42,7 @@ export function boardLectureParameters(options: SchemaOptions = {}): DshParamete
   const open = options.openObjects === true
   const target: DshValueSchema = {
     type: 'json',
-    description: 'Target: element id; "id#part" (TeX \\part name, list item n, table r2c3, code L4 or L4-L6, polygon side AB); or {"el","text","nth"}, {"region"}, {"rect":[x,y,w,h]}, {"el","xy":[x,y]} in axes, {"el","x"} on a plot, {"el","uv"} in an image.',
+    description: 'Target: element id; "id#part" (TeX \\part name, list item n, table r2c3, code L4 or L4-L6, polygon side AB, or visible text); or {"el","text","nth"}, {"region"}, {"rect":[x,y,w,h]}, {"el","xy":[x,y]} in axes, {"el","x"} on a plot.',
   }
   const ref: DshValueSchema = { type: 'json' }
   const placement: DshParameterSchema = {
@@ -53,13 +53,13 @@ export function boardLectureParameters(options: SchemaOptions = {}): DshParamete
   }
   const element: DshValueSchema = {
     type: 'object', additionalProperties: open,
-    description: 'The new element with everything about it: its id, exactly one content key, its placement (in, cells, pos, below, rightOf, near…) and its style (color, size, font). Content: text short, **bold**, $TeX$; math display TeX; code with parts L1..; table rows; shape line arrow doubleArrow rect circle ellipse polygon polyline path brace dot with points, d, r or from/to; axes {x:{range,step,label}, y, grid, hidden}; plot y(x) over scene params; param {x, y, t:[a,b]}; geo one construction such as {"point":[x,y]} or {"intersect":["c","l"]} with frame; svg plain SVG; image {asset} or {citation}; group ids.',
+    description: 'The new element with everything about it: its id, exactly one content key, its placement (in, cells, pos, below, rightOf, near…) and its style (color, size, font). Content: text short, **bold**, $TeX$; math display TeX; code with parts L1..; table rows; shape line arrow doubleArrow rect circle ellipse polygon polyline path brace dot with points, d, r or from/to; axes {x:{range,step,label}, y, grid, hidden}; plot y(x) over scene params; param {x, y, t:[a,b]}; geo one construction such as {"point":[x,y]} or {"intersect":["c","l"]} with frame; svg plain SVG; group ids.',
     properties: {
       id: str, text: str, math: str, list: { type: 'array', items: str }, ordered: bool, code: str, lang: str,
       table: { type: 'array', items: { type: 'array', items: str } }, header: bool, shape: str,
       points: { type: 'array', items: vec }, d: str, r: num, from: ref, to: ref, label: str,
       axes: { type: 'json' }, plot: str, param: { type: 'json' }, domain: { type: 'array', items: num }, geo: { type: 'json' },
-      frame: { type: 'string', description: 'Axes id for points, plot and geo.' }, svg: str, image: { type: 'json' }, fit: str,
+      frame: { type: 'string', description: 'Axes id for points, plot and geo.' }, svg: str,
       group: { type: 'array', items: str },
       ...placement,
       color, size: { type: 'json', description: 'xs s m l xl or a number.' }, font: str, stroke: str, dash: bool, fill: str,
@@ -101,10 +101,10 @@ export function boardLectureParameters(options: SchemaOptions = {}): DshParamete
         type: 'object', additionalProperties: open,
         properties: {
           id: str,
-          say: { type: 'string', description: 'Spoken narration in the user\'s language; [[n]] marks cue n.' },
+          say: { type: 'string', description: 'Spoken narration in the user\'s language; [[n]] marks cue n. Use $f_s$ for a short inline symbol, not spaced letters; speak longer equations in words.' },
           do: { type: 'array', items: action },
           pause: int,
-          then: { type: 'json', description: '"go", "wait", or {"check": {ask, choices, answer (0-based), explain, hint}}.' },
+          then: { type: 'json', description: '"go" by default. For questions use {"check": {ask, choices, answer (0-based), explain, hint}} with 2-5 choices, not "wait". Reserve "wait" for silent reflection.' },
           chapter: str,
         },
       },

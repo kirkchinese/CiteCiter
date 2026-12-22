@@ -10,6 +10,8 @@ import { angleDegrees, clipLine } from '../geometry/geo.ts'
 import type { SvgDoc } from '../geometry/svg-subset.ts'
 import { cssToToken, parseCssColor } from '../util/colors.ts'
 import { BASELINE, LINE_HEIGHT, advance, writeMs } from '../text/metrics.ts'
+import { typeset, offsetRuns } from '../text/typeset.ts'
+import type { MathProvider } from '../math/provider.ts'
 import { center, unionAll } from '../util/rect.ts'
 import type { Built, Sizer } from './build-text.ts'
 
@@ -45,6 +47,13 @@ export function labelSize(text: string, size: number): readonly [number, number]
   let w = 0
   for (const ch of text) w += advance(ch, 'hand') * size
   return [w, LINE_HEIGHT * size]
+}
+
+/** Measure once with the same inline TeX layout as board text. Reuse the runs when a parameter moves the label. */
+export function layoutLabel(text: string, size: number, color: InkColor, math: MathProvider) {
+  const { width, height, runs } = typeset(text, { font: 'hand', size, maxWidth: Infinity, align: 'start', color, math })
+  const at = (x: number, y: number, ms = 200): Ink[] => offsetRuns(runs, x, y).map(run => ({ t: 'glyphs', run, ms: ms / runs.length }))
+  return { width, height, at }
 }
 
 /** Place a w×h label next to an anchor rect in a direction, `gap` units away. */
@@ -119,7 +128,7 @@ export function boardToFrame(map: FrameMap, p: Vec2): [number, number] {
 
 const AXIS_MARGIN = { left: 58, right: 30, top: 30, bottom: 46 }
 
-export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, labelSizePx: number, explicit: { readonly w?: number; readonly h?: number }): Sizer & { readonly frameFor: (box: Rect) => FrameMap } {
+export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, labelSizePx: number, explicit: { readonly w?: number; readonly h?: number }, math: MathProvider): Sizer & { readonly frameFor: (box: Rect) => FrameMap } {
   const [x0, x1] = spec.x.range[0] <= spec.x.range[1] ? spec.x.range : [spec.x.range[1], spec.x.range[0]]
   const [y0, y1] = spec.y.range[0] <= spec.y.range[1] ? spec.y.range : [spec.y.range[1], spec.y.range[0]]
   const hidden = spec.hidden === true
@@ -200,14 +209,15 @@ export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, lab
         inks.push({ t: 'glyphs', run, ms: 40 })
       }
       if (spec.x.label !== undefined) {
-        const { run } = labelRun(spec.x.label, labelSizePx + 4, color, xa1 + 4, xay + 8)
-        inks.push({ t: 'glyphs', run, ms: 45 * spec.x.label.length })
+        // Keep the unit inside the right margin and above the arrow; the last tick sits below it.
+        const label = layoutLabel(spec.x.label, labelSizePx + 4, color, math)
+        inks.push(...label.at(xa1 + 18 - label.width, xay - tick - label.height - 4, 45 * spec.x.label.length))
       }
       if (spec.y.label !== undefined) {
-        const { run } = labelRun(spec.y.label, labelSizePx + 4, color, yax + 14, yay1 - 30)
-        inks.push({ t: 'glyphs', run, ms: 45 * spec.y.label.length })
+        const label = layoutLabel(spec.y.label, labelSizePx + 4, color, math)
+        inks.push(...label.at(yax + 14, yay1 - 30, 45 * spec.y.label.length))
       }
-      return { inks, parts: {}, text: `axes x ${fmt(x0)}..${fmt(x1)}, y ${fmt(y0)}..${fmt(y1)}`, revealMs: 900 }
+      return { inks, parts: {}, text: `axes x ${fmt(x0)}..${fmt(x1)}, y ${fmt(y0)}..${fmt(y1)}`, minSize: labelSizePx, revealMs: 900 }
     },
   }
 }
@@ -219,9 +229,8 @@ export function samplePlot(map: FrameMap, f: { readonly y?: string; readonly x?:
   const names = Object.keys(params)
   const lines: Vec2[][] = []
   let current: Vec2[] = []
-  const ySpan = map.y1 - map.y0
-  const lo = map.y0 - ySpan * 0.02
-  const hi = map.y1 + ySpan * 0.02
+  const lo = map.y0
+  const hi = map.y1
   const N = 240
   const push = (p: Vec2 | null) => {
     if (p === null) { if (current.length > 1) lines.push(current); current = []; return }
@@ -473,9 +482,9 @@ export function shapePaths(kind: string, points: readonly Vec2[], box: Rect | nu
       return { segs: braceSegs(a[0], a[1], b[0], b[1], -Math.max(16, Math.min(40, Math.hypot(b[0] - a[0], b[1] - a[1]) * 0.08))), closed: false, filled: false }
     }
     case 'dot': {
-      const p = points[0] ?? (box === null ? [0, 0] as Vec2 : center(box))
+      const centers = points.length > 0 ? points : [box === null ? [0, 0] as Vec2 : center(box)]
       const rr = r ?? 7
-      return { segs: ellipseSegs(p[0], p[1], rr, rr), closed: true, filled: true }
+      return { segs: centers.flatMap(p => ellipseSegs(p[0], p[1], rr, rr)), closed: true, filled: true }
     }
     default: return { segs: polylineSegs(points), closed: false, filled: false }
   }

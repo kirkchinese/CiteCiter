@@ -195,7 +195,12 @@ export class CanvasRenderer {
       } else {
         const cx = run.x + g.x + g.w / 2 + dx
         ctx.fillText(g.ch, cx, run.y + dy)
-        if (run.bold === true) { ctx.lineWidth = run.size * 0.05; ctx.strokeStyle = color; ctx.strokeText(g.ch, cx, run.y + dy) }
+        if (run.bold === true) {
+          // Thick outlines close the counters of small CJK characters in a sidebar.
+          ctx.lineWidth = run.size * (/\p{Script=Han}/u.test(g.ch) ? 0.012 : 0.05)
+          ctx.strokeStyle = color
+          ctx.strokeText(g.ch, cx, run.y + dy)
+        }
       }
       if (clip) ctx.restore()
     }

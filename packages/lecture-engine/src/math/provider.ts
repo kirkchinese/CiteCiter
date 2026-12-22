@@ -44,16 +44,20 @@ const GREEK: Readonly<Record<string, string>> = {
   div: '÷', pm: '±', le: '≤', ge: '≥', ne: '≠', approx: '≈', infty: '∞', to: '→', sqrt: '√', sum: 'Σ', int: '∫',
 }
 
+/** Readable text when a formula cannot be drawn, or for a screen reader. */
+export function plainMath(tex: string): string {
+  return tex.replace(/\\part\{[^}]*\}/gu, '')
+    .replace(/\\[dt]?frac\{([^}]*)\}\{([^}]*)\}/gu, '($1)/($2)')
+    .replace(/\\([A-Za-z]+)/gu, (_m, name: string) => Object.hasOwn(GREEK, name) ? GREEK[name]! : '')
+    .replace(/\\[,;! ]/gu, ' ').replace(/[{}$]/gu, '')
+    .replace(/\^2/gu, '²').replace(/\^3/gu, '³')
+}
+
 /** Plain-text fallback: approximates TeX with Unicode and lays it out at 0.6 em per character. */
 export const textMathProvider: MathProvider = {
   id: 'text-fallback/1',
   layout(tex: string): MathLayout {
-    const text = tex
-      .replace(/\\part\{[^}]*\}/gu, '')
-      .replace(/\\frac\{([^}]*)\}\{([^}]*)\}/gu, '($1)/($2)')
-      .replace(/\\([A-Za-z]+)/gu, (_m, name: string) => GREEK[name] ?? '')
-      .replace(/[{}]/gu, '')
-      .replace(/\^2/gu, '²').replace(/\^3/gu, '³')
+    const text = plainMath(tex)
     const glyphs: MathGlyph[] = []
     let x = 0
     for (const ch of text) {

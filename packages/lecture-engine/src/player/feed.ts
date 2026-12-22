@@ -5,7 +5,7 @@
  */
 import type { BeatSpec, BeatTiming, BoardLectureArgs, Id, LectureCallMeta, ResolvedBeat, SceneSpec } from '../protocol/types.ts'
 import type { BeatModel, Narration } from '../engine/model.ts'
-import { parseNarration } from '../timing/narration.ts'
+import { parseNarration, resolveThen } from '../timing/narration.ts'
 import { canonicalTiming, retimeBeat } from '../engine/timeline.ts'
 
 export interface FeedBeat {
@@ -42,7 +42,7 @@ export interface LiveBeat {
 }
 
 function beatModel(b: FeedBeat, index: number): BeatModel {
-  return { id: b.id, index, spec: b.spec, resolved: b.resolved, narration: b.narration, then: b.spec.then ?? 'go', ...(b.spec.chapter === undefined ? {} : { chapter: b.spec.chapter }), created: [] }
+  return { id: b.id, index, spec: b.spec, resolved: b.resolved, narration: b.narration, then: resolveThen(b.spec.then, b.narration), ...(b.spec.chapter === undefined ? {} : { chapter: b.spec.chapter }), created: [] }
 }
 
 function applyCall(scenes: readonly FeedScene[], header: { readonly newScene: boolean; readonly scene?: SceneSpec; readonly replaceFrom?: Id }, beats: readonly FeedBeat[]): FeedScene[] {

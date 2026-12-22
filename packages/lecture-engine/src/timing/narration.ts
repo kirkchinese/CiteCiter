@@ -4,6 +4,8 @@
  * symbols 120 ms; `[[cue]]` marks cost nothing. A cue's time is the duration of the text before it.
  */
 import type { Narration } from '../engine/model.ts'
+import type { BeatThen } from '../protocol/types.ts'
+import { LIMITS } from '../protocol/limits.ts'
 import { isWide } from '../text/metrics.ts'
 
 export const TIMING_VERSION = 1 as const
@@ -39,6 +41,16 @@ export function parseNarration(say: string | undefined): Narration {
   }
   if (text.slice(start).trim() !== '') sentences.push([start, text.length])
   return { text, cues, sentences }
+}
+
+/** Recover a question even in an older lecture where the teacher asked it aloud and only requested a wait. */
+export function resolveThen(then: BeatThen | undefined, narration: Narration): BeatThen {
+  if (then !== 'wait') return then ?? 'go'
+  for (const [start, end] of narration.sentences) {
+    const sentence = narration.text.slice(start, end).trim()
+    if (/[?？]/u.test(sentence)) return { check: { ask: sentence.slice(-LIMITS.askChars) } }
+  }
+  return 'wait'
 }
 
 /**

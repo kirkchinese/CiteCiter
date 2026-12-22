@@ -96,7 +96,7 @@ export interface ElementModel {
   readonly members?: readonly Id[]
   /** Scene parameters this element reads; geometry is rebuilt when they change. */
   readonly params?: readonly string[]
-  readonly rebuild?: (params: Readonly<Record<string, number>>, env?: RebuildEnv) => { readonly inks: readonly Ink[]; readonly box: Rect }
+  readonly rebuild?: (params: Readonly<Record<string, number>>, env?: RebuildEnv) => SolvedGeometry
   /** Plot expressions (for {el, x} targets). */
   readonly plotSpec?: { readonly y?: string; readonly x?: string; readonly yt?: string }
   /** A dot shape (trace targets). */
@@ -108,6 +108,9 @@ export interface ElementModel {
   /** Kept from a previous scene (visible from the start, never revealed). */
   readonly kept?: boolean
 }
+
+/** Solved together: local ink, its current board-space bounds and the evidence derived from it. */
+export type SolvedGeometry = Pick<ElementModel, 'inks' | 'box' | 'text' | 'trail' | 'geo' | 'parts'>
 
 /** Frame-time environment for parameter-driven rebuilds of plots and constructions. */
 export interface RebuildEnv {
@@ -194,6 +197,8 @@ export interface FrameItem {
   readonly morph?: { readonly next: string; readonly p: number }
   /** Geometry rebuilt for animated parameters or traced dots. */
   readonly inks?: readonly Ink[]
+  /** Current description when the solved construction changed. */
+  readonly text?: string
   /** Parameter values the rebuilt `inks` were made for; equal values mean equal inks. */
   readonly inkRev?: string
   /** Element is static (fully revealed, not moving); renderers may cache it. */

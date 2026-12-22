@@ -3,6 +3,7 @@ import type { BeatTiming, LectureCallRecord } from '../protocol/types.ts'
 import type { Motion } from '../engine/frame.ts'
 import type { LegacyBoardCall } from '../legacy/v4.ts'
 import type { LiveBeat } from '../player/feed.ts'
+import type { MathLayout } from '../math/provider.ts'
 
 export type ThemeId = 'chalk' | 'white'
 
@@ -23,6 +24,7 @@ export type ToHost =
   | { readonly type: 'capture'; readonly id: number; readonly at: readonly number[]; readonly width: number; readonly height: number }
   /** Describe what is visible at global lecture time `t` (one line for a draft quote). */
   | { readonly type: 'describe'; readonly id: number; readonly t: number }
+  | { readonly type: 'formula'; readonly id: number; readonly tex: string }
   | { readonly type: 'stats'; readonly id: number }
   /** Answer to `need-asset` (the bitmap is transferred). */
   | { readonly type: 'asset'; readonly key: string; readonly bitmap: ImageBitmap | null }
@@ -43,6 +45,8 @@ export type FromHost =
   | { readonly type: 'captured'; readonly id: number; readonly images: readonly Blob[] }
   | { readonly type: 'capture-failed'; readonly id: number; readonly message: string }
   | { readonly type: 'described'; readonly id: number; readonly text: string }
+  /** Only geometry crosses the worker boundary, never arbitrary SVG or markup. */
+  | { readonly type: 'formula'; readonly id: number; readonly layout: MathLayout | null }
   | { readonly type: 'stats'; readonly id: number; readonly stats: HostStats }
   | { readonly type: 'error'; readonly message: string }
   /** The renderer needs an image asset the main thread can resolve. */
