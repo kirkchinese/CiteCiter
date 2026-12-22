@@ -1,8 +1,8 @@
-import { a as deleteInputSchema, c as deliverResultSchema, d as renameInputSchema, f as topicInputSchema, h as topicsInputSchema, i as attachFrameSchema, l as prepareInputSchema, m as topicsFrameSchema, n as SERVICE, o as deleteResultSchema, p as topicResultSchema, r as archiveInputSchema, s as deliverInputSchema, t as PACKAGE, u as prepareResultSchema } from "./host-protocol.js";
+import { C as TEACHER_SCHEMAS, H as SERVICE, S as TEACHER_METHODS, T as READER_SCHEMAS, V as PACKAGE, a as BOARD_SCHEMAS, b as topicsFrameSchema, c as archiveInputSchema, d as deleteResultSchema, f as deliverInputSchema, g as renameInputSchema, h as prepareResultSchema, i as BOARD_METHODS, l as attachFrameSchema, m as prepareInputSchema, n as MIGRATION_SCHEMAS, p as deliverResultSchema, t as MIGRATION_METHODS, u as deleteInputSchema, v as topicInputSchema, w as READER_METHODS, x as topicsInputSchema, y as topicResultSchema } from "./host-migration.js";
 
 //#region .build/host/shared/typert.js
-/** Every wire schema by its Typert type name (`<package>#<name>`). */
-const SCHEMAS = {
+/** Wire schemas of the Topic core. */
+const TOPIC_SCHEMAS = {
 	TopicsInput: topicsInputSchema,
 	TopicsFrame: topicsFrameSchema,
 	PrepareInput: prepareInputSchema,
@@ -17,12 +17,8 @@ const SCHEMAS = {
 	DeleteInput: deleteInputSchema,
 	DeleteResult: deleteResultSchema
 };
-/**
-* The `citeciter` namespace. The Host class in `../host/remote.ts` decorates exactly these methods. A name must not
-* collide with a member of the browser's Remote namespace service (`RESERVED_METHOD_NAMES`), or the client fails to
-* mount the namespace.
-*/
-const METHODS = {
+/** Remote methods of the Topic core. */
+const TOPIC_METHODS = {
 	topics: {
 		mode: "stream",
 		input: "TopicsInput",
@@ -59,6 +55,77 @@ const METHODS = {
 		result: "DeleteResult"
 	}
 };
+/** Every wire schema by its Typert type name (`<package>#<name>`). */
+const SCHEMAS = {
+	...TOPIC_SCHEMAS,
+	...READER_SCHEMAS,
+	...BOARD_SCHEMAS,
+	...TEACHER_SCHEMAS,
+	...MIGRATION_SCHEMAS
+};
+/**
+* The `citeciter` namespace. The Host class composed in `../host/remote.ts` decorates exactly these methods. A name
+* must not collide with a member of the browser's Remote namespace service (`RESERVED_METHOD_NAMES`), or the client
+* fails to mount the namespace.
+*/
+const METHODS = {
+	...TOPIC_METHODS,
+	...READER_METHODS,
+	...BOARD_METHODS,
+	...TEACHER_METHODS,
+	...MIGRATION_METHODS
+};
+/**
+* Members of `RemoteNamespaceService` and its Cordis `Service` base in `@deepseek-ai/dsh-api-gateway` 0.3.0-rc.4
+* (`REMOTE_NAMESPACE_FIELDS` and the prototype), which a method name must avoid.
+*/
+const RESERVED_METHOD_NAMES = [
+	"ctx",
+	"empty",
+	"invokeRemote",
+	"methods",
+	"name",
+	"namespace",
+	"has",
+	"install",
+	"installDirect",
+	"installScoped",
+	"remove",
+	"assertMethodAvailable",
+	"constructor",
+	"start",
+	"stop",
+	"fork",
+	"extend",
+	"config"
+];
+/**
+* Reject a name that two lists declare, because a later spread would silently replace the earlier entry.
+* @param kind - `schema` or `method`, for the message.
+* @param lists - the lists spread into one aggregate.
+*/
+function assertDisjoint(kind, lists) {
+	const seen = /* @__PURE__ */ new Set();
+	for (const name of lists.flatMap((list) => Object.keys(list))) {
+		if (seen.has(name)) throw new Error(`citeciter: ${kind} "${name}" is declared twice`);
+		seen.add(name);
+	}
+}
+assertDisjoint("schema", [
+	TOPIC_SCHEMAS,
+	READER_SCHEMAS,
+	BOARD_SCHEMAS,
+	TEACHER_SCHEMAS,
+	MIGRATION_SCHEMAS
+]);
+assertDisjoint("method", [
+	TOPIC_METHODS,
+	READER_METHODS,
+	BOARD_METHODS,
+	TEACHER_METHODS,
+	MIGRATION_METHODS
+]);
+for (const name of Object.keys(METHODS)) if (RESERVED_METHOD_NAMES.includes(name)) throw new Error(`citeciter: method "${name}" collides with the Remote namespace service`);
 /**
 * Strict codec whose parser factory returns the named schema.
 * @param name - registered schema name.
@@ -69,6 +136,22 @@ function strictCodec(name) {
 		mode: "strict",
 		typeSymbol: `${PACKAGE}#${name}`,
 		create: () => SCHEMAS[name]
+	};
+}
+/**
+* Result codec of one method. A `bytes` result travels as one Typert byte attachment under a `data` field: the
+* rc.4 browser carrier cannot restore a placeholder at the result root.
+* @param spec - the method.
+* @returns the codec descriptor field.
+*/
+function resultCodec(spec) {
+	const codec = strictCodec(spec.result);
+	if (spec.bytes !== true) return codec;
+	const schema = SCHEMAS[spec.result];
+	return {
+		...codec,
+		encode: (value, writeBytes) => ({ data: writeBytes(schema.parse(value), ["data"]) }),
+		decode: (value) => schema.parse(value?.data)
 	};
 }
 /**
@@ -92,7 +175,7 @@ function describe(method, spec) {
 			codec: strictCodec(spec.input)
 		}],
 		cancellation: { parameter: "signal" },
-		result: strictCodec(spec.result)
+		result: resultCodec(spec)
 	};
 }
 /** Descriptors of every method, in `METHODS` order. */

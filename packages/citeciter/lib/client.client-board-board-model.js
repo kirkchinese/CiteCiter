@@ -1,0 +1,73 @@
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-board-board-model.js", factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+//#region src/client/board/board-model.ts
+const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+function argsSummary(argsRaw) {
+	let parsed;
+	try {
+		parsed = JSON.parse(argsRaw);
+	} catch (_partialArguments) {
+		return {
+			scene: "",
+			total: 0
+		};
+	}
+	const args = record(parsed);
+	const title = record(args?.["scene"])?.["title"];
+	const beats = args?.["beats"];
+	return {
+		scene: typeof title === "string" ? title.slice(0, 120) : "",
+		total: Array.isArray(beats) ? beats.length : 0
+	};
+}
+function lectureCardModel(result, argsRaw) {
+	const args = argsSummary(argsRaw);
+	const meta = record(result.meta);
+	const title = meta?.["sceneTitle"];
+	const scene = typeof title === "string" && title !== "" ? title.slice(0, 120) : args.scene;
+	if (result.interrupted) return {
+		state: "stopped",
+		scene,
+		accepted: 0,
+		total: args.total,
+		message: ""
+	};
+	if (result.isError) {
+		const line = result.text.split("\n").find((part) => part.trim() !== "") ?? "";
+		return {
+			state: "error",
+			scene,
+			accepted: 0,
+			total: args.total,
+			message: line.slice(0, 200)
+		};
+	}
+	const accepted = typeof meta?.["accepted"] === "number" ? meta["accepted"] : args.total;
+	const total = Math.max(args.total, accepted);
+	return {
+		state: accepted < total ? "partial" : "ok",
+		scene,
+		accepted,
+		total,
+		message: ""
+	};
+}
+function clock(ms) {
+	const s = Math.max(0, Math.floor(ms / 1e3));
+	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+//#endregion
+Object.defineProperty(exports, 'clock', {
+  enumerable: true,
+  get: function () {
+    return clock;
+  }
+});
+Object.defineProperty(exports, 'lectureCardModel', {
+  enumerable: true,
+  get: function () {
+    return lectureCardModel;
+  }
+});
+return module.exports; } });

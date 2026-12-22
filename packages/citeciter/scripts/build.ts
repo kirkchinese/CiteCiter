@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type InlineConfig } from 'tsdown'
 import { clientBundle, MODULE_TABLE } from './client-bundle.ts'
+import { buildReader, readerClient } from './reader-build.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const lib = join(root, 'lib')
@@ -27,7 +28,7 @@ const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) 
 }
 
 /** Budget of the script every page loads; lazy chunks are excluded. */
-const INITIAL_CLIENT_BUDGET = 150 * 1024
+const INITIAL_CLIENT_BUDGET = 192 * 1024
 
 /** Package scripts producing workspace artifacts the bundles import, such as the lecture worker source (`?raw`). */
 const PREBUILDS: readonly { readonly packageDir: string; readonly script: string }[] = [
@@ -60,10 +61,25 @@ function hostExternal(specifier: string): boolean {
   return Object.keys(manifest.dependencies ?? {}).some(name => specifier === name || specifier.startsWith(`${name}/`))
 }
 
+/** The TeX font the board's MathJax provider uses (a dependency of the lecture engine). */
+const texFont = join(root, '..', 'lecture-engine', 'node_modules', '@mathjax', 'mathjax-tex-font', 'mjs')
+
+/**
+ * MathJax imports its default font through the `#default-font/*` subpath; map it to the TeX font the provider loads,
+ * so the Host bundle ships one math font (as the engine's worker build does).
+ */
+const mathjaxFont = {
+  name: 'citeciter-mathjax-font',
+  resolveId(source: string): string | null {
+    return source.startsWith('#default-font/') ? join(texFont, source.slice('#default-font/'.length)) : null
+  },
+}
+
 function hostBundle(): InlineConfig {
   return {
     config: false,
     cwd: root,
+    plugins: [mathjaxFont],
     entry: { index: join(intermediate, 'host', 'host', 'index.js'), typert: join(intermediate, 'host', 'host', 'typert.js') },
     tsconfig: false,
     outDir: 'lib',
@@ -131,7 +147,8 @@ await clean()
 prebuild()
 compileHost()
 await build(hostBundle())
-await build(clientBundle({ id: manifest.name, root, entry: 'src/client/index.tsx', outDir: 'lib', tsconfig: 'tsconfig.client.json' }))
+await buildReader(root, lib)
+await build(readerClient(clientBundle({ id: manifest.name, root, entry: 'src/client/index.tsx', outDir: 'lib', tsconfig: 'tsconfig.client.json' })))
 await rm(intermediate, { recursive: true, force: true })
 await normalize()
 await check()

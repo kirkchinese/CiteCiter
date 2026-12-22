@@ -93,6 +93,9 @@ export function clientBundle(options: ClientBundleOptions): InlineConfig {
   /** Source file of each virtual module; virtual ids carry package-relative keys so region comments stay portable. */
   const sources = new Map<string, string>()
   const keyOf = (file: string): string => slash(relative(options.root, file)).replace(/^(?:\.\.\/)+/u, 'workspace/')
+  /** Package-relative path of a module as a chunk name: `src/client/ui/controls.tsx` becomes `client-ui-controls`. */
+  const sharedChunkName = (id: string): string => keyOf(id.replace(/^\0[^:]*:/u, ''))
+    .replace(/\.(?:[cm]?[jt]sx?|css)$/u, '').replace(/^src\//u, '').replace(/^node_modules\//u, '').replace(/[^A-Za-z0-9._-]+/gu, '-')
   const virtual = (prefix: string, file: string, suffix = ''): string => {
     const id = `${prefix}${keyOf(file)}${suffix}`
     sources.set(id, file)
@@ -165,7 +168,8 @@ export function clientBundle(options: ClientBundleOptions): InlineConfig {
         template = template.replaceAll(templateText(dependency.placeholder), `\${context.asset(${JSON.stringify(reference)})}`)
       }
       stylesheets.set(id, { key, template })
-      if (!module) return 'export {};'
+      // Plain stylesheets have no JS bindings. Keep the module id so generateBundle can attach its stylesheet.
+      if (!module) return { code: 'export {};', moduleSideEffects: 'no-treeshake' as const }
       const classes: Record<string, string> = {}
       // Code-point order; localeCompare depends on the build machine's locale and ICU version.
       for (const [local, value] of Object.entries(result.exports ?? {}).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)) classes[local] = value.name
@@ -244,7 +248,9 @@ export function clientBundle(options: ClientBundleOptions): InlineConfig {
     plugins: [plugin],
     outputOptions: {
       entryFileNames: 'client.js',
-      chunkFileNames: 'client.[name].js',
+      // Shared chunks take their first module's path, because two modules with the same file name (`model.ts`) in
+      // different folders would otherwise make the bundler rename one outside the `client.<name>.js` pattern.
+      chunkFileNames: chunk => `client.${chunk.isDynamicEntry ? chunk.name : sharedChunkName(chunk.moduleIds[0] ?? chunk.name)}.js`,
       assetFileNames: 'assets/[name][extname]',
     },
   }
