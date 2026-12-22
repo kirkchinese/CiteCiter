@@ -6,7 +6,7 @@
  */
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { buildSessionHeader, checkSessionLog, interruptedTurnClosers } from '@deepseek-ai/dsh-session'
-import type { CheckSessionLogResult, SessionHeaderMeta, SessionId } from '@deepseek-ai/dsh-session'
+import type { CheckSessionLogResult, SessionEvent, SessionHeaderMeta, SessionId } from '@deepseek-ai/dsh-session'
 import { ReadonlyArraySessionData, SESSION_DATA_SERVICE_UNAVAILABLE } from '@deepseek-ai/dsh-session-data'
 import type { SessionData, SessionDataService, SessionForkOptions } from '@deepseek-ai/dsh-session-data'
 import type { SessionHandle, SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
@@ -63,12 +63,13 @@ export class TopicSessionData extends ReadonlyArraySessionData implements Sessio
 }
 
 /**
- * Create a new Topic log in Citer's root.
+ * Create a new Topic log in Citer's root. The JSONL backend materializes it with the first stored event, so the
+ * returned data must go straight to `createFromData({ mode: 'create' })`.
  * @param persistence - Citer's backend.
  * @param service - the host `sessionData` service.
  * @param id - new Topic Session id.
  * @param meta - header fields (cwd, parentSession, origin, agentPreset).
- * @returns writable data, not yet used to construct a Session.
+ * @returns writable data owning the write handle.
  */
 export async function createTopicData(
   persistence: SessionPersistence,
@@ -88,14 +89,15 @@ export async function createTopicData(
  * @param service - the host `sessionData` service.
  * @param id - stored Topic Session id.
  * @param signal - optional cancellation.
- * @returns writable data owning the write handle, and the number of closers written.
+ * @returns writable data owning the write handle, its events (owned by the data; read them, never change them),
+ *   and the number of closers written.
  */
 export async function openTopicData(
   persistence: SessionPersistence,
   service: SessionDataService,
   id: SessionId,
   signal?: AbortSignal,
-): Promise<{ data: TopicSessionData; closers: number }> {
+): Promise<{ data: TopicSessionData; events: readonly SessionEvent[]; closers: number }> {
   const handle = await persistence.open(id, 'write', signal === undefined ? {} : { signal })
   try {
     const read = await handle.read(0, undefined, signal === undefined ? {} : { signal })
@@ -103,7 +105,7 @@ export async function openTopicData(
     const closers = interruptedTurnClosers(read.events)
     const log = checkSessionLog(id, structuredClone(handle.header), [...read.events, ...closers], handle.inheritedEventCount, read.eventState)
     if (closers.length > 0) await handle.append(closers)
-    return { data: new TopicSessionData(log, service, handle, log.events.length), closers: closers.length }
+    return { data: new TopicSessionData(log, service, handle, log.events.length), events: log.events, closers: closers.length }
   } catch (error: unknown) {
     await handle.close().catch((_closeError: unknown) => {
       // The open failure stays primary when releasing the write handle fails too.

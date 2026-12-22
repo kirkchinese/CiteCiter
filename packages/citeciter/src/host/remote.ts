@@ -1,36 +1,29 @@
 /**
- * The `citeciter` Remote service. This is the only module with decorators, so unit tests never import it; each method
- * delegates to a plain module. The method list matches `METHODS` in `../shared/typert.ts`.
+ * The `citeciter` Remote service. Only `remote.ts` files hold decorators, so unit tests never import them; each method
+ * delegates to a plain module. {@link TopicRemote} declares the Topic core methods; a feature adds its methods with a
+ * mixin in its own `remote.ts` and is wired by one line in {@link CiteciterRemote}. Typert records the `@Remote`
+ * markers of the whole class chain on the final prototype, so mixin methods are served like the core's. The method
+ * list matches `METHODS` in `../shared/typert.ts`.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { AgentHandle } from '@deepseek-ai/dsh-agent'
-import { SessionId } from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-session-data'
-import type {} from '@deepseek-ai/dsh-session-persistence'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import {
-  SERVICE, type ArchiveInput, type AttachFrame, type DeliverInput, type DeliverResult, type PrepareInput,
-  type PrepareResult, type DeleteInput, type DeleteResult, type RenameInput, type TopicInput, type TopicResult,
-  type TopicsFrame, type TopicsInput,
+  SERVICE, type ArchiveInput, type AttachFrame, type DeleteInput, type DeleteResult, type DeliverInput, type DeliverResult,
+  type PrepareInput, type PrepareResult, type RenameInput, type TopicInput, type TopicResult, type TopicsFrame,
+  type TopicsInput,
 } from '../shared/protocol.ts'
-import type { Config } from './config.ts'
-import { TopicResidency } from './residency.ts'
-import { topicAgentOptions, topicAgentSetup } from './topic-agent.ts'
-import { TopicCatalog } from './topic-catalog.ts'
-import { openTopicData } from './topic-session-data.ts'
-
-/**
- * Reject a method the Topic runtime has not implemented yet.
- * @param method - method name.
- * @returns a rejected promise.
- */
-function notImplemented(method: string): Promise<never> {
-  return Promise.reject(new Error(`citeciter.${method} is not implemented`))
-}
+import { withBoard } from './board/remote.ts'
+import { excludeTopics } from './exclusions.ts'
+import type { TopicFeature, TopicHost } from './feature.ts'
+import { withMigration } from './migration/remote.ts'
+import { withReader } from './reader/remote.ts'
+import type { Config } from './settings.ts'
+import { withTeacher } from './teacher/remote.ts'
+import { TopicRuntime } from './topics.ts'
 
 /**
  * Resolve when `signal` aborts.
- * @param signal - stream lifetime.
+ * @param signal - a lifetime.
  * @returns a promise that settles on abort.
  */
 function aborted(signal: AbortSignal): Promise<void> {
@@ -40,31 +33,37 @@ function aborted(signal: AbortSignal): Promise<void> {
   })
 }
 
-/** Remote service owning every Topic agent this Host instance restores. */
-export class CiteciterRemote extends TypertRemoteService {
-  static inject = ['agents', 'sessionData', 'sessionPersistence', 'agentPresets', 'agentDefaultModel']
+/** The Topic core of the Remote service; features extend it with mixins. */
+export class TopicRemote extends TypertRemoteService {
+  static inject = ['agents', 'sessions', 'sessionData', 'sessionPersistence', 'sessionQuery', 'sessionTitle', 'agentDefaultModel', 'llm']
 
-  private readonly catalog = new TopicCatalog()
-  private readonly residency: TopicResidency<AgentHandle>
+  /** The Topic runtime as features use it. */
+  protected readonly topicHost: TopicHost
+  /** Validated row configuration. */
+  protected readonly config: Config
+  /** The Topic runtime; a TS-private field, because Remote methods run on the Cordis service proxy, where `#` fields are unreachable. */
+  private readonly runtime: TopicRuntime
 
   /**
-   * @param ctx - context inside the private persistence domain.
+   * @param ctx - context inside Citer's private persistence domain.
    * @param config - validated row configuration.
    */
   constructor(ctx: Context, config: Config) {
     super(ctx, SERVICE)
-    this.residency = new TopicResidency<AgentHandle>({
-      start: (topicId, signal) => this.restore(topicId, signal),
-      stop: (_topicId, handle) => handle.dispose(),
-      running: handle => handle.agent.status === 'running',
-      schedule: (callback, delayMs) => {
-        const timer = setTimeout(callback, delayMs)
-        timer.unref()
-        return () => { clearTimeout(timer) }
-      },
-      stopFailed: (topicId, error) => { ctx.logger.warn('disposing Topic %s failed: %s', topicId, error) },
-    }, config.residencyGraceMs)
-    ctx.effect(() => () => this.residency.close(), 'citeciter: resident Topics')
+    this.config = config
+    this.runtime = new TopicRuntime(ctx, config)
+    this.topicHost = this.runtime
+    ctx.effect(() => () => this.runtime.close(), 'citeciter: resident Topics')
+    const runtime = this.runtime
+    excludeTopics(ctx, sessionId => runtime.isTopic(sessionId))
+  }
+
+  /**
+   * Register a feature's contribution to every Topic for the life of this service.
+   * @param feature - the contribution.
+   */
+  protected feature(feature: TopicFeature): void {
+    this.ctx.effect(() => this.runtime.register(feature), `citeciter: feature ${feature.name}`)
   }
 
   /**
@@ -75,71 +74,60 @@ export class CiteciterRemote extends TypertRemoteService {
    */
   @Remote({ name: 'topics', mode: 'stream' })
   async *topics(input: TopicsInput, signal: AbortSignal): AsyncGenerator<TopicsFrame> {
-    yield* this.catalog.follow(input, signal)
+    await this.runtime.ready()
+    yield* this.runtime.rows.follow(input, signal)
   }
 
-  /** Find or create the Topic a draft goes to. */
+  /** Find or create the Topic a draft goes to and prepare its quote; never sends. */
   @Remote('prepare')
-  prepare(_input: PrepareInput, _signal: AbortSignal): Promise<PrepareResult> {
-    return notImplemented('prepare')
+  prepare(input: PrepareInput, signal: AbortSignal): Promise<PrepareResult> {
+    return this.runtime.prepare(input, this.ctx.invocation?.peer, signal)
   }
 
   /**
    * Residency lease: the Topic agent stays resident while the stream is open, and is restored when cold.
    * @param input - the Topic to hold.
    * @param signal - lease lifetime; closing the stream releases the lease.
-   * @yields `ready` once the agent is resident.
+   * @yields `ready` once the agent is resident; the stream ends when the Topic is deleted.
    */
   @Remote({ name: 'attach', mode: 'stream' })
   async *attach(input: TopicInput, signal: AbortSignal): AsyncGenerator<AttachFrame> {
-    const lease = await this.residency.acquire(input.topicId, signal)
+    const lease = await this.runtime.acquire(input.topicId, signal)
     try {
       yield { type: 'ready', topicId: input.topicId, restored: lease.restored }
-      await aborted(signal)
+      await aborted(AbortSignal.any([signal, lease.revoked]))
     } finally {
       lease.release()
     }
   }
 
-  /** Run an explicit preset action in a Topic. */
+  /** Run an explicit preset action with direct-send delivery in a Topic. */
   @Remote('deliver')
-  deliver(_input: DeliverInput, _signal: AbortSignal): Promise<DeliverResult> {
-    return notImplemented('deliver')
+  deliver(input: DeliverInput, signal: AbortSignal): Promise<DeliverResult> {
+    return this.runtime.deliver(input, signal)
   }
 
   /** Rename a Topic. */
   @Remote('rename')
-  rename(_input: RenameInput, _signal: AbortSignal): Promise<TopicResult> {
-    return notImplemented('rename')
+  rename(input: RenameInput, _signal: AbortSignal): Promise<TopicResult> {
+    return this.runtime.rename(input)
   }
 
   /** Archive or restore a Topic. */
   @Remote('archive')
-  archive(_input: ArchiveInput, _signal: AbortSignal): Promise<TopicResult> {
-    return notImplemented('archive')
+  archive(input: ArchiveInput, _signal: AbortSignal): Promise<TopicResult> {
+    return this.runtime.archive(input)
   }
 
   /** Delete a Topic's Citer-owned files. */
   @Remote('delete')
-  delete(_input: DeleteInput, _signal: AbortSignal): Promise<DeleteResult> {
-    return notImplemented('delete')
-  }
-
-  /** Restore a cold Topic from Citer's root onto the host runtime. */
-  private async restore(topicId: string, signal: AbortSignal): Promise<AgentHandle> {
-    const id = SessionId(topicId)
-    const { data } = await openTopicData(this.ctx.sessionPersistence, this.ctx.sessionData, id, signal)
-    try {
-      return await this.ctx.agents.createFromData(data, {
-        mode: 'restore',
-        agentOptions: topicAgentOptions(this.ctx),
-        setup: topicAgentSetup(this.ctx, { fresh: false, statusChanged: () => { this.residency.statusChanged(topicId) } }),
-      })
-    } catch (error: unknown) {
-      await data.close().catch((_closeFailed: unknown) => {
-        // The restore failure stays primary when releasing the write handle fails too.
-      })
-      throw error
-    }
+  delete(input: DeleteInput, _signal: AbortSignal): Promise<DeleteResult> {
+    return this.runtime.delete(input)
   }
 }
+
+/** Constructor a feature mixin extends. */
+export type TopicRemoteClass = (new (...args: any[]) => TopicRemote) & { readonly inject: readonly string[] }
+
+/** The served class: the Topic core plus one mixin per feature. */
+export const CiteciterRemote = withTeacher(withBoard(withMigration(withReader(TopicRemote))))

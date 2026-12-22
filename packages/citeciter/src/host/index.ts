@@ -1,8 +1,8 @@
 /** Host entry of Citer: the private Topic persistence and the `citeciter` Remote service inside it. */
 import type { Context } from '@deepseek-ai/cordis'
-import { Config, topicsRoot } from './config.ts'
+import { mountTopicPersistence } from './persistence.ts'
 import { CiteciterRemote } from './remote.ts'
-import { mountTopicPersistence } from './topic-persistence.ts'
+import { Config, topicsRoot } from './settings.ts'
 
 /** Plugin label. */
 export const name = 'citeciter'

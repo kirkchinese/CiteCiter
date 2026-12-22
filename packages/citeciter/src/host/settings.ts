@@ -1,19 +1,72 @@
-/** Host configuration of the Citer row (see `cordis.patch.yml`). */
+/**
+ * Host configuration of the Citer row (see `cordis.patch.yml`). Every user-facing field is volatile, so a settings
+ * edit reaches the running Host without reloading the plugin, which would dispose every resident Topic. The settings
+ * page writes these exact field names; the browser reads the volatile ones from the synced configuration.
+ */
 import { join } from 'node:path'
+import type { Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+
+/** One selection preset of the Ask menu. */
+export interface Preset {
+  /** Stable identity, also the `deliver` preset id. */
+  readonly id: string
+  /** Menu label. */
+  readonly label: string
+  /** Instruction placed after the quote. */
+  readonly prompt: string
+  /** `draft` seeds the Topic composer; `send` delivers at once (product rule 1). */
+  readonly delivery: 'draft' | 'send'
+}
 
 /** Validated row configuration. */
 export interface Config {
   /** Citer's data root, `$DSH_HOME/citeciter/v1` from the bundle patch. Citer owns everything below it. */
   readonly root: string
-  /** How long a Topic agent stays resident after its last tab closed and no turn runs; 0 disposes it at once. */
-  readonly residencyGraceMs: number
+  /** Model of new Topics as `<provider>/<model>`; empty follows the source composer's model (product rule 9). */
+  readonly topicModel: Volatile<string>
+  /** Sandbox of new Topics: read-only (product rule 8), or the source's current mode. */
+  readonly topicPermission: Volatile<'read-only' | 'inherit'>
+  /** Ask menu presets; unset until the user edits them (the browser shows its localized defaults meanwhile). */
+  readonly presets: Volatile<Preset[] | undefined>
+  /** Open the board split above the Topic when a lecture starts. */
+  readonly boardAutoOpen: Volatile<boolean>
+  /** Show narration captions on the board. */
+  readonly boardCaptions: Volatile<boolean>
+  /** Speak the narration (billed per character, product rule 16). */
+  readonly boardVoice: Volatile<boolean>
+  /** Playback speed of the board, 0.5 to 2. */
+  readonly boardSpeed: Volatile<number>
+  /** Board motion: full animation, or fades and cuts. */
+  readonly boardMotion: Volatile<'full' | 'reduced'>
+  /** Local teacher markers (product rule 3). */
+  readonly teacherMarkers: Volatile<boolean>
+  /** How long a Topic stays resident after its last tab closed and no turn runs; 0 releases it at once (rule 26). */
+  readonly residencyGraceMs: Volatile<number>
 }
 
-/** Loader schema of the Citer row. */
-export const Config: z<Config> = z.object({
+const preset = z.object({
+  id: z.string().pattern(/^[a-z][a-z0-9-]{0,63}$/u).required(),
+  label: z.string().min(1).max(40).required(),
+  prompt: z.string().max(2000).default(''),
+  delivery: z.union(['draft', 'send'] as const).default('draft'),
+})
+
+/** Loader schema of the Citer row; the volatile fields arrive as live references. */
+export const Config = z.object({
   root: z.string().required().description('Citer data root; Topic logs live in its topics folder.'),
-  residencyGraceMs: z.natural().default(30_000).description('Milliseconds a Topic stays resident after its last tab closed.'),
+  topicModel: z.string().default('').volatile().description('Model of new Topics as provider/model; empty follows the source.'),
+  topicPermission: z.union(['read-only', 'inherit'] as const).default('read-only').volatile()
+    .description('Sandbox of new Topics.'),
+  presets: z.array(preset).volatile().description('Ask menu presets.'),
+  boardAutoOpen: z.boolean().default(true).volatile().description('Open the board when a lecture starts.'),
+  boardCaptions: z.boolean().default(true).volatile().description('Show narration captions.'),
+  boardVoice: z.boolean().default(false).volatile().description('Speak the narration.'),
+  boardSpeed: z.number().min(0.5).max(2).step(0.25).default(1).volatile().description('Board playback speed.'),
+  boardMotion: z.union(['full', 'reduced'] as const).default('full').volatile().description('Board motion.'),
+  teacherMarkers: z.boolean().default(false).volatile().description('Mark reviewable evidence in source conversations.'),
+  residencyGraceMs: z.natural().default(0).volatile()
+    .description('Milliseconds a Topic stays resident after its last tab closed.'),
 })
 
 /**
@@ -23,4 +76,15 @@ export const Config: z<Config> = z.object({
  */
 export function topicsRoot(root: string): string {
   return join(root, 'topics')
+}
+
+/**
+ * Parse the `topicModel` setting.
+ * @param value - `<provider>/<model>`, or empty.
+ * @returns the selection, or `undefined` when empty or malformed.
+ */
+export function parseTopicModel(value: string): { provider: string; model: string } | undefined {
+  const slash = value.indexOf('/')
+  if (slash <= 0 || slash === value.length - 1) return undefined
+  return { provider: value.slice(0, slash).trim(), model: value.slice(slash + 1).trim() }
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ResidencyClosedError, TopicResidency, type ResidencyDriver } from '../src/host/residency.ts'
+import { ResidencyClosedError, TopicEvictedError, TopicResidency, type ResidencyDriver } from '../src/host/residency.ts'
 
 interface FakeHandle {
   readonly topicId: string
@@ -34,7 +34,7 @@ function harness(options: { graceMs?: number; startFails?: (topicId: string) => 
     },
     stopFailed() {},
   }
-  const residency = new TopicResidency(driver, options.graceMs ?? 1000)
+  const residency = new TopicResidency(driver, () => options.graceMs ?? 1000)
   const fire = async (): Promise<void> => {
     for (const timer of timers.splice(0)) if (!timer.cancelled) timer.callback()
     await new Promise(resolve => setImmediate(resolve))
@@ -154,10 +154,34 @@ test('close disposes every agent and refuses new leases', async () => {
   await assert.rejects(residency.acquire('t3', new AbortController().signal), ResidencyClosedError)
 })
 
-test('an adopted agent without leases is disposed after the grace period', async () => {
-  const { residency, stopped, fire } = harness()
-  residency.adopt('t1', { topicId: 't1', running: false })
-  assert.throws(() => { residency.adopt('t1', { topicId: 't1', running: false }) }, /already resident/u)
-  await fire()
+test('evicting a Topic disposes its agent at once and revokes the held leases', async () => {
+  const { residency, stopped, pending } = harness()
+  const lease = await residency.acquire('t1', new AbortController().signal)
+  await residency.evict('t1')
   assert.deepEqual(stopped, ['t1'])
+  assert.equal(lease.revoked.aborted, true)
+  assert.ok(lease.revoked.reason instanceof TopicEvictedError)
+  lease.release()
+  assert.equal(pending(), 0)
+  assert.equal(residency.size, 0)
+})
+
+test('the grace period is read when the last lease goes', async () => {
+  let graceMs = 0
+  const stopped: string[] = []
+  const timers: (() => void)[] = []
+  const residency = new TopicResidency<{ running: boolean }>({
+    start: () => Promise.resolve({ running: false }),
+    stop: (topicId) => { stopped.push(topicId); return Promise.resolve() },
+    running: handle => handle.running,
+    schedule: (callback) => { timers.push(callback); return () => undefined },
+    stopFailed: () => undefined,
+  }, () => graceMs)
+  ;(await residency.acquire('t1', new AbortController().signal)).release()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(stopped, ['t1'])
+  graceMs = 5000
+  ;(await residency.acquire('t2', new AbortController().signal)).release()
+  assert.deepEqual(stopped, ['t1'])
+  assert.equal(timers.length, 1)
 })

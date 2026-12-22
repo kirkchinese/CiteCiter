@@ -3,15 +3,11 @@
  * Every Remote call is validated with these schemas at the wire boundary by the Typert strict codecs (see `typert.ts`).
  */
 import { z } from 'zod'
+import { sessionIdSchema } from './ids.ts'
+import { documentEvidenceSchema } from './reader.ts'
+import { teacherEvidenceSchema } from './teacher.ts'
 
-/** npm package that owns the Remote methods, the client bundle and the Typert type symbols. */
-export const PACKAGE = '@kirkchinese/dsh-citeciter'
-
-/** Cordis service key and Remote namespace of the Citer Host. */
-export const SERVICE = 'citeciter'
-
-/** A DSH Session id (Topic or source) at the wire boundary: no path separators or control characters. */
-export const sessionIdSchema = z.string().min(1).max(200).regex(/^[^/\\\u0000-\u001f]+$/u)
+export { PACKAGE, SERVICE, sessionIdSchema } from './ids.ts'
 
 /** Display text the Host stores for a Topic, such as its title. */
 const titleSchema = z.string().max(500)
@@ -30,6 +26,8 @@ export const topicSummarySchema = z.object({
   updatedAt: z.number().int().nonnegative(),
   running: z.boolean(),
   attention: z.boolean(),
+  /** The Topic's model is unavailable; the user must pick one before sending. */
+  modelSelectionRequired: z.boolean().optional(),
   document: z.object({ documentId: z.string().min(1).max(200), title: titleSchema }).optional(),
   lecture: z.object({ scenes: z.number().int().nonnegative(), beats: z.number().int().nonnegative() }).optional(),
 })
@@ -51,12 +49,16 @@ export const topicsFrameSchema = z.discriminatedUnion('type', [
 ])
 export type TopicsFrame = z.infer<typeof topicsFrameSchema>
 
-/** Evidence quoted from the source conversation. Document evidence arrives with the reader integration. */
-export const evidenceInputSchema = z.object({
+/** Evidence quoted from the source conversation: the selected text and, when known, the message it came from. */
+export const chatEvidenceSchema = z.object({
   kind: z.literal('chat'),
   text: z.string().min(1).max(20_000),
   messageId: z.string().min(1).max(200).optional(),
 })
+export type ChatEvidenceInput = z.infer<typeof chatEvidenceSchema>
+
+/** Evidence a draft quotes: chat text from the source, a document selection the reader validated, or a teacher marker. */
+export const evidenceInputSchema = z.discriminatedUnion('kind', [chatEvidenceSchema, documentEvidenceSchema, teacherEvidenceSchema])
 export type EvidenceInput = z.infer<typeof evidenceInputSchema>
 
 /** `prepare` input: find or create the Topic a draft goes to. Never sends. */
@@ -68,11 +70,12 @@ export const prepareInputSchema = z.object({
 })
 export type PrepareInput = z.infer<typeof prepareInputSchema>
 
-/** `prepare` result. */
+/** `prepare` result. `draft` is the quote the client inserts when the Host computed it (document evidence). */
 export const prepareResultSchema = z.object({
   topicId: sessionIdSchema,
   created: z.boolean(),
   evidenceId: z.string().min(1).max(200).optional(),
+  draft: z.object({ quote: z.string().min(1).max(20_000), summary: z.string().max(500).optional() }).optional(),
 })
 export type PrepareResult = z.infer<typeof prepareResultSchema>
 

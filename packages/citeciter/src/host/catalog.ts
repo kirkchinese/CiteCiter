@@ -1,20 +1,263 @@
 /**
- * Topic catalog: the rows of every known Topic and the change fan-out behind `topics` streams. Each change reaches a
- * follower as one frame, so a stream costs O(1) per change. This module holds rows in memory only; durable storage
- * is added by the Topic runtime.
+ * Topic catalog. {@link TopicStore} keeps one durable record per Topic in `<root>/catalog` (atomic writes, one bad
+ * file is quarantined and never blocks the others, deletion markers survive a crash, deleted Topics leave an
+ * identity-only receipt). {@link TopicRows} holds the rows the browser sees and fans changes out to `topics`
+ * streams, one frame per change. Neither class scans session storage; the store lists its own folder once.
  */
-import type { TopicsFrame, TopicsInput, TopicSummary } from '../shared/protocol.ts'
+import { randomUUID } from 'node:crypto'
+import { mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { sessionIdSchema, titleSourceSchema, type TopicsFrame, type TopicsInput, type TopicSummary } from '../shared/protocol.ts'
 
-type CatalogChange =
+/** Durable record of one Topic. Running and attention are live state and never stored. */
+export const topicRecordSchema = z.object({
+  version: z.literal(1),
+  topicId: sessionIdSchema,
+  sourceId: sessionIdSchema,
+  sourceCwd: z.string().min(1).max(4096),
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+  archivedAt: z.number().int().nonnegative().nullable(),
+  title: z.object({ text: z.string().max(500), source: titleSourceSchema }),
+  model: z.object({ provider: z.string().min(1).max(200), model: z.string().min(1).max(200), reasoningEffort: z.string().min(1).max(64).optional() }).optional(),
+  /** The document a Topic reads; `revision` is a reader edition number or a SHA-256 content digest. */
+  document: z.object({
+    documentId: z.string().min(1).max(200),
+    revision: z.union([z.number().int().nonnegative(), z.string().regex(/^[0-9a-f]{64}$/u)]),
+    title: z.string().max(500).optional(),
+  }).optional(),
+  migratedFrom: z.object({ kind: z.string().min(1).max(64), path: z.string().min(1).max(4096) }).optional(),
+})
+export type TopicRecord = z.infer<typeof topicRecordSchema>
+
+/** Identity-only receipt of a deleted Topic, so "deleted" stays answerable. */
+export const deletionReceiptSchema = z.object({
+  version: z.literal(1),
+  topicId: sessionIdSchema,
+  sourceId: sessionIdSchema,
+  deletedAt: z.number().int().nonnegative(),
+})
+export type DeletionReceipt = z.infer<typeof deletionReceiptSchema>
+
+/** A catalog file that could not be read, moved aside so the others load. */
+export interface QuarantinedRecord {
+  readonly file: string
+  readonly reason: string
+}
+
+/** What one load of the catalog folder found. */
+export interface CatalogLoad {
+  readonly records: readonly TopicRecord[]
+  /** Topics whose deletion started but did not finish; finish it before using them. */
+  readonly deleting: readonly TopicRecord[]
+  readonly quarantined: readonly QuarantinedRecord[]
+  /** Files of a newer record version, left untouched. */
+  readonly newer: readonly string[]
+}
+
+const RECORD_SUFFIX = '.json'
+const DELETING_SUFFIX = '.deleting.json'
+
+/**
+ * File stem of a Topic id. Host-minted ids (`session-<uuid>`) are kept verbatim; anything else is encoded.
+ * @param topicId - Topic id.
+ * @returns a file name stem without separators.
+ */
+export function fileStem(topicId: string): string {
+  return /^[A-Za-z0-9._-]+$/u.test(topicId) && !topicId.startsWith('.') ? topicId : `~${encodeURIComponent(topicId)}`
+}
+
+/**
+ * Write a file atomically: a unique sibling is written, synced and renamed over the target.
+ * @param file - target path.
+ * @param text - complete content.
+ */
+export async function writeFileAtomic(file: string, text: string): Promise<void> {
+  const temporary = `${file}.${randomUUID()}.tmp`
+  const handle = await open(temporary, 'wx', 0o600)
+  try {
+    await handle.writeFile(text, 'utf8')
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+  try {
+    await rename(temporary, file)
+  } catch (error: unknown) {
+    await rm(temporary, { force: true })
+    throw error
+  }
+}
+
+/**
+ * Durable Topic records under `<root>/catalog`, deletion markers next to them and receipts under
+ * `<root>/receipts/deleted`. Writes to one Topic are serialized.
+ */
+export class TopicStore {
+  readonly #catalogDir: string
+  readonly #receiptsDir: string
+  readonly #queues = new Map<string, Promise<void>>()
+  #dir: Promise<unknown> | undefined
+
+  /** @param root - Citer's data root. */
+  constructor(root: string) {
+    this.#catalogDir = join(root, 'catalog')
+    this.#receiptsDir = join(root, 'receipts', 'deleted')
+  }
+
+  /**
+   * List the catalog folder once and parse every record.
+   * @returns the records, unfinished deletions, quarantined files and newer-version files.
+   */
+  async load(): Promise<CatalogLoad> {
+    await this.#ensureDir()
+    const names = await readdir(this.#catalogDir)
+    const records: TopicRecord[] = []
+    const deleting: TopicRecord[] = []
+    const quarantined: QuarantinedRecord[] = []
+    const newer: string[] = []
+    const markers = new Set(names.filter(name => name.endsWith(DELETING_SUFFIX)).map(name => name.slice(0, -DELETING_SUFFIX.length)))
+    for (const name of names) {
+      if (!name.endsWith(RECORD_SUFFIX) || name.endsWith(DELETING_SUFFIX)) continue
+      const stem = name.slice(0, -RECORD_SUFFIX.length)
+      const file = join(this.#catalogDir, name)
+      let value: unknown
+      try {
+        value = JSON.parse(await readFile(file, 'utf8'))
+      } catch (error: unknown) {
+        quarantined.push(await this.#quarantine(file, `unreadable: ${String(error)}`))
+        continue
+      }
+      const version = typeof value === 'object' && value !== null ? (value as { version?: unknown }).version : undefined
+      if (typeof version === 'number' && version > 1) {
+        newer.push(file)
+        continue
+      }
+      const parsed = topicRecordSchema.safeParse(value)
+      if (!parsed.success || fileStem(parsed.data.topicId) !== stem) {
+        quarantined.push(await this.#quarantine(file, parsed.success ? 'file name does not match the Topic id' : parsed.error.message))
+        continue
+      }
+      ;(markers.has(stem) ? deleting : records).push(parsed.data)
+      markers.delete(stem)
+    }
+    for (const stem of markers) {
+      // A marker without its record: the record was already removed, only the marker remains.
+      await rm(join(this.#catalogDir, `${stem}${DELETING_SUFFIX}`), { force: true })
+    }
+    return { records, deleting, quarantined, newer }
+  }
+
+  /**
+   * Store one record.
+   * @param record - the complete record.
+   */
+  write(record: TopicRecord): Promise<void> {
+    const text = `${JSON.stringify(topicRecordSchema.parse(record), null, 2)}\n`
+    return this.#serial(record.topicId, async () => {
+      await this.#ensureDir()
+      await writeFileAtomic(this.#recordFile(record.topicId), text)
+    })
+  }
+
+  /**
+   * Mark a Topic as being deleted, so a crash mid-deletion resumes on the next load.
+   * @param record - the Topic's record.
+   */
+  markDeleting(record: TopicRecord): Promise<void> {
+    const text = `${JSON.stringify({ version: 1, topicId: record.topicId, startedAt: Date.now() })}\n`
+    return this.#serial(record.topicId, async () => {
+      await this.#ensureDir()
+      await writeFileAtomic(this.#markerFile(record.topicId), text)
+    })
+  }
+
+  /**
+   * Finish a deletion: write the receipt, then remove the record and its marker.
+   * @param record - the deleted Topic's record.
+   * @param deletedAt - deletion time.
+   */
+  finishDeleting(record: TopicRecord, deletedAt: number): Promise<void> {
+    const receipt: DeletionReceipt = { version: 1, topicId: record.topicId, sourceId: record.sourceId, deletedAt }
+    return this.#serial(record.topicId, async () => {
+      await mkdir(this.#receiptsDir, { recursive: true })
+      await writeFileAtomic(join(this.#receiptsDir, `${fileStem(record.topicId)}.json`), `${JSON.stringify(receipt)}\n`)
+      await rm(this.#recordFile(record.topicId), { force: true })
+      await rm(this.#markerFile(record.topicId), { force: true })
+    })
+  }
+
+  /**
+   * Receipt of a deleted Topic.
+   * @param topicId - Topic id.
+   * @returns the receipt, or `undefined` when none is readable.
+   */
+  async receipt(topicId: string): Promise<DeletionReceipt | undefined> {
+    try {
+      const parsed = deletionReceiptSchema.safeParse(JSON.parse(await readFile(join(this.#receiptsDir, `${fileStem(topicId)}.json`), 'utf8')))
+      return parsed.success && parsed.data.topicId === topicId ? parsed.data : undefined
+    } catch (_missing: unknown) {
+      // No receipt (or an unreadable one) means the deletion is not on record.
+      return undefined
+    }
+  }
+
+  /** Create the catalog folder once per store. */
+  #ensureDir(): Promise<unknown> {
+    return this.#dir ??= mkdir(this.#catalogDir, { recursive: true })
+  }
+
+  #recordFile(topicId: string): string {
+    return join(this.#catalogDir, `${fileStem(topicId)}${RECORD_SUFFIX}`)
+  }
+
+  #markerFile(topicId: string): string {
+    return join(this.#catalogDir, `${fileStem(topicId)}${DELETING_SUFFIX}`)
+  }
+
+  async #quarantine(file: string, reason: string): Promise<QuarantinedRecord> {
+    const dir = join(this.#catalogDir, 'quarantine')
+    await mkdir(dir, { recursive: true })
+    const target = join(dir, `${Date.now()}-${file.slice(this.#catalogDir.length + 1)}`)
+    await rename(file, target)
+    return { file: target, reason }
+  }
+
+  #serial(topicId: string, operation: () => Promise<void>): Promise<void> {
+    const run = (this.#queues.get(topicId) ?? Promise.resolve()).then(operation)
+    const settled = run.then(() => undefined, () => undefined)
+    this.#queues.set(topicId, settled)
+    void settled.then(() => {
+      if (this.#queues.get(topicId) === settled) this.#queues.delete(topicId)
+    })
+    return run
+  }
+}
+
+type RowChange =
   | { readonly type: 'upsert'; readonly topic: TopicSummary; readonly previous: TopicSummary | undefined }
   | { readonly type: 'remove'; readonly topic: TopicSummary }
   | { readonly type: 'active'; readonly sourceId: string; readonly topicId: string | null }
 
-/** In-memory Topic rows grouped by source Session. */
-export class TopicCatalog {
+/**
+ * Rank of a row for "the most recently used unarchived Topic" (product rule 7).
+ * @param a - one row.
+ * @param b - another row of the same source.
+ * @returns whether `a` was used more recently than `b`.
+ */
+function newer(a: TopicSummary, b: TopicSummary): boolean {
+  if (a.updatedAt !== b.updatedAt) return a.updatedAt > b.updatedAt
+  if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt
+  return a.topicId > b.topicId
+}
+
+/** In-memory Topic rows grouped by source Session, with the active Topic of each source derived from them. */
+export class TopicRows {
   readonly #rows = new Map<string, TopicSummary>()
+  readonly #bySource = new Map<string, Set<string>>()
   readonly #active = new Map<string, string>()
-  readonly #listeners = new Set<(change: CatalogChange) => void>()
+  readonly #listeners = new Set<(change: RowChange) => void>()
 
   /**
    * Insert or replace one row.
@@ -24,32 +267,26 @@ export class TopicCatalog {
     const previous = this.#rows.get(topic.topicId)
     if (previous !== undefined && previous.sourceId !== topic.sourceId) throw new Error(`Topic "${topic.topicId}" cannot move to another source`)
     this.#rows.set(topic.topicId, topic)
+    let ids = this.#bySource.get(topic.sourceId)
+    if (ids === undefined) this.#bySource.set(topic.sourceId, ids = new Set())
+    ids.add(topic.topicId)
     this.#emit({ type: 'upsert', topic, previous })
+    this.#refreshActive(topic.sourceId)
   }
 
   /**
-   * Remove one row; the source's active Topic is cleared when it was this one.
+   * Remove one row.
    * @param topicId - Topic to forget.
    */
   remove(topicId: string): void {
     const topic = this.#rows.get(topicId)
     if (topic === undefined) return
     this.#rows.delete(topicId)
-    if (this.#active.get(topic.sourceId) === topicId) this.setActive(topic.sourceId, null)
+    const ids = this.#bySource.get(topic.sourceId)
+    ids?.delete(topicId)
+    if (ids?.size === 0) this.#bySource.delete(topic.sourceId)
+    this.#refreshActive(topic.sourceId)
     this.#emit({ type: 'remove', topic })
-  }
-
-  /**
-   * Choose the Topic that `prepare({ target: 'active' })` reuses for a source.
-   * @param sourceId - source Session.
-   * @param topicId - a Topic of that source, or `null` for none.
-   */
-  setActive(sourceId: string, topicId: string | null): void {
-    if (topicId !== null && this.#rows.get(topicId)?.sourceId !== sourceId) throw new Error(`Topic "${topicId}" does not belong to "${sourceId}"`)
-    if ((this.#active.get(sourceId) ?? null) === topicId) return
-    if (topicId === null) this.#active.delete(sourceId)
-    else this.#active.set(sourceId, topicId)
-    this.#emit({ type: 'active', sourceId, topicId })
   }
 
   /**
@@ -62,13 +299,27 @@ export class TopicCatalog {
   }
 
   /**
+   * The Topic that `prepare({ target: 'active' })` reuses: the most recently used unarchived Topic of a source.
+   * @param sourceId - source Session.
+   * @returns its id, or `undefined` when the source has none.
+   */
+  active(sourceId: string): string | undefined {
+    return this.#active.get(sourceId)
+  }
+
+  /**
    * Rows of one source.
    * @param sourceId - source Session.
    * @param includeArchived - whether archived Topics are listed.
-   * @returns the matching rows in insertion order.
+   * @returns the matching rows, most recently used first.
    */
   list(sourceId: string, includeArchived: boolean): TopicSummary[] {
-    return [...this.#rows.values()].filter(topic => topic.sourceId === sourceId && (includeArchived || !topic.archived))
+    const rows: TopicSummary[] = []
+    for (const topicId of this.#bySource.get(sourceId) ?? []) {
+      const topic = this.#rows.get(topicId)
+      if (topic !== undefined && (includeArchived || !topic.archived)) rows.push(topic)
+    }
+    return rows.sort((a, b) => (newer(a, b) ? -1 : 1))
   }
 
   /**
@@ -85,7 +336,7 @@ export class TopicCatalog {
       queue.push(frame)
       wake?.()
     }
-    const listener = (change: CatalogChange): void => {
+    const listener = (change: RowChange): void => {
       switch (change.type) {
         case 'upsert':
           if (visible(change.topic)) push({ type: 'upsert', topic: change.topic })
@@ -118,7 +369,21 @@ export class TopicCatalog {
     }
   }
 
-  #emit(change: CatalogChange): void {
+  /** Recompute the active Topic of one source and announce a change. O(Topics of that source). */
+  #refreshActive(sourceId: string): void {
+    let best: TopicSummary | undefined
+    for (const topicId of this.#bySource.get(sourceId) ?? []) {
+      const topic = this.#rows.get(topicId)
+      if (topic !== undefined && !topic.archived && (best === undefined || newer(topic, best))) best = topic
+    }
+    const next = best?.topicId
+    if (this.#active.get(sourceId) === next) return
+    if (next === undefined) this.#active.delete(sourceId)
+    else this.#active.set(sourceId, next)
+    this.#emit({ type: 'active', sourceId, topicId: next ?? null })
+  }
+
+  #emit(change: RowChange): void {
     for (const listener of [...this.#listeners]) listener(change)
   }
 }
