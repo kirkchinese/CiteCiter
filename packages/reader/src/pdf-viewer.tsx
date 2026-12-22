@@ -11,6 +11,8 @@ type Runtime = typeof import('./browser-pdf.ts')
 interface OpenBook { runtime: Runtime; doc: PDFDocumentProxy }
 /** PNG in intrinsic orientation. `toPage` maps image UV to unrotated page UV. */
 export interface Crop { anchor: Anchor; blob: Blob; width: number; height: number; toPage: Affine }
+/** One explicitly requested crop, in original page UV. The owner must authorize the request before calling. */
+export type PdfRenderer = (page: number, box: Box, detail: 'overview' | 'detail', signal: AbortSignal) => Promise<Crop>
 /** Trusted offline distribution, not book-provided data. The host chooses how to load each resource. */
 export interface BrowserPdfAssets {
   version: string
@@ -31,6 +33,8 @@ export interface PdfViewerProps extends ReaderProps {
   onTextError?(page: number): void
   /** Omit to receive only the region anchor without generating a preview. */
   onCrop?(crop: Crop): void
+  /** Supplies an on-demand renderer only while this document is live. Pass a stable callback. */
+  onRenderer?(renderer: PdfRenderer | undefined): void
 }
 
 interface Surface { root: HTMLElement; shard: PageShard; rotation: number }
@@ -218,6 +222,22 @@ function Pages({ open, props }: { open: OpenBook; props: PdfViewerProps }) {
   const surfaces = useRef(new Map<number, Surface>()).current
   const [info, setInfo] = useState<PdfInfo>()
   const latest = useRef(props); latest.current = props
+  useEffect(() => {
+    const receive = props.onRenderer
+    if (!receive) return
+    const controller = new AbortController()
+    receive(async (number, box, detail, request) => {
+      const signal = AbortSignal.any([request, controller.signal])
+      signal.throwIfAborted()
+      if (!Number.isInteger(number) || number < 1 || number > count) throw new RangeError('Invalid page')
+      const region = anchor(latest.current.edition, [{ kind: 'page', page: number, boxes: [box] }])
+      const page = await open.doc.getPage(number)
+      signal.throwIfAborted()
+      const result = await open.runtime.crop(open.doc, page, box, signal, detail)
+      return { ...result, anchor: region }
+    })
+    return () => { controller.abort(); receive(undefined) }
+  }, [props.onRenderer, open, count])
   useEffect(() => {
     let live = true
     pdfInfo(open.doc).then(value => { if (live) { setInfo(value); latest.current.onInfo?.(value) } })

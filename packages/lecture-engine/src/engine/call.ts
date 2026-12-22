@@ -30,6 +30,8 @@ export interface CallOutcome {
   readonly beatIds: readonly Id[]
   /** Element ids visible at the end of the scene. */
   readonly visible: readonly Id[]
+  /** Content on the board at the end of the scene that was written without an id, so it cannot be referred to. */
+  readonly unnamed: number
   readonly warnings: readonly string[]
   readonly rejection?: Rejection
   readonly meta: LectureCallMeta
@@ -76,7 +78,9 @@ export class LiveCall {
       if (replaceFrom !== undefined) this.#warnings.push('replaceFrom ignored: a new scene starts clean')
       return null
     }
-    if (this.#state.scenes.length === 0) {
+    const last = this.#state.scenes[this.#state.scenes.length - 1]
+    // The board of the earlier Citer is read-only history: a call without a scene starts a new one after it.
+    if (last === undefined || last.legacy === true) {
       this.#state = startScene(this.#state, { title: 'Lecture' })
       this.#newScene = true
       this.#warnings.push('no scene given; started scene "Lecture"')
@@ -85,11 +89,13 @@ export class LiveCall {
       if (typeof replaceFrom !== 'string') return this.#reject({ beat: -1, path: 'replaceFrom', message: 'replaceFrom is a beat id' })
       const truncated = truncateScene(this.#state, replaceFrom)
       if (truncated === null) {
+        // Usually a resend of a rejected beat, which was never added: there is nothing to replace, so the beats append.
         const ids = this.#state.scenes[this.#state.scenes.length - 1]?.beats.map(b => b.id) ?? []
-        return this.#reject({ beat: -1, path: 'replaceFrom', message: `beat "${replaceFrom}" is not in the current scene (beats: ${ids.join(', ') || 'none'})` })
+        this.#warnings.push(`replaceFrom "${replaceFrom}" is not in the current scene (beats: ${ids.join(', ') || 'none'}); nothing was replaced`)
+      } else {
+        this.#state = truncated
+        this.#replaceFrom = replaceFrom
       }
-      this.#state = truncated
-      this.#replaceFrom = replaceFrom
     }
     return null
   }
@@ -100,6 +106,12 @@ export class LiveCall {
     const index = this.#total
     this.#total += 1
     if (this.#rejection !== undefined) return { ok: false, path: `beats[${index}]`, message: 'not applied after an earlier rejection' }
+    if (index >= LIMITS.beatsPerCall) {
+      // The complete call would be refused as a whole; a streamed call must not show more than it can keep.
+      const message = `at most ${LIMITS.beatsPerCall} beats per call`
+      this.#reject({ beat: index, path: 'beats', message })
+      return { ok: false, path: `beats[${index}]`, message }
+    }
     const pinned = this.#pinned !== undefined && index < this.#pinned.accepted ? this.#pinned.beats[index] : undefined
     const outcome = acceptBeat(this.#state, value, `beats[${index}]`, this.#options, pinned)
     if (!outcome.ok) {
@@ -157,6 +169,7 @@ export class LiveCall {
       durationMs: scene?.endMs ?? 0,
       beatIds: this.#accepted.map(b => b.id),
       visible: scene === undefined ? [] : [...scene.live.keys()].filter(id => !id.startsWith('_')),
+      unnamed: scene === undefined ? 0 : [...scene.live.values()].filter(el => el.id.startsWith('_') && el.model.role === 'content').length,
       warnings: this.#warnings,
       ...(this.#rejection === undefined ? {} : { rejection: this.#rejection }),
       meta,
@@ -213,7 +226,8 @@ export function renderCallResult(outcome: CallOutcome): string {
     else if (r.beat >= 0) lines.push('Send it again, corrected.')
   }
   const visible = outcome.visible
-  lines.push(`Visible at end: ${visible.length === 0 ? 'nothing' : visible.slice(0, 40).join(', ')} (${visible.length}).`)
+  const unnamed = outcome.unnamed === 0 ? '' : `; ${outcome.unnamed} more without an id, which cannot be targeted`
+  lines.push(`Visible at end: ${visible.length === 0 ? 'nothing named' : visible.slice(0, 40).join(', ')} (${visible.length})${unnamed}.`)
   if (outcome.warnings.length > 0) lines.push(`Warnings: ${outcome.warnings.slice(0, 12).join('; ')}${outcome.warnings.length > 12 ? `; +${outcome.warnings.length - 12} more` : ''}.`)
   return lines.join('\n')
 }

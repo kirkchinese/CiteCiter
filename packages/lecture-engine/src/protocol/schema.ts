@@ -26,7 +26,12 @@ export const targetObjectSchema = z.object({
   rect: z.tuple([finite, finite, finite, finite]).optional(),
 }).strict()
 
-export const targetSchema = z.union([z.string().min(1).max(80), targetObjectSchema])
+/** A bare `[x, y]` is a point on the board, the form models write most for arrow and line ends. */
+const boardPoint = vec2.transform(([x, y]) => ({ rect: [x - 4, y - 4, 8, 8] as [number, number, number, number] }))
+
+export const targetSchema = z.union([z.string().min(1).max(80), targetObjectSchema, boardPoint], {
+  error: 'a target is an element id, "id#part", a board point [x, y], or an object such as {"el":"axes","xy":[1,2]} or {"rect":[x,y,w,h]}',
+})
 
 const placementShape = {
   in: z.string().min(1).max(40).optional(),
@@ -77,7 +82,8 @@ export const elementSchema = z.object({
   ordered: z.boolean().optional(),
   code: z.string().min(1).max(LIMITS.codeChars).optional(),
   lang: z.string().max(20).optional(),
-  table: z.array(z.array(z.string().max(LIMITS.cellChars)).min(1).max(LIMITS.tableCols)).min(1).max(LIMITS.tableRows).optional(),
+  table: z.array(z.array(z.string().max(LIMITS.cellChars)).min(1).max(LIMITS.tableCols, `a table row has at most ${LIMITS.tableCols} cells`))
+    .min(1).max(LIMITS.tableRows, `a table has at most ${LIMITS.tableRows} rows`).optional(),
   header: z.boolean().optional(),
   shape: z.enum(['line', 'arrow', 'doubleArrow', 'rect', 'circle', 'ellipse', 'polygon', 'polyline', 'path', 'brace', 'dot']).optional(),
   points: z.array(vec2).min(1).max(LIMITS.points).optional(),
@@ -142,7 +148,8 @@ const checkSchema = z.object({
 export const beatSchema = z.object({
   id: id.optional(),
   say: z.string().max(LIMITS.sayChars).optional(),
-  do: z.array(actionSchema).max(LIMITS.actionsPerBeat).optional(),
+  // `parseBeat` checks the written count (12); multi-target marks expand within this bound.
+  do: z.array(actionSchema).max(48, 'at most 48 marks and actions per beat; split it into two beats').optional(),
   pause: z.number().int().min(0).max(LIMITS.maxDurMs).optional(),
   then: z.union([z.enum(['go', 'wait']), z.object({ check: checkSchema }).strict()]).optional(),
   chapter: z.string().min(1).max(LIMITS.chapterChars).optional(),
@@ -177,9 +184,103 @@ function firstIssue(prefix: string, error: z.ZodError): ShapeIssue {
   return { path: formatPath(prefix, issue.path), message: issue.message }
 }
 
+const ELEMENT_KEYS: ReadonlySet<string> = new Set(Object.keys(elementSchema.shape))
+const PLACEMENT_KEYS: ReadonlySet<string> = new Set(Object.keys(placementShape))
+/** Keys that keep their action meaning on every op. */
+const ACTION_TIMING: ReadonlySet<string> = new Set(['op', 'el', 'place', 'at', 'with', 'speed', 'dur'])
+/** Ops that act on one target, and ops that act on a list. */
+const SINGLE_TARGET: ReadonlySet<string> = new Set(['mark', 'point', 'move', 'morph', 'camera', 'trace'])
+const MANY_TARGETS: ReadonlySet<string> = new Set(['focus', 'erase'])
+
+const plainObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/** Alignment words models use for the board's `start`/`center`/`end`. */
+const ALIGN: Readonly<Record<string, string>> = { left: 'start', right: 'end', middle: 'center', top: 'start', bottom: 'end' }
+
+/** An element or placement with its alignment word mapped, when it used another one. */
+function alignNormalized(value: Record<string, unknown>): Record<string, unknown> {
+  const align = value['align']
+  return typeof align === 'string' && Object.hasOwn(ALIGN, align) ? { ...value, align: ALIGN[align] } : value
+}
+
+/**
+ * Models often write element keys beside `el` (`{"op":"write","el":{…},"pos":[x,y],"size":"l"}`) or a move's target
+ * placement on the action itself. Each has one meaning, so the keys are moved where they belong before validation. A
+ * key given in both places stays, and fails validation if the action does not take it.
+ * @param action - one raw action.
+ * @returns the action, normalized when anything moved.
+ */
+function normalizeAction(action: unknown): unknown {
+  if (!plainObject(action)) return action
+  const op = action['op']
+  // One target where the op takes one, a list where it takes several.
+  if (SINGLE_TARGET.has(op as string) && action['target'] === undefined && action['targets'] !== undefined) {
+    const targets = action['targets']
+    const one = Array.isArray(targets) && targets.length === 1 ? targets[0] : typeof targets === 'string' && targets !== 'all' && !targets.startsWith('region:') ? targets : undefined
+    if (one !== undefined) {
+      const { targets: _list, ...rest } = action
+      return normalizeAction({ ...rest, target: one })
+    }
+  }
+  if (MANY_TARGETS.has(op as string) && action['targets'] === undefined && action['target'] !== undefined) {
+    const { target, ...rest } = action
+    return { ...rest, targets: [target] }
+  }
+  const creates = op === 'write' || op === 'draw' || op === 'show'
+  if (!creates && op !== 'move') return action
+  const into = creates ? 'el' : 'place'
+  const nested = action[into]
+  if (nested !== undefined && !plainObject(nested)) return action
+  if (nested !== undefined && alignNormalized(nested) !== nested) return normalizeAction({ ...action, [into]: alignNormalized(nested) })
+  const allowed = creates ? ELEMENT_KEYS : PLACEMENT_KEYS
+  const target: Record<string, unknown> = { ...nested }
+  const rest: Record<string, unknown> = {}
+  let moved = false
+  for (const [key, value] of Object.entries(action)) {
+    if (creates && key === 'place' && plainObject(value) && Object.keys(value).every(k => PLACEMENT_KEYS.has(k) && !Object.hasOwn(target, k))) {
+      // `place` on a write means where the new element goes.
+      Object.assign(target, value)
+      moved = true
+    } else if (ACTION_TIMING.has(key) || !allowed.has(key) || Object.hasOwn(target, key)) rest[key] = value
+    else { target[key] = value; moved = true }
+  }
+  return moved ? { ...rest, [into]: alignNormalized(target) } : action
+}
+
+/**
+ * A mark of several targets (`{"op":"mark","targets":["a","b"],"as":"cross"}`, crossing out half an array) becomes one
+ * mark per target, the first at the action's time and the rest together with it.
+ * @param action - one raw action.
+ * @returns the actions it stands for.
+ */
+function expandMarks(action: unknown): unknown[] {
+  if (!plainObject(action) || action['op'] !== 'mark' || action['target'] !== undefined || !Array.isArray(action['targets']) || action['targets'].length < 2) return [action]
+  const { targets, ...rest } = action as Record<string, unknown> & { targets: unknown[] }
+  return targets.slice(0, MARKS_PER_ACTION).map((target, i) => {
+    if (i === 0) return { ...rest, target }
+    const { at: _cue, ...later } = rest
+    return { ...later, target, with: true }
+  })
+}
+
+/** Most marks one multi-target mark expands into. */
+const MARKS_PER_ACTION = 24
+
+/** A beat with its actions normalized by {@link normalizeAction} and multi-target marks expanded. */
+function normalizeBeat(value: unknown): unknown {
+  if (!plainObject(value) || !Array.isArray(value['do'])) return value
+  const actions = value['do'] as unknown[]
+  const normalized = actions.flatMap(expandMarks).map(normalizeAction)
+  return normalized.length !== actions.length || normalized.some((action, i) => action !== actions[i]) ? { ...value, do: normalized } : value
+}
+
 /** Check one beat's shape. @returns the parsed beat or the first issue. */
 export function parseBeat(value: unknown, prefix: string): { readonly beat: BeatSpec } | { readonly issue: ShapeIssue } {
-  const result = beatSchema.safeParse(value)
+  // The action limit counts what the model wrote; an expanded multi-target mark counts once.
+  if (plainObject(value) && Array.isArray(value['do']) && value['do'].length > LIMITS.actionsPerBeat) {
+    return { issue: { path: `${prefix}.do`, message: `at most ${LIMITS.actionsPerBeat} actions per beat; split it into two beats` } }
+  }
+  const result = beatSchema.safeParse(normalizeBeat(value))
   return result.success ? { beat: result.data as BeatSpec } : { issue: firstIssue(prefix, result.error) }
 }
 

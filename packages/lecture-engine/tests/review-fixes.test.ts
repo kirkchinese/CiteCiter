@@ -6,6 +6,7 @@ import { EMPTY_LECTURE, sceneModel } from '../src/engine/state.ts'
 import { timeScene } from '../src/engine/timeline.ts'
 import { frameAt } from '../src/engine/frame.ts'
 import { displayList } from '../src/engine/display.ts'
+import { describeMoment, inspect } from '../src/engine/report.ts'
 import { LectureProjection } from '../src/projection/fold.ts'
 import { convertLegacyBoard } from '../src/legacy/v4.ts'
 import { LecturePlayer } from '../src/player/index.ts'
@@ -102,6 +103,150 @@ test('TeX definitions are refused and formulas do not depend on earlier ones', (
   math.layout('a\\tag{7}\\label{e1}', true)
   const after = math.layout('x^2+\\color{yellow}{y}', true)
   assert.deepEqual(after, before)
+})
+
+test('an implicit camera pan ends inside its beat', () => {
+  const { state, outcomes } = run([{ scene: { title: 'Pan', layout: 'full' }, beats: [{ do: [{ op: 'write', el: { id: 'x', text: 'far', in: 'main@2' }, speed: 'instant' }] }] }])
+  const timed = timeScene(sceneModel(state.scenes[0]!))
+  const pinned = outcomes[0]!.meta.beats[0]!.camera
+  assert.ok(pinned !== undefined)
+  assert.deepEqual(frameAt(timed, timed.duration).camera, pinned)
+})
+
+test('segment and ray intersections respect their extent', () => {
+  const geo = (constructions: Record<string, unknown>[]) => acceptCall(EMPTY_LECTURE, { scene: { title: 'Geo', layout: 'full' }, beats: [{ do: [
+    { op: 'draw', el: { id: 'g', axes: { x: { range: [-1, 4] }, y: { range: [-1, 3] }, hidden: true } } },
+    ...constructions.map((construction, i) => ({ op: 'draw', el: { id: `e${i}`, geo: construction, frame: 'g' } })),
+  ] }] }, options)
+  const points = [{ point: [0, 0] }, { point: [1, 0] }, { point: [2, 0] }, { point: [2, 1] }]
+  const apart = geo([...points, { segment: ['e0', 'e1'] }, { segment: ['e2', 'e3'] }, { intersect: ['e4', 'e5'] }])
+  assert.equal(apart.accepted, 0)
+  assert.match(apart.rejection?.message ?? '', /meet only on their extensions/u)
+  const lines = geo([...points, { line: ['e0', 'e1'] }, { line: ['e2', 'e3'] }, { intersect: ['e4', 'e5'] }])
+  assert.equal(lines.accepted, 1)
+})
+
+test('a pin that the replay cannot honor is recomputed as one unit, within its accepted count', () => {
+  const args = { scene: { title: 'Pins', layout: 'full' }, beats: [
+    { id: 'b1', say: '先写[[1]]标题。', do: [{ op: 'write', el: { id: 'a', text: 'A' } }, { op: 'write', el: { id: 'b', text: 'B', below: 'a' }, at: 1 }] },
+    { id: 'b2', say: '再看。', do: [{ op: 'mark', target: 'b', as: 'box' }] },
+    { id: 'b3', say: '最后。', do: [{ op: 'write', el: { id: 'c', text: 'C', below: 'b' } }] },
+  ] }
+  const meta = acceptCall(EMPTY_LECTURE, args, options).meta
+  const fold = (pin: unknown) => new LectureProjection(options).apply({ callId: 'c1', args: structuredClone(args) as never, meta: pin })
+  assert.equal(fold(structuredClone(meta)).recomputed, false)
+  const tamper = (edit: (beats: Record<string, unknown>[]) => void) => {
+    const copy = structuredClone(meta) as unknown as { beats: Record<string, unknown>[] }
+    edit(copy.beats)
+    return fold(copy)
+  }
+  assert.equal(tamper(beats => { beats[0]!['actions'] = [] }).recomputed, true)
+  assert.equal(tamper(beats => { beats[1]!['camera'] = [0, 0, 800, 450] }).recomputed, true)
+  assert.equal(tamper(beats => { delete (beats[2]!['boxes'] as Record<string, unknown>)[Object.keys(beats[2]!['boxes'] as object)[0]!] }).recomputed, true)
+  assert.equal(tamper(beats => { beats[0]!['cues'] = { 2: 100 } }).recomputed, true)
+  assert.equal(tamper(beats => { beats[0]!['actions'] = [[500, 100], [0, 10]] }).recomputed, true)
+  assert.equal(fold({ ...structuredClone(meta), newScene: false }).recomputed, true)
+  // A call that kept one beat keeps one beat when its pin is unusable, although this engine accepts all three.
+  const prefix = { ...structuredClone(meta), accepted: 1, beats: [{ ...structuredClone(meta.beats[0]!), actions: [] }] }
+  const kept = fold(prefix)
+  assert.equal(kept.recomputed, true)
+  assert.equal(kept.outcome.accepted, 1)
+  assert.equal(fold({ ...structuredClone(meta), accepted: 1, beats: [structuredClone(meta.beats[0]!)] }).recomputed, false)
+})
+
+test('element keys written beside el, and a move placement on the action, land where they belong', () => {
+  const outcome = acceptCall(EMPTY_LECTURE, { scene: { title: 'Keys', layout: 'full' }, beats: [
+    { do: [
+      { op: 'write', el: { id: 't', text: 'Title' }, pos: [100, 100], size: 'l' },
+      { op: 'write', text: 'side', id: 's', place: { rightOf: 't' }, color: 'yellow' },
+      { op: 'draw', el: { id: 'box', shape: 'rect', points: [[600, 400], [900, 600]] } },
+    ] },
+    { do: [{ op: 'move', target: 's', below: 'box' }] },
+  ] }, options)
+  assert.equal(outcome.accepted, 2, outcome.rejection?.message)
+  const scene = outcome.state.scenes[0]!
+  assert.deepEqual(scene.live.get('t')!.box.slice(0, 2), [100, 100])
+  assert.ok(scene.live.get('s')!.box[0] >= scene.live.get('t')!.box[0] + scene.live.get('t')!.box[2])
+  assert.ok(scene.live.get('s')!.box[1] >= scene.live.get('box')!.box[1] + scene.live.get('box')!.box[3])
+  // A key given twice is still an error, and so is a key no action or element has.
+  assert.match(acceptCall(EMPTY_LECTURE, { scene: { title: 'K' }, beats: [{ do: [{ op: 'write', el: { text: 'a', pos: [1, 1] }, pos: [2, 2] }] }] }, options).rejection?.message ?? '', /Unrecognized key/u)
+  assert.match(acceptCall(EMPTY_LECTURE, { scene: { title: 'K' }, beats: [{ do: [{ op: 'write', el: { text: 'a' }, sizee: 'l' }] }] }, options).rejection?.message ?? '', /Unrecognized key/u)
+})
+
+test('board points are targets, and target and part mistakes say how to fix them', () => {
+  const ok = acceptCall(EMPTY_LECTURE, { scene: { title: 'Points', layout: 'full' }, beats: [{ do: [
+    { op: 'draw', el: { id: 'ar', shape: 'arrow', from: [100, 100], to: [400, 300] } },
+    { op: 'draw', el: { id: 'p', shape: 'polygon', points: [[500, 500], [700, 500], [500, 700]] } },
+  ] }, { do: [{ op: 'mark', target: 'p#BC', as: 'underline' }] }] }, options)
+  assert.equal(ok.accepted, 1)
+  assert.match(ok.rejection?.message ?? '', /a shape has no named sides: build it from geo points/u)
+  const bad = acceptCall(EMPTY_LECTURE, { scene: { title: 'T' }, beats: [{ do: [{ op: 'draw', el: { shape: 'arrow', from: 5, to: [1, 2] } }] }] }, options)
+  assert.match(bad.rejection?.message ?? '', /a target is an element id, "id#part", a board point \[x, y\]/u)
+  const many = acceptCall(EMPTY_LECTURE, { scene: { title: 'T' }, beats: [{ do: Array.from({ length: 13 }, (_, i) => ({ op: 'write', el: { text: String(i) } })) }] }, options)
+  assert.match(many.rejection?.message ?? '', /at most 12 actions per beat; split it into two beats/u)
+})
+
+test('one target or a list, as the op takes; labels across lines and wider tables are fine', () => {
+  const outcome = acceptCall(EMPTY_LECTURE, { scene: { title: 'Targets', layout: 'full' }, beats: [{ do: [
+    { op: 'draw', el: { id: 'leg', shape: 'line', points: [[200, 200], [600, 500]] } },
+    // Beside the line, partly over its box but not inside it.
+    { op: 'write', el: { id: 'lb', text: 'b', pos: [560, 470] } },
+    { op: 'write', el: { id: 'arr', table: [Array.from({ length: 10 }, (_, i) => String(i))] , below: 'lb' } },
+  ] }, { do: [
+    { op: 'mark', targets: ['lb'], as: 'circle' },
+    { op: 'erase', target: 'arr' },
+  ] }] }, options)
+  assert.equal(outcome.accepted, 2, outcome.rejection?.message)
+  assert.ok(outcome.warnings.every(w => !w.includes('overlaps')), outcome.warnings.join('; '))
+  assert.equal(outcome.state.scenes[0]!.live.has('arr'), false)
+})
+
+test('a mark of several targets marks each of them, and left/right alignment words are understood', () => {
+  const outcome = acceptCall(EMPTY_LECTURE, { scene: { title: 'Cross out', layout: 'full' }, beats: [{ do: [
+    { op: 'write', el: { id: 'a', text: 'A', pos: [100, 100], align: 'left' } },
+    { op: 'write', el: { id: 'b', text: 'B', pos: [300, 100] } },
+    { op: 'write', el: { id: 'c', text: 'C', pos: [500, 100] } },
+  ] }, { say: '这一半[[1]]可以划掉。', do: [{ op: 'mark', targets: ['a', 'b', 'c'], as: 'cross', at: 1 }] }] }, options)
+  assert.equal(outcome.accepted, 2, outcome.rejection?.message)
+  const marks = [...outcome.state.scenes[0]!.live.values()].filter(el => el.model.role === 'annotation')
+  assert.equal(marks.length, 3)
+  assert.equal(outcome.meta.beats[1]!.actions.length, 3)
+})
+
+test('a value written inside a box is a label, not an overlap', () => {
+  const outcome = acceptCall(EMPTY_LECTURE, { scene: { title: 'Boxes', layout: 'full' }, beats: [{ do: [
+    { op: 'draw', el: { id: 'b0', shape: 'rect', points: [[200, 400], [320, 480]] } },
+    { op: 'write', el: { id: 'v0', text: '38', pos: [240, 420] } },
+  ] }] }, options)
+  assert.equal(outcome.accepted, 1)
+  assert.ok(outcome.warnings.every(w => !w.includes('overlaps')), outcome.warnings.join('; '))
+  const report = inspect(timeScene(sceneModel(outcome.state.scenes[0]!)), ['end'])
+  assert.match(report.text, /Issues: 0 overlaps/u)
+})
+
+test('warnings name elements without an id by their content', () => {
+  const outcome = acceptCall(EMPTY_LECTURE, { scene: { title: 'Names', layout: 'full' }, beats: [{ do: [
+    { op: 'write', el: { text: 'first', pos: [100, 100] } },
+    { op: 'write', el: { text: 'second', pos: [104, 104] } },
+  ] }] }, options)
+  assert.ok(outcome.warnings.some(w => w.includes('text "second" (no id) overlaps text "first" (no id)')), outcome.warnings.join('; '))
+  assert.ok(outcome.warnings.every(w => !/\b_t\d/u.test(w)), outcome.warnings.join('; '))
+})
+
+test('describeMoment lists visible elements as quoted data, bounded', () => {
+  const { state } = run([{ scene: { title: 'Moment', layout: 'full' }, beats: [
+    { say: '看标题[[1]]。', do: [{ op: 'write', el: { id: 'title', text: 'Say "hi"' } }, { op: 'point', target: 'title', at: 1 }] },
+    { do: [{ op: 'write', el: { id: 'eq', math: 'a^2+b^2=c^2', below: 'title' } }] },
+  ] }])
+  const timed = timeScene(sceneModel(state.scenes[0]!))
+  const first = describeMoment(timed, timed.beatStart[1]! - 1)
+  assert.match(first, /^Visible: title text "Say \\"hi\\""/u)
+  assert.doesNotMatch(first, /eq/u)
+  const end = describeMoment(timed, timed.duration)
+  assert.match(end, /eq math "a\^2\+b\^2=c\^2"/u)
+  const short = describeMoment(timed, timed.duration, 40)
+  assert.ok(short.length <= 40)
+  assert.match(short, /… \d+ more$/u)
 })
 
 test('display ops carry a content identity that changes when a key is reused', () => {
@@ -210,6 +355,28 @@ test('player: consecutive checks hold on their own beat, question and caption', 
   const second = player.getSnapshot()
   assert.equal(second.check?.ask, 'Second?')
   assert.equal(second.beat?.id, 'q2')
+})
+
+test('player: prepared narration is bounded to six minutes, least recently heard first', async () => {
+  const clock = fakeClock()
+  const prepared: string[] = []
+  const long = { scene: { title: 'Long', layout: 'full' }, beats: Array.from({ length: 6 }, (_, i) => ({ id: `n${i + 1}`, say: `第 ${i + 1} 段。`, do: [] })) }
+  const player = new LecturePlayer({
+    now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer, bufferMs: 10,
+    // Every beat speaks for 100 s, so four prepared beats exceed the bound.
+    narration: { prepare: async beat => { prepared.push(beat.beat); return { sayMs: 100_000, start: () => undefined, stop: () => undefined } } },
+  })
+  player.load(feed([long]))
+  player.play()
+  for (let i = 0; i < 6; i += 1) await clock.advance(101_000)
+  // Each beat is prepared once: the next beat is prepared while the current one plays.
+  assert.deepEqual([...prepared].sort(), ['n1', 'n2', 'n3', 'n4', 'n5', 'n6'])
+  // Six minutes do not hold six 100-s beats: replaying from the start prepares a released beat again.
+  player.seek(0)
+  player.play()
+  await clock.advance(20)
+  assert.ok(prepared.length > 6, `a released beat is prepared again (${prepared.join(', ')})`)
+  player.dispose()
 })
 
 test('player: late narration buffers for at most bufferMs, and dispose stops everything', async () => {

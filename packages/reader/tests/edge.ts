@@ -5,11 +5,12 @@ import { createServer } from 'vite'
 import { validateAnchor } from '../src/anchor.ts'
 import { PDF_PROJECTION, type Anchor, type Edition } from '../src/model.ts'
 import { openPdf } from '../src/node.ts'
+import type { PdfRenderer } from '../src/react.ts'
 
 declare global {
   interface Window {
     probe: {
-      selections: number; selection: Anchor | null; errors: string[]
+      selections: number; selection: Anchor | null; errors: string[]; renderer?: PdfRenderer
       stats(): { busy: boolean; pending: number; pixels: number; peak: number }
     }
   }
@@ -43,6 +44,18 @@ try {
         await ready(number)
       }
       await ready(1)
+      await page.evaluate(() => { document.documentElement.lang = 'zh-CN' })
+      const latinWidth = await page.locator('[data-page="1"] [data-run]:has-text("simple oscillator")').first().evaluate(node =>
+        node.getBoundingClientRect().width / node.closest('[data-page]')!.getBoundingClientRect().width)
+      assert(latinWidth > 0.34 && latinWidth < 0.37, 'the host locale must not change the PDF font metrics')
+      const onDemand = await page.evaluate(async () => {
+        const crop = await window.probe.renderer!(518, [0.1, 0.2, 0.5, 0.6], 'overview', new AbortController().signal)
+        return { page: crop.anchor.parts[0], type: crop.blob.type, width: crop.width, height: crop.height }
+      })
+      assert.deepEqual(onDemand.page, { kind: 'page', page: 518, boxes: [[0.1, 0.2, 0.5, 0.6]] })
+      assert.equal(onDemand.type, 'image/png')
+      assert(Math.max(onDemand.width, onDemand.height) <= 1024)
+      assert.equal(await page.locator('[data-page="518"]').count(), 0)
       await jump(997)
       assert.deepEqual(await page.locator('[data-page]').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-page'))), ['996', '997', '998'])
       await jump(3)
@@ -73,6 +86,7 @@ try {
       assert((await page.evaluate(() => window.probe.stats().peak)) <= 12_000_000)
       await page.getByLabel('Format').selectOption('markdown')
       await page.locator('.katex').first().waitFor()
+      assert.equal(await page.evaluate(() => window.probe.renderer === undefined), true)
       const rich = await select('.cr-block:has-text("Before")')
       assert.equal(rich.parts.length, 1)
       assert.equal(rich.parts[0]?.quote?.exact, 'Before ' + '**force** [law](#definition) `k` '.repeat(20) + 'after.')

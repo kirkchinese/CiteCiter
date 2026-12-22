@@ -65,8 +65,11 @@ export function timeScene(model: SceneModel, overrides?: ReadonlyMap<Id, BeatTim
     const timing = timings[spec.beat]!
     const [as, ae] = timing.actions[spec.action] ?? [0, 0]
     const base = beatStart[spec.beat]!
-    const start = base + as + (spec.rel?.[0] ?? 0)
-    const end = spec.rel?.[1] === null || spec.rel?.[1] === undefined ? base + ae : base + as + spec.rel[1]
+    // Implicit tracks (a camera pan that follows a write) are timed relative to their action, not scheduled; keep
+    // them inside their beat so the beat's last frame shows where the beat leaves the board.
+    const beatEnd = base + timing.ms
+    const start = Math.min(beatEnd, base + as + (spec.rel?.[0] ?? 0))
+    const end = Math.min(beatEnd, spec.rel?.[1] === null || spec.rel?.[1] === undefined ? base + ae : base + as + spec.rel[1])
     return { ...spec, start, end: Math.max(start, end) } as Track
   })
   tracks.sort((a, b) => a.start - b.start || a.beat - b.beat || a.action - b.action)

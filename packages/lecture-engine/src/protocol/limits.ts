@@ -9,7 +9,7 @@ export const LIMITS = {
   codeLines: 80,
   codeChars: 6000,
   tableRows: 12,
-  tableCols: 8,
+  tableCols: 12,
   cellChars: 200,
   listItems: 20,
   itemChars: 300,

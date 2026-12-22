@@ -8,6 +8,8 @@ import { type TimedScene, resolveAddress, beatAt } from './timeline.ts'
 import { frameAt } from './frame.ts'
 import { BOARD_H, BOARD_W, CELL, cellRange, panelOf, panelRect } from '../layout/grid.ts'
 import { overlapRatio } from '../util/rect.ts'
+import { contains } from '../layout/place.ts'
+import { CONTAINERS, isThin } from './accept.ts'
 
 export interface InspectMoment {
   readonly address: string
@@ -68,6 +70,57 @@ function occupancy(items: readonly FrameItem[], models: ReadonlyMap<string, Elem
 }
 
 /**
+ * Sample time of an inspection address: start addresses sample their instant, every other address (a beat's end, a
+ * cue, a percentage, the end) samples 1 ms earlier so the following beat cannot leak into the frame.
+ * @param address - the address as given.
+ * @param t - its resolved scene time.
+ * @returns the time to sample.
+ */
+export function momentTime(address: string, t: number): number {
+  const a = address.trim()
+  return a === 'start' || a.endsWith(':start') || t <= 1 ? t : t - 1
+}
+
+/**
+ * What is on the board at one moment, as one line for a draft quote: `Visible: title "Pythagoras"; tri polygon A B C;
+ * c "c" (pointed)`. Text is JSON-quoted so it stays data; the element under the teacher's pointer or in focus is
+ * marked; the line is cut at `limit` characters.
+ * @param timed - the scene.
+ * @param t - scene-local time.
+ * @param limit - most characters of the line.
+ * @returns the line, or an empty string when the board is empty.
+ */
+export function describeMoment(timed: TimedScene, t: number, limit = 1200): string {
+  const frame = frameAt(timed, Math.max(0, Math.min(t, timed.duration)))
+  const pointer = frame.pointer !== null && frame.pointer.alpha > 0.2 ? frame.pointer.at : null
+  const focus = new Set(frame.focus ?? [])
+  const quote = (text: string, n: number): string => {
+    const one = text.replace(/\s+/gu, ' ').trim()
+    return JSON.stringify(one.length > n ? `${one.slice(0, n - 1)}…` : one)
+  }
+  const parts: string[] = []
+  for (const item of frame.items) {
+    if (item.reveal <= 0 && item.opacity <= 0) continue
+    const m = timed.model.elements.get(item.key)
+    if (m === undefined || m.kind === 'group' || (m.kind === 'axes' && m.inks.length === 0)) continue
+    const name = m.id.startsWith('_') ? m.kind : m.id
+    const body = m.kind === 'text' || m.kind === 'list' || m.kind === 'code' || m.kind === 'table' || m.kind === 'math'
+      ? `${m.id.startsWith('_') ? '' : `${m.kind} `}${quote(m.text, 80)}`
+      : quote(m.text, 60).slice(1, -1)
+    const pointed = pointer !== null && m.role === 'content' && pointer[0] >= item.box[0] - 8 && pointer[0] <= item.box[0] + item.box[2] + 8 && pointer[1] >= item.box[1] - 8 && pointer[1] <= item.box[1] + item.box[3] + 8
+    parts.push(`${name} ${body}${pointed || focus.has(item.key) ? ' (pointed)' : ''}`.trim())
+  }
+  if (parts.length === 0) return ''
+  let line = 'Visible:'
+  for (const [i, part] of parts.entries()) {
+    const next = `${line}${i === 0 ? ' ' : '; '}${part}`
+    if (next.length > limit - 16) return `${line}; … ${parts.length - i} more`
+    line = next
+  }
+  return line
+}
+
+/**
  * Inspect a scene at addresses ("b4", "b4:start", "b4:2", "b4:50%", "end").
  * @param panels - panel count of the scene (for the header).
  */
@@ -78,8 +131,10 @@ export function inspect(timed: TimedScene, at: readonly string[] = ['end']): Ins
   lines.push(`Scene ${model.id} "${model.title}" · ${model.beats.length} beats · ${sec(timed.duration)} · panels ${maxPanel}`)
   const moments: InspectMoment[] = []
   for (const address of at.slice(0, 4)) {
-    const t = resolveAddress(timed, address)
-    if (t === null) { lines.push(`${address}: unknown moment (beats: ${model.beats.map(b => b.id).join(', ')})`); continue }
+    const resolved = resolveAddress(timed, address)
+    if (resolved === null) { lines.push(`${address}: unknown moment (beats: ${model.beats.map(b => b.id).join(', ')})`); continue }
+    // The end of a beat is the start of the next: sample just before it, so the next beat's instant actions do not show.
+    const t = momentTime(address, resolved)
     const frame = frameAt(timed, t)
     const items = frame.items.filter(i => i.reveal > 0 || i.opacity > 0)
     const panel = panelOf(frame.camera)
@@ -101,14 +156,19 @@ export function inspect(timed: TimedScene, at: readonly string[] = ['end']): Ins
         const o = model.elements.get(other.key)
         if (o === undefined || o.kind === 'group' || m.kind === 'group' || related(m, o, byId)) continue
         if (m.role === 'member' && o.role === 'member') continue
+        // Content inside a shape, frame or picture is a label in a box, not a collision.
+        if ((CONTAINERS.has(o.kind) && contains(other.box, item.box)) || (CONTAINERS.has(m.kind) && contains(item.box, other.box))) continue
+        // A line's box is mostly empty board: a label beside or across it is not a collision.
+        if (isThin(m) || isThin(o)) continue
         const r = overlapRatio(item.box, other.box)
-        if (r > 0.04 && item.key < other.key) { notes.push(`overlaps ${o.id} ${Math.round(r * 100)}%`); overlaps += 1 }
+        if (r > 0.04 && item.key < other.key) { notes.push(`overlaps ${o.id.startsWith('_') ? `${o.kind} ${summary(o)}` : o.id} ${Math.round(r * 100)}%`); overlaps += 1 }
       }
       const p = panelRect(panelOf(item.box))
       if (item.box[0] < p[0] - 1 || item.box[1] < -1 || item.box[0] + item.box[2] > p[0] + p[2] + 1 || item.box[1] + item.box[3] > BOARD_H + 1) { notes.push('off-board'); offBoard += 1 }
       if (m.minSize !== undefined && (m.kind === 'text' || m.kind === 'list' || m.kind === 'code' || m.kind === 'table' || m.kind === 'math')) smallest = smallest === null ? m.minSize : Math.min(smallest, m.minSize)
       if (m.id.startsWith('_') && notes.length === 0 && m.role === 'annotation') continue
-      rows.push(`  ${pad(m.id, 7)}${pad(m.kind, 6)}${pad(cellRange(item.box), 8)}${summary(m)}${notes.length > 0 ? `   ${notes.join(', ')}` : ''}`)
+      // The board's own ids (`_t4`) are not stable across calls, so elements written without an id are listed as such.
+      rows.push(`  ${pad(m.id.startsWith('_') ? '(no id)' : m.id, 8)}${pad(m.kind, 6)}${pad(cellRange(item.box), 8)}${summary(m)}${notes.length > 0 ? `   ${notes.join(', ')}` : ''}`)
     }
     lines.push(...rows.slice(0, 40))
     if (rows.length > 40) lines.push(`  … ${rows.length - 40} more`)

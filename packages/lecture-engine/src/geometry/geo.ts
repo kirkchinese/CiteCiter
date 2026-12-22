@@ -88,15 +88,25 @@ export function sideOf(poly: Extract<GeoValue, { type: 'polygon' }>, name: strin
   return null
 }
 
-function intersectLines(l: LineLike, m: LineLike): Vec2[] {
+/** Whether parameter `t` along a line (0 at `a`, 1 at `b`) lies within its extent: a segment, a ray or the full line. */
+function within(l: LineLike, t: number): boolean {
+  const slack = 1e-7
+  if (l.extent === 'segment') return t >= -slack && t <= 1 + slack
+  if (l.extent === 'ray') return t >= -slack
+  return true
+}
+
+/** Intersection of the supporting lines, with both parameters (`t` along `l`, `u` along `m`). */
+function crossLines(l: LineLike, m: LineLike): { readonly p: Vec2; readonly t: number; readonly u: number } | null {
   const [x1, y1] = l.a
   const [x2, y2] = l.b
   const [x3, y3] = m.a
   const [x4, y4] = m.b
   const den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
-  if (Math.abs(den) < EPS) return []
+  if (Math.abs(den) < EPS) return null
   const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den
-  return [[x1 + t * (x2 - x1), y1 + t * (y2 - y1)]]
+  const u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / den
+  return { p: [x1 + t * (x2 - x1), y1 + t * (y2 - y1)], t, u }
 }
 
 function intersectLineCircle(l: LineLike, c: Vec2, r: number): Vec2[] {
@@ -111,7 +121,7 @@ function intersectLineCircle(l: LineLike, c: Vec2, r: number): Vec2[] {
   if (a < EPS || disc < -EPS) return []
   const s = Math.sqrt(Math.max(0, disc))
   const ts = disc < EPS ? [-b / (2 * a)] : [(-b - s) / (2 * a), (-b + s) / (2 * a)]
-  return ts.map(t => [l.a[0] + t * dx, l.a[1] + t * dy] as Vec2)
+  return ts.filter(t => within(l, t)).map(t => [l.a[0] + t * dx, l.a[1] + t * dy] as Vec2)
 }
 
 function intersectCircles(c1: Vec2, r1: number, c2: Vec2, r2: number): Vec2[] {
@@ -170,8 +180,12 @@ export function solveGeo(spec: GeoSpec, env: GeoEnv, params: Readonly<Record<str
     const t = shapeOf(env, spec.intersect[1])
     let points: Vec2[]
     if (s.kind === 'line' && t.kind === 'line') {
-      points = intersectLines(s.line, t.line)
-      if (points.length === 0) throw new Error(`"${spec.intersect[0]}" and "${spec.intersect[1]}" are parallel and do not intersect`)
+      const cross = crossLines(s.line, t.line)
+      if (cross === null) throw new Error(`"${spec.intersect[0]}" and "${spec.intersect[1]}" are parallel and do not intersect`)
+      if (!within(s.line, cross.t) || !within(t.line, cross.u)) {
+        throw new Error(`"${spec.intersect[0]}" and "${spec.intersect[1]}" meet only on their extensions; intersect {"line":[…]} constructions through them instead`)
+      }
+      points = [cross.p]
     } else if (s.kind === 'line' && t.kind === 'circle') points = intersectLineCircle(s.line, t.c, t.r)
     else if (s.kind === 'circle' && t.kind === 'line') points = intersectLineCircle(t.line, s.c, s.r)
     else if (s.kind === 'circle' && t.kind === 'circle') points = intersectCircles(s.c, s.r, t.c, t.r)

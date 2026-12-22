@@ -4,7 +4,7 @@ import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import '../src/reader.css'
 import { buildFlow, FLOW_PROJECTION, PDF_ASSET_VERSION, PDF_PROJECTION, rasterStats, resolvePage, textHash, type Anchor, type ByteSource, type Edition, type PdfInfo, type ReadingPlace } from '../src/index.ts'
-import { FlowViewer, PdfViewer, type BrowserPdfAssets, type Crop, type ReaderTarget } from '../src/react.ts'
+import { FlowViewer, PdfViewer, type BrowserPdfAssets, type Crop, type PdfRenderer, type ReaderTarget } from '../src/react.ts'
 
 const start = performance.now()
 const meta = await fetch('/study.pdf', { method: 'HEAD' })
@@ -19,11 +19,13 @@ const assets: BrowserPdfAssets = {
   },
 }
 const probe = {
+  renderer: undefined as PdfRenderer | undefined,
   reads: 0, bytes: 0, first: 0, initialBytes: 0, selections: 0, errors: [] as string[],
   info: null as PdfInfo | null, selection: null as Anchor | null, crop: null as Crop | null,
   place: null as ReadingPlace | null, stats: rasterStats, paints: [] as { page: number; time: number }[],
 }
 Object.assign(window, { probe })
+function onRenderer(renderer: PdfRenderer | undefined) { probe.renderer = renderer }
 const source: ByteSource = {
   length: Number(meta.headers.get('content-length')), rendition,
   async read(offset, length, signal) {
@@ -107,7 +109,7 @@ function Demo() {
       </>}
     </nav>
     <main>{flow ? <FlowViewer key={format} {...flow} {...callbacks} renderMath={math} /> :
-      <PdfViewer {...callbacks} edition={pdf} source={{ ...source }} zoom={zoom} rotation={rotation} assets={assets} active={active} region={region}
+      <PdfViewer {...callbacks} edition={pdf} source={{ ...source }} zoom={zoom} rotation={rotation} assets={assets} active={active} region={region} onRenderer={onRenderer}
         onTextError={page => probe.errors.push(`Text layer ${page} failed`)}
         onInfo={info => { probe.info = info }} onPaint={page => {
           if (!probe.first) { probe.first = performance.now() - start; probe.initialBytes = probe.bytes }

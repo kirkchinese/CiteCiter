@@ -12,7 +12,16 @@ import { besideRect } from '../engine/build-graphics.ts'
 export const OVERLAP_LIMIT = 0.04
 export const DIR_ORDER: readonly Dir8[] = ['ne', 'e', 'se', 's', 'sw', 'w', 'nw', 'n']
 
-export interface Obstacle { readonly id: Id; readonly box: Rect }
+export interface Obstacle {
+  readonly id: Id
+  readonly box: Rect
+  /** How warnings name it, when its id is the engine's own (`text "c"` rather than `_t4`). */
+  readonly label?: string
+  /** A shape, frame or picture: content placed entirely inside it is a label in a box, not a collision. */
+  readonly container?: boolean
+  /** A line, arrow or brace: its box is mostly empty, so text beside or across it is not a collision. */
+  readonly thin?: boolean
+}
 
 export interface PlaceEnv {
   regionRect(name: string): { readonly rect: Rect; readonly panel: number; readonly base: string } | null
@@ -56,9 +65,21 @@ const regionKey = (base: string, panel: number) => `${base}@${panel}`
 function collider(box: Rect, obstacles: readonly Obstacle[]): Obstacle | null {
   let best: Obstacle | null = null
   for (const o of obstacles) {
+    if (o.thin === true) continue
+    if (o.container === true && contains(o.box, box)) continue
     if (overlapRatio(box, o.box) > OVERLAP_LIMIT && (best === null || bottom(o.box) > bottom(best.box))) best = o
   }
   return best
+}
+
+/**
+ * Whether `inner` lies inside `outer`, within 2 units.
+ * @param outer - the containing box.
+ * @param inner - the contained box.
+ * @returns true when every edge of `inner` is inside `outer`.
+ */
+export function contains(outer: Rect, inner: Rect): boolean {
+  return inner[0] >= outer[0] - 2 && inner[1] >= outer[1] - 2 && right(inner) <= right(outer) + 2 && bottom(inner) <= bottom(outer) + 2
 }
 
 export function clampToPanel(box: Rect, panel: number): { readonly box: Rect; readonly moved: boolean } {
@@ -147,7 +168,7 @@ export function place(env: PlaceEnv, req: PlaceRequest): Placed {
       for (let k = 0; k < 40; k += 1) {
         const hit = collider(b, obstacles)
         if (hit === null) break
-        if (k === 0) warnings.push(`${req.label} moved to avoid ${hit.id}`)
+        if (k === 0) warnings.push(`${req.label} moved to avoid ${hit.label ?? hit.id}`)
         if (push === 'down') b = [b[0], bottom(hit.box) + 16, b[2], b[3]]
         else if (push === 'up') b = [b[0], hit.box[1] - 16 - b[3], b[2], b[3]]
         else if (push === 'right') b = [right(hit.box) + 16, b[1], b[2], b[3]]
@@ -155,7 +176,7 @@ export function place(env: PlaceEnv, req: PlaceRequest): Placed {
       }
     } else {
       const hit = collider(b, env.obstacles(req.exclude))
-      if (hit !== null) warnings.push(`${req.label} overlaps ${hit.id}`)
+      if (hit !== null) warnings.push(`${req.label} overlaps ${hit.label ?? hit.id}`)
     }
     const clamped = clampToPanel(b, panel)
     if (clamped.moved) warnings.push(`${req.label} was moved inside the board`)

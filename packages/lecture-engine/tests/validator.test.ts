@@ -60,8 +60,12 @@ test('replaceFrom drops a beat and its effects, then appends', () => {
   assert.deepEqual(s.beats.map(b => b.id), ['b1', 'b2'])
   assert.equal(s.live.get('b')?.model.text, 'B2')
   assert.equal(s.live.get('b')?.key, 'b:0')
-  const bad = acceptCall(state, { replaceFrom: 'b9', beats: [{ say: 'x' }] }, options)
-  assert.match(bad.rejection?.message ?? '', /beat "b9" is not in the current scene \(beats: b1, b2\)/u)
+  // A replaceFrom that names no beat of the scene (a resent rejected beat) replaces nothing and appends, with a warning.
+  const resend = acceptCall(state, { replaceFrom: 'b9', beats: [{ say: 'x' }] }, options)
+  assert.equal(resend.accepted, 1)
+  assert.deepEqual(resend.state.scenes[0]!.beats.map(b => b.id), ['b1', 'b2', 'b3'])
+  assert.equal(resend.meta.replaceFrom, undefined)
+  assert.ok(resend.warnings.some(w => /replaceFrom "b9" is not in the current scene \(beats: b1, b2\); nothing was replaced/u.test(w)))
 })
 
 test('erase frees ids for a new generation and resets an emptied region', () => {

@@ -67,7 +67,8 @@ const ui = {
   bar: { display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } satisfies CSSProperties,
   button: { height: 28, minWidth: 28, padding: '0 10px', border: 0, borderRadius: 'var(--dsw-radius-sm, 8px)', background: 'transparent', color: 'inherit', font: 'inherit', fontSize: 13, cursor: 'pointer' } satisfies CSSProperties,
   time: { fontSize: 12, fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-secondary, #5b6170)', minWidth: 84, textAlign: 'right' } satisfies CSSProperties,
-  card: { position: 'absolute', left: '50%', bottom: 16, transform: 'translateX(-50%)', width: 'min(92%, 520px)', padding: 16, borderRadius: 'var(--dsw-radius-lg, 16px)', background: 'var(--dsw-alias-bg-layer-1, #fff)', color: 'var(--dsw-alias-label-primary, #1f2430)', boxShadow: 'var(--dsw-elevation-panel, 0 8px 24px rgba(0,0,0,.25))', fontSize: 14, lineHeight: '22px' } satisfies CSSProperties,
+  // The question sits below the board in normal flow, so a narrow stage never clips it or covers the drawing.
+  card: { maxHeight: '40vh', overflow: 'auto', padding: 12, borderRadius: 'var(--dsw-radius-lg, 16px)', border: '0.5px solid var(--dsw-alias-border-l1, #ddd)', background: 'var(--dsw-alias-bg-layer-1, #fff)', color: 'var(--dsw-alias-label-primary, #1f2430)', fontSize: 14, lineHeight: '22px', overflowWrap: 'anywhere' } satisfies CSSProperties,
 }
 
 function DefaultCheck({ check, done, labels }: { readonly check: CheckSpec; readonly done: () => void; readonly labels: LectureLabels }) {
@@ -81,8 +82,8 @@ function DefaultCheck({ check, done, labels }: { readonly check: CheckSpec; read
     <div role="dialog" aria-label={check.ask} style={ui.card}>
       <div style={{ fontWeight: 500, marginBottom: 8 }}>{check.ask}</div>
       {check.choices !== undefined && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {check.choices.map((c, i) => <button key={i} type="button" style={{ ...ui.button, textAlign: 'left', border: '0.5px solid var(--dsw-alias-border-l2, #ccc)' }} onClick={() => choose(i)}>{c}</button>)}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+          {check.choices.map((c, i) => <button key={i} type="button" style={{ ...ui.button, height: 'auto', minHeight: 28, whiteSpace: 'normal', textAlign: 'left', border: '0.5px solid var(--dsw-alias-border-l2, #ccc)' }} onClick={() => choose(i)}>{c}</button>)}
         </div>
       )}
       <div ref={result} aria-live="polite" style={{ minHeight: 22, marginTop: 8, color: 'var(--dsw-alias-label-secondary, #5b6170)' }} />
@@ -145,8 +146,8 @@ export function LectureStage(props: LectureStageProps) {
     <div className={props.className} style={{ ...ui.root, ...props.style }} tabIndex={0} onKeyDown={onKey} aria-label={s.scene?.title}>
       <div ref={frame} style={ui.frame}>
         <div role="img" aria-label={s.caption?.text ?? s.scene?.title ?? ''} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} />
-        {s.state === 'waiting-student' && s.check !== null && (props.renderCheck?.(s.check, () => controls.continue()) ?? <DefaultCheck check={s.check} done={() => controls.continue()} labels={labels} />)}
       </div>
+      {s.state === 'waiting-student' && s.check !== null && (props.renderCheck?.(s.check, () => controls.continue()) ?? <DefaultCheck check={s.check} done={() => controls.continue()} labels={labels} />)}
       {props.captions !== false && (
         <div style={ui.caption} aria-live="off">
           {s.caption === null ? (s.state === 'waiting-teacher' ? labels.writing : '') : (() => {

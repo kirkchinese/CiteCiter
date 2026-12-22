@@ -119,6 +119,8 @@ export async function paint({ doc, page, surface, scale, rotation, priority, sig
     const { content, shard } = cache.current ??= await projectPage(page, signal)
     const text = document.createElement('div')
     text.className = 'cr-text'
+    // Match PDF.js's document-local font measurements. A Chinese shell can otherwise widen untagged Latin runs.
+    text.lang = content.lang || 'und'
     text.style.setProperty('--total-scale-factor', String(view.scale * page.userUnit))
     layer = new TextLayer({ textContentSource: content, viewport: view, container: text })
     await layer.render()
@@ -151,6 +153,6 @@ export async function crop(doc: PDFDocumentProxy, page: PDFPageProxy, box: Box, 
       signal.throwIfAborted()
       if (!blob || blob.size > 2 * 1024 * 1024) throw new Error('PNG exceeds crop budget')
       return { blob, width, height, toPage }
-    } finally { rasters.release(lease); if (signal.aborted) cleanup.get(doc)?.release(page) }
+    } finally { rasters.release(lease); cleanup.get(doc)?.release(page) }
   })
 }

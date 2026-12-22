@@ -11,6 +11,7 @@ import { acceptBeat, startScene, truncateScene } from '../engine/accept.ts'
 import { type TimedScene, timeScene } from '../engine/timeline.ts'
 import { type Motion, frameAt } from '../engine/frame.ts'
 import { displayList } from '../engine/display.ts'
+import { describeMoment } from '../engine/report.ts'
 import { CanvasRenderer, captureFrame } from '../render-canvas/index.ts'
 import { THEMES } from '../engine/style.ts'
 import type { FromHost, HostStats, ThemeId, ToHost } from './protocol.ts'
@@ -154,6 +155,12 @@ export class RenderHost {
       }
       case 'capture': void this.#capture(message.id, message.at, message.width, message.height); return
       case 'stats': this.#env.post({ type: 'stats', id: message.id, stats: this.stats() }); return
+      case 'describe': {
+        const { scene, local } = this.locate(message.t)
+        const timed = this.timed()[scene]
+        this.#env.post({ type: 'described', id: message.id, text: timed === undefined ? '' : describeMoment(timed, local) })
+        return
+      }
       case 'asset': this.#assetWaiters.get(message.key)?.(message.bitmap); this.#assetWaiters.delete(message.key); return
       case 'dispose': this.#disposed = true; this.#cancel(); this.#renderer?.releaseLayers(); return
     }

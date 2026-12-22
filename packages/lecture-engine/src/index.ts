@@ -18,7 +18,7 @@ export { timeScene, retimeBeat, canonicalTiming, beatAt, resolveAddress, type Ti
 export { frameAt, paramsAt, cameraAt, type FrameOptions, type Motion } from './engine/frame.ts'
 export { displayList, revealFront, type DisplayList, type DrawOp, type ElementOp } from './engine/display.ts'
 export { CHALK_THEME, WHITE_THEME, THEMES, FONT_SIZES, STROKE_WIDTHS, inkCss, type Theme } from './engine/style.ts'
-export { inspect, type InspectReport } from './engine/report.ts'
+export { describeMoment, inspect, momentTime, type InspectReport } from './engine/report.ts'
 export { BeatStreamScanner, type ScanEvent } from './stream/scanner.ts'
 export { LectureProjection, type ProjectedCall, type ProjectionSnapshot } from './projection/fold.ts'
 export { checkMeta } from './projection/meta.ts'

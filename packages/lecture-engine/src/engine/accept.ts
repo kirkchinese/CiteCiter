@@ -38,6 +38,17 @@ const FULL_CAMERA: Rect = [0, 0, BOARD_W, BOARD_H]
 /** A cue name: a number or a word starting with a letter. */
 const CUE_NAME = /^(?:\d{1,2}|[A-Za-z][A-Za-z0-9_-]{0,31})$/u
 const TEXT_KINDS = new Set<ElementKind>(['text', 'math', 'list', 'code', 'table'])
+/** Kinds whose inside is meant to hold other content: a value in a box, a label on a plot or a picture. */
+export const CONTAINERS: ReadonlySet<string> = new Set<ElementKind>(['shape', 'axes', 'plot', 'image', 'svg'])
+
+/**
+ * Whether an element is a line, arrow, polyline or brace, whose bounding box is mostly empty board.
+ * @param model - the element.
+ * @returns true for line-like shapes.
+ */
+export function isThin(model: { readonly kind: string; readonly text: string }): boolean {
+  return model.kind === 'shape' && /^(?:line|arrow|doubleArrow|polyline|brace)\b/u.test(model.text)
+}
 
 // ---------------------------------------------------------------- scenes
 
@@ -173,7 +184,13 @@ class Draft {
       regionRect: name => regionRect(scene.regions, name),
       main: scene.main,
       cursor: key => this.cursors.get(key),
-      obstacles: exclude => [...this.live.values()].filter(el => !exclude.has(el.id) && (el.model.role === 'content' || el.model.role === 'frame') && el.model.kind !== 'group' && !(el.model.frame !== undefined && exclude.has(el.model.frame))).map(el => ({ id: el.id, box: el.box })),
+      obstacles: exclude => [...this.live.values()].filter(el => !exclude.has(el.id) && (el.model.role === 'content' || el.model.role === 'frame') && el.model.kind !== 'group' && !(el.model.frame !== undefined && exclude.has(el.model.frame))).map(el => ({
+        id: el.id,
+        box: el.box,
+        ...(el.id.startsWith('_') ? { label: unnamed(el.model.kind, el.model.text) } : {}),
+        ...(CONTAINERS.has(el.model.kind) ? { container: true } : {}),
+        ...(isThin(el.model) ? { thin: true } : {}),
+      })),
       annotations: exclude => [...this.live.values()].filter(el => !exclude.has(el.id) && (el.model.role === 'annotation' || el.model.role === 'member') && el.model.kind !== 'axes').map(el => ({ id: el.id, box: el.box })),
       liveBox: id => this.live.get(id)?.box,
       panel: this.cameraPanel,
@@ -292,7 +309,13 @@ function resolvePart(d: Draft, el: LiveElement, part: string, path: string): Res
   if (/^\d+$/u.test(part) && parts[`L${part}`] !== undefined) { const rect = partRect(el, parts[`L${part}`]!); return { rect, point: center(rect), el, label } }
   const names = Object.keys(parts)
   if (value?.type === 'polygon') names.push(...value.names.map((n, i) => n + value.names[(i + 1) % value.names.length]!))
-  throw new BeatError(path, `"${el.id}" has no part "${part}"${names.length > 0 ? ` (parts: ${names.slice(0, 16).join(', ')})` : ''}`)
+  const hint = names.length > 0
+    ? ` (parts: ${names.slice(0, 16).join(', ')})`
+    : el.model.kind === 'shape' && /polygon|polyline/u.test(el.model.text)
+      // Sides have names only when the vertices do: a geo polygon over named points.
+      ? '; a shape has no named sides: build it from geo points with {"polygon":["A","B","C"]} to target sides like "tri#AB", or target the whole shape'
+      : '; it has no parts: target the whole element'
+  throw new BeatError(path, `"${el.id}" has no part "${part}"${hint}`)
 }
 
 function resolveTarget(d: Draft, ref: TargetRef, path: string): Resolved {
@@ -518,6 +541,17 @@ function placeLabel(d: Draft, text: string, anchor: Rect, color: ColorToken, siz
   return { ink: { t: 'glyphs', run: labelRun(text, size, color, chosen.box[0], chosen.box[1]).run, ms: 200 }, box: chosen.box, dir: chosen.dir }
 }
 
+/**
+ * Name of an element written without an id, for warnings: its kind and the start of its text, plus how to fix it.
+ * @param kind - element kind.
+ * @param text - its text, TeX or summary.
+ * @returns for example `text "c" (no id)`.
+ */
+function unnamed(kind: string, text: string): string {
+  const one = text.replace(/\s+/gu, ' ').trim()
+  return `${kind}${one === '' ? '' : ` ${JSON.stringify(one.length > 16 ? `${one.slice(0, 15)}…` : one)}`} (no id)`
+}
+
 function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', path: string): Created {
   if (el.id !== undefined && d.live.has(el.id)) throw new BeatError(`${path}.id`, `"${el.id}" is already on the board; erase it first or choose another id`)
   const kind = kindOf(el, path)
@@ -527,7 +561,8 @@ function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show',
   const color: ColorToken = el.color ?? (kind === 'plot' ? 'blue' : 'chalk')
   const reveal: RevealMode = op === 'show' ? 'fade' : TEXT_KINDS.has(kind) ? 'write' : 'draw'
   const warnings: string[] = []
-  const label = `${id}`
+  // Warnings name elements by id; an element without one is named by its content, since the model cannot target it.
+  const label = el.id ?? unnamed(kind, el.text ?? el.math ?? el.code ?? el.list?.join(' ') ?? el.label ?? '')
   const fillColor = el.fill ?? 'none'
   const sw = strokeWidth(el.stroke, kind === 'axes' ? 'thin' : 'normal')
 
@@ -967,10 +1002,16 @@ function runAction(d: Draft, action: ActionSpec, index: number, path: string): A
         return { natural: 250, tracks: [{ kind: 'pointer', to: null, tap: false }] }
       }
       const target = resolveTarget(d, action.target, `${path}.target`)
-      const from = d.pointer ?? target.point
-      const distance = Math.hypot(target.point[0] - from[0], target.point[1] - from[1])
-      d.pointer = target.point
-      return { natural: Math.min(900, 250 + 0.3 * distance), tracks: [{ kind: 'pointer', to: target.point, tap: action.tap === true }] }
+      // The chalk rests just under what it points at (above it near the bottom edge), so it never hides the symbol.
+      const [rx, ry, rw, rh] = target.rect
+      const below = ry + rh + 8
+      const tip: Vec2 = target.el === undefined || rh > BOARD_H / 3
+        ? target.point
+        : [Math.round(rx + rw / 2), Math.round(below <= BOARD_H - 48 ? below : Math.max(8, ry - 8))]
+      const from = d.pointer ?? tip
+      const distance = Math.hypot(tip[0] - from[0], tip[1] - from[1])
+      d.pointer = tip
+      return { natural: Math.min(900, 250 + 0.3 * distance), tracks: [{ kind: 'pointer', to: tip, tap: action.tap === true }] }
     }
     case 'focus': {
       const targets = action.targets

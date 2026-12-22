@@ -21,6 +21,8 @@ export type ToHost =
   | { readonly type: 'motion'; readonly motion: Motion }
   | { readonly type: 'visible'; readonly visible: boolean }
   | { readonly type: 'capture'; readonly id: number; readonly at: readonly number[]; readonly width: number; readonly height: number }
+  /** Describe what is visible at global lecture time `t` (one line for a draft quote). */
+  | { readonly type: 'describe'; readonly id: number; readonly t: number }
   | { readonly type: 'stats'; readonly id: number }
   /** Answer to `need-asset` (the bitmap is transferred). */
   | { readonly type: 'asset'; readonly key: string; readonly bitmap: ImageBitmap | null }
@@ -40,6 +42,7 @@ export type FromHost =
   | { readonly type: 'ready'; readonly mathMs: number; readonly fontMs: number; readonly cjkFont: string }
   | { readonly type: 'captured'; readonly id: number; readonly images: readonly Blob[] }
   | { readonly type: 'capture-failed'; readonly id: number; readonly message: string }
+  | { readonly type: 'described'; readonly id: number; readonly text: string }
   | { readonly type: 'stats'; readonly id: number; readonly stats: HostStats }
   | { readonly type: 'error'; readonly message: string }
   /** The renderer needs an image asset the main thread can resolve. */
