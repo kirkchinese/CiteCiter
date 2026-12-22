@@ -55,7 +55,8 @@
     "packages/citeciter/cordis.patch.yml",
     "packages/citeciter/assets/citeciter-mascot.png",
     "packages/citeciter/assets/locale/*.json",
-    "packages/citeciter/README.zh.md"
+    "packages/citeciter/README.zh.md",
+    "packages/citeciter/THIRD_PARTY_NOTICES.md"
   ],
   "name": "@kirkchinese/dsh-citeciter",
   "version": "1.0.0-alpha.0",

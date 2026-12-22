@@ -77,7 +77,8 @@
     "cordis.patch.yml",
     "assets/citeciter-mascot.png",
     "assets/locale/*.json",
-    "README.zh.md"
+    "README.zh.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
     "build": "node scripts/build.ts",
