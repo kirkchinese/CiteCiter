@@ -1,7 +1,7 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.card.js", deps: ["./client.client-ui-controls.module.css.js","./client.client-ui-icons.js","./client.client-board-board-model.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.card.js", deps: ["./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-const require_controls = require('./client.client-ui-controls.module.css.js');
 const require_icons = require('./client.client-ui-icons.js');
+const require_controls = require('./client.client-ui-controls.module.css.js');
 const require_board_model = require('./client.client-board-board-model.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
@@ -63,12 +63,13 @@ function LectureCard(props) {
 		total: 0,
 		message: ""
 	};
+	const scene = require_board_model.sceneTitle(model.scene) ?? t("untitled");
 	const summary = model.state === "writing" ? t("cardWriting") : model.state === "stopped" ? t("cardStopped") : model.state === "error" ? t("cardFailed", { message: model.message }) : model.state === "partial" ? t("cardPartial", {
-		scene: model.scene,
+		scene,
 		accepted: model.accepted,
 		total: model.total
 	}) : t("cardSteps", {
-		scene: model.scene,
+		scene,
 		count: model.accepted
 	});
 	const playable = topic && sourceId !== void 0 && (model.state === "ok" || model.state === "partial" || model.state === "writing");
@@ -97,6 +98,7 @@ function LectureCard(props) {
 				children: summary.replace(/^ · /u, "")
 			}),
 			playable && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+				variant: "outline",
 				size: "sm",
 				className: card_module_css_default.play,
 				onClick: () => {

@@ -1,43 +1,24 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.settings-page.js", deps: ["./client.client-model.js","./client.client-ui-controls.module.css.js","./client.client-ui-icons.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.settings-page.js", deps: ["./client.client-model.js","./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.client-profile-index.js","./client.client-settings-settings.module.css.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_model = require('./client.client-model.js');
-const require_controls = require('./client.client-ui-controls.module.css.js');
 const require_icons = require('./client.client-ui-icons.js');
+const require_controls = require('./client.client-ui-controls.module.css.js');
+const require_profile = require('./client.client-profile-index.js');
+const require_settings_module_css = require('./client.client-settings-settings.module.css.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region \0citeciter-css:src/client/settings/settings.module.css.mjs
-var settings_module_css_default = {
-	"card": "IIfOLG_card",
-	"cardNote": "IIfOLG_cardNote",
-	"error": "IIfOLG_error",
-	"field": "IIfOLG_field",
-	"group": "IIfOLG_group",
-	"groupTitle": "IIfOLG_groupTitle",
-	"hint": "IIfOLG_hint",
-	"label": "IIfOLG_label",
-	"preset": "IIfOLG_preset",
-	"presetFooter": "IIfOLG_presetFooter",
-	"presetPrompt": "IIfOLG_presetPrompt",
-	"row": "IIfOLG_row",
-	"section": "IIfOLG_section",
-	"status": "IIfOLG_status",
-	"text": "IIfOLG_text",
-	"title": "IIfOLG_title"
-};
-
-//#endregion
 //#region src/client/settings/settings-page.tsx
 function Row({ label, hint, children, id }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		className: settings_module_css_default.row,
+		className: require_settings_module_css.settings_module_css_default.row,
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: settings_module_css_default.text,
+			className: require_settings_module_css.settings_module_css_default.text,
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: settings_module_css_default.label,
+				className: require_settings_module_css.settings_module_css_default.label,
 				children: label
 			}), hint !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: settings_module_css_default.hint,
+				className: require_settings_module_css.settings_module_css_default.hint,
 				id,
 				children: hint
 			})]
@@ -46,12 +27,12 @@ function Row({ label, hint, children, id }) {
 }
 function Group({ title, children }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		className: settings_module_css_default.group,
+		className: require_settings_module_css.settings_module_css_default.group,
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-			className: settings_module_css_default.groupTitle,
+			className: require_settings_module_css.settings_module_css_default.groupTitle,
 			children: title
 		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: settings_module_css_default.card,
+			className: require_settings_module_css.settings_module_css_default.card,
 			children
 		})]
 	});
@@ -95,7 +76,7 @@ function PresetEditor({ presets, disabled, save, t }) {
 		} : preset));
 	};
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [presets.map((preset, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		className: settings_module_css_default.preset,
+		className: require_settings_module_css.settings_module_css_default.preset,
 		children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(BlurField, {
 				value: preset.label,
@@ -137,7 +118,7 @@ function PresetEditor({ presets, disabled, save, t }) {
 				}
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(BlurField, {
-				className: settings_module_css_default.presetPrompt,
+				className: require_settings_module_css.settings_module_css_default.presetPrompt,
 				multiline: true,
 				value: preset.prompt,
 				label: t("settings.presetPrompt"),
@@ -149,7 +130,7 @@ function PresetEditor({ presets, disabled, save, t }) {
 			})
 		]
 	}, preset.id)), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-		className: settings_module_css_default.presetFooter,
+		className: require_settings_module_css.settings_module_css_default.presetFooter,
 		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
 			size: "sm",
 			variant: "outline",
@@ -167,7 +148,7 @@ function PresetEditor({ presets, disabled, save, t }) {
 		})
 	})] });
 }
-function SettingsPage({ useSettings, write, defaultPresets, t }) {
+function SettingsPage({ useSettings, write, defaultPresets, t, MigrationSettings, profile }) {
 	const status = useSettings((form) => form.status);
 	const writable = useSettings((form) => form.writable);
 	const value = useSettings((form) => form.value);
@@ -178,11 +159,11 @@ function SettingsPage({ useSettings, write, defaultPresets, t }) {
 		teacher: (0, react.useId)()
 	};
 	if (status === "loading") return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-		className: settings_module_css_default.status,
+		className: require_settings_module_css.settings_module_css_default.status,
 		children: t("settings.loading")
 	});
 	if (status === "unavailable") return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-		className: settings_module_css_default.status,
+		className: require_settings_module_css.settings_module_css_default.status,
 		children: t("settings.unavailable")
 	});
 	const settings = require_model.readSettings(value);
@@ -196,15 +177,15 @@ function SettingsPage({ useSettings, write, defaultPresets, t }) {
 		});
 	};
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-		className: settings_module_css_default.section,
+		className: require_settings_module_css.settings_module_css_default.section,
 		"data-citeciter-settings": "",
 		children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-				className: settings_module_css_default.title,
+				className: require_settings_module_css.settings_module_css_default.title,
 				children: t("settings.title")
 			}),
 			disabled && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: settings_module_css_default.status,
+				className: require_settings_module_css.settings_module_css_default.status,
 				children: t("settings.readOnlyDocument")
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Group, {
@@ -213,7 +194,7 @@ function SettingsPage({ useSettings, write, defaultPresets, t }) {
 					label: t("settings.model"),
 					hint: t("settings.modelHint"),
 					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(BlurField, {
-						className: settings_module_css_default.field,
+						className: require_settings_module_css.settings_module_css_default.field,
 						value: settings.topicModel,
 						label: t("settings.model"),
 						disabled,
@@ -236,10 +217,14 @@ function SettingsPage({ useSettings, write, defaultPresets, t }) {
 					})
 				})]
 			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_profile.ProfileSettings, {
+				profile,
+				t
+			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Group, {
 				title: t("settings.presets"),
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-					className: `${settings_module_css_default.hint} ${settings_module_css_default.cardNote}`,
+					className: `${require_settings_module_css.settings_module_css_default.hint} ${require_settings_module_css.settings_module_css_default.cardNote}`,
 					children: t("settings.presetsHint")
 				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PresetEditor, {
 					presets: settings.presets ?? defaultPresets(),
@@ -305,6 +290,26 @@ function SettingsPage({ useSettings, write, defaultPresets, t }) {
 						})
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+						label: t("settings.timeout"),
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Segmented, {
+							label: t("settings.timeout"),
+							disabled,
+							value: String(settings.boardCheckTimeout),
+							options: [
+								15,
+								30,
+								60,
+								0
+							].map((count) => ({
+								value: String(count),
+								label: count === 0 ? t("settings.off") : t("settings.seconds", { count })
+							})),
+							onChange: (seconds) => {
+								set("boardCheckTimeout", Number(seconds));
+							}
+						})
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
 						label: t("settings.motion"),
 						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Segmented, {
 							label: t("settings.motion"),
@@ -346,7 +351,7 @@ function SettingsPage({ useSettings, write, defaultPresets, t }) {
 				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
 					label: t("settings.grace"),
 					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(BlurField, {
-						className: settings_module_css_default.field,
+						className: require_settings_module_css.settings_module_css_default.field,
 						value: String(Math.round(settings.residencyGraceMs / 1e3)),
 						label: t("settings.grace"),
 						disabled,
@@ -357,8 +362,9 @@ function SettingsPage({ useSettings, write, defaultPresets, t }) {
 					})
 				})
 			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(MigrationSettings, {}),
 			error !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: `${settings_module_css_default.status} ${settings_module_css_default.error}`,
+				className: `${require_settings_module_css.settings_module_css_default.status} ${require_settings_module_css.settings_module_css_default.error}`,
 				role: "alert",
 				children: error
 			})
@@ -368,7 +374,4 @@ function SettingsPage({ useSettings, write, defaultPresets, t }) {
 
 //#endregion
 exports.default = SettingsPage;
-return module.exports; },
-meta: () => ({ stylesheets: {
-  "src/client/settings/settings.module.css": { text: (context) => `.IIfOLG_section{width:100%;min-width:0;color:var(--dsw-alias-label-primary);flex-direction:column;gap:28px;padding:8px 0;display:flex}.IIfOLG_title{margin:0 0 -4px;font-size:18px;font-weight:500;line-height:28px}.IIfOLG_group{flex-direction:column;gap:10px;min-width:0;display:flex}.IIfOLG_groupTitle{margin:0;font-size:13px;font-weight:500;line-height:22px}.IIfOLG_card{border:.5px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-settings-card-fill);min-width:0;padding:0 16px}.IIfOLG_row{border-bottom:.5px solid var(--dsw-alias-border-l2);flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 16px;min-width:0;padding:14px 0;display:flex}.IIfOLG_row:last-child{border-bottom:none}.IIfOLG_text{flex-direction:column;flex:220px;gap:2px;min-width:0;display:flex}.IIfOLG_label{font-size:14px;line-height:22px}.IIfOLG_hint{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}.IIfOLG_cardNote{margin:0;padding:12px 0 0}.IIfOLG_field{flex:0 240px;min-width:140px}.IIfOLG_preset{border-bottom:.5px solid var(--dsw-alias-border-l2);grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;padding:12px 0;display:grid}.IIfOLG_presetPrompt{grid-column:1/-1}.IIfOLG_presetPrompt textarea{min-height:44px}.IIfOLG_presetFooter{padding:10px 0 12px}.IIfOLG_status{color:var(--dsw-alias-label-tertiary);margin:0;font-size:13px;line-height:20px}.IIfOLG_error{color:var(--dsw-alias-state-error-primary)}@media (width<=480px){.IIfOLG_preset{grid-template-columns:minmax(0,1fr) auto}.IIfOLG_preset>:nth-child(2){grid-area:2/1;justify-self:start}}` },
-} }) });
+return module.exports; } });

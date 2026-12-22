@@ -18,8 +18,22 @@ function Glyph({ children }) {
 		children
 	});
 }
-function CiterIcon() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M3.2 2.8h9.6a1.4 1.4 0 0 1 1.4 1.4v6a1.4 1.4 0 0 1-1.4 1.4H8.4L5.2 13.8v-2.2h-2a1.4 1.4 0 0 1-1.4-1.4v-6a1.4 1.4 0 0 1 1.4-1.4Z" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M5.9 6v1.6M8.4 6v1.6" })] });
+function CiterIcon({ size = 16, className }) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
+		viewBox: "0 0 24 24",
+		width: size,
+		height: size,
+		className,
+		"aria-hidden": "true",
+		focusable: "false",
+		fill: "var(--dsw-alias-state-business-primary)",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
+			width: "24",
+			height: "24",
+			rx: "6.5",
+			opacity: ".14"
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M5 8.8C5 7.8 5.8 7 6.8 7h2.5c1 0 1.8.8 1.8 1.8v2.7c0 3-1.8 5-4.5 5.8l-.8-1.7c1.8-.8 2.6-1.5 2.8-2.8H6.8c-1 0-1.8-.8-1.8-1.8zM13 8.8c0-1 .8-1.8 1.8-1.8h2.5c1 0 1.8.8 1.8 1.8v2.7c0 3-1.8 5-4.5 5.8l-.8-1.7c1.8-.8 2.6-1.5 2.8-2.8h-1.8c-1 0-1.8-.8-1.8-1.8z" })]
+	});
 }
 function ExplainIcon() {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 3 1.8 6 8 9l6.2-3L8 3Z" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M4.4 7.3v3.1c0 .9 1.6 1.9 3.6 1.9s3.6-1 3.6-1.9V7.3M14.2 6v3.4" })] });
@@ -75,6 +89,12 @@ Object.defineProperty(exports, 'ExplainIcon', {
   enumerable: true,
   get: function () {
     return ExplainIcon;
+  }
+});
+Object.defineProperty(exports, 'Glyph', {
+  enumerable: true,
+  get: function () {
+    return Glyph;
   }
 });
 Object.defineProperty(exports, 'PlusIcon', {

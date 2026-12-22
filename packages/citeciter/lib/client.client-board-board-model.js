@@ -1,6 +1,16 @@
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-board-board-model.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 //#region src/client/board/board-model.ts
+function sceneTitle(raw) {
+	const title = raw?.trim();
+	return title && title !== "Lecture" ? title : void 0;
+}
+function sceneNames(scenes, fallback) {
+	const titles = scenes.map((scene) => sceneTitle(scene.title));
+	const numbered = titles.filter((title) => title === void 0).length > 1;
+	let number = 0;
+	return titles.map((title) => title ?? (numbered ? `${fallback} ${++number}` : fallback));
+}
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
 function argsSummary(argsRaw) {
 	let parsed;
@@ -68,6 +78,18 @@ Object.defineProperty(exports, 'lectureCardModel', {
   enumerable: true,
   get: function () {
     return lectureCardModel;
+  }
+});
+Object.defineProperty(exports, 'sceneNames', {
+  enumerable: true,
+  get: function () {
+    return sceneNames;
+  }
+});
+Object.defineProperty(exports, 'sceneTitle', {
+  enumerable: true,
+  get: function () {
+    return sceneTitle;
   }
 });
 return module.exports; } });

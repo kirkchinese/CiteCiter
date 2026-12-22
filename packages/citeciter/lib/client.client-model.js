@@ -8,6 +8,7 @@ const DEFAULT_SETTINGS = Object.freeze({
 	boardAutoOpen: true,
 	boardCaptions: true,
 	boardVoice: false,
+	boardCheckTimeout: 30,
 	boardSpeed: 1,
 	boardMotion: "full",
 	teacherMarkers: false,
@@ -68,6 +69,7 @@ function readSettings(value) {
 		boardAutoOpen: field(source, "boardAutoOpen", isBoolean, DEFAULT_SETTINGS.boardAutoOpen),
 		boardCaptions: field(source, "boardCaptions", isBoolean, DEFAULT_SETTINGS.boardCaptions),
 		boardVoice: field(source, "boardVoice", isBoolean, DEFAULT_SETTINGS.boardVoice),
+		boardCheckTimeout: source.boardCheckTimeout === 0 || source.boardCheckTimeout === 15 || source.boardCheckTimeout === 60 ? source.boardCheckTimeout : DEFAULT_SETTINGS.boardCheckTimeout,
 		boardSpeed: speed >= .5 && speed <= 2 ? speed : DEFAULT_SETTINGS.boardSpeed,
 		boardMotion: source.boardMotion === "reduced" ? "reduced" : "full",
 		teacherMarkers: field(source, "teacherMarkers", isBoolean, DEFAULT_SETTINGS.teacherMarkers),
@@ -103,25 +105,19 @@ function replyText(nodes, messageId) {
 		}
 	}
 }
-function relativeAge(now, then) {
-	const minutes = Math.max(0, Math.floor((now - then) / 6e4));
-	if (minutes < 1) return {
-		key: "time.now",
-		count: 0
-	};
-	if (minutes < 60) return {
-		key: "time.minutes",
-		count: minutes
-	};
-	const hours = Math.floor(minutes / 60);
-	if (hours < 24) return {
-		key: "time.hours",
-		count: hours
-	};
-	return {
-		key: "time.days",
-		count: Math.floor(hours / 24)
-	};
+function attributedQuote(title, text, time) {
+	const pad = (value) => String(value).padStart(2, "0");
+	const date = `${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
+	return `Citer · ${title.trim().replace(/\s+/gu, " ")} · ${date}\n${text}`;
+}
+function messageAt(nodes, seq) {
+	for (const node of nodes) {
+		const entry = node;
+		const data = entry.data;
+		const final = data?.closing?.finalNode ?? data?.finalNode;
+		if (final?.seq === seq) return final.messageId;
+		if (data?.messageId !== void 0 && (data.seq ?? entry.anchorSeq) === seq) return data.messageId;
+	}
 }
 function topicStatus(topic) {
 	if (topic.attention) return "attention";
@@ -155,10 +151,22 @@ Object.defineProperty(exports, 'askRoute', {
     return askRoute;
   }
 });
+Object.defineProperty(exports, 'attributedQuote', {
+  enumerable: true,
+  get: function () {
+    return attributedQuote;
+  }
+});
 Object.defineProperty(exports, 'isTopicSession', {
   enumerable: true,
   get: function () {
     return isTopicSession;
+  }
+});
+Object.defineProperty(exports, 'messageAt', {
+  enumerable: true,
+  get: function () {
+    return messageAt;
   }
 });
 Object.defineProperty(exports, 'nextPresetId', {
@@ -177,12 +185,6 @@ Object.defineProperty(exports, 'readSettings', {
   enumerable: true,
   get: function () {
     return readSettings;
-  }
-});
-Object.defineProperty(exports, 'relativeAge', {
-  enumerable: true,
-  get: function () {
-    return relativeAge;
   }
 });
 Object.defineProperty(exports, 'replyText', {

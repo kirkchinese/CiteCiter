@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": []
   },
-  "include": ["src/client", "src/shared", "src/assets.d.ts"]
+  "include": ["src/client", "src/shared", "src/assets.d.ts", "tests/client"]
 }

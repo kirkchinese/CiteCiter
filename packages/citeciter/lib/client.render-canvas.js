@@ -373,7 +373,7 @@ var CanvasRenderer = class {
 				const cx = run.x + g.x + g.w / 2 + dx;
 				ctx.fillText(g.ch, cx, run.y + dy);
 				if (run.bold === true) {
-					ctx.lineWidth = run.size * .05;
+					ctx.lineWidth = run.size * (/\p{Script=Han}/u.test(g.ch) ? .012 : .05);
 					ctx.strokeStyle = color;
 					ctx.strokeText(g.ch, cx, run.y + dy);
 				}

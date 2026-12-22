@@ -291,11 +291,14 @@ const progress = z.strictObject({
 	pending: offset,
 	total: offset
 });
+const readerFolder = z.string().trim().min(1).max(255).regex(/^[^\\/:\u0000-\u001f]+$/u);
 const row = z.strictObject({
 	edition: EditionSchema,
-	progress
+	progress,
+	folder: readerFolder.optional(),
+	readAt: offset.optional()
 });
-const entry = row.extend({
+const entry$2 = row.extend({
 	handle: id$1,
 	transient: z.boolean(),
 	place: ReadingPlaceSchema.optional(),
@@ -356,7 +359,7 @@ const READER_SCHEMAS = {
 		sourceId: sessionIdSchema,
 		path: z.string().min(1).max(32768)
 	})]),
-	ReaderEntry: entry,
+	ReaderEntry: entry$2,
 	ReaderDelete: document.extend({ confirm: id$1 }),
 	ReaderBytes: handle.extend({
 		offset,
@@ -593,6 +596,21 @@ const titleSourceSchema = z.enum([
 	"provider",
 	"user"
 ]);
+/** Cold-list facts. Older v1 records acquire these from the Topic's normal restore, never a catalog-wide log read. */
+const topicFacts = {
+	/** User intent, separate from background completion time. Older v1 rows fall back to `updatedAt`. */
+	usedAt: z.number().int().nonnegative().optional(),
+	turns: z.number().int().nonnegative().optional(),
+	quote: z.object({
+		excerpt: z.string().max(200),
+		messageId: z.string().min(1).max(200).optional(),
+		seq: z.number().int().nonnegative().optional()
+	}).optional(),
+	lecture: z.object({
+		scenes: z.number().int().nonnegative(),
+		beats: z.number().int().nonnegative()
+	}).optional()
+};
 /** One Topic as catalog rows and the Topic list show it. Times are epoch milliseconds. */
 const topicSummarySchema = z.object({
 	topicId: sessionIdSchema,
@@ -600,6 +618,8 @@ const topicSummarySchema = z.object({
 	title: titleSchema,
 	titleSource: titleSourceSchema,
 	archived: z.boolean(),
+	/** A durable deletion marker exists. Only a retry is safe; no ordinary operations remain. */
+	deletionPending: z.literal(true).optional(),
 	createdAt: z.number().int().nonnegative(),
 	updatedAt: z.number().int().nonnegative(),
 	running: z.boolean(),
@@ -610,10 +630,7 @@ const topicSummarySchema = z.object({
 		documentId: z.string().min(1).max(200),
 		title: titleSchema
 	}).optional(),
-	lecture: z.object({
-		scenes: z.number().int().nonnegative(),
-		beats: z.number().int().nonnegative()
-	}).optional()
+	...topicFacts
 });
 /** `topics` input: the catalog of one source Session. */
 const topicsInputSchema = z.object({
@@ -723,7 +740,10 @@ const deleteInputSchema = z.object({
 	confirm: sessionIdSchema
 });
 /** `delete` result. */
-const deleteResultSchema = z.object({ deleted: z.literal(true) });
+const deleteResultSchema = z.discriminatedUnion("deleted", [z.object({ deleted: z.literal(true) }), z.object({
+	deleted: z.literal(false),
+	state: z.enum(["intact", "pending"])
+})]);
 
 //#endregion
 //#region .build/host/shared/board.js
@@ -761,6 +781,11 @@ const captureJob = z.strictObject({
 	width: z.int().min(320).max(1920),
 	height: z.int().min(180).max(1080)
 });
+const speaker = z.enum([
+	"here",
+	"elsewhere",
+	"available"
+]);
 /** `lecture` frames: one baseline per stream generation, then deltas. */
 const lectureFrame = z.discriminatedUnion("type", [
 	z.strictObject({
@@ -769,7 +794,12 @@ const lectureFrame = z.discriminatedUnion("type", [
 		legacy: z.array(legacyCall).max(2e3),
 		live: z.array(liveBeat).max(24),
 		/** The model is writing a `board_lecture` call right now. */
-		writing: z.boolean()
+		writing: z.boolean(),
+		speaker
+	}),
+	z.strictObject({
+		type: z.literal("speaker"),
+		speaker
 	}),
 	z.strictObject({
 		type: z.literal("commit"),
@@ -860,6 +890,11 @@ const BOARD_METHODS = {
 		input: "BoardTopicInput",
 		result: "BoardLectureFrame"
 	},
+	claimVoice: {
+		mode: "unary",
+		input: "BoardTopicInput",
+		result: "BoardCaptureResult"
+	},
 	captureReply: {
 		mode: "unary",
 		input: "BoardCaptureReply",
@@ -894,6 +929,16 @@ const LEGACY_BOARD_TOOLS = [
 //#endregion
 //#region .build/host/shared/migration.js
 const count = z.int().nonnegative();
+const kind = z.enum([
+	"document",
+	"topic",
+	"source"
+]);
+const migrationWarningSchema = z.enum([
+	"draft",
+	"citation",
+	"document"
+]);
 const input = z.strictObject({ action: z.enum(["plan", "copy"]) });
 const frame = z.discriminatedUnion("type", [
 	z.strictObject({ type: z.literal("discovering") }),
@@ -901,11 +946,7 @@ const frame = z.discriminatedUnion("type", [
 		type: z.literal("item"),
 		index: count,
 		total: count,
-		kind: z.enum([
-			"document",
-			"topic",
-			"source"
-		]),
+		kind,
 		id: z.string().max(240),
 		status: z.enum([
 			"pending",
@@ -914,11 +955,7 @@ const frame = z.discriminatedUnion("type", [
 			"quarantined"
 		]),
 		events: count.optional(),
-		warning: z.enum([
-			"draft",
-			"citation",
-			"document"
-		]).optional()
+		warning: migrationWarningSchema.optional()
 	}),
 	z.strictObject({
 		type: z.literal("done"),
@@ -937,12 +974,27 @@ const migrationDetailsSchema = z.strictObject({
 	}).optional(),
 	draft: z.string().max(11e3).optional()
 });
+const migrationIssueSchema = z.strictObject({
+	kind,
+	path: z.string().min(1).max(4096),
+	reason: z.string().min(1).max(300)
+});
+const entry$1 = z.union([migrationIssueSchema, migrationIssueSchema.extend({
+	kind: z.literal("topic"),
+	title: z.string().max(500),
+	reason: migrationWarningSchema
+})]);
 /** No paths, event payloads or document contents in the discovery or progress stream. */
 const MIGRATION_SCHEMAS = {
 	MigrationInput: input,
 	MigrationFrame: frame,
 	MigrationEmpty: z.strictObject({}),
-	MigrationStatus: z.strictObject({ complete: z.boolean() }),
+	MigrationStatus: z.strictObject({
+		complete: z.boolean(),
+		dismissed: z.literal(true).optional(),
+		interrupted: z.literal(true).optional()
+	}),
+	MigrationIssues: z.strictObject({ issues: z.array(entry$1) }),
 	MigrationTopic: z.strictObject({ topicId: sessionIdSchema }),
 	MigrationDetails: migrationDetailsSchema
 };
@@ -951,6 +1003,16 @@ const MIGRATION_METHODS = {
 		mode: "unary",
 		input: "MigrationEmpty",
 		result: "MigrationStatus"
+	},
+	migrationDismiss: {
+		mode: "unary",
+		input: "MigrationEmpty",
+		result: "MigrationStatus"
+	},
+	migrationIssues: {
+		mode: "unary",
+		input: "MigrationEmpty",
+		result: "MigrationIssues"
 	},
 	migration: {
 		mode: "stream",
@@ -965,4 +1027,128 @@ const MIGRATION_METHODS = {
 };
 
 //#endregion
-export { QuerySchema as A, ReadingPlaceSchema as B, TEACHER_SCHEMAS as C, documentEvidenceSchema as D, UPLOAD_CHUNK as E, FLOW_PROJECTION as F, SERVICE as H, MAX_FLOW_BYTES as I, MAX_PDF_BYTES as L, AnnotationSchema as M, BoxSchema as N, readerCitationSchema as O, EditionSchema as P, OutlineNodeSchema as R, TEACHER_METHODS as S, READER_SCHEMAS as T, sessionIdSchema as U, PACKAGE as V, titleSourceSchema as _, BOARD_SCHEMAS as a, topicsFrameSchema as b, archiveInputSchema as c, deleteResultSchema as d, deliverInputSchema as f, renameInputSchema as g, prepareResultSchema as h, BOARD_METHODS as i, AnchorSchema as j, readerFormat as k, attachFrameSchema as l, prepareInputSchema as m, MIGRATION_SCHEMAS as n, BOARD_TOOLS as o, deliverResultSchema as p, migrationDetailsSchema as r, LEGACY_BOARD_TOOLS as s, MIGRATION_METHODS as t, deleteInputSchema as u, topicInputSchema as v, READER_METHODS as w, topicsInputSchema as x, topicResultSchema as y, PDF_PROJECTION as z };
+//#region .build/host/shared/profile.js
+/** A profile name is a Markdown stem, not a path. User saves carry a revision to protect concurrent Topic edits. */
+const PROFILE_BYTES = 4096;
+const SUBJECT_BYTES = 8192;
+const profileName = z.string().min(1).max(64).regex(/^[^<>:"/\\|?*\u0000-\u001f]+$/u).refine((name) => name === name.trim() && !/^\.|\.$|^(?:con|aux|nul|prn|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(name));
+const entry = z.strictObject({
+	name: profileName,
+	title: z.string().max(160),
+	id: z.string().max(80),
+	kind: z.enum(["subject", "answers"]),
+	count: z.int().nonnegative(),
+	updatedAt: z.number().nonnegative()
+});
+const revision = z.string().max(64);
+const text = z.string().max(SUBJECT_BYTES);
+const file = z.strictObject({ name: profileName });
+const path = z.string().max(1024);
+const PROFILE_SCHEMAS = {
+	ProfileEmpty: z.strictObject({}),
+	ProfileList: z.strictObject({ files: z.array(entry) }),
+	ProfileVaults: z.strictObject({ vaults: z.array(path) }),
+	ProfileVault: z.strictObject({ folder: path }),
+	ProfileFile: file,
+	ProfileBody: file.extend({
+		text,
+		revision
+	}),
+	ProfileSave: file.extend({
+		text: text.nullable(),
+		revision
+	}),
+	ProfileAnswer: z.strictObject({
+		topicId: sessionIdSchema,
+		sceneId: z.string().min(1).max(512),
+		beatId: z.string().min(1).max(512),
+		question: z.string().min(1).max(4096),
+		answer: z.string().min(1).max(4096),
+		correct: z.boolean().optional()
+	}),
+	ProfileAck: z.strictObject({ ok: z.literal(true) })
+};
+const PROFILE_METHODS = {
+	profileList: {
+		mode: "unary",
+		input: "ProfileEmpty",
+		result: "ProfileList"
+	},
+	profileVaults: {
+		mode: "unary",
+		input: "ProfileEmpty",
+		result: "ProfileVaults"
+	},
+	profileValidateVault: {
+		mode: "unary",
+		input: "ProfileVault",
+		result: "ProfileAck"
+	},
+	profileRead: {
+		mode: "unary",
+		input: "ProfileFile",
+		result: "ProfileBody"
+	},
+	profileSave: {
+		mode: "unary",
+		input: "ProfileSave",
+		result: "ProfileBody"
+	},
+	profileAnswer: {
+		mode: "unary",
+		input: "ProfileAnswer",
+		result: "ProfileAck"
+	}
+};
+/** Recognize Citer lines only; keep any user-written Markdown around them intact when editing. */
+function pointsOf(text) {
+	const points = [];
+	const lines = text.split("\n");
+	for (let line = 0; line < lines.length; line++) {
+		const match = /^- \[([a-f0-9]{8}|[a-f0-9]{16})\] (?:(knows|unsure|prefers): )?(.+)$/u.exec(lines[line].trimEnd());
+		if (match) points.push({
+			id: match[1],
+			state: match[2] ?? "answers",
+			text: match[3],
+			line
+		});
+	}
+	return points;
+}
+const FOCUS = [
+	"engineering",
+	"learning",
+	"balanced"
+];
+/** Only parse our own frontmatter field; everything after it is the user's editable Markdown. */
+function readProfile(text) {
+	const body = text.replace(/\r\n?/gu, "\n");
+	const header = /^---\n[\s\S]*?\n---(?:\n|$)/u.exec(body)?.[0] ?? "";
+	const value = /^  focus: (\w+)$/mu.exec(header)?.[1];
+	return {
+		focus: FOCUS.find((entry) => entry === value),
+		background: body.slice(header.length).trim()
+	};
+}
+function markdown(name, type, body, focus, id) {
+	const description = {
+		profile: "Learner background and subjects",
+		subject: "Learning notes",
+		answers: "Pending board answers"
+	}[type];
+	return [
+		"---",
+		`name: ${JSON.stringify(name)}`,
+		`description: ${description}`,
+		"metadata:",
+		`  type: ${type}`,
+		...id ? [`  id: ${id}`] : [],
+		...focus ? [`  focus: ${focus}`] : [],
+		"---",
+		"",
+		body.trim()
+	].join("\n").trimEnd() + "\n";
+}
+
+//#endregion
+export { PACKAGE as $, topicResultSchema as A, readerFolder as B, deliverResultSchema as C, titleSourceSchema as D, renameInputSchema as E, READER_METHODS as F, BoxSchema as G, QuerySchema as H, READER_SCHEMAS as I, MAX_FLOW_BYTES as J, EditionSchema as K, UPLOAD_CHUNK as L, topicsInputSchema as M, TEACHER_METHODS as N, topicFacts as O, TEACHER_SCHEMAS as P, ReadingPlaceSchema as Q, documentEvidenceSchema as R, deliverInputSchema as S, prepareResultSchema as T, AnchorSchema as U, readerFormat as V, AnnotationSchema as W, OutlineNodeSchema as X, MAX_PDF_BYTES as Y, PDF_PROJECTION as Z, LEGACY_BOARD_TOOLS as _, markdown as a, deleteInputSchema as b, readProfile as c, migrationDetailsSchema as d, SERVICE as et, migrationIssueSchema as f, BOARD_TOOLS as g, BOARD_SCHEMAS as h, SUBJECT_BYTES as i, topicsFrameSchema as j, topicInputSchema as k, MIGRATION_METHODS as l, BOARD_METHODS as m, PROFILE_METHODS as n, pointsOf as o, migrationWarningSchema as p, FLOW_PROJECTION as q, PROFILE_SCHEMAS as r, profileName as s, PROFILE_BYTES as t, sessionIdSchema as tt, MIGRATION_SCHEMAS as u, archiveInputSchema as v, prepareInputSchema as w, deleteResultSchema as x, attachFrameSchema as y, readerCitationSchema as z };

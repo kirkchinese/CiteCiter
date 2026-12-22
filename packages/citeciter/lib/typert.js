@@ -1,4 +1,4 @@
-import { C as TEACHER_SCHEMAS, H as SERVICE, S as TEACHER_METHODS, T as READER_SCHEMAS, V as PACKAGE, a as BOARD_SCHEMAS, b as topicsFrameSchema, c as archiveInputSchema, d as deleteResultSchema, f as deliverInputSchema, g as renameInputSchema, h as prepareResultSchema, i as BOARD_METHODS, l as attachFrameSchema, m as prepareInputSchema, n as MIGRATION_SCHEMAS, p as deliverResultSchema, t as MIGRATION_METHODS, u as deleteInputSchema, v as topicInputSchema, w as READER_METHODS, x as topicsInputSchema, y as topicResultSchema } from "./host-migration.js";
+import { $ as PACKAGE, A as topicResultSchema, C as deliverResultSchema, E as renameInputSchema, F as READER_METHODS, I as READER_SCHEMAS, M as topicsInputSchema, N as TEACHER_METHODS, P as TEACHER_SCHEMAS, S as deliverInputSchema, T as prepareResultSchema, b as deleteInputSchema, et as SERVICE, h as BOARD_SCHEMAS, j as topicsFrameSchema, k as topicInputSchema, l as MIGRATION_METHODS, m as BOARD_METHODS, n as PROFILE_METHODS, r as PROFILE_SCHEMAS, u as MIGRATION_SCHEMAS, v as archiveInputSchema, w as prepareInputSchema, x as deleteResultSchema, y as attachFrameSchema } from "./host-profile.js";
 
 //#region .build/host/shared/typert.js
 /** Wire schemas of the Topic core. */
@@ -61,7 +61,8 @@ const SCHEMAS = {
 	...READER_SCHEMAS,
 	...BOARD_SCHEMAS,
 	...TEACHER_SCHEMAS,
-	...MIGRATION_SCHEMAS
+	...MIGRATION_SCHEMAS,
+	...PROFILE_SCHEMAS
 };
 /**
 * The `citeciter` namespace. The Host class composed in `../host/remote.ts` decorates exactly these methods. A name
@@ -73,7 +74,8 @@ const METHODS = {
 	...READER_METHODS,
 	...BOARD_METHODS,
 	...TEACHER_METHODS,
-	...MIGRATION_METHODS
+	...MIGRATION_METHODS,
+	...PROFILE_METHODS
 };
 /**
 * Members of `RemoteNamespaceService` and its Cordis `Service` base in `@deepseek-ai/dsh-api-gateway` 0.3.0-rc.4
@@ -116,14 +118,16 @@ assertDisjoint("schema", [
 	READER_SCHEMAS,
 	BOARD_SCHEMAS,
 	TEACHER_SCHEMAS,
-	MIGRATION_SCHEMAS
+	MIGRATION_SCHEMAS,
+	PROFILE_SCHEMAS
 ]);
 assertDisjoint("method", [
 	TOPIC_METHODS,
 	READER_METHODS,
 	BOARD_METHODS,
 	TEACHER_METHODS,
-	MIGRATION_METHODS
+	MIGRATION_METHODS,
+	PROFILE_METHODS
 ]);
 for (const name of Object.keys(METHODS)) if (RESERVED_METHOD_NAMES.includes(name)) throw new Error(`citeciter: method "${name}" collides with the Remote namespace service`);
 /**

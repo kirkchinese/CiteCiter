@@ -10,6 +10,7 @@ var RenderHost = class {
 	#projection;
 	#live = null;
 	#liveCall = null;
+	#provisional = [];
 	#renderer = null;
 	#theme = "chalk";
 	#motion = "full";
@@ -76,7 +77,7 @@ var RenderHost = class {
 		let state = this.state;
 		if (beat.callId !== this.#liveCall) {
 			this.#liveCall = beat.callId;
-			if (beat.scene !== void 0) state = require_board_page.startScene(state, beat.scene);
+			if (beat.scene !== void 0 || state.scenes.length === 0 || state.scenes.at(-1)?.legacy === true) state = require_board_page.startScene(state, beat.scene ?? { title: "Lecture" });
 			else if (beat.replaceFrom !== void 0) state = require_board_page.truncateScene(state, beat.replaceFrom) ?? state;
 		}
 		const outcome = require_board_page.acceptBeat(state, beat.spec, "beats[live]", this.#options, beat.resolved);
@@ -85,6 +86,13 @@ var RenderHost = class {
 			type: "error",
 			message: `live beat ${beat.resolved.id}: ${outcome.message}`
 		});
+	}
+	#settle(callId) {
+		this.#live = null;
+		this.#liveCall = null;
+		this.#provisional = this.#provisional.filter((beat) => beat.callId !== callId);
+		for (const beat of this.#provisional) this.#applyLive(beat);
+		this.#invalidate();
 	}
 	handle(message) {
 		if (this.#disposed) return;
@@ -117,24 +125,22 @@ var RenderHost = class {
 				for (const call of message.legacy ?? []) this.#projection.applyLegacy(call);
 				for (const call of message.calls) this.#projection.apply(call);
 				this.#overrides.clear();
+				this.#provisional = [];
 				this.#live = null;
 				this.#liveCall = null;
 				this.#invalidate();
 				return;
 			case "commit":
 				this.#projection.apply(message.call);
-				this.#live = null;
-				this.#liveCall = null;
-				this.#invalidate();
+				this.#settle(message.call.callId);
 				return;
 			case "live":
+				this.#provisional.push(message.beat);
 				this.#applyLive(message.beat);
 				this.#invalidate();
 				return;
 			case "abort":
-				this.#live = null;
-				this.#liveCall = null;
-				this.#invalidate();
+				this.#settle(message.callId);
 				return;
 			case "clock":
 				this.#clock = {
@@ -145,7 +151,8 @@ var RenderHost = class {
 					until: message.until
 				};
 				this.#lastDrawn = -1;
-				this.#schedule();
+				if (message.playing) this.#schedule();
+				else this.#cancel();
 				this.#safeDraw();
 				return;
 			case "timing": {
@@ -193,6 +200,18 @@ var RenderHost = class {
 					stats: this.stats()
 				});
 				return;
+			case "formula": {
+				let layout = null;
+				try {
+					if (message.tex.length <= require_board_page.LIMITS.texChars) layout = this.#env.math.layout(message.tex, false);
+				} catch (_invalidTex) {}
+				this.#env.post({
+					type: "formula",
+					id: message.id,
+					layout
+				});
+				return;
+			}
 			case "describe": {
 				const { scene, local } = this.locate(message.t);
 				const timed = this.timed()[scene];

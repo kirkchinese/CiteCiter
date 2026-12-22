@@ -1,3 +1,32 @@
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shared-ids.js", factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+let zod = require("zod");
+
+//#region src/shared/ids.ts
+const PACKAGE = "@kirkchinese/dsh-citeciter";
+const SERVICE = "citeciter";
+const sessionIdSchema = zod.z.string().min(1).max(200).regex(/^[^/\\\u0000-\u001f]+$/u);
+
+//#endregion
+Object.defineProperty(exports, 'PACKAGE', {
+  enumerable: true,
+  get: function () {
+    return PACKAGE;
+  }
+});
+Object.defineProperty(exports, 'SERVICE', {
+  enumerable: true,
+  get: function () {
+    return SERVICE;
+  }
+});
+Object.defineProperty(exports, 'sessionIdSchema', {
+  enumerable: true,
+  get: function () {
+    return sessionIdSchema;
+  }
+});
+return module.exports; } });
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.workspace-reader-src-model.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 let zod = require("zod");
@@ -321,17 +350,12 @@ Object.defineProperty(exports, 'UnitSchema', {
   }
 });
 return module.exports; } });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shared-ids.js", deps: ["./client.workspace-reader-src-model.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.workspace-reader-src-search.js", deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
+const require_ids = require('./client.shared-ids.js');
 const require_model = require('./client.workspace-reader-src-model.js');
 let zod = require("zod");
 
-//#region src/shared/ids.ts
-const PACKAGE = "@kirkchinese/dsh-citeciter";
-const SERVICE = "citeciter";
-const sessionIdSchema = zod.z.string().min(1).max(200).regex(/^[^/\\\u0000-\u001f]+$/u);
-
-//#endregion
 //#region ../reader/src/search.ts
 const scope = zod.z.union([
 	zod.z.strictObject({
@@ -397,9 +421,12 @@ const progress = zod.z.strictObject({
 	pending: offset,
 	total: offset
 });
+const readerFolder = zod.z.string().trim().min(1).max(255).regex(/^[^\\/:\u0000-\u001f]+$/u);
 const row = zod.z.strictObject({
 	edition: require_model.EditionSchema,
-	progress
+	progress,
+	folder: readerFolder.optional(),
+	readAt: offset.optional()
 });
 const entry = row.extend({
 	handle: id,
@@ -458,8 +485,8 @@ const READER_SCHEMAS = {
 		base64: zod.z.string().min(1).max(4 * Math.ceil(UPLOAD_CHUNK / 3)).base64()
 	}),
 	ReaderEdition: require_model.EditionSchema,
-	ReaderOpen: zod.z.union([document.extend({ sourceId: sessionIdSchema }), zod.z.strictObject({
-		sourceId: sessionIdSchema,
+	ReaderOpen: zod.z.union([document.extend({ sourceId: require_ids.sessionIdSchema }), zod.z.strictObject({
+		sourceId: require_ids.sessionIdSchema,
 		path: zod.z.string().min(1).max(32768)
 	})]),
 	ReaderEntry: entry,
@@ -514,7 +541,7 @@ const READER_SCHEMAS = {
 	}),
 	ReaderNotes: zod.z.strictObject({ notes: zod.z.array(require_model.AnnotationSchema) }),
 	ReaderCitations: zod.z.strictObject({
-		topicId: sessionIdSchema,
+		topicId: require_ids.sessionIdSchema,
 		messageId: zod.z.string().min(1).max(200)
 	}),
 	ReaderLinks: zod.z.strictObject({ citations: zod.z.array(readerCitationSchema).max(24) }),
@@ -646,12 +673,6 @@ Object.defineProperty(exports, 'BYTE_WINDOW', {
     return BYTE_WINDOW;
   }
 });
-Object.defineProperty(exports, 'PACKAGE', {
-  enumerable: true,
-  get: function () {
-    return PACKAGE;
-  }
-});
 Object.defineProperty(exports, 'READER_METHODS', {
   enumerable: true,
   get: function () {
@@ -662,12 +683,6 @@ Object.defineProperty(exports, 'READER_SCHEMAS', {
   enumerable: true,
   get: function () {
     return READER_SCHEMAS;
-  }
-});
-Object.defineProperty(exports, 'SERVICE', {
-  enumerable: true,
-  get: function () {
-    return SERVICE;
   }
 });
 Object.defineProperty(exports, 'documentEvidenceSchema', {
@@ -682,10 +697,420 @@ Object.defineProperty(exports, 'readerFormat', {
     return readerFormat;
   }
 });
-Object.defineProperty(exports, 'sessionIdSchema', {
+return module.exports; } });
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shared-teacher.js", deps: ["./client.shared-ids.js","./client.workspace-reader-src-search.js"], factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+const require_ids = require('./client.shared-ids.js');
+const require_reader = require('./client.workspace-reader-src-search.js');
+let zod = require("zod");
+
+//#region src/shared/teacher.ts
+const MARKER_LIMIT = 6;
+const id = zod.z.string().regex(/^[a-f0-9]{16}$/u);
+const marker = zod.z.strictObject({
+	id,
+	reason: zod.z.enum([
+		"recovered",
+		"revised",
+		"corrected",
+		"interface"
+	]),
+	subject: zod.z.string().max(512),
+	seqs: zod.z.array(zod.z.int().nonnegative()).min(2).max(4),
+	quote: zod.z.string().min(1).max(2048)
+});
+const teacherEvidenceSchema = zod.z.strictObject({
+	kind: zod.z.literal("teacher"),
+	markerId: id
+});
+const TEACHER_SCHEMAS = {
+	TeacherInput: zod.z.strictObject({ sourceId: require_ids.sessionIdSchema }),
+	TeacherFrame: zod.z.discriminatedUnion("type", [
+		zod.z.strictObject({
+			type: zod.z.literal("baseline"),
+			markers: zod.z.array(marker).max(6)
+		}),
+		zod.z.strictObject({
+			type: zod.z.literal("upsert"),
+			marker
+		}),
+		zod.z.strictObject({
+			type: zod.z.literal("remove"),
+			id
+		})
+	])
+};
+const TEACHER_METHODS = { teacher: {
+	mode: "stream",
+	input: "TeacherInput",
+	result: "TeacherFrame"
+} };
+
+//#endregion
+//#region src/shared/protocol.ts
+const titleSchema = zod.z.string().max(500);
+const titleSourceSchema = zod.z.enum([
+	"excerpt",
+	"provider",
+	"user"
+]);
+const topicFacts = {
+	usedAt: zod.z.number().int().nonnegative().optional(),
+	turns: zod.z.number().int().nonnegative().optional(),
+	quote: zod.z.object({
+		excerpt: zod.z.string().max(200),
+		messageId: zod.z.string().min(1).max(200).optional(),
+		seq: zod.z.number().int().nonnegative().optional()
+	}).optional(),
+	lecture: zod.z.object({
+		scenes: zod.z.number().int().nonnegative(),
+		beats: zod.z.number().int().nonnegative()
+	}).optional()
+};
+const topicSummarySchema = zod.z.object({
+	topicId: require_ids.sessionIdSchema,
+	sourceId: require_ids.sessionIdSchema,
+	title: titleSchema,
+	titleSource: titleSourceSchema,
+	archived: zod.z.boolean(),
+	deletionPending: zod.z.literal(true).optional(),
+	createdAt: zod.z.number().int().nonnegative(),
+	updatedAt: zod.z.number().int().nonnegative(),
+	running: zod.z.boolean(),
+	attention: zod.z.boolean(),
+	modelSelectionRequired: zod.z.boolean().optional(),
+	document: zod.z.object({
+		documentId: zod.z.string().min(1).max(200),
+		title: titleSchema
+	}).optional(),
+	...topicFacts
+});
+const topicsInputSchema = zod.z.object({
+	sourceId: require_ids.sessionIdSchema,
+	includeArchived: zod.z.boolean()
+});
+const topicsFrameSchema = zod.z.discriminatedUnion("type", [
+	zod.z.object({
+		type: zod.z.literal("baseline"),
+		topics: zod.z.array(topicSummarySchema),
+		activeTopicId: require_ids.sessionIdSchema.nullable()
+	}),
+	zod.z.object({
+		type: zod.z.literal("upsert"),
+		topic: topicSummarySchema
+	}),
+	zod.z.object({
+		type: zod.z.literal("remove"),
+		topicId: require_ids.sessionIdSchema
+	}),
+	zod.z.object({
+		type: zod.z.literal("active"),
+		topicId: require_ids.sessionIdSchema.nullable()
+	})
+]);
+const chatEvidenceSchema = zod.z.object({
+	kind: zod.z.literal("chat"),
+	text: zod.z.string().min(1).max(2e4),
+	messageId: zod.z.string().min(1).max(200).optional()
+});
+const evidenceInputSchema = zod.z.discriminatedUnion("kind", [
+	chatEvidenceSchema,
+	require_reader.documentEvidenceSchema,
+	teacherEvidenceSchema
+]);
+const prepareInputSchema = zod.z.object({
+	sourceId: require_ids.sessionIdSchema,
+	target: zod.z.union([
+		zod.z.literal("active"),
+		zod.z.literal("new"),
+		zod.z.object({ topicId: require_ids.sessionIdSchema })
+	]),
+	evidence: evidenceInputSchema.optional(),
+	title: titleSchema.optional()
+});
+const prepareResultSchema = zod.z.object({
+	topicId: require_ids.sessionIdSchema,
+	created: zod.z.boolean(),
+	evidenceId: zod.z.string().min(1).max(200).optional(),
+	draft: zod.z.object({
+		quote: zod.z.string().min(1).max(2e4),
+		summary: zod.z.string().max(500).optional()
+	}).optional()
+});
+const topicInputSchema = zod.z.object({ topicId: require_ids.sessionIdSchema });
+const attachFrameSchema = zod.z.discriminatedUnion("type", [zod.z.object({
+	type: zod.z.literal("ready"),
+	topicId: require_ids.sessionIdSchema,
+	restored: zod.z.boolean()
+}), zod.z.object({
+	type: zod.z.literal("state"),
+	residency: zod.z.enum(["resident", "running"])
+})]);
+const presetIdSchema = zod.z.string().min(1).max(64).regex(/^[a-z][a-z0-9-]*$/u);
+const deliverInputSchema = zod.z.object({
+	topicId: require_ids.sessionIdSchema,
+	preset: presetIdSchema,
+	evidenceId: zod.z.string().min(1).max(200).optional(),
+	text: zod.z.string().min(1).max(2e4).optional()
+});
+const deliverResultSchema = zod.z.discriminatedUnion("accepted", [zod.z.object({
+	accepted: zod.z.literal(true),
+	requestId: zod.z.string().min(1).max(200)
+}), zod.z.object({
+	accepted: zod.z.literal(false),
+	reason: zod.z.enum([
+		"running",
+		"unavailable",
+		"unknown-preset"
+	])
+})]);
+const renameInputSchema = zod.z.object({
+	topicId: require_ids.sessionIdSchema,
+	title: titleSchema.regex(/\S/u)
+});
+const archiveInputSchema = zod.z.object({
+	topicId: require_ids.sessionIdSchema,
+	archived: zod.z.boolean()
+});
+const topicResultSchema = zod.z.object({ topic: topicSummarySchema });
+const deleteInputSchema = zod.z.object({
+	topicId: require_ids.sessionIdSchema,
+	confirm: require_ids.sessionIdSchema
+});
+const deleteResultSchema = zod.z.discriminatedUnion("deleted", [zod.z.object({ deleted: zod.z.literal(true) }), zod.z.object({
+	deleted: zod.z.literal(false),
+	state: zod.z.enum(["intact", "pending"])
+})]);
+
+//#endregion
+//#region src/shared/addresses.ts
+const HOME_TAB_KIND = "citeciter";
+const TOPIC_TAB_KIND = "citeciter-topic";
+const DOC_TAB_KIND = "citeciter-doc";
+const RESOURCE_PROTOCOL = "citeciter";
+const TOPIC_PREFIX = `dsh-resource://${RESOURCE_PROTOCOL}/topic/`;
+function topicAddress(topicId) {
+	return `${TOPIC_PREFIX}${encodeURIComponent(topicId)}`;
+}
+function parseTopicAddress(address) {
+	if (!address.startsWith(TOPIC_PREFIX)) return void 0;
+	const encoded = address.slice(TOPIC_PREFIX.length);
+	if (encoded === "" || /[/?#]/u.test(encoded)) return void 0;
+	let decoded;
+	try {
+		decoded = decodeURIComponent(encoded);
+	} catch (_malformedEscape) {
+		return;
+	}
+	return require_ids.sessionIdSchema.safeParse(decoded).success ? decoded : void 0;
+}
+const TOPIC_ADDRESS_PATTERN = `${TOPIC_PREFIX}**`;
+
+//#endregion
+Object.defineProperty(exports, 'DOC_TAB_KIND', {
   enumerable: true,
   get: function () {
-    return sessionIdSchema;
+    return DOC_TAB_KIND;
+  }
+});
+Object.defineProperty(exports, 'HOME_TAB_KIND', {
+  enumerable: true,
+  get: function () {
+    return HOME_TAB_KIND;
+  }
+});
+Object.defineProperty(exports, 'RESOURCE_PROTOCOL', {
+  enumerable: true,
+  get: function () {
+    return RESOURCE_PROTOCOL;
+  }
+});
+Object.defineProperty(exports, 'TEACHER_METHODS', {
+  enumerable: true,
+  get: function () {
+    return TEACHER_METHODS;
+  }
+});
+Object.defineProperty(exports, 'TEACHER_SCHEMAS', {
+  enumerable: true,
+  get: function () {
+    return TEACHER_SCHEMAS;
+  }
+});
+Object.defineProperty(exports, 'TOPIC_ADDRESS_PATTERN', {
+  enumerable: true,
+  get: function () {
+    return TOPIC_ADDRESS_PATTERN;
+  }
+});
+Object.defineProperty(exports, 'TOPIC_TAB_KIND', {
+  enumerable: true,
+  get: function () {
+    return TOPIC_TAB_KIND;
+  }
+});
+Object.defineProperty(exports, 'archiveInputSchema', {
+  enumerable: true,
+  get: function () {
+    return archiveInputSchema;
+  }
+});
+Object.defineProperty(exports, 'attachFrameSchema', {
+  enumerable: true,
+  get: function () {
+    return attachFrameSchema;
+  }
+});
+Object.defineProperty(exports, 'deleteInputSchema', {
+  enumerable: true,
+  get: function () {
+    return deleteInputSchema;
+  }
+});
+Object.defineProperty(exports, 'deleteResultSchema', {
+  enumerable: true,
+  get: function () {
+    return deleteResultSchema;
+  }
+});
+Object.defineProperty(exports, 'deliverInputSchema', {
+  enumerable: true,
+  get: function () {
+    return deliverInputSchema;
+  }
+});
+Object.defineProperty(exports, 'deliverResultSchema', {
+  enumerable: true,
+  get: function () {
+    return deliverResultSchema;
+  }
+});
+Object.defineProperty(exports, 'parseTopicAddress', {
+  enumerable: true,
+  get: function () {
+    return parseTopicAddress;
+  }
+});
+Object.defineProperty(exports, 'prepareInputSchema', {
+  enumerable: true,
+  get: function () {
+    return prepareInputSchema;
+  }
+});
+Object.defineProperty(exports, 'prepareResultSchema', {
+  enumerable: true,
+  get: function () {
+    return prepareResultSchema;
+  }
+});
+Object.defineProperty(exports, 'renameInputSchema', {
+  enumerable: true,
+  get: function () {
+    return renameInputSchema;
+  }
+});
+Object.defineProperty(exports, 'topicAddress', {
+  enumerable: true,
+  get: function () {
+    return topicAddress;
+  }
+});
+Object.defineProperty(exports, 'topicInputSchema', {
+  enumerable: true,
+  get: function () {
+    return topicInputSchema;
+  }
+});
+Object.defineProperty(exports, 'topicResultSchema', {
+  enumerable: true,
+  get: function () {
+    return topicResultSchema;
+  }
+});
+Object.defineProperty(exports, 'topicsFrameSchema', {
+  enumerable: true,
+  get: function () {
+    return topicsFrameSchema;
+  }
+});
+Object.defineProperty(exports, 'topicsInputSchema', {
+  enumerable: true,
+  get: function () {
+    return topicsInputSchema;
+  }
+});
+return module.exports; } });
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-drafts.js", factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+//#region src/client/drafts.ts
+const KEY = "citeciter.draft.v1.";
+const LIMIT = 128;
+const PREVIEW = 80;
+function draftMarker(input) {
+	const text = input.draft.trim();
+	if (text !== "") return text.slice(0, PREVIEW).replace(/[\uD800-\uDBFF]$/u, "").replace(/\s+/gu, " ");
+	return input.attachmentIds.length === 0 && input.occurrences.length === 0 && input.phase === "plain" ? null : "";
+}
+function reusableTopic(rows, markers) {
+	return rows.find((row) => row.topicId.startsWith("session-") && !row.archived && !row.attention && !row.running && row.turns === 0 && row.quote === void 0 && row.document === void 0 && row.lecture === void 0 && row.titleSource === "excerpt" && !row.title.trim() && markers.get(row.topicId) === null)?.topicId;
+}
+function createDraftIndex(storage) {
+	const previews = /* @__PURE__ */ new Map();
+	const listeners = /* @__PURE__ */ new Set();
+	const get = (id) => {
+		if (!storage) return previews.get(id);
+		try {
+			const flag = storage.getItem(KEY + id);
+			if (flag === "empty") return null;
+			if (flag === "draft") return previews.get(id) ?? "";
+		} catch (_storageUnavailable) {}
+	};
+	let reader = { get };
+	return {
+		state: {
+			getSnapshot: () => reader,
+			subscribe(listener) {
+				listeners.add(listener);
+				return () => {
+					listeners.delete(listener);
+				};
+			}
+		},
+		note(topicId, marker) {
+			if (marker !== void 0 && previews.get(topicId) === marker && get(topicId) === marker) return;
+			previews.delete(topicId);
+			if (marker !== void 0 && (!storage || marker !== null)) previews.set(topicId, marker);
+			if (previews.size > LIMIT) previews.delete(previews.keys().next().value);
+			try {
+				if (marker === void 0) storage?.removeItem(KEY + topicId);
+				else {
+					const flag = marker === null ? "empty" : "draft";
+					if (storage && storage.getItem(KEY + topicId) !== flag) storage.setItem(KEY + topicId, flag);
+				}
+			} catch (_storageUnavailable) {}
+			reader = { get };
+			for (const listener of listeners) listener();
+		}
+	};
+}
+
+//#endregion
+Object.defineProperty(exports, 'createDraftIndex', {
+  enumerable: true,
+  get: function () {
+    return createDraftIndex;
+  }
+});
+Object.defineProperty(exports, 'draftMarker', {
+  enumerable: true,
+  get: function () {
+    return draftMarker;
+  }
+});
+Object.defineProperty(exports, 'reusableTopic', {
+  enumerable: true,
+  get: function () {
+    return reusableTopic;
   }
 });
 return module.exports; } });
@@ -699,6 +1124,7 @@ const DEFAULT_SETTINGS = Object.freeze({
 	boardAutoOpen: true,
 	boardCaptions: true,
 	boardVoice: false,
+	boardCheckTimeout: 30,
 	boardSpeed: 1,
 	boardMotion: "full",
 	teacherMarkers: false,
@@ -759,6 +1185,7 @@ function readSettings(value) {
 		boardAutoOpen: field(source, "boardAutoOpen", isBoolean, DEFAULT_SETTINGS.boardAutoOpen),
 		boardCaptions: field(source, "boardCaptions", isBoolean, DEFAULT_SETTINGS.boardCaptions),
 		boardVoice: field(source, "boardVoice", isBoolean, DEFAULT_SETTINGS.boardVoice),
+		boardCheckTimeout: source.boardCheckTimeout === 0 || source.boardCheckTimeout === 15 || source.boardCheckTimeout === 60 ? source.boardCheckTimeout : DEFAULT_SETTINGS.boardCheckTimeout,
 		boardSpeed: speed >= .5 && speed <= 2 ? speed : DEFAULT_SETTINGS.boardSpeed,
 		boardMotion: source.boardMotion === "reduced" ? "reduced" : "full",
 		teacherMarkers: field(source, "teacherMarkers", isBoolean, DEFAULT_SETTINGS.teacherMarkers),
@@ -794,25 +1221,19 @@ function replyText(nodes, messageId) {
 		}
 	}
 }
-function relativeAge(now, then) {
-	const minutes = Math.max(0, Math.floor((now - then) / 6e4));
-	if (minutes < 1) return {
-		key: "time.now",
-		count: 0
-	};
-	if (minutes < 60) return {
-		key: "time.minutes",
-		count: minutes
-	};
-	const hours = Math.floor(minutes / 60);
-	if (hours < 24) return {
-		key: "time.hours",
-		count: hours
-	};
-	return {
-		key: "time.days",
-		count: Math.floor(hours / 24)
-	};
+function attributedQuote(title, text, time) {
+	const pad = (value) => String(value).padStart(2, "0");
+	const date = `${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
+	return `Citer · ${title.trim().replace(/\s+/gu, " ")} · ${date}\n${text}`;
+}
+function messageAt(nodes, seq) {
+	for (const node of nodes) {
+		const entry = node;
+		const data = entry.data;
+		const final = data?.closing?.finalNode ?? data?.finalNode;
+		if (final?.seq === seq) return final.messageId;
+		if (data?.messageId !== void 0 && (data.seq ?? entry.anchorSeq) === seq) return data.messageId;
+	}
 }
 function topicStatus(topic) {
 	if (topic.attention) return "attention";
@@ -846,10 +1267,22 @@ Object.defineProperty(exports, 'askRoute', {
     return askRoute;
   }
 });
+Object.defineProperty(exports, 'attributedQuote', {
+  enumerable: true,
+  get: function () {
+    return attributedQuote;
+  }
+});
 Object.defineProperty(exports, 'isTopicSession', {
   enumerable: true,
   get: function () {
     return isTopicSession;
+  }
+});
+Object.defineProperty(exports, 'messageAt', {
+  enumerable: true,
+  get: function () {
+    return messageAt;
   }
 });
 Object.defineProperty(exports, 'nextPresetId', {
@@ -868,12 +1301,6 @@ Object.defineProperty(exports, 'readSettings', {
   enumerable: true,
   get: function () {
     return readSettings;
-  }
-});
-Object.defineProperty(exports, 'relativeAge', {
-  enumerable: true,
-  get: function () {
-    return relativeAge;
   }
 });
 Object.defineProperty(exports, 'replyText', {
@@ -910,6 +1337,118 @@ Object.defineProperty(exports, 'failureText', {
   enumerable: true,
   get: function () {
     return failureText;
+  }
+});
+return module.exports; } });
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-ui-icons.js", factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+let react_jsx_runtime = require("react/jsx-runtime");
+
+//#region src/client/ui/icons.tsx
+function Glyph({ children }) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
+		viewBox: "0 0 16 16",
+		width: "16",
+		height: "16",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "1.3",
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": "true",
+		focusable: "false",
+		children
+	});
+}
+function CiterIcon({ size = 16, className }) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
+		viewBox: "0 0 24 24",
+		width: size,
+		height: size,
+		className,
+		"aria-hidden": "true",
+		focusable: "false",
+		fill: "var(--dsw-alias-state-business-primary)",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
+			width: "24",
+			height: "24",
+			rx: "6.5",
+			opacity: ".14"
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M5 8.8C5 7.8 5.8 7 6.8 7h2.5c1 0 1.8.8 1.8 1.8v2.7c0 3-1.8 5-4.5 5.8l-.8-1.7c1.8-.8 2.6-1.5 2.8-2.8H6.8c-1 0-1.8-.8-1.8-1.8zM13 8.8c0-1 .8-1.8 1.8-1.8h2.5c1 0 1.8.8 1.8 1.8v2.7c0 3-1.8 5-4.5 5.8l-.8-1.7c1.8-.8 2.6-1.5 2.8-2.8h-1.8c-1 0-1.8-.8-1.8-1.8z" })]
+	});
+}
+function ExplainIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 3 1.8 6 8 9l6.2-3L8 3Z" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M4.4 7.3v3.1c0 .9 1.6 1.9 3.6 1.9s3.6-1 3.6-1.9V7.3M14.2 6v3.4" })] });
+}
+function SendBackIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M6 4.2 2.8 7.4 6 10.6" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M3 7.4h6.6a3.6 3.6 0 0 1 3.6 3.6v1" })] });
+}
+function ChevronDownIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "m4.5 6.2 3.5 3.6 3.5-3.6" }) });
+}
+function PlusIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 3.2v9.6M3.2 8h9.6" }) });
+}
+function BookIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 4.4C6.8 3.5 5 3.1 2.6 3.2v8.9c2.4-.1 4.2.3 5.4 1.2 1.2-.9 3-1.3 5.4-1.2V3.2C11 3.1 9.2 3.5 8 4.4Z" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 4.4v8.9" })] });
+}
+function BoardIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
+		x: "2.2",
+		y: "2.8",
+		width: "11.6",
+		height: "7.6",
+		rx: "1.2"
+	}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 10.4v1.4M5.4 13.4 8 11.8l2.6 1.6" })] });
+}
+
+//#endregion
+Object.defineProperty(exports, 'BoardIcon', {
+  enumerable: true,
+  get: function () {
+    return BoardIcon;
+  }
+});
+Object.defineProperty(exports, 'BookIcon', {
+  enumerable: true,
+  get: function () {
+    return BookIcon;
+  }
+});
+Object.defineProperty(exports, 'ChevronDownIcon', {
+  enumerable: true,
+  get: function () {
+    return ChevronDownIcon;
+  }
+});
+Object.defineProperty(exports, 'CiterIcon', {
+  enumerable: true,
+  get: function () {
+    return CiterIcon;
+  }
+});
+Object.defineProperty(exports, 'ExplainIcon', {
+  enumerable: true,
+  get: function () {
+    return ExplainIcon;
+  }
+});
+Object.defineProperty(exports, 'Glyph', {
+  enumerable: true,
+  get: function () {
+    return Glyph;
+  }
+});
+Object.defineProperty(exports, 'PlusIcon', {
+  enumerable: true,
+  get: function () {
+    return PlusIcon;
+  }
+});
+Object.defineProperty(exports, 'SendBackIcon', {
+  enumerable: true,
+  get: function () {
+    return SendBackIcon;
   }
 });
 return module.exports; } });
@@ -1229,321 +1768,488 @@ Object.defineProperty(exports, 'TextInput', {
     return TextInput;
   }
 });
+Object.defineProperty(exports, 'Tooltip', {
+  enumerable: true,
+  get: function () {
+    return Tooltip;
+  }
+});
 return module.exports; },
 meta: () => ({ stylesheets: {
   "src/client/ui/controls.module.css": { text: (context) => `.nfzfKW_button{box-sizing:border-box;border-radius:var(--dsw-radius-md);height:36px;color:var(--dsw-alias-label-primary);font:inherit;white-space:nowrap;cursor:pointer;background:0 0;border:none;justify-content:center;align-items:center;gap:4px;padding:0 14px;font-size:14px;line-height:22px;display:inline-flex}.nfzfKW_button:disabled{cursor:not-allowed;opacity:.4}.nfzfKW_small{border-radius:var(--dsw-radius-sm);height:28px;padding:0 10px;font-size:12px;line-height:18px}.nfzfKW_primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}.nfzfKW_danger{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-primary-foreground)}.nfzfKW_outline{box-shadow:inset 0 0 0 var(--dsh-hairline-width,.5px) var(--dsw-alias-border-l3)}.nfzfKW_ghost:active:not(:disabled),.nfzfKW_outline:active:not(:disabled){background:var(--dsw-alias-interactive-bg-active)}@media (hover:hover){.nfzfKW_primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}.nfzfKW_ghost:hover:not(:disabled),.nfzfKW_outline:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}.nfzfKW_glyph{flex:none;justify-content:center;align-items:center;width:16px;height:16px;display:inline-flex}.nfzfKW_glyph>svg{width:16px;height:16px}.nfzfKW_iconButton{border-radius:var(--dsw-radius-sm);width:28px;height:28px;color:var(--dsw-alias-label-secondary);cursor:pointer;background:0 0;border:none;flex:none;justify-content:center;align-items:center;padding:0;display:inline-flex}.nfzfKW_iconButton>svg{width:15px;height:15px}.nfzfKW_iconButton:disabled{cursor:not-allowed;opacity:.4}.nfzfKW_messageAction{width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px));color:var(--dsw-alias-label-tertiary);padding:6px}.nfzfKW_messageAction>svg{width:calc(15px + var(--dsh-content-font-delta,0px));height:calc(15px + var(--dsh-content-font-delta,0px))}.nfzfKW_rowAction{border-radius:var(--dsw-radius-xs);width:24px;height:24px;color:var(--dsw-alias-label-tertiary);margin:-4px}.nfzfKW_rowAction>svg{width:14px;height:14px}@media (hover:hover){.nfzfKW_iconButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.nfzfKW_rowAction:hover:not(:disabled){background:0 0}}.nfzfKW_iconButton:focus-visible,.nfzfKW_segment:focus-visible{outline-offset:-2px}.nfzfKW_input{box-sizing:border-box;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);align-items:center;min-width:0;height:32px;padding:0 8px;display:inline-flex}.nfzfKW_input:focus-within{border-color:var(--dsw-alias-state-business-primary)}.nfzfKW_input>input,.nfzfKW_input>textarea{min-width:0;color:var(--dsw-alias-label-primary);font:inherit;resize:none;background:0 0;border:none;outline:none;flex:1;padding:0;font-size:14px;line-height:22px}.nfzfKW_multiline{height:auto;padding:5px 8px}.nfzfKW_input>input::placeholder,.nfzfKW_input>textarea::placeholder{color:var(--dsw-alias-label-tertiary)}@media (pointer:coarse){.nfzfKW_input>input,.nfzfKW_input>textarea{font-size:16px}}.nfzfKW_switch{box-sizing:border-box;corner-shape:round;background:var(--dsw-alias-border-l3);cursor:pointer;border:0;border-radius:999px;flex:none;width:36px;height:20px;padding:2px;position:relative}.nfzfKW_switch[aria-checked=true]{background:var(--dsw-alias-brand-primary)}.nfzfKW_switch:disabled{cursor:default;opacity:.5}.nfzfKW_switch:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}.nfzfKW_thumb{corner-shape:round;background:var(--dsw-alias-label-primary-foreground);border-radius:50%;width:16px;height:16px;transition:transform .12s;display:block}.nfzfKW_switch[aria-checked=false] .nfzfKW_thumb{background:var(--dsw-alias-switch-thumb)}.nfzfKW_switch[aria-checked=true] .nfzfKW_thumb{transform:translate(16px)}.nfzfKW_segments{border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover);grid-auto-columns:1fr;grid-auto-flow:column;gap:2px;padding:4px;display:inline-grid;position:relative}.nfzfKW_indicator{width:calc((100% - 8px - 2px * (var(--citer-segment-count) - 1)) / var(--citer-segment-count));border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);height:calc(100% - 8px);box-shadow:var(--dsw-elevation-soft);transform:translateX(calc(var(--citer-segment-index) * (100% + 2px)));pointer-events:none;transition:transform .16s;position:absolute;top:4px;left:4px}.nfzfKW_segment{box-sizing:border-box;z-index:1;border-radius:var(--dsw-radius-sm);height:28px;color:var(--dsw-alias-label-secondary);font:inherit;white-space:nowrap;cursor:pointer;background:0 0;border:0;padding:0 12px;font-size:13px;font-weight:500;line-height:20px;transition:color .12s;position:relative}.nfzfKW_segment[aria-checked=true]{color:var(--dsw-alias-label-primary)}@media (hover:hover){.nfzfKW_segment:hover:not(:disabled){color:var(--dsw-alias-label-primary)}}.nfzfKW_tooltip{z-index:1100;box-sizing:border-box;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-tooltip-bg);width:max-content;max-width:min(320px,100vw - 24px);color:var(--dsw-alias-tooltip-label);overflow-wrap:break-word;pointer-events:none;padding:3px 7px;font-size:13px;line-height:20px;animation:.15s cubic-bezier(.4,0,.2,1) nfzfKW_citer-fade-in;position:fixed;transform:translate(-50%)}.nfzfKW_tooltip[data-side=top]{transform:translate(-50%,-100%)}.nfzfKW_dialogRoot{pointer-events:auto;z-index:1000;padding:max(24px, var(--dsh-frame-overlay-top,24px)) 24px;justify-content:center;align-items:center;display:flex;position:fixed;inset:0}.nfzfKW_mask{inset:var(--dsh-frame-chrome-top,0px) 0 0;backdrop-filter:var(--dsw-mask-blur);position:absolute}.nfzfKW_mask:after{content:"";background:var(--dsw-alias-bg-mask-1);animation:.2s cubic-bezier(.4,0,.2,1) nfzfKW_citer-fade-in;position:absolute;inset:0}.nfzfKW_dialog{box-sizing:border-box;z-index:1;border-radius:var(--dsw-radius-panel);background:var(--dsw-alias-bg-layer-2);width:min(380px,100%);max-height:100%;box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);flex-direction:column;gap:20px;padding:0 0 24px;animation:.2s cubic-bezier(.4,0,.2,1) nfzfKW_citer-fade-in;display:flex;position:relative;overflow:auto}.nfzfKW_dialog:focus{outline:none}.nfzfKW_dialogHeader{justify-content:space-between;align-items:center;gap:8px;padding:22px 24px 0;display:flex}.nfzfKW_dialogTitle{margin:0;font-size:16px;font-weight:500;line-height:24px}.nfzfKW_dialogBody{flex-direction:column;gap:12px;min-width:0;padding:0 24px;font-size:14px;line-height:22px;display:flex}.nfzfKW_dialogBody p{margin:0}.nfzfKW_dialogFooter{justify-content:flex-end;align-items:center;gap:8px;padding:0 24px;display:flex}@keyframes nfzfKW_citer-fade-in{0%{opacity:0}}@media (prefers-reduced-motion:reduce){.nfzfKW_thumb,.nfzfKW_indicator,.nfzfKW_segment{transition:none}.nfzfKW_tooltip,.nfzfKW_mask:after,.nfzfKW_dialog{animation:none}}` },
 } }) });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-ui-icons.js", factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shared-profile.js", deps: ["./client.shared-ids.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-let react_jsx_runtime = require("react/jsx-runtime");
+const require_ids = require('./client.shared-ids.js');
+let zod = require("zod");
 
-//#region src/client/ui/icons.tsx
-function Glyph({ children }) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
-		viewBox: "0 0 16 16",
-		width: "16",
-		height: "16",
-		fill: "none",
-		stroke: "currentColor",
-		strokeWidth: "1.3",
-		strokeLinecap: "round",
-		strokeLinejoin: "round",
-		"aria-hidden": "true",
-		focusable: "false",
-		children
-	});
+//#region src/shared/profile.ts
+const PROFILE_BYTES = 4096;
+const SUBJECT_BYTES = 8192;
+const profileName = zod.z.string().min(1).max(64).regex(/^[^<>:"/\\|?*\u0000-\u001f]+$/u).refine((name) => name === name.trim() && !/^\.|\.$|^(?:con|aux|nul|prn|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(name));
+const entry = zod.z.strictObject({
+	name: profileName,
+	title: zod.z.string().max(160),
+	id: zod.z.string().max(80),
+	kind: zod.z.enum(["subject", "answers"]),
+	count: zod.z.int().nonnegative(),
+	updatedAt: zod.z.number().nonnegative()
+});
+const revision = zod.z.string().max(64);
+const text = zod.z.string().max(SUBJECT_BYTES);
+const file = zod.z.strictObject({ name: profileName });
+const path = zod.z.string().max(1024);
+const PROFILE_SCHEMAS = {
+	ProfileEmpty: zod.z.strictObject({}),
+	ProfileList: zod.z.strictObject({ files: zod.z.array(entry) }),
+	ProfileVaults: zod.z.strictObject({ vaults: zod.z.array(path) }),
+	ProfileVault: zod.z.strictObject({ folder: path }),
+	ProfileFile: file,
+	ProfileBody: file.extend({
+		text,
+		revision
+	}),
+	ProfileSave: file.extend({
+		text: text.nullable(),
+		revision
+	}),
+	ProfileAnswer: zod.z.strictObject({
+		topicId: require_ids.sessionIdSchema,
+		sceneId: zod.z.string().min(1).max(512),
+		beatId: zod.z.string().min(1).max(512),
+		question: zod.z.string().min(1).max(4096),
+		answer: zod.z.string().min(1).max(4096),
+		correct: zod.z.boolean().optional()
+	}),
+	ProfileAck: zod.z.strictObject({ ok: zod.z.literal(true) })
+};
+const PROFILE_METHODS = {
+	profileList: {
+		mode: "unary",
+		input: "ProfileEmpty",
+		result: "ProfileList"
+	},
+	profileVaults: {
+		mode: "unary",
+		input: "ProfileEmpty",
+		result: "ProfileVaults"
+	},
+	profileValidateVault: {
+		mode: "unary",
+		input: "ProfileVault",
+		result: "ProfileAck"
+	},
+	profileRead: {
+		mode: "unary",
+		input: "ProfileFile",
+		result: "ProfileBody"
+	},
+	profileSave: {
+		mode: "unary",
+		input: "ProfileSave",
+		result: "ProfileBody"
+	},
+	profileAnswer: {
+		mode: "unary",
+		input: "ProfileAnswer",
+		result: "ProfileAck"
+	}
+};
+const POINT_STATES = [
+	"knows",
+	"unsure",
+	"prefers"
+];
+function pointsOf(text) {
+	const points = [];
+	const lines = text.split("\n");
+	for (let line = 0; line < lines.length; line++) {
+		const match = /^- \[([a-f0-9]{8}|[a-f0-9]{16})\] (?:(knows|unsure|prefers): )?(.+)$/u.exec(lines[line].trimEnd());
+		if (match) points.push({
+			id: match[1],
+			state: match[2] ?? "answers",
+			text: match[3],
+			line
+		});
+	}
+	return points;
 }
-function CiterIcon() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M3.2 2.8h9.6a1.4 1.4 0 0 1 1.4 1.4v6a1.4 1.4 0 0 1-1.4 1.4H8.4L5.2 13.8v-2.2h-2a1.4 1.4 0 0 1-1.4-1.4v-6a1.4 1.4 0 0 1 1.4-1.4Z" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M5.9 6v1.6M8.4 6v1.6" })] });
+function editPoint(body, point, change) {
+	const lines = body.split("\n");
+	if (change === null) lines.splice(point.line, 1);
+	else lines[point.line] = `- [${point.id}] ${change.state === "answers" ? "" : `${change.state}: `}${change.text.trim().replace(/[\r\n]+/gu, " ")}`;
+	return lines.join("\n");
 }
-function ExplainIcon() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 3 1.8 6 8 9l6.2-3L8 3Z" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M4.4 7.3v3.1c0 .9 1.6 1.9 3.6 1.9s3.6-1 3.6-1.9V7.3M14.2 6v3.4" })] });
+const FOCUS = [
+	"engineering",
+	"learning",
+	"balanced"
+];
+function readProfile(text) {
+	const body = text.replace(/\r\n?/gu, "\n");
+	const header = /^---\n[\s\S]*?\n---(?:\n|$)/u.exec(body)?.[0] ?? "";
+	const value = /^  focus: (\w+)$/mu.exec(header)?.[1];
+	return {
+		focus: FOCUS.find((entry) => entry === value),
+		background: body.slice(header.length).trim()
+	};
 }
-function SendBackIcon() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M6 4.2 2.8 7.4 6 10.6" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M3 7.4h6.6a3.6 3.6 0 0 1 3.6 3.6v1" })] });
-}
-function ChevronDownIcon() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "m4.5 6.2 3.5 3.6 3.5-3.6" }) });
-}
-function PlusIcon() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 3.2v9.6M3.2 8h9.6" }) });
-}
-function BookIcon() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 4.4C6.8 3.5 5 3.1 2.6 3.2v8.9c2.4-.1 4.2.3 5.4 1.2 1.2-.9 3-1.3 5.4-1.2V3.2C11 3.1 9.2 3.5 8 4.4Z" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 4.4v8.9" })] });
-}
-function BoardIcon() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
-		x: "2.2",
-		y: "2.8",
-		width: "11.6",
-		height: "7.6",
-		rx: "1.2"
-	}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 10.4v1.4M5.4 13.4 8 11.8l2.6 1.6" })] });
+function markdown(name, type, body, focus, id) {
+	const description = {
+		profile: "Learner background and subjects",
+		subject: "Learning notes",
+		answers: "Pending board answers"
+	}[type];
+	return [
+		"---",
+		`name: ${JSON.stringify(name)}`,
+		`description: ${description}`,
+		"metadata:",
+		`  type: ${type}`,
+		...id ? [`  id: ${id}`] : [],
+		...focus ? [`  focus: ${focus}`] : [],
+		"---",
+		"",
+		body.trim()
+	].join("\n").trimEnd() + "\n";
 }
 
 //#endregion
-Object.defineProperty(exports, 'BoardIcon', {
+Object.defineProperty(exports, 'FOCUS', {
   enumerable: true,
   get: function () {
-    return BoardIcon;
+    return FOCUS;
   }
 });
-Object.defineProperty(exports, 'BookIcon', {
+Object.defineProperty(exports, 'POINT_STATES', {
   enumerable: true,
   get: function () {
-    return BookIcon;
+    return POINT_STATES;
   }
 });
-Object.defineProperty(exports, 'ChevronDownIcon', {
+Object.defineProperty(exports, 'PROFILE_BYTES', {
   enumerable: true,
   get: function () {
-    return ChevronDownIcon;
+    return PROFILE_BYTES;
   }
 });
-Object.defineProperty(exports, 'CiterIcon', {
+Object.defineProperty(exports, 'PROFILE_METHODS', {
   enumerable: true,
   get: function () {
-    return CiterIcon;
+    return PROFILE_METHODS;
   }
 });
-Object.defineProperty(exports, 'ExplainIcon', {
+Object.defineProperty(exports, 'PROFILE_SCHEMAS', {
   enumerable: true,
   get: function () {
-    return ExplainIcon;
+    return PROFILE_SCHEMAS;
   }
 });
-Object.defineProperty(exports, 'PlusIcon', {
+Object.defineProperty(exports, 'SUBJECT_BYTES', {
   enumerable: true,
   get: function () {
-    return PlusIcon;
+    return SUBJECT_BYTES;
   }
 });
-Object.defineProperty(exports, 'SendBackIcon', {
+Object.defineProperty(exports, 'editPoint', {
   enumerable: true,
   get: function () {
-    return SendBackIcon;
+    return editPoint;
+  }
+});
+Object.defineProperty(exports, 'markdown', {
+  enumerable: true,
+  get: function () {
+    return markdown;
+  }
+});
+Object.defineProperty(exports, 'pointsOf', {
+  enumerable: true,
+  get: function () {
+    return pointsOf;
+  }
+});
+Object.defineProperty(exports, 'readProfile', {
+  enumerable: true,
+  get: function () {
+    return readProfile;
   }
 });
 return module.exports; } });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.client-model.js","./client.client-streams.js","./client.client-ui-controls.module.css.js","./client.client-ui-icons.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-profile-index.js", deps: ["./client.client-ui-controls.module.css.js","./client.shared-profile.js"], factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+const require_controls = require('./client.client-ui-controls.module.css.js');
+const require_profile = require('./client.shared-profile.js');
+let react = require("react");
+let _deepseek_ai_dsh_client_store = require("@deepseek-ai/dsh-client-store");
+let react_jsx_runtime = require("react/jsx-runtime");
+
+//#region src/client/profile/index.tsx
+function createProfile(ctx) {
+	const state = (0, _deepseek_ai_dsh_client_store.createSnapshotStore)({
+		editing: false,
+		error: false
+	});
+	let latest = 0;
+	let folder = () => "";
+	let connect = (_path) => Promise.resolve(false);
+	ctx.inject(["configForms"], (scope) => {
+		const form = scope.configForms.get("citeciter");
+		folder = () => {
+			const value = form.getSnapshot().value?.obsidianVault;
+			return typeof value === "string" ? value : "";
+		};
+		connect = (path) => form.set("obsidianVault", path);
+	});
+	const read = async (name) => {
+		const result = await ctx.remote.citeciter.profileRead({ name });
+		if (!result.ok) throw new Error(result.error.message);
+		return result.value;
+	};
+	const load = async () => {
+		const request = ++latest;
+		try {
+			const main = await read("profile");
+			if (request === latest) state.set({
+				...state.getSnapshot(),
+				main,
+				error: false
+			});
+		} catch (_loadFailed) {
+			if (request === latest) state.set({
+				...state.getSnapshot(),
+				error: true
+			});
+		}
+	};
+	return {
+		state,
+		read,
+		load,
+		open() {
+			state.set({
+				...state.getSnapshot(),
+				editing: true
+			});
+			load();
+		},
+		close() {
+			state.set({
+				...state.getSnapshot(),
+				editing: false
+			});
+		},
+		async list() {
+			const result = await ctx.remote.citeciter.profileList({});
+			if (!result.ok) throw new Error(result.error.message);
+			return result.value.files;
+		},
+		async save(file) {
+			const result = await ctx.remote.citeciter.profileSave(file);
+			if (!result.ok) throw new Error(result.error.message);
+			if (file.name === "profile") {
+				++latest;
+				state.set({
+					...state.getSnapshot(),
+					main: result.value,
+					error: false
+				});
+			} else await load();
+			return result.value;
+		},
+		async vaults() {
+			const result = await ctx.remote.citeciter.profileVaults({});
+			return {
+				choices: result.ok ? result.value.vaults : [],
+				folder: folder()
+			};
+		},
+		async connect(path) {
+			if (path && !(await ctx.remote.citeciter.profileValidateVault({ folder: path })).ok) return false;
+			return connect(path);
+		}
+	};
+}
+const Editor = (0, react.lazy)(() => require.async("./client.editor.js", { deps: ["./client.client-ui-controls.module.css.js","./client.shared-ids.js","./client.shared-profile.js"] }));
+function Profile({ profile, t, settings }) {
+	const state = (0, react.useSyncExternalStore)(profile.state.subscribe, profile.state.getSnapshot);
+	(0, react.useEffect)(() => {
+		profile.load();
+	}, [profile]);
+	if (state.error) return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+		role: "alert",
+		children: [
+			t("profile.loadError"),
+			" ",
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+				size: "sm",
+				onClick: () => {
+					profile.load();
+				},
+				children: t("profile.retry")
+			})
+		]
+	});
+	if (!state.main) return null;
+	const first = !settings && !state.editing;
+	if (first && require_profile.readProfile(state.main.text).focus) return null;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+		fallback: null,
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Editor, {
+			profile,
+			t,
+			main: state.main,
+			first,
+			settings
+		})
+	});
+}
+function FocusCard(props) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Profile, {
+		...props,
+		settings: false
+	});
+}
+function ProfileSettings(props) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Profile, {
+		...props,
+		settings: true
+	});
+}
+
+//#endregion
+Object.defineProperty(exports, 'FocusCard', {
+  enumerable: true,
+  get: function () {
+    return FocusCard;
+  }
+});
+Object.defineProperty(exports, 'ProfileSettings', {
+  enumerable: true,
+  get: function () {
+    return ProfileSettings;
+  }
+});
+Object.defineProperty(exports, 'createProfile', {
+  enumerable: true,
+  get: function () {
+    return createProfile;
+  }
+});
+return module.exports; } });
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-drafts.js","./client.client-model.js","./client.client-streams.js","./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.shared-profile.js","./client.client-profile-index.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
-const require_reader = require('./client.shared-ids.js');
+const require_ids = require('./client.shared-ids.js');
 const require_model = require('./client.workspace-reader-src-model.js');
+const require_reader = require('./client.workspace-reader-src-search.js');
+const require_addresses = require('./client.shared-teacher.js');
+const require_drafts = require('./client.client-drafts.js');
 const require_model$1 = require('./client.client-model.js');
 const require_streams = require('./client.client-streams.js');
-const require_controls = require('./client.client-ui-controls.module.css.js');
 const require_icons = require('./client.client-ui-icons.js');
+const require_controls = require('./client.client-ui-controls.module.css.js');
+const require_profile = require('./client.shared-profile.js');
+const require_profile$1 = require('./client.client-profile-index.js');
 let zod = require("zod");
 let react = require("react");
-let react_jsx_runtime = require("react/jsx-runtime");
 let _deepseek_ai_dsh_client_store = require("@deepseek-ai/dsh-client-store");
-require("@deepseek-ai/cordis");
+let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region src/shared/teacher.ts
-const MARKER_LIMIT = 6;
-const id$1 = zod.z.string().regex(/^[a-f0-9]{16}$/u);
-const marker = zod.z.strictObject({
-	id: id$1,
-	reason: zod.z.enum([
-		"recovered",
-		"revised",
-		"corrected",
-		"interface"
-	]),
-	subject: zod.z.string().max(512),
-	seqs: zod.z.array(zod.z.int().nonnegative()).min(2).max(4),
-	quote: zod.z.string().min(1).max(2048)
-});
-const teacherEvidenceSchema = zod.z.strictObject({
-	kind: zod.z.literal("teacher"),
-	markerId: id$1
-});
-const TEACHER_SCHEMAS = {
-	TeacherInput: zod.z.strictObject({ sourceId: require_reader.sessionIdSchema }),
-	TeacherFrame: zod.z.discriminatedUnion("type", [
-		zod.z.strictObject({
-			type: zod.z.literal("baseline"),
-			markers: zod.z.array(marker).max(6)
-		}),
-		zod.z.strictObject({
-			type: zod.z.literal("upsert"),
-			marker
-		}),
-		zod.z.strictObject({
-			type: zod.z.literal("remove"),
-			id: id$1
-		})
-	])
-};
-const TEACHER_METHODS = { teacher: {
-	mode: "stream",
-	input: "TeacherInput",
-	result: "TeacherFrame"
-} };
-
-//#endregion
-//#region src/shared/protocol.ts
-const titleSchema = zod.z.string().max(500);
-const titleSourceSchema = zod.z.enum([
-	"excerpt",
-	"provider",
-	"user"
-]);
-const topicSummarySchema = zod.z.object({
-	topicId: require_reader.sessionIdSchema,
-	sourceId: require_reader.sessionIdSchema,
-	title: titleSchema,
-	titleSource: titleSourceSchema,
-	archived: zod.z.boolean(),
-	createdAt: zod.z.number().int().nonnegative(),
-	updatedAt: zod.z.number().int().nonnegative(),
-	running: zod.z.boolean(),
-	attention: zod.z.boolean(),
-	modelSelectionRequired: zod.z.boolean().optional(),
-	document: zod.z.object({
-		documentId: zod.z.string().min(1).max(200),
-		title: titleSchema
-	}).optional(),
-	lecture: zod.z.object({
-		scenes: zod.z.number().int().nonnegative(),
-		beats: zod.z.number().int().nonnegative()
-	}).optional()
-});
-const topicsInputSchema = zod.z.object({
-	sourceId: require_reader.sessionIdSchema,
-	includeArchived: zod.z.boolean()
-});
-const topicsFrameSchema = zod.z.discriminatedUnion("type", [
-	zod.z.object({
-		type: zod.z.literal("baseline"),
-		topics: zod.z.array(topicSummarySchema),
-		activeTopicId: require_reader.sessionIdSchema.nullable()
-	}),
-	zod.z.object({
-		type: zod.z.literal("upsert"),
-		topic: topicSummarySchema
-	}),
-	zod.z.object({
-		type: zod.z.literal("remove"),
-		topicId: require_reader.sessionIdSchema
-	}),
-	zod.z.object({
-		type: zod.z.literal("active"),
-		topicId: require_reader.sessionIdSchema.nullable()
-	})
-]);
-const chatEvidenceSchema = zod.z.object({
-	kind: zod.z.literal("chat"),
-	text: zod.z.string().min(1).max(2e4),
-	messageId: zod.z.string().min(1).max(200).optional()
-});
-const evidenceInputSchema = zod.z.discriminatedUnion("kind", [
-	chatEvidenceSchema,
-	require_reader.documentEvidenceSchema,
-	teacherEvidenceSchema
-]);
-const prepareInputSchema = zod.z.object({
-	sourceId: require_reader.sessionIdSchema,
-	target: zod.z.union([
-		zod.z.literal("active"),
-		zod.z.literal("new"),
-		zod.z.object({ topicId: require_reader.sessionIdSchema })
-	]),
-	evidence: evidenceInputSchema.optional(),
-	title: titleSchema.optional()
-});
-const prepareResultSchema = zod.z.object({
-	topicId: require_reader.sessionIdSchema,
-	created: zod.z.boolean(),
-	evidenceId: zod.z.string().min(1).max(200).optional(),
-	draft: zod.z.object({
-		quote: zod.z.string().min(1).max(2e4),
-		summary: zod.z.string().max(500).optional()
-	}).optional()
-});
-const topicInputSchema = zod.z.object({ topicId: require_reader.sessionIdSchema });
-const attachFrameSchema = zod.z.discriminatedUnion("type", [zod.z.object({
-	type: zod.z.literal("ready"),
-	topicId: require_reader.sessionIdSchema,
-	restored: zod.z.boolean()
-}), zod.z.object({
-	type: zod.z.literal("state"),
-	residency: zod.z.enum(["resident", "running"])
-})]);
-const presetIdSchema = zod.z.string().min(1).max(64).regex(/^[a-z][a-z0-9-]*$/u);
-const deliverInputSchema = zod.z.object({
-	topicId: require_reader.sessionIdSchema,
-	preset: presetIdSchema,
-	evidenceId: zod.z.string().min(1).max(200).optional(),
-	text: zod.z.string().min(1).max(2e4).optional()
-});
-const deliverResultSchema = zod.z.discriminatedUnion("accepted", [zod.z.object({
-	accepted: zod.z.literal(true),
-	requestId: zod.z.string().min(1).max(200)
-}), zod.z.object({
-	accepted: zod.z.literal(false),
-	reason: zod.z.enum([
-		"running",
-		"unavailable",
-		"unknown-preset"
-	])
-})]);
-const renameInputSchema = zod.z.object({
-	topicId: require_reader.sessionIdSchema,
-	title: titleSchema.regex(/\S/u)
-});
-const archiveInputSchema = zod.z.object({
-	topicId: require_reader.sessionIdSchema,
-	archived: zod.z.boolean()
-});
-const topicResultSchema = zod.z.object({ topic: topicSummarySchema });
-const deleteInputSchema = zod.z.object({
-	topicId: require_reader.sessionIdSchema,
-	confirm: require_reader.sessionIdSchema
-});
-const deleteResultSchema = zod.z.object({ deleted: zod.z.literal(true) });
-
-//#endregion
-//#region src/shared/addresses.ts
-const HOME_TAB_KIND = "citeciter";
-const TOPIC_TAB_KIND = "citeciter-topic";
-const DOC_TAB_KIND = "citeciter-doc";
-const RESOURCE_PROTOCOL = "citeciter";
-const TOPIC_PREFIX = `dsh-resource://${RESOURCE_PROTOCOL}/topic/`;
-function topicAddress(topicId) {
-	return `${TOPIC_PREFIX}${encodeURIComponent(topicId)}`;
-}
-function parseTopicAddress(address) {
-	if (!address.startsWith(TOPIC_PREFIX)) return void 0;
-	const encoded = address.slice(TOPIC_PREFIX.length);
-	if (encoded === "" || /[/?#]/u.test(encoded)) return void 0;
-	let decoded;
-	try {
-		decoded = decodeURIComponent(encoded);
-	} catch (_malformedEscape) {
-		return;
+//#region src/client/workspace.ts
+var Selection = class {
+	#listeners = /* @__PURE__ */ new Set();
+	#held;
+	getSnapshot = () => this.#held?.topicId;
+	signal(topicId) {
+		return this.#held?.topicId === topicId ? this.#held.owner.signal : void 0;
 	}
-	return require_reader.sessionIdSchema.safeParse(decoded).success ? decoded : void 0;
+	subscribe = (listener) => {
+		this.#listeners.add(listener);
+		return () => {
+			this.#listeners.delete(listener);
+		};
+	};
+	select(topicId, pin) {
+		if (this.#held?.topicId === topicId) return;
+		const owner = new AbortController();
+		pin(require_addresses.topicAddress(topicId), owner.signal);
+		this.#held?.owner.abort();
+		this.#held = {
+			topicId,
+			owner
+		};
+		for (const listener of this.#listeners) listener();
+	}
+	clear(only) {
+		if (this.#held === void 0 || only !== void 0 && this.#held.topicId !== only) return;
+		this.#held.owner.abort();
+		this.#held = void 0;
+		for (const listener of this.#listeners) listener();
+	}
+};
+function createWorkspaces(ctx) {
+	const selections = /* @__PURE__ */ new Map();
+	const { openTabs } = ctx.sidebarRight;
+	const isOpen = (sourceId) => openTabs.getSnapshot().some((tab) => tab.kind === "citeciter" && tab.sessionId === sourceId);
+	const get = (sourceId) => {
+		let selection = selections.get(sourceId);
+		if (selection === void 0) selections.set(sourceId, selection = new Selection());
+		return selection;
+	};
+	const select = (sourceId, topicId) => {
+		get(sourceId).select(topicId, (address, signal) => {
+			ctx.resources.pin(address, signal);
+		});
+	};
+	ctx.effect(() => {
+		const unsubscribe = openTabs.subscribe(() => {
+			for (const [sourceId, selection] of selections) if (!isOpen(sourceId)) selection.clear();
+		});
+		return () => {
+			unsubscribe();
+			for (const selection of selections.values()) selection.clear();
+			selections.clear();
+		};
+	}, "citeciter: workspace Topic pins");
+	return {
+		get,
+		select,
+		isOpen,
+		show(sourceId, topicId) {
+			const source = sourceId;
+			const existing = ctx.sidebarRight.tabsIn(source).find((tab) => tab.kind === require_addresses.HOME_TAB_KIND);
+			if (existing !== void 0 && ctx.sidebarRight.mounted.getSnapshot() === source) {
+				if (!ctx.sidebarRight.isExpanded()) ctx.sidebarRight.toggleExpanded();
+				ctx.sidebarRight.focus(existing.id);
+			} else ctx.sidebarRight.openTabIn(source, require_addresses.HOME_TAB_KIND);
+			if (!ctx.sidebarRight.tabsIn(source).some((tab) => tab.kind === "citeciter")) return;
+			if (topicId === void 0) get(source).clear();
+			else select(source, topicId);
+		}
+	};
 }
-const TOPIC_ADDRESS_PATTERN = `${TOPIC_PREFIX}**`;
 
 //#endregion
 //#region src/client/controller.ts
-function resourceLive(ctx, address) {
+function resourceLive(ctx, address, signal) {
+	if (signal.aborted) return Promise.resolve(false);
 	const source = ctx.resources.source(address);
 	return new Promise((resolve) => {
 		let unsubscribe;
 		let settled = false;
 		const check = () => {
 			const { status } = source.getSnapshot();
-			if (status === "loading" || settled) return;
+			if (settled || !signal.aborted && status === "loading") return;
 			settled = true;
+			signal.removeEventListener("abort", check);
 			unsubscribe?.();
-			resolve(status === "live");
+			resolve(!signal.aborted && status === "live");
 		};
+		signal.addEventListener("abort", check, { once: true });
 		unsubscribe = source.subscribe(check);
-		check();
+		if (settled) unsubscribe();
+		else check();
 	});
 }
 function releaseWhenShared(ctx, reference) {
@@ -1559,20 +2265,36 @@ function releaseWhenShared(ctx, reference) {
 	});
 	check();
 }
-function createController(ctx, t, config) {
+function createController(ctx, t, config, catalog, drafts = require_drafts.createDraftIndex()) {
 	const notify = (text, success = false) => {
 		ctx.contextMenus.notify(text, success);
 	};
 	const failed = (error) => {
 		notify(t("notice.actionFailed", { message: require_streams.failureText(error) }));
 	};
-	const openTopic = (sourceId, topicId) => {
-		ctx.sidebarRight.openResourceIn(sourceId, topicAddress(topicId), { kind: TOPIC_TAB_KIND });
+	const workspace = createWorkspaces(ctx);
+	const rowOf = (sourceId, topicId) => catalog.get(sourceId).getSnapshot().topics.topics.find((row) => row.topicId === topicId);
+	const observeDraft = (sourceId, topicId, marker, edited) => {
+		const row = rowOf(sourceId, topicId);
+		if (row === void 0) return;
+		drafts.note(topicId, row.turns === 0 && !row.archived && !row.running ? marker : void 0);
+		if (edited) activate(sourceId, topicId);
 	};
 	const bindTopic = async (sourceId, topicId) => {
-		openTopic(sourceId, topicId);
-		if (!await resourceLive(ctx, topicAddress(topicId))) return void 0;
+		workspace.show(sourceId, topicId);
+		const signal = workspace.get(sourceId).signal(topicId);
+		if (signal === void 0 || !await resourceLive(ctx, require_addresses.topicAddress(topicId), signal) || signal.aborted) return void 0;
 		return ctx.sessions.binding(topicId);
+	};
+	const appendPrompt = (binding, prompt) => {
+		try {
+			return ctx.conversation.input.requestDraftInitialization(binding, {
+				prompt,
+				whenDraftExists: "append"
+			}) === "applied";
+		} catch (_staleGeneration) {
+			return false;
+		}
 	};
 	const draft = async (request) => {
 		const quoted = request.quote.trim() !== "";
@@ -1595,32 +2317,40 @@ function createController(ctx, t, config) {
 			...rest,
 			appearance
 		}));
-		if (prompt !== "") {
-			let outcome;
-			try {
-				outcome = ctx.conversation.input.requestDraftInitialization(binding, {
-					prompt,
-					whenDraftExists: "append"
-				});
-			} catch (_staleGeneration) {
-				outcome = "blocked";
-			}
-			if (!quoted && outcome === "blocked") return {
-				ok: false,
-				reason: "refused"
-			};
-		}
+		if (prompt !== "" && !appendPrompt(binding, prompt) && !quoted) return {
+			ok: false,
+			reason: "refused"
+		};
 		input.focus();
 		return { ok: true };
 	};
 	const prepare = async (input) => {
 		try {
-			const result = await ctx.remote.citeciter.prepare(input);
+			const reuse = input.target === "new" ? require_drafts.reusableTopic(catalog.get(input.sourceId).getSnapshot().topics.topics, drafts.state.getSnapshot()) : void 0;
+			let target = input.target;
+			if (reuse !== void 0) {
+				const binding = await bindTopic(input.sourceId, reuse);
+				if (binding === void 0) return void 0;
+				const marker = require_drafts.draftMarker(ctx.conversation.input.for(binding.ctx).state.getSnapshot());
+				const row = rowOf(input.sourceId, reuse);
+				if (marker !== null) observeDraft(input.sourceId, reuse, marker);
+				else if (row && require_drafts.reusableTopic([row], drafts.state.getSnapshot()) === reuse) target = { topicId: reuse };
+			}
+			const result = await ctx.remote.citeciter.prepare({
+				...input,
+				target
+			});
 			if (result.ok) return result.value;
 			notify(t("notice.prepareFailed", { message: result.error.message }));
 		} catch (error) {
 			notify(t("notice.prepareFailed", { message: require_streams.failureText(error) }));
 		}
+	};
+	const activate = (sourceId, topicId) => {
+		if (catalog.get(sourceId).getSnapshot().topics.activeTopicId !== topicId && !rowOf(sourceId, topicId)?.archived) prepare({
+			sourceId,
+			target: { topicId }
+		});
 	};
 	const defaults = () => [
 		{
@@ -1644,9 +2374,29 @@ function createController(ctx, t, config) {
 	];
 	return {
 		notify,
-		openTopic,
+		workspace,
+		drafts,
+		observeDraft,
+		openTopic(sourceId, topicId) {
+			activate(sourceId, topicId);
+			workspace.show(sourceId, topicId);
+		},
 		openHome(sourceId) {
-			ctx.sidebarRight.openTabIn(sourceId, HOME_TAB_KIND);
+			workspace.show(sourceId);
+		},
+		openSeparate(sourceId, topicId) {
+			activate(sourceId, topicId);
+			ctx.sidebarRight.openResourceIn(sourceId, require_addresses.topicAddress(topicId), {
+				kind: require_addresses.TOPIC_TAB_KIND,
+				preferNewPane: true
+			});
+			workspace.get(sourceId).clear(topicId);
+		},
+		starter(topicId, prompt) {
+			const binding = ctx.sessions.binding(topicId);
+			if (binding === void 0) return notify(t("notice.unavailable"));
+			if (!appendPrompt(binding, prompt)) return notify(t("notice.refused"));
+			ctx.conversation.input.for(binding.ctx).focus();
 		},
 		draft,
 		async ask(request) {
@@ -1668,7 +2418,7 @@ function createController(ctx, t, config) {
 			const { topicId } = prepared;
 			const preset = request.preset;
 			if (preset?.delivery === "send") {
-				openTopic(route.sourceId, topicId);
+				workspace.show(route.sourceId, topicId);
 				try {
 					const result = await ctx.remote.citeciter.deliver({
 						topicId,
@@ -1701,7 +2451,8 @@ function createController(ctx, t, config) {
 			else ctx.conversation.input.for(binding.ctx).focus();
 		},
 		async sendBack(topicId, text) {
-			const sourceId = ctx.sessions.list.getSnapshot().byId[topicId]?.parentId;
+			const session = ctx.sessions.list.getSnapshot().byId[topicId];
+			const sourceId = session?.parentId;
 			if (sourceId === void 0) {
 				notify(t("notice.noSource"));
 				return;
@@ -1716,7 +2467,8 @@ function createController(ctx, t, config) {
 				binding = held.binding;
 			}
 			const input = ctx.conversation.input.for(binding.ctx);
-			const ok = input.insertQuote(text);
+			const title = rowOf(sourceId, topicId)?.title.trim() || session?.title?.trim() || t("topic.untitled");
+			const ok = input.insertQuote(require_model$1.attributedQuote(title, text, /* @__PURE__ */ new Date()));
 			if (held !== void 0) {
 				if (ok) releaseWhenShared(ctx, held);
 				else held.release();
@@ -1751,6 +2503,7 @@ function createController(ctx, t, config) {
 					failed(result.error);
 					return;
 				}
+				if (archived) drafts.note(topic.topicId, void 0);
 				ctx.contextMenus.notify(t(archived ? "notice.archived" : "notice.restored"), true, archived ? {
 					label: t("notice.undo"),
 					failureLabel: t("notice.actionFailed", { message: "" }),
@@ -1767,6 +2520,10 @@ function createController(ctx, t, config) {
 			}
 		},
 		async remove(topic) {
+			const selection = workspace.get(topic.sourceId);
+			const selected = selection.getSnapshot() === topic.topicId;
+			selection.clear(topic.topicId);
+			let pending = false;
 			try {
 				const result = await ctx.remote.citeciter.delete({
 					topicId: topic.topicId,
@@ -1776,13 +2533,22 @@ function createController(ctx, t, config) {
 					failed(result.error);
 					return false;
 				}
+				if (!result.value.deleted) {
+					if (result.value.state === "intact") {
+						if (selected && selection.getSnapshot() === void 0 && workspace.isOpen(topic.sourceId)) workspace.select(topic.sourceId, topic.topicId);
+						notify(t("notice.deleteIntact"));
+						return false;
+					}
+					pending = true;
+				}
 			} catch (error) {
 				failed(error);
 				return false;
 			}
-			const address = topicAddress(topic.topicId);
+			const address = require_addresses.topicAddress(topic.topicId);
+			drafts.note(topic.topicId, void 0);
 			for (const tab of ctx.sidebarRight.tabsIn(topic.sourceId)) if (tab.contentId === address) ctx.sidebarRight.closeIn(topic.sourceId, tab.id);
-			notify(t("notice.deleted"), true);
+			notify(t(pending ? "notice.deletePending" : "notice.deleted"), !pending);
 			return true;
 		},
 		presets() {
@@ -1792,10 +2558,73 @@ function createController(ctx, t, config) {
 }
 
 //#endregion
+//#region src/client/tabs.tsx
+const workspaceStore = (0, _deepseek_ai_dsh_client_store.defineStore)({
+	persist: "citeciter.workspace",
+	init: () => ({
+		tab: "",
+		topic: null
+	}),
+	actions: { remember(state, tab, topic) {
+		state.tab = tab;
+		state.topic = topic;
+	} }
+});
+let preparing;
+let ready;
+const load = () => preparing ??= require.async("./client.home-tab.js", { deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-drafts.js","./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.shared-profile.js","./client.client-profile-index.js","./client.client-topic-icons.js"] }).then((module) => ready = module);
+function preloadWorkspace() {
+	if (preparing === void 0) load().catch(() => {
+		preparing = void 0;
+	});
+}
+const Page$1 = (0, react.lazy)(() => load().then((module) => ({ default: module.HomeTab })));
+const Separate = (0, react.lazy)(() => load().then((module) => ({ default: module.TopicTab })));
+const TopicDialogBody = (0, react.lazy)(() => load().then((module) => ({ default: module.TopicDialogBody })));
+const loading = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+	"aria-busy": "true",
+	style: { height: 40 }
+});
+function HomeTab(props) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+		fallback: loading,
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Page$1, { ...props })
+	});
+}
+function TopicTab(props) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+		fallback: loading,
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Separate, { ...props })
+	});
+}
+function TopicConversation(props) {
+	return ready === void 0 ? loading : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ready.TopicConversation, { ...props });
+}
+function HomeTitle() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+		style: {
+			display: "inline-flex",
+			gap: 6,
+			alignItems: "center"
+		},
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.CiterIcon, {}), "Citer"]
+	});
+}
+function TopicTitle({ useTabInfo, useTopics, useSessions, t }) {
+	const topicId = require_addresses.parseTopicAddress(useTabInfo().tab.contentId);
+	const catalog = useTopics((snapshot) => snapshot.topics.topics.find((topic) => topic.topicId === topicId)?.title);
+	const session = useSessions((state) => topicId === void 0 ? void 0 : state.byId[topicId]?.title);
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: catalog?.trim() || session?.trim() || t("topic.untitled") });
+}
+
+//#endregion
 //#region \0citeciter-css:src/client/entry/actions.module.css.mjs
 var actions_module_css_default = {
+	"jumpLabel": "GIZmgG_jumpLabel",
 	"pillAction": "GIZmgG_pillAction",
-	"pillChevron": "GIZmgG_pillChevron"
+	"pillChevron": "GIZmgG_pillChevron",
+	"replyAnchor": "GIZmgG_replyAnchor",
+	"userAnchor": "GIZmgG_userAnchor"
 };
 
 //#endregion
@@ -1835,6 +2664,8 @@ function AskAction(props) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 		type: "button",
 		className: actions_module_css_default.pillAction,
+		onPointerEnter: preloadWorkspace,
+		onFocus: preloadWorkspace,
 		onPointerDown: keep,
 		onClick: () => {
 			const text = read();
@@ -1894,6 +2725,60 @@ function SendBackSelection(props) {
 		children: t("sendBack.button")
 	});
 }
+function SourceAnchor({ sessionId, messageId, registerAnchor, children, t }) {
+	const label = (0, react.useRef)(null);
+	const user = children === void 0;
+	const mount = (0, react.useMemo)(() => {
+		let remove;
+		let fade;
+		return (node) => {
+			remove?.();
+			fade?.cancel();
+			if (node === null) return;
+			remove = registerAnchor(sessionId, messageId, () => {
+				node.scrollIntoView({
+					block: "center",
+					inline: "nearest",
+					behavior: "instant"
+				});
+				node.focus({ preventScroll: true });
+				const status = label.current;
+				if (status === null) return;
+				fade?.cancel();
+				status.textContent = t(user ? "source.question" : "source.answer");
+				const reduced = node.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches === true;
+				fade = status.animate([
+					{ opacity: 1 },
+					{
+						opacity: 1,
+						offset: .94
+					},
+					{ opacity: reduced ? 1 : 0 }
+				], { duration: 3e3 });
+				fade.onfinish = () => {
+					status.textContent = "";
+				};
+			});
+		};
+	}, [
+		sessionId,
+		messageId,
+		registerAnchor,
+		user,
+		t
+	]);
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+		ref: mount,
+		tabIndex: -1,
+		className: user ? actions_module_css_default.userAnchor : actions_module_css_default.replyAnchor,
+		children: [children, /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			ref: label,
+			role: "status",
+			"aria-atomic": "true",
+			className: actions_module_css_default.jumpLabel
+		})]
+	});
+}
 function ReplyAction(props) {
 	const { messageId, useChat, useDocumentPortal, ask, sendBack, explainPreset, notify, t } = props;
 	const facts = useSessionFacts(props);
@@ -1916,21 +2801,29 @@ function ReplyAction(props) {
 			if (found !== void 0) sendBack(facts.origin.sessionId, found);
 		}
 	});
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
-		look: "message",
-		label: t("explain.action"),
-		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.ExplainIcon, {}),
-		portal,
-		tooltipSide: "top",
-		onClick: () => {
-			const found = text();
-			if (found !== void 0) ask({
-				origin: facts.origin,
-				text: found,
-				messageId,
-				preset: explainPreset()
-			});
-		}
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SourceAnchor, {
+		sessionId: props.sessionId,
+		messageId,
+		registerAnchor: props.registerAnchor,
+		t,
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+			look: "message",
+			label: t("explain.action"),
+			icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.ExplainIcon, {}),
+			portal,
+			tooltipSide: "top",
+			onPointerEnter: preloadWorkspace,
+			onFocus: preloadWorkspace,
+			onClick: () => {
+				const found = text();
+				if (found !== void 0) ask({
+					origin: facts.origin,
+					text: found,
+					messageId,
+					preset: explainPreset()
+				});
+			}
+		})
 	});
 }
 function HeaderButton({ sessionId, useSession, useSessions, useDocumentPortal, openHome, t }) {
@@ -1942,6 +2835,8 @@ function HeaderButton({ sessionId, useSession, useSessions, useDocumentPortal, o
 		label: t("header.open"),
 		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.CiterIcon, {}),
 		portal,
+		onPointerEnter: preloadWorkspace,
+		onFocus: preloadWorkspace,
 		onClick: () => {
 			openHome(sessionId);
 		}
@@ -1961,55 +2856,99 @@ function ReadAction({ absolutePath, sessionId, useDocumentPortal, canRead, openW
 }
 
 //#endregion
-//#region src/client/home/home-tab.tsx
-const HomePage = (0, react.lazy)(() => require.async("./client.home-page.js", { deps: ["./client.client-model.js","./client.client-ui-controls.module.css.js","./client.client-ui-icons.js"] }));
-function HomeTab(props) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
-		fallback: null,
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(HomePage, {
-			sourceId: props.sessionId,
-			useTopics: props.useTopics,
-			useArchived: props.useArchived,
-			useRenameRequest: props.useRenameRequest,
-			useContextMenu: props.useContextMenu,
-			renderFactorySlot: props.renderFactorySlot,
-			openTopic: props.openTopic,
-			newTopic: props.newTopic,
-			openLibrary: props.openLibrary,
-			rename: props.rename,
-			HomeCard: props.HomeCard,
-			t: props.t
-		})
-	});
+//#region src/client/entry/source-links.ts
+function sourceLinks(ctx, t) {
+	const anchors = /* @__PURE__ */ new Map();
+	const key = (sessionId, id) => `${sessionId}\n${id}`;
+	return {
+		register(sessionId, id, reveal) {
+			const address = key(sessionId, id);
+			anchors.set(address, reveal);
+			return () => {
+				if (anchors.get(address) === reveal) anchors.delete(address);
+			};
+		},
+		async jump(sourceId, quote, nodes) {
+			const binding = ctx.sessions.binding(sourceId);
+			const unavailable = () => {
+				ctx.contextMenus.notify(t("notice.missingMessage"), false);
+			};
+			if (ctx.sidebarRight.mounted.getSnapshot() !== sourceId || binding === void 0) return unavailable();
+			const find = () => {
+				const id = quote.messageId ?? (quote.seq === void 0 ? void 0 : require_model$1.messageAt(nodes.values(), quote.seq));
+				return id === void 0 ? void 0 : anchors.get(key(sourceId, id));
+			};
+			if (find() === void 0 && quote.seq !== void 0) try {
+				await binding.session.loadThrough(quote.seq);
+			} catch (_historyFailed) {
+				return unavailable();
+			}
+			if (ctx.sidebarRight.mounted.getSnapshot() !== sourceId) return unavailable();
+			if (ctx.sidebarRight.isFullscreen()) ctx.sidebarRight.toggleExpanded();
+			requestAnimationFrame(() => {
+				const reveal = find();
+				if (reveal === void 0 || ctx.sidebarRight.mounted.getSnapshot() !== sourceId) unavailable();
+				else reveal();
+			});
+		}
+	};
 }
 
 //#endregion
 //#region src/client/migration/locale.ts
 const migrationEn = {
-	"migration.offer": "Copy earlier Topics, boards and documents from all conversations. Originals stay unchanged.",
+	"migration.offer": "Copy earlier Topics, boards and documents.",
+	"migration.title": "Earlier Citer data",
+	"migration.dismiss": "Dismiss. Conversion stays available in Citer settings.",
+	"migration.dismissFailed": "Could not dismiss the notice. Try again.",
+	"migration.reportFailed": "Could not load the conversion report.",
+	"migration.complete": "Conversion complete",
+	"migration.unconverted": "Items not converted: {count}",
+	"migration.hint": "Original files stay unchanged. Retrying skips items already copied.",
+	"migration.retryIssues": "Retry conversion",
+	"migration.again": "Check and convert",
+	"migration.invalidTopic": "Invalid Topic metadata, owner or session layout",
+	"migration.invalidDocument": "Invalid document metadata or content size",
+	"migration.invalidReport": "Unreadable migration report",
 	"migration.start": "Start conversion",
 	"migration.search": "Looking for earlier Citer data…",
 	"migration.progress": "Converting {index} of {total}",
 	"migration.stop": "Stop",
 	"migration.retry": "Continue conversion",
-	"migration.paused": "Stopped. Continue to skip items already copied.",
+	"migration.paused": "Conversion stopped. You can continue.",
 	"migration.done": "Copied {copied} · Already copied {already} · Needs attention {skipped}",
-	"migration.warning": "Some drafts or links could not be restored.",
+	"migration.warning.draft": "Topic copied. The earlier draft, its references or its files could not be fully restored.",
+	"migration.warning.citation": "Topic copied. The selected passage could not be located in the document.",
+	"migration.warning.document": "Topic copied. The linked document was unavailable.",
 	"migration.failed": "Conversion stopped. Check the data folder and try again.",
 	"migration.draft": "Restore draft text",
 	"migration.draftFailed": "Could not restore the draft. Check the composer.",
 	"migration.open": "Open earlier citation"
 };
 const migrationZh = {
-	"migration.offer": "将所有会话的旧版 Topic、黑板和文档转换为副本。原文件保持不变。",
+	"migration.offer": "复制旧版 Topic、黑板和文档",
+	"migration.title": "旧版 Citer 数据",
+	"migration.dismiss": "关闭提示，仍可在 Citer 设置中转换",
+	"migration.dismissFailed": "未能关闭提示，请重试。",
+	"migration.reportFailed": "未能读取转换记录。",
+	"migration.complete": "转换完成",
+	"migration.unconverted": "有 {count} 项未能转换",
+	"migration.hint": "原文件不会改动。重试会跳过已转换的项目。",
+	"migration.retryIssues": "重试转换",
+	"migration.again": "检查并转换",
+	"migration.invalidTopic": "Topic 元数据、所属会话或会话目录结构无效",
+	"migration.invalidDocument": "文档元数据或内容大小无效",
+	"migration.invalidReport": "无法读取转换记录",
 	"migration.start": "开始转换",
 	"migration.search": "正在查找旧版 Citer 数据…",
 	"migration.progress": "正在转换 {index} / {total}",
 	"migration.stop": "停止",
 	"migration.retry": "继续转换",
-	"migration.paused": "转换已停止。继续时会跳过已转换的项目。",
+	"migration.paused": "转换已停止，可继续。",
 	"migration.done": "已转换 {copied} 项 · 此前已转换 {already} 项 · 需检查 {skipped} 项",
-	"migration.warning": "部分草稿或引用未能恢复。",
+	"migration.warning.draft": "Topic 已转换，旧草稿、引用或附件未能完整恢复。",
+	"migration.warning.citation": "Topic 已转换，未能在文档中定位原引用。",
+	"migration.warning.document": "Topic 已转换，原先关联的文档不可用。",
 	"migration.failed": "转换中断。请检查数据目录后重试。",
 	"migration.draft": "恢复草稿文本",
 	"migration.draftFailed": "未能恢复草稿，请检查输入框。",
@@ -2017,34 +2956,98 @@ const migrationZh = {
 };
 
 //#endregion
-//#region src/client/teacher/locale.ts
-const teacherEn = {
-	"teacher.review": "Review · {count}",
-	"teacher.title": "Review the evidence",
-	"teacher.recovered": "Command failed, then succeeded: {subject}",
-	"teacher.revised": "Edited again: {subject}",
-	"teacher.corrected": "The assistant signalled a correction",
-	"teacher.interface": "Interface or configuration edit: {subject}",
-	"teacher.prompt": "What changed here? Cite the source event numbers, separate evidence from assumptions, and suggest one test that could disprove the explanation.",
-	"teacher.size": "Draft addition: {bytes} / {limit} UTF-8 bytes. Excludes Topic history and tools.",
-	"teacher.dismiss": "Dismiss",
-	"teacher.draft": "Add to Topic draft",
-	"teacher.failed": "Could not add this review. Check the Topic draft and try again if needed.",
-	"teacher.expired": "This marker expired. Choose another one."
+//#region src/client/profile/locale.ts
+const profileEn = {
+	"profile.title": "My profile",
+	"profile.first": "How would you like Citer to explain things?",
+	"profile.focus": "Teaching style",
+	"profile.engineering": "Engineering",
+	"profile.learning": "Learning",
+	"profile.balanced": "Balanced",
+	"profile.engineeringHint": "Answer first. Skip the basics.",
+	"profile.learningHint": "Start from scratch. Ask as we go.",
+	"profile.balancedHint": "Adapt to the question.",
+	"profile.background": "Add background (optional)",
+	"profile.example": "e.g. I write Python and am learning statistics.",
+	"profile.skip": "Skip",
+	"profile.save": "Save",
+	"profile.saved": "Saved",
+	"profile.close": "Close",
+	"profile.about": "Topics share this profile. Citer can update learning notes during a turn you start. Your preferences apply with your next message.",
+	"profile.privacy": "Your background goes to the model with each Topic. Leave out secrets.",
+	"profile.notes": "Subjects",
+	"profile.count": "{count} points",
+	"profile.single": "1 point",
+	"profile.back": "Back to profile",
+	"profile.edit": "Edit",
+	"profile.removeSubject": "Delete subject",
+	"profile.knows": "Understood",
+	"profile.unsure": "Still unclear",
+	"profile.prefers": "Preferences",
+	"profile.empty": "No points yet.",
+	"profile.nearLimit": "Nearly full · {used} / {limit} bytes",
+	"profile.answers": "Pending answers",
+	"profile.answerHint": "These answers go with your next message in that Topic. Delete them to cancel.",
+	"profile.delete": "Delete",
+	"profile.confirm": "Confirm deletion",
+	"profile.retained": "Deleting does not remove information already sent in a Topic.",
+	"profile.cancel": "Cancel",
+	"profile.reset": "Delete profile and focus",
+	"profile.error": "Could not save. Check the size and remove any secrets. Reopen to load newer edits.",
+	"profile.loadError": "Could not open your profile.",
+	"profile.retry": "Retry",
+	"profile.vault": "Obsidian vault",
+	"profile.vaultHint": "Optional and read-only. The model can search these notes. Excerpts it reads are sent to your model provider.",
+	"profile.path": "Absolute vault folder path",
+	"profile.detected": "Choose a detected vault",
+	"profile.disconnect": "Disconnect",
+	"profile.vaultError": "Enter an absolute folder path and try saving again."
 };
-const teacherZh = {
-	"teacher.review": "复盘 · {count}",
-	"teacher.title": "复盘证据",
-	"teacher.recovered": "命令先失败，后成功：{subject}",
-	"teacher.revised": "再次修改了同一文件：{subject}",
-	"teacher.corrected": "助手明确更正了说法",
-	"teacher.interface": "改动了接口或配置：{subject}",
-	"teacher.prompt": "这里发生了什么变化？请引用来源事件编号，区分证据和推测，再给出一个能推翻这个解释的测试。",
-	"teacher.size": "新增草稿：{bytes} / {limit} 字节（UTF-8）。不含 Topic 历史和工具。",
-	"teacher.dismiss": "忽略这条",
-	"teacher.draft": "加入 Topic 草稿",
-	"teacher.failed": "未能加入复盘内容。请检查 Topic 草稿，必要时再试。",
-	"teacher.expired": "这条标记已过期，请选择其他标记。"
+const profileZh = {
+	"profile.title": "我的档案",
+	"profile.first": "你希望 Citer 怎么讲？",
+	"profile.focus": "讲解方式",
+	"profile.engineering": "工程",
+	"profile.learning": "学习",
+	"profile.balanced": "均衡",
+	"profile.engineeringHint": "我有基础，先给结论，少提问",
+	"profile.learningHint": "从头讲起，边讲边问我",
+	"profile.balancedHint": "看问题调整",
+	"profile.background": "补充背景（可选）",
+	"profile.example": "例如：我会写 Python，正在学统计学。",
+	"profile.skip": "跳过",
+	"profile.save": "保存",
+	"profile.saved": "已保存",
+	"profile.close": "关闭",
+	"profile.about": "所有 Topic 共享这份档案。Citer 可在你发起的对话中更新学科笔记。偏好更改从下一条消息起生效。",
+	"profile.privacy": "背景会随 Topic 发给模型，请勿填写敏感信息。",
+	"profile.notes": "学科笔记",
+	"profile.count": "{count} 个知识点",
+	"profile.single": "1 个知识点",
+	"profile.back": "返回档案",
+	"profile.edit": "编辑",
+	"profile.removeSubject": "删除学科",
+	"profile.knows": "已掌握",
+	"profile.unsure": "仍困惑",
+	"profile.prefers": "偏好",
+	"profile.empty": "还没有知识点。",
+	"profile.nearLimit": "接近上限 · {used} / {limit} 字节",
+	"profile.answers": "待提交的回答",
+	"profile.answerHint": "回答会随你在该 Topic 的下一条消息发给模型，删除即可取消。",
+	"profile.delete": "删除",
+	"profile.confirm": "确认删除",
+	"profile.retained": "删除不会清除已发送到 Topic 的历史内容。",
+	"profile.cancel": "取消",
+	"profile.reset": "删除背景和讲解方式",
+	"profile.error": "保存失败。请检查大小和敏感信息；如有其他修改，请重新打开。",
+	"profile.loadError": "无法打开档案。",
+	"profile.retry": "重试",
+	"profile.vault": "Obsidian 笔记库",
+	"profile.vaultHint": "选填，只读。模型可以搜索这个笔记库，读到的摘录会发送给模型提供商。",
+	"profile.path": "笔记库文件夹的绝对路径",
+	"profile.detected": "选择本机检测到的笔记库",
+	"profile.disconnect": "断开连接",
+	"profile.vaultError": "请输入文件夹的绝对路径后重新保存。"
 };
 
 //#endregion
@@ -2054,10 +3057,13 @@ const en$2 = {
 	"home.title": "Citer",
 	"home.guide": "Topics of this conversation",
 	"home.loading": "Loading Topics…",
-	"home.empty": "Select text in the conversation and choose Ask Citer to start a Topic.",
+	"home.empty": "Select text in the conversation and choose “Ask Citer”, or start a Topic to ask in your own words.",
+	"home.emptyTitle": "No Topics yet",
+	"home.search": "Search titles and quotes",
+	"home.clear": "Clear search",
+	"home.noMatches": "No matching Topics.",
 	"home.emptyArchived": "No archived Topics.",
 	"home.failed": "Topics could not be loaded: {message}",
-	"home.filter": "Topic list",
 	"home.active": "Topics",
 	"home.archivedTab": "Archived",
 	"home.new": "New Topic",
@@ -2065,7 +3071,6 @@ const en$2 = {
 	"home.more": "More actions for {title}",
 	"home.running": "Running",
 	"home.attention": "Needs attention",
-	"home.beats": "{count} beats",
 	"home.chooseModel": "Choose a model",
 	"home.renameLabel": "Topic title",
 	"time.now": "just now",
@@ -2073,14 +3078,39 @@ const en$2 = {
 	"time.hours": "{count} h ago",
 	"time.days": "{count} d ago",
 	"topic.untitled": "New Topic",
+	"topic.back": "Back to Topics",
+	"topic.switch": "Switch Topic",
+	"topic.turns": "{count} turns",
+	"topic.oneTurn": "1 turn",
+	"topic.started": "Started {time}",
+	"topic.duration": "Duration {time}",
+	"topic.source": "From “{title}”",
+	"topic.main": "Main conversation",
+	"source.answer": "You quoted this answer",
+	"source.question": "You quoted this message",
+	"home.draft": "Draft",
+	"home.deletionPending": "Deletion incomplete",
+	"home.retry": "Retry",
+	"topic.usage": "{count} tokens",
+	"topic.purpose": "What would you like to explore?",
+	"topic.starter.explain": "Explain the latest answer",
+	"topic.starter.board": "Teach it on the blackboard",
+	"topic.starter.check": "Find potential problems",
+	"topic.starter.quiz": "Quiz me",
+	"topic.prompt.explain": "Explain the latest answer in the main conversation. Walk me through the reasoning.",
+	"topic.prompt.board": "Use the blackboard to walk me through the latest answer in the main conversation.",
+	"topic.prompt.check": "Check the latest answer in the main conversation for potential problems, with evidence.",
+	"topic.prompt.quiz": "Quiz me on the latest answer in the main conversation, one question at a time.",
 	"topic.loading": "Opening Topic…",
 	"topic.failed": "This Topic could not be opened: {message}",
 	"menu.open": "Open",
+	"menu.separate": "Open in new tab",
 	"menu.rename": "Rename",
 	"menu.archive": "Archive",
 	"menu.restore": "Restore",
 	"menu.delete": "Delete…",
 	"menu.board": "Open board",
+	"menu.boardLabel": "Board",
 	"ask.button": "Ask Citer",
 	"ask.more": "More ways to ask Citer",
 	"ask.newTopic": "Ask in new Topic",
@@ -2099,10 +3129,13 @@ const en$2 = {
 	"notice.sentBack": "Added to the main conversation’s input.",
 	"notice.sendBackFailed": "The main conversation’s input is busy.",
 	"notice.noSource": "The main conversation of this Topic is not open.",
+	"notice.missingMessage": "The quoted message is unavailable. Open Chat in the main conversation and try again.",
 	"notice.archived": "Topic archived.",
 	"notice.restored": "Topic restored.",
 	"notice.undo": "Undo",
 	"notice.deleted": "Topic deleted.",
+	"notice.deletePending": "Deletion is incomplete. Retry from the Topic list.",
+	"notice.deleteIntact": "Deletion could not start. The Topic and its files are unchanged.",
 	"notice.actionFailed": "Citer could not finish: {message}",
 	"notice.deliverRefused": "Citer did not send: the Topic is busy or its model is unavailable.",
 	"dialog.cancel": "Cancel",
@@ -2135,6 +3168,9 @@ const en$2 = {
 	"settings.voice": "Voice narration",
 	"settings.voiceHint": "Speech is billed per character by the speech service.",
 	"settings.speed": "Playback speed",
+	"settings.timeout": "Continue after a question",
+	"settings.seconds": "{count} s",
+	"settings.off": "Off",
 	"settings.motion": "Board motion",
 	"settings.motionFull": "Full",
 	"settings.motionReduced": "Reduced",
@@ -2153,25 +3189,27 @@ const en$2 = {
 	"preset.examplePrompt": "Give a concrete example of this.",
 	"preset.check": "Check it",
 	"preset.checkPrompt": "Is this correct? Check it against the conversation.",
-	...teacherEn,
+	...profileEn,
 	...migrationEn
 };
 const zh$2 = {
 	"home.title": "Citer",
 	"home.guide": "当前对话的 Topic",
 	"home.loading": "正在加载 Topic…",
-	"home.empty": "在对话中选中文字，点“问 Citer”即可开始一个 Topic。",
+	"home.empty": "在主对话中选中文字，点“问 Citer”，也可以新建 Topic 直接提问。",
+	"home.emptyTitle": "还没有 Topic",
+	"home.search": "搜索标题和引用",
+	"home.clear": "清除搜索",
+	"home.noMatches": "没有找到匹配的 Topic。",
 	"home.emptyArchived": "没有已归档的 Topic。",
 	"home.failed": "无法加载 Topic：{message}",
-	"home.filter": "Topic 列表",
 	"home.active": "Topic",
 	"home.archivedTab": "已归档",
 	"home.new": "新 Topic",
 	"home.library": "文库",
 	"home.more": "“{title}”的更多操作",
 	"home.running": "运行中",
-	"home.attention": "需要处理",
-	"home.beats": "{count} 个节拍",
+	"home.attention": "需要你处理",
 	"home.chooseModel": "需选择模型",
 	"home.renameLabel": "Topic 标题",
 	"time.now": "刚刚",
@@ -2179,14 +3217,39 @@ const zh$2 = {
 	"time.hours": "{count} 小时前",
 	"time.days": "{count} 天前",
 	"topic.untitled": "新 Topic",
+	"topic.back": "返回 Topic 列表",
+	"topic.switch": "切换 Topic",
+	"topic.turns": "{count} 轮",
+	"topic.oneTurn": "1 轮",
+	"topic.started": "{time}开始",
+	"topic.duration": "时长 {time}",
+	"topic.source": "来自「{title}」",
+	"topic.main": "主对话",
+	"source.answer": "你引用的回答",
+	"source.question": "你引用的提问",
+	"home.draft": "草稿",
+	"home.deletionPending": "删除未完成",
+	"home.retry": "重试",
+	"topic.usage": "{count} token",
+	"topic.purpose": "想深入了解哪一点？",
+	"topic.starter.explain": "解释最近一轮回答",
+	"topic.starter.board": "用黑板讲一遍",
+	"topic.starter.check": "找出可能的问题",
+	"topic.starter.quiz": "考考我",
+	"topic.prompt.explain": "请解释主对话最近一轮回答，讲清楚其中的推理过程。",
+	"topic.prompt.board": "请用黑板把主对话最近一轮回答讲一遍。",
+	"topic.prompt.check": "请核对主对话最近一轮回答，找出可能的问题并给出依据。",
+	"topic.prompt.quiz": "请围绕主对话最近一轮回答考考我，每次只问一个问题。",
 	"topic.loading": "正在打开 Topic…",
 	"topic.failed": "无法打开这个 Topic：{message}",
 	"menu.open": "打开",
+	"menu.separate": "在新标签页中打开",
 	"menu.rename": "重命名",
 	"menu.archive": "归档",
 	"menu.restore": "恢复",
 	"menu.delete": "删除…",
 	"menu.board": "打开黑板",
+	"menu.boardLabel": "黑板",
 	"ask.button": "问 Citer",
 	"ask.more": "更多提问方式",
 	"ask.newTopic": "在新 Topic 中提问",
@@ -2205,10 +3268,13 @@ const zh$2 = {
 	"notice.sentBack": "已放入主对话的输入框。",
 	"notice.sendBackFailed": "主对话的输入框正忙。",
 	"notice.noSource": "这个 Topic 的主对话没有打开。",
+	"notice.missingMessage": "未能定位这条引用，请在主对话中打开聊天视图后重试。",
 	"notice.archived": "Topic 已归档。",
 	"notice.restored": "Topic 已恢复。",
 	"notice.undo": "撤销",
 	"notice.deleted": "Topic 已删除。",
+	"notice.deletePending": "删除未完成，请在 Topic 列表中重试。",
+	"notice.deleteIntact": "未能开始删除，Topic 和文件均保持原样。",
 	"notice.actionFailed": "Citer 未能完成操作：{message}",
 	"notice.deliverRefused": "Citer 没有发送：Topic 正忙，或其模型不可用。",
 	"dialog.cancel": "取消",
@@ -2241,6 +3307,9 @@ const zh$2 = {
 	"settings.voice": "语音旁白",
 	"settings.voiceHint": "语音由语音服务按字数计费。",
 	"settings.speed": "播放速度",
+	"settings.timeout": "提问后自动继续",
+	"settings.seconds": "{count} 秒",
+	"settings.off": "关闭",
 	"settings.motion": "黑板动效",
 	"settings.motionFull": "完整",
 	"settings.motionReduced": "减少",
@@ -2259,576 +3328,12 @@ const zh$2 = {
 	"preset.examplePrompt": "请为这段内容举一个具体的例子。",
 	"preset.check": "帮我核对",
 	"preset.checkPrompt": "这段内容对吗？请对照对话核对。",
-	...teacherZh,
+	...profileZh,
 	...migrationZh
 };
 const DICTIONARIES = {
 	en: en$2,
 	zh: zh$2
-};
-
-//#endregion
-//#region node_modules/@deepseek-ai/dsh-error/lib/index.js
-var HarnessError = class extends Error {
-	code;
-	constructor(message, code, options) {
-		super(message, options);
-		this.code = code;
-		this.name = new.target.name;
-	}
-};
-
-//#endregion
-//#region node_modules/@deepseek-ai/dsh-util-values/lib/index.js
-const SIMPLE_ESCAPES = {
-	"\"": "\"",
-	"\\": "\\",
-	"/": "/",
-	b: "\b",
-	f: "\f",
-	n: "\n",
-	r: "\r",
-	t: "	"
-};
-const CONTENT_ESCAPE = /[\\\u0000-\u001f]/u;
-function isWhitespace(c) {
-	return c === " " || c === "\n" || c === "\r" || c === "	";
-}
-function isHex(c) {
-	return c >= "0" && c <= "9" || c >= "a" && c <= "f" || c >= "A" && c <= "F";
-}
-var PartialArguments = class PartialArguments {
-	static EMPTY = PartialArguments.fromObject({});
-	static fromText(text) {
-		const view = new PartialArguments();
-		view.append(text);
-		view.sealed = true;
-		return view;
-	}
-	static fromObject(value) {
-		const view = new PartialArguments();
-		view.object = typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
-		view.sealed = true;
-		return view;
-	}
-	chunks = [];
-	object;
-	sealed = false;
-	#ends = [];
-	#size = 0;
-	#consumed = 0;
-	#mode = "root";
-	#escape = false;
-	#keyStart = 0;
-	#keyEscaped = false;
-	#key = "";
-	#current = null;
-	#nestedEnds = [];
-	#nestedInString = false;
-	#invalidAt;
-	#invalidValue = false;
-	#entries = /* @__PURE__ */ new Map();
-	#order = [];
-	#reads = /* @__PURE__ */ new Map();
-	get isSealed() {
-		return this.sealed;
-	}
-	get invalid() {
-		this.scan();
-		return this.#mode === "invalid" || this.#invalidValue;
-	}
-	append(fragment) {
-		if (this.sealed) throw new Error("PartialArguments: cannot append to a sealed view");
-		if (fragment.length === 0) return;
-		this.chunks.push(fragment);
-		this.#size += fragment.length;
-		this.#ends.push(this.#size);
-	}
-	settle(text) {
-		if (this.object !== void 0 || text.length !== this.#size) return PartialArguments.fromText(text);
-		let offset = 0;
-		for (const chunk of this.chunks) {
-			if (!text.startsWith(chunk, offset)) return PartialArguments.fromText(text);
-			offset += chunk.length;
-		}
-		this.chunks = text.length === 0 ? [] : [text];
-		this.#ends = text.length === 0 ? [] : [text.length];
-		this.sealed = true;
-		return this;
-	}
-	refresh() {
-		if (this.#reads.size === 0) return false;
-		this.scan();
-		let changed = false;
-		let completions = false;
-		for (const read of this.#reads.values()) {
-			if (read.completion) {
-				completions = true;
-				continue;
-			}
-			changed = this.refreshRead(read) || changed;
-		}
-		if (completions) {
-			for (const read of this.#reads.values()) if (read.completion) changed = this.refreshRead(read) || changed;
-		}
-		if (this.sealed) this.#reads.clear();
-		return changed;
-	}
-	refreshRead(read) {
-		const now = read.answer();
-		if (Object.is(now, read.last)) return false;
-		read.last = now;
-		return true;
-	}
-	closed() {
-		return this.remember("closed", "", () => this.closedNow());
-	}
-	keys() {
-		return this.remember("keys", "", () => this.keysNow(), (keys) => keys.length);
-	}
-	has(key) {
-		return this.remember("has", key, () => this.hasNow(key));
-	}
-	complete(key) {
-		return this.remember("complete", key, () => this.completeNow(key));
-	}
-	stringLength(key, options) {
-		const step = Math.max(1, Math.floor(options?.step ?? 1));
-		const offset = options?.offset ?? 0;
-		return this.remember(`length:${step}:${offset}`, key, () => this.lengthNow(key), (length) => length === void 0 ? void 0 : Math.ceil((length + offset) / step));
-	}
-	stringExceeds(key, maxLength) {
-		const limit = Math.max(0, Math.floor(maxLength));
-		return this.remember(`exceeds:${limit}`, key, () => (this.lengthNow(key, limit + 1) ?? 0) > limit);
-	}
-	text(key) {
-		return this.remember("text", key, () => this.textNow(key));
-	}
-	textPrefix(key, maxLength) {
-		const limit = Math.max(1, Math.floor(maxLength));
-		return this.remember(`prefix:${limit}`, key, () => this.textPrefixNow(key, limit));
-	}
-	value(key) {
-		return this.remember("value", key, () => this.valueNow(key));
-	}
-	remember(kind, key, read, comparison) {
-		this.scan();
-		const result = read();
-		if (!this.sealed) {
-			const id = `${kind}/${key}`;
-			if (!this.#reads.has(id)) this.#reads.set(id, {
-				completion: kind === "complete",
-				answer: comparison === void 0 ? read : () => comparison(read()),
-				last: comparison === void 0 ? result : comparison(result)
-			});
-		}
-		return result;
-	}
-	closedNow() {
-		return this.sealed || this.#mode === "closed" || this.#mode === "invalid";
-	}
-	keysNow() {
-		return this.object === void 0 ? this.#order : Object.keys(this.object);
-	}
-	hasNow(key) {
-		return this.object === void 0 ? this.#entries.has(key) : Object.hasOwn(this.object, key);
-	}
-	completeNow(key) {
-		if (this.object !== void 0) return Object.hasOwn(this.object, key);
-		const entry = this.#entries.get(key);
-		return entry !== void 0 && entry.end >= 0 && (entry.kind === "string" ? entry.invalidAt === void 0 : !entry.invalid);
-	}
-	lengthNow(key, limit = Number.POSITIVE_INFINITY) {
-		if (this.object !== void 0) {
-			const field = Object.hasOwn(this.object, key) ? this.object[key] : void 0;
-			return typeof field === "string" ? field.length : void 0;
-		}
-		const entry = this.#entries.get(key);
-		if (entry?.kind !== "string") return void 0;
-		if (entry.text !== void 0 && entry.text.at === entry.end) return entry.text.length;
-		const read = entry.length ??= {
-			at: entry.start,
-			length: 0,
-			text: ""
-		};
-		this.readString(entry, read, limit, false);
-		return read.length;
-	}
-	textNow(key) {
-		if (this.object !== void 0) {
-			const field = Object.hasOwn(this.object, key) ? this.object[key] : void 0;
-			return typeof field === "string" ? field : void 0;
-		}
-		const entry = this.#entries.get(key);
-		if (entry?.kind !== "string") return void 0;
-		if (entry.text === void 0 && entry.end >= 0 && entry.needsDecoding && entry.invalidAt === void 0) {
-			let text;
-			try {
-				text = JSON.parse(`"${this.slice(entry.start, entry.end)}"`);
-			} catch (_error) {}
-			if (text !== void 0) entry.text = {
-				at: entry.end,
-				length: text.length,
-				text
-			};
-		}
-		const read = entry.text ??= {
-			at: entry.start,
-			length: 0,
-			text: ""
-		};
-		this.readString(entry, read, Number.POSITIVE_INFINITY, true);
-		return read.text;
-	}
-	textPrefixNow(key, maxLength) {
-		if (this.object !== void 0) {
-			const field = Object.hasOwn(this.object, key) ? this.object[key] : void 0;
-			return typeof field === "string" ? field.slice(0, maxLength) : void 0;
-		}
-		const entry = this.#entries.get(key);
-		if (entry?.kind !== "string") return void 0;
-		const prefixes = entry.prefixes ??= /* @__PURE__ */ new Map();
-		let read = prefixes.get(maxLength);
-		if (read === void 0) {
-			read = {
-				at: entry.start,
-				length: 0,
-				text: ""
-			};
-			prefixes.set(maxLength, read);
-		}
-		this.readString(entry, read, maxLength, true);
-		return read.text;
-	}
-	valueNow(key) {
-		if (this.object !== void 0) {
-			if (!Object.hasOwn(this.object, key)) return void 0;
-			const field = this.object[key];
-			return typeof field === "string" ? void 0 : field;
-		}
-		const entry = this.#entries.get(key);
-		if (entry?.kind !== "value" || entry.end < 0 || entry.invalid) return void 0;
-		if (entry.parsed === void 0) try {
-			entry.parsed = JSON.parse(this.slice(entry.start, entry.end));
-		} catch (_error) {
-			entry.invalid = true;
-			this.#invalidValue = true;
-		}
-		return entry.parsed;
-	}
-	chunkAt(at) {
-		let low = 0;
-		let high = this.#ends.length;
-		while (low < high) {
-			const mid = low + high >>> 1;
-			if (this.#ends[mid] <= at) low = mid + 1;
-			else high = mid;
-		}
-		return low;
-	}
-	slice(start, end) {
-		if (start >= end) return "";
-		const first = this.chunkAt(start);
-		const last = this.chunkAt(end - 1);
-		const base = first === 0 ? 0 : this.#ends[first - 1];
-		if (first === last) return this.chunks[first].slice(start - base, end - base);
-		const parts = [this.chunks[first].slice(start - base)];
-		for (let i = first + 1; i < last; i++) parts.push(this.chunks[i]);
-		parts.push(this.chunks[last].slice(0, end - this.#ends[last - 1]));
-		return parts.join("");
-	}
-	readString(entry, read, limit, materialize) {
-		const end = Math.min(entry.end < 0 ? this.#consumed : entry.end, entry.invalidAt ?? Number.POSITIVE_INFINITY, this.#invalidAt ?? Number.POSITIVE_INFINITY);
-		if (!entry.needsDecoding) {
-			const length = Math.min(end - read.at, limit - read.length);
-			if (length <= 0) return;
-			if (materialize) read.text += this.slice(read.at, read.at + length);
-			read.at += length;
-			read.length += length;
-			return;
-		}
-		let chunkIndex = this.chunkAt(read.at);
-		while (read.at < end && read.length < limit) {
-			const base = chunkIndex === 0 ? 0 : this.#ends[chunkIndex - 1];
-			const chunk = this.chunks[chunkIndex];
-			const remaining = chunk.slice(read.at - base, Math.min(chunk.length, end - base));
-			const boundary = remaining.search(CONTENT_ESCAPE);
-			const length = Math.min(boundary < 0 ? remaining.length : boundary, limit - read.length);
-			if (length > 0) {
-				if (materialize) read.text += remaining.slice(0, length);
-				read.at += length;
-				read.length += length;
-				if (read.at === base + chunk.length) chunkIndex++;
-				continue;
-			}
-			const type = remaining.length > 1 ? remaining[1] : read.at + 1 < end ? this.chunks[chunkIndex + 1][0] : void 0;
-			let decoded;
-			let width = 2;
-			if (remaining[0] === "\\" && type === void 0 && entry.end < 0) return;
-			if (remaining[0] === "\\" && type === "u") {
-				const hex = this.slice(read.at + 2, Math.min(end, read.at + 6));
-				let valid = true;
-				for (let i = 0; i < hex.length; i++) if (!isHex(hex[i])) valid = false;
-				if (valid) {
-					if (hex.length < 4 && entry.end < 0) return;
-					if (hex.length === 4) decoded = String.fromCharCode(Number.parseInt(hex, 16));
-				}
-				width = 6;
-			} else if (remaining[0] === "\\" && type !== void 0) decoded = SIMPLE_ESCAPES[type];
-			if (decoded === void 0) {
-				entry.invalidAt = read.at;
-				this.#invalidValue = true;
-				return;
-			}
-			if (materialize) read.text += decoded;
-			read.length++;
-			read.at += width;
-			while (chunkIndex < this.chunks.length && read.at >= this.#ends[chunkIndex]) chunkIndex++;
-		}
-	}
-	scan() {
-		if (this.object !== void 0 || this.#consumed === this.#size) return;
-		for (let i = this.chunkAt(this.#consumed); i < this.chunks.length && this.#invalidAt === void 0; i++) {
-			const pending = this.chunks[i];
-			const base = i === 0 ? 0 : this.#ends[i - 1];
-			for (let index = this.#consumed - base; index < pending.length && this.#mode !== "invalid"; index++) {
-				if (this.#mode === "string" || this.#mode === "nested" && this.#nestedInString) {
-					const end = this.stringBoundary(pending, index);
-					this.#consumed += end - index;
-					index = end;
-					if (index === pending.length) break;
-				}
-				this.step(pending[index], this.#consumed);
-				this.#consumed++;
-			}
-		}
-	}
-	stringBoundary(fragment, start) {
-		let at = start;
-		while (true) {
-			const quote = fragment.indexOf("\"", at);
-			const end = quote < 0 ? fragment.length : quote;
-			if (this.#mode === "string") {
-				const entry = this.#current;
-				if (!entry.needsDecoding && CONTENT_ESCAPE.test(fragment.slice(at, end))) entry.needsDecoding = true;
-			}
-			let slashStart = end;
-			while (slashStart > at && fragment[slashStart - 1] === "\\") slashStart--;
-			const escaped = (end - slashStart) % 2 === 1 !== (slashStart === at && this.#escape);
-			this.#escape = quote < 0 && escaped;
-			if (quote < 0 || !escaped) return end;
-			at = quote + 1;
-		}
-	}
-	step(c, at) {
-		switch (this.#mode) {
-			case "root":
-				if (isWhitespace(c)) return;
-				if (c === "{") {
-					this.#mode = "key-or-end";
-					return;
-				}
-				this.fail();
-				return;
-			case "key-or-end":
-				if (isWhitespace(c)) return;
-				if (c === "}") {
-					this.#mode = "closed";
-					return;
-				}
-				if (c === "\"") {
-					this.beginKey(at);
-					return;
-				}
-				this.fail();
-				return;
-			case "key-only":
-				if (isWhitespace(c)) return;
-				if (c === "\"") {
-					this.beginKey(at);
-					return;
-				}
-				this.fail();
-				return;
-			case "key":
-				this.stepKey(c, at);
-				return;
-			case "colon":
-				if (isWhitespace(c)) return;
-				if (c === ":") {
-					this.#mode = "value";
-					return;
-				}
-				this.fail();
-				return;
-			case "value":
-				this.beginValue(c, at);
-				return;
-			case "string": {
-				const entry = this.#current;
-				entry.end = at;
-				this.#current = null;
-				this.#mode = "comma-or-end";
-				return;
-			}
-			case "scalar":
-				this.stepScalar(c, at);
-				return;
-			case "nested":
-				this.stepNested(c, at);
-				return;
-			case "comma-or-end":
-				if (isWhitespace(c)) return;
-				if (c === ",") {
-					this.#mode = "key-only";
-					return;
-				}
-				if (c === "}") {
-					this.#mode = "closed";
-					return;
-				}
-				this.fail();
-				return;
-			case "closed":
-				if (isWhitespace(c)) return;
-				this.fail();
-				return;
-			/* v8 ignore next 2 -- scan() stops stepping once the view is invalid. */
-			case "invalid": return;
-			/* v8 ignore next 2 -- Every scanner mode has a handler above. */
-			default: assertNever(this.#mode);
-		}
-	}
-	fail() {
-		this.#invalidAt = this.#consumed;
-		this.#mode = "invalid";
-		this.#current = null;
-	}
-	beginKey(at) {
-		this.#mode = "key";
-		this.#keyStart = at + 1;
-		this.#keyEscaped = false;
-		this.#escape = false;
-	}
-	stepKey(c, at) {
-		if (c < " ") {
-			this.fail();
-			return;
-		}
-		if (this.#escape) {
-			this.#escape = false;
-			return;
-		}
-		if (c === "\\") {
-			this.#escape = true;
-			this.#keyEscaped = true;
-			return;
-		}
-		if (c !== "\"") return;
-		const raw = this.slice(this.#keyStart, at);
-		if (this.#keyEscaped) try {
-			this.#key = JSON.parse(`"${raw}"`);
-		} catch (_error) {
-			this.fail();
-			return;
-		}
-		else this.#key = raw;
-		this.#mode = "colon";
-	}
-	open(entry) {
-		if (!this.#entries.has(this.#key)) this.#order.push(this.#key);
-		this.#entries.set(this.#key, entry);
-		this.#current = entry;
-	}
-	beginValue(c, at) {
-		if (isWhitespace(c)) return;
-		if (c === "\"") {
-			this.open({
-				kind: "string",
-				start: at + 1,
-				end: -1,
-				needsDecoding: false,
-				invalidAt: void 0,
-				length: void 0,
-				text: void 0,
-				prefixes: void 0
-			});
-			this.#escape = false;
-			this.#mode = "string";
-			return;
-		}
-		if (c === "}" || c === "," || c === ":" || c === "]") {
-			this.fail();
-			return;
-		}
-		this.open({
-			kind: "value",
-			start: at,
-			end: -1,
-			parsed: void 0,
-			invalid: false
-		});
-		if (c === "{" || c === "[") {
-			this.#mode = "nested";
-			this.#nestedEnds = [c === "{" ? "}" : "]"];
-			this.#nestedInString = false;
-			this.#escape = false;
-			return;
-		}
-		this.#mode = "scalar";
-	}
-	stepScalar(c, at) {
-		if (c !== "," && c !== "}" && !isWhitespace(c)) return;
-		this.closeValue(at);
-		this.#mode = c === "," ? "key-only" : c === "}" ? "closed" : "comma-or-end";
-	}
-	stepNested(c, at) {
-		if (this.#nestedInString) {
-			this.#nestedInString = false;
-			return;
-		}
-		if (c === "\"") {
-			this.#nestedInString = true;
-			return;
-		}
-		if (c === "{" || c === "[") {
-			this.#nestedEnds.push(c === "{" ? "}" : "]");
-			return;
-		}
-		if (c === "}" || c === "]") {
-			if (this.#nestedEnds.pop() !== c) {
-				this.fail();
-				return;
-			}
-			if (this.#nestedEnds.length === 0) {
-				this.closeValue(at + 1);
-				this.#mode = "comma-or-end";
-			}
-		}
-	}
-	closeValue(end) {
-		const entry = this.#current;
-		entry.end = end;
-		this.#current = null;
-	}
-};
-function assertNever(value, context) {
-	const rendered = JSON.stringify(value) ?? String(value);
-	throw new Error(`unreachable variant${context ? ` in ${context}` : ""}: ${rendered}`);
-}
-
-//#endregion
-//#region node_modules/@deepseek-ai/dsh-typert-protocol/lib/index.js
-var RemoteError = class extends HarnessError {
-	code;
-	details;
-	isDSHRemoteError = true;
-	constructor(code, message, details, options) {
-		super(message, code, options);
-		this.code = code;
-		this.details = details;
-		this.name = "RemoteError";
-	}
 };
 
 //#endregion
@@ -2838,7 +3343,7 @@ const KNOWN_KINDS = /* @__PURE__ */ new Set([
 	"board",
 	"doc"
 ]);
-const PREFIX = `dsh-resource://${RESOURCE_PROTOCOL}/`;
+const PREFIX = `dsh-resource://${require_addresses.RESOURCE_PROTOCOL}/`;
 const BOARD_TAB_KIND$1 = "citeciter-board";
 function resourceKindOf(address) {
 	if (!address.startsWith(PREFIX)) return void 0;
@@ -2847,7 +3352,8 @@ function resourceKindOf(address) {
 	const kind = end < 0 ? rest : rest.slice(0, end);
 	return KNOWN_KINDS.has(kind) ? kind : void 0;
 }
-function resourceFailure(message) {
+async function resourceFailure(message) {
+	const { RemoteError } = await require.async("./client.lib.js");
 	return {
 		ok: false,
 		error: new RemoteError("gateway/internal", message, {})
@@ -2873,7 +3379,7 @@ function createCiteciterResources() {
 	}
 	return {
 		provider: {
-			protocol: RESOURCE_PROTOCOL,
+			protocol: require_addresses.RESOURCE_PROTOCOL,
 			async *open(address, ctx) {
 				const kind = resourceKindOf(address);
 				if (kind === void 0) {
@@ -2918,13 +3424,13 @@ function registerMenus(ctx, deps) {
 	const { t, controller, stores, feeds, reader, openBoard } = deps;
 	let renameSeq = 0;
 	const topicActions = (topic) => [
-		{
+		...topic.surface === "home" || topic.surface === "tab" ? [{
 			id: "citeciter.open",
 			label: t("menu.open"),
 			run: () => {
 				controller.openTopic(topic.sourceId, topic.topicId);
 			}
-		},
+		}] : [],
 		{
 			id: "citeciter.rename",
 			label: t("menu.rename"),
@@ -2944,6 +3450,25 @@ function registerMenus(ctx, deps) {
 			label: t(topic.archived ? "menu.restore" : "menu.archive"),
 			run: () => controller.setArchived(topic, !topic.archived)
 		},
+		...topic.surface === "separate" ? [] : [{
+			id: "citeciter.separate",
+			label: t("menu.separate"),
+			run: () => {
+				controller.openSeparate(topic.sourceId, topic.topicId);
+			}
+		}],
+		...topic.surface === "workspace" || topic.surface === "separate" ? [{
+			id: "citeciter.library",
+			label: t("home.library"),
+			separatorBefore: true,
+			run: () => {
+				reader.openLibrary(topic.sourceId);
+			}
+		}, {
+			id: "citeciter.profile",
+			label: t("profile.title"),
+			run: deps.openProfile
+		}] : [],
 		{
 			id: "citeciter.delete",
 			label: t("menu.delete"),
@@ -2998,7 +3523,7 @@ function registerMenus(ctx, deps) {
 		order: 50,
 		resolve: ({ sessionId, tab }) => {
 			if (tab.kind !== "citeciter-topic") return [];
-			const topicId = parseTopicAddress(tab.contentId);
+			const topicId = require_addresses.parseTopicAddress(tab.contentId);
 			if (topicId === void 0) return [];
 			const row = feeds.get(sessionId).getSnapshot().topics.topics.find((topic) => topic.topicId === topicId);
 			const target = {
@@ -3006,15 +3531,15 @@ function registerMenus(ctx, deps) {
 				sourceId: sessionId,
 				title: row?.title ?? ctx.sessions.list.getSnapshot().byId[topicId]?.title ?? "",
 				archived: row?.archived ?? false,
-				surface: "tab"
+				surface: "separate"
 			};
-			return [...ctx.sidebarRightTabs.get("citeciter-board") === void 0 ? [] : [{
+			return [...row?.lecture === void 0 || ctx.sidebarRightTabs.get("citeciter-board") === void 0 ? [] : [{
 				id: "citeciter.board",
 				label: t("menu.board"),
 				run: () => {
 					openBoard(sessionId, topicId);
 				}
-			}], ...topicActions(target).filter((action) => action.id !== "citeciter.open")];
+			}], ...topicActions(target)];
 		}
 	}), "citeciter: Topic tab menu");
 	ctx.effect(() => ctx.contextMenus.register({
@@ -3042,106 +3567,125 @@ function registerMenus(ctx, deps) {
 		}]
 	}), "citeciter: header menu");
 }
-function DialogHost({ useDialog, useDocumentPortal, close, rename, remove, t }) {
-	const dialog = useDialog((value) => value);
-	const portal = useDocumentPortal();
-	const [title, setTitle] = (0, react.useState)("");
-	const [busy, setBusy] = (0, react.useState)(false);
-	(0, react.useEffect)(() => {
-		setTitle(dialog?.topic.title ?? "");
-		setBusy(false);
-	}, [dialog]);
+function DialogHost(props) {
+	const dialog = props.useDialog((value) => value);
 	if (dialog === null) return null;
-	const run = (work) => {
-		setBusy(true);
-		work().then((done) => {
-			if (done) close();
-			else setBusy(false);
-		});
-	};
-	if (dialog.kind === "rename") {
-		const submit = () => {
-			const next = title.trim();
-			if (next === "" || next === dialog.topic.title) {
-				close();
-				return;
-			}
-			run(() => rename(dialog.topic.topicId, next));
-		};
-		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Dialog, {
-			open: true,
-			title: t("dialog.renameTitle"),
-			closeLabel: t("dialog.close"),
-			onClose: close,
-			portal,
-			footer: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
-				size: "sm",
-				variant: "outline",
-				onClick: close,
-				children: t("dialog.cancel")
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
-				size: "sm",
-				variant: "primary",
-				disabled: busy || title.trim() === "",
-				onClick: submit,
-				children: t("dialog.renameConfirm")
-			})] }),
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.TextInput, {
-				"data-dialog-autofocus": "",
-				"aria-label": t("home.renameLabel"),
-				value: title,
-				maxLength: 200,
-				onChange: (event) => {
-					setTitle(event.target.value);
-				},
-				onKeyDown: (event) => {
-					if (event.key === "Enter" && !event.nativeEvent.isComposing) submit();
-				}
-			})
-		});
-	}
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_controls.Dialog, {
-		open: true,
-		title: t("dialog.deleteTitle"),
-		closeLabel: t("dialog.close"),
-		onClose: close,
-		portal,
-		footer: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
-			size: "sm",
-			variant: "outline",
-			"data-dialog-autofocus": "",
-			onClick: close,
-			children: t("dialog.cancel")
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
-			size: "sm",
-			variant: "danger",
-			disabled: busy,
-			onClick: () => {
-				run(() => remove(dialog.topic));
-			},
-			children: t("dialog.deleteConfirm")
-		})] }),
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("dialog.deleteBody") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("dialog.deleteId", { id: dialog.topic.topicId }) })]
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+		fallback: null,
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TopicDialogBody, {
+			...props,
+			dialog
+		}, `${dialog.topic.topicId}:${dialog.kind}`)
 	});
 }
 
 //#endregion
+//#region src/client/migration/run.ts
+var Conversion = class {
+	#open;
+	#changed;
+	#tabs = /* @__PURE__ */ new Map();
+	#listeners = /* @__PURE__ */ new Set();
+	#current;
+	#state;
+	constructor(open, changed) {
+		this.#open = open;
+		this.#changed = changed;
+	}
+	bindTab(sourceId, signal) {
+		this.#tabs.set(sourceId, signal);
+		return () => {
+			if (this.#tabs.get(sourceId) === signal) this.#tabs.delete(sourceId);
+		};
+	}
+	snapshot = () => this.#state;
+	subscribe = (listener) => {
+		this.#listeners.add(listener);
+		return () => {
+			this.#listeners.delete(listener);
+		};
+	};
+	#set(state) {
+		this.#state = state;
+		for (const listener of this.#listeners) listener();
+	}
+	stop() {
+		this.#current?.abort();
+	}
+	async start(owner) {
+		if (this.#current) return;
+		const lifetime = typeof owner === "string" ? this.#tabs.get(owner) : owner;
+		if (!lifetime || lifetime.aborted) {
+			this.#set({ type: "failed" });
+			return;
+		}
+		this.#current = new AbortController();
+		const signal = AbortSignal.any([lifetime, this.#current.signal]);
+		this.#set({ type: "discovering" });
+		try {
+			for await (const frame of this.#open(signal)) {
+				if (signal.aborted) break;
+				this.#set(frame);
+				if (frame.type === "done") {
+					this.#changed();
+					return;
+				}
+			}
+		} catch (_streamLost) {} finally {
+			this.#current = void 0;
+		}
+		this.#set({ type: signal.aborted ? "paused" : "failed" });
+	}
+};
+
+//#endregion
 //#region src/client/migration/index.tsx
-const Card = (0, react.lazy)(() => require.async("./client.views.js", { deps: ["./client.client-ui-controls.module.css.js"] }).then((module) => ({ default: module.Card })));
-const Notice = (0, react.lazy)(() => require.async("./client.views.js", { deps: ["./client.client-ui-controls.module.css.js"] }).then((module) => ({ default: module.Notice })));
+const Card = (0, react.lazy)(() => require.async("./client.views.js", { deps: ["./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] }).then((module) => ({ default: module.Card })));
+const Report = (0, react.lazy)(() => require.async("./client.views.js", { deps: ["./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] }).then((module) => ({ default: module.Report })));
+const Notice = (0, react.lazy)(() => require.async("./client.views.js", { deps: ["./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] }).then((module) => ({ default: module.Notice })));
 function registerMigration(ctx, host, reader) {
 	const t = ctx.locale.bind(LOCALE_NAMESPACE);
 	const service = ctx.remote.citeciter;
-	const status = (signal) => service.migrationStatus({}, signal);
-	const start = (signal) => service.migration({ action: "copy" }, signal);
+	const listeners = /* @__PURE__ */ new Set();
+	const changed = () => {
+		for (const listener of listeners) listener();
+	};
+	const run = new Conversion((signal) => service.migration({ action: "copy" }, signal), changed);
+	ctx.effect(() => () => {
+		run.stop();
+	}, "citeciter: migration progress");
+	const client = {
+		run,
+		changed,
+		status: (signal) => service.migrationStatus({}, signal),
+		issues: (signal) => service.migrationIssues({}, signal),
+		dismiss: () => service.migrationDismiss({}),
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		}
+	};
 	const details = (topicId, signal) => service.migrationDetails({ topicId }, signal);
 	return {
-		HomeCard: () => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+		Lifetime({ sourceId, signal }) {
+			(0, react.useEffect)(() => run.bindTab(sourceId, signal), [sourceId, signal]);
+			return null;
+		},
+		HomeCard: ({ sourceId }) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
 			fallback: null,
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Card, {
+				sourceId,
 				t,
-				status,
-				start
+				client
+			})
+		}),
+		Settings: () => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+			fallback: null,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Report, {
+				t,
+				client
 			})
 		}),
 		TopicNotice: ({ sourceId, topicId }) => !topicId.startsWith("citeciter-") ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
@@ -3168,7 +3712,8 @@ const en$1 = {
 	cancel: "Cancel",
 	confirm: "Delete this copy? Topic citations will remain.",
 	empty: "Import a PDF, Markdown document or text file to get started.",
-	disclosure: "Files are copied to the Citer library on the host.",
+	disclosure: "Importing saves a copy in the Citer library. The original stays unchanged.",
+	text: "Plain text",
 	loading: "Opening…",
 	failed: "Could not open this document. It may have changed, been deleted or be unsupported.",
 	failedAction: "This action could not be completed. Check the source and try again.",
@@ -3184,8 +3729,8 @@ const en$1 = {
 	page: "Page or label",
 	line: "Block",
 	go: "Go",
-	fit: "Fit",
-	rotate: "Rotate",
+	fit: "Fit width",
+	rotate: "Rotate clockwise",
 	area: "Select area",
 	clear: "Dismiss",
 	zoomIn: "Zoom in",
@@ -3196,17 +3741,41 @@ const en$1 = {
 	note: "Note",
 	current: "Recent Topic",
 	fresh: "New Topic",
-	excerpt: "Quote: excerpt only",
-	access: "Ask: these pages or blocks",
+	excerpt: "Quote: send only the selected text",
+	access: "Ask Citer: the model can read {where}",
+	areaExcerpt: "Quote: send only the selected area",
+	pageNumber: "Page {n}",
+	blockNumber: "Paragraph {n}",
+	lineNumber: "Line {n}",
+	pageCount: "{n} pages",
+	onePage: "1 page",
+	scan: "{n} pages have no text. They may be scans. Select an area to ask about it.",
+	oneScan: "1 page has no text. It may be a scan. Select an area to ask about it.",
+	readNow: "Read just now",
+	readMinutes: "Read {n} min ago",
+	readHours: "Read {n} h ago",
+	readDays: "Read {n} d ago",
+	more: "More tools",
+	to: "Send draft to",
+	actual: "Actual size",
+	previous: "Previous location",
+	noNotes: "Select text or an area to add a highlight or note.",
+	noOutline: "This document has no contents list.",
+	opening: "Opening document…",
+	indexing: "Indexing",
+	searchBooks: "Search titles",
+	searchText: "Search this document",
+	emptyTitle: "Your library is empty",
+	errorTitle: "Document unavailable",
+	uploading: "Importing",
+	addNote: "Add note",
+	saveNote: "Save note",
+	regionHint: "Drag on a page to select an area.",
 	region: "Selected region",
 	noText: "No usable text layer. Select an area instead.",
-	imported: "Saved to library",
 	unavailable: "Source unavailable",
-	indexed: "Indexed",
-	imageOnly: "without text",
 	issue: "Could not insert a draft. Check the Topic before trying again.",
-	close: "Close",
-	edit: "Edit"
+	close: "Close"
 };
 const zh$1 = {
 	library: "文库",
@@ -3216,7 +3785,8 @@ const zh$1 = {
 	cancel: "取消",
 	confirm: "删除这份文档？Topic 中的引用会保留。",
 	empty: "导入 PDF、Markdown 或纯文本文件，开始阅读。",
-	disclosure: "文件会复制到宿主上的 Citer 文档库。",
+	disclosure: "导入时会复制一份到 Citer 文库，原文件不变。",
+	text: "纯文本",
 	loading: "正在打开…",
 	failed: "无法打开文档。文档可能已变更、被删除，或格式不受支持。",
 	failedAction: "操作未完成，请检查来源后重试。",
@@ -3232,8 +3802,8 @@ const zh$1 = {
 	page: "页码或标签",
 	line: "段落",
 	go: "跳转",
-	fit: "适宽",
-	rotate: "旋转",
+	fit: "适合宽度",
+	rotate: "顺时针旋转",
 	area: "框选",
 	clear: "取消选择",
 	zoomIn: "放大",
@@ -3244,17 +3814,41 @@ const zh$1 = {
 	note: "笔记",
 	current: "最近的 Topic",
 	fresh: "新 Topic",
-	excerpt: "引用：仅选段",
-	access: "提问：可读取所选页或段落",
+	excerpt: "引用：只发送选中的文字",
+	access: "问 Citer：模型可以读{where}",
+	areaExcerpt: "引用：只发送框选区域",
+	pageNumber: "第 {n} 页",
+	blockNumber: "第 {n} 段",
+	lineNumber: "第 {n} 行",
+	pageCount: "{n} 页",
+	onePage: "1 页",
+	scan: "{n} 页没有文字，可能是扫描页，可用框选提问。",
+	oneScan: "1 页没有文字，可能是扫描页，可用框选提问。",
+	readNow: "刚刚读过",
+	readMinutes: "{n} 分钟前读过",
+	readHours: "{n} 小时前读过",
+	readDays: "{n} 天前读过",
+	more: "更多工具",
+	to: "草稿发送到",
+	actual: "实际大小",
+	previous: "返回上次位置",
+	noNotes: "选中文字或框选区域，即可高亮或添加笔记。",
+	noOutline: "这份文档没有目录。",
+	opening: "正在打开文档…",
+	indexing: "正在建立索引",
+	searchBooks: "搜索文档标题",
+	searchText: "在文档中查找",
+	emptyTitle: "文库还是空的",
+	errorTitle: "无法打开文档",
+	uploading: "正在导入",
+	addNote: "添加笔记",
+	saveNote: "保存笔记",
+	regionHint: "在页面上拖动以框选区域。",
 	region: "框选区域",
 	noText: "没有可用文字，请尝试框选。",
-	imported: "已保存到文档库",
 	unavailable: "原文不可用",
-	indexed: "已索引",
-	imageOnly: "无文字",
 	issue: "草稿未能插入，请先核对 Topic 再重试。",
-	close: "关闭",
-	edit: "编辑"
+	close: "关闭"
 };
 const dictionaries$1 = {
 	en: en$1,
@@ -3298,7 +3892,7 @@ function makeClient(ctx, host) {
 			await stream.dispose();
 		}
 	}
-	async function draft(sourceId, validated, intent, fresh, signal) {
+	async function draft(sourceId, validated, intent, fresh, signal, location) {
 		const prepared = await value(service.prepare({
 			sourceId,
 			target: fresh ? "new" : "active",
@@ -3310,15 +3904,15 @@ function makeClient(ctx, host) {
 			}
 		}, signal));
 		if (!prepared.draft) throw new Error("Missing document draft");
-		const { quote, summary } = prepared.draft;
+		const { quote } = prepared.draft;
 		if (!(await host.draft({
 			sourceId,
 			topicId: prepared.topicId,
 			quote,
 			summary: {
 				title: validated.title,
-				label: summary ?? validated.title,
-				body: validated.excerpt || quote
+				label: `${validated.title} · ${location}`,
+				body: validated.excerpt || location
 			}
 		})).ok) throw new Error("Draft unavailable");
 	}
@@ -3331,14 +3925,25 @@ function makeClient(ctx, host) {
 
 //#endregion
 //#region src/client/reader/index.tsx
-const prefix = `dsh-resource://${RESOURCE_PROTOCOL}/doc/`;
+const prefix = `dsh-resource://${require_addresses.RESOURCE_PROTOCOL}/doc/`;
 const id = "@kirkchinese/dsh-citeciter/reader";
-const Page = (0, react.lazy)(() => require.async("./client.page.js", { deps: ["./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.client-ui-controls.module.css.js"] }).then((n) => n.page_exports));
+const Page = (0, react.lazy)(() => require.async("./client.page.js", { deps: ["./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"] }).then((n) => n.page_exports));
 function readerTitleKey(address) {
 	return address === prefix + "library" ? "library" : "title";
 }
-function ReaderTitle({ useTabInfo, t }) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: t(readerTitleKey(useTabInfo().tab.contentId)) });
+function ReaderTitle({ useTabInfo, t, subscribeTitle, getTitle }) {
+	const { tab } = useTabInfo();
+	const value = (0, react.useSyncExternalStore)(subscribeTitle, () => getTitle(tab.contentId)) ?? t(readerTitleKey(tab.contentId));
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+		title: value,
+		"data-citer-doc-title": "",
+		style: {
+			overflow: "hidden",
+			textOverflow: "ellipsis",
+			whiteSpace: "nowrap"
+		},
+		children: value
+	});
 }
 function registerReader(ctx, host) {
 	ctx.effect(() => ctx.locale.register("citeciterReader", dictionaries$1), "citeciter: reader dictionary");
@@ -3346,8 +3951,24 @@ function registerReader(ctx, host) {
 	const client = makeClient(ctx, host);
 	const workspaces = /* @__PURE__ */ new Map();
 	const anchors = /* @__PURE__ */ new Map();
+	const names = /* @__PURE__ */ new Map();
+	const listeners = /* @__PURE__ */ new Set();
+	const titles = {
+		getTitle: (address) => names.get(address),
+		setTitle(address, title) {
+			if (names.get(address) === title) return;
+			names.set(address, title);
+			for (const listener of listeners) listener();
+		},
+		subscribeTitle(listener) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		}
+	};
 	const open = (sourceId, address) => {
-		ctx.sidebarRight.openResourceIn(sourceId, address, { kind: DOC_TAB_KIND });
+		ctx.sidebarRight.openResourceIn(sourceId, address, { kind: require_addresses.DOC_TAB_KIND });
 	};
 	const entry = {
 		canRead: (path) => require_reader.readerFormat(path) !== void 0,
@@ -3358,13 +3979,15 @@ function registerReader(ctx, host) {
 				sourceId,
 				path
 			});
+			titles.setTitle(address, path.split(/[\\/]/u).at(-1));
 			open(sourceId, address);
 		},
 		openLibrary(sourceId) {
 			open(sourceId, prefix + "library");
 		},
-		openDocument(sourceId, documentId, revision, anchor) {
+		openDocument(sourceId, documentId, revision, anchor, title) {
 			const address = `${prefix}${documentId}/${revision}`;
+			if (title) titles.setTitle(address, title);
 			if (anchor) anchors.set(address, anchor);
 			else anchors.delete(address);
 			open(sourceId, address);
@@ -3379,19 +4002,21 @@ function registerReader(ctx, host) {
 	}), "citeciter: document resources");
 	ctx.effect(() => ctx.sidebarRightTabs.register({
 		id,
-		kind: DOC_TAB_KIND,
+		kind: require_addresses.DOC_TAB_KIND,
 		patterns: [`${prefix}**`],
-		title: (address) => t(readerTitleKey(address))
+		title: (address) => titles.getTitle(address) ?? t(readerTitleKey(address))
 	}), "citeciter: reader tab type");
 	ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({
 		name: "sidebar.right.pane.tab.title",
 		key: id,
-		locale: "citeciterReader"
+		locale: "citeciterReader",
+		inject: () => titles
 	}, ReaderTitle));
 	const injected = {
 		client,
 		entry,
 		isTopic: host.isTopicSession,
+		setTitle: titles.setTitle,
 		route(sourceId, address) {
 			const workspace = workspaces.get(address);
 			if (workspace?.sourceId === sourceId) return {
@@ -3408,6 +4033,7 @@ function registerReader(ctx, host) {
 		},
 		destination: (address) => anchors.get(address),
 		forget(address) {
+			names.delete(address);
 			anchors.delete(address);
 			workspaces.delete(address);
 		}
@@ -3422,12 +4048,14 @@ function registerReader(ctx, host) {
 		name: "conversation.chat.assistant-actions",
 		id: "citeciter.citations",
 		order: 32,
+		locale: "citeciterReader",
 		inject: () => injected
 	}, Citations));
 	return entry;
 }
-function ReaderTab({ useTabInfo, sessionId, client, entry, route, destination, forget, t }) {
+function ReaderTab({ useTabInfo, useDocumentPortal, sessionId, client, entry, route, destination, forget, setTitle, t }) {
 	const { tab } = useTabInfo();
+	const portal = useDocumentPortal();
 	const address = tab.contentId;
 	(0, react.useEffect)(() => {
 		const close = () => forget(address);
@@ -3452,13 +4080,15 @@ function ReaderTab({ useTabInfo, sessionId, client, entry, route, destination, f
 			client,
 			entry,
 			input,
+			portal,
+			title: (name) => setTitle(address, name),
 			destination: destination(address),
 			revision: tab.navigation.revision,
 			t
 		}, address)
 	});
 }
-function Citations({ sessionId, messageId, useSessions, isTopic, client, entry }) {
+function Citations({ sessionId, messageId, useSessions, isTopic, client, entry, t }) {
 	const topic = useSessions((state) => isTopic(state.byId[sessionId]));
 	const parent = useSessions((state) => state.byId[sessionId]?.parentId);
 	const [rows, setRows] = (0, react.useState)([]);
@@ -3482,15 +4112,16 @@ function Citations({ sessionId, messageId, useSessions, isTopic, client, entry }
 	if (!topic || !parent) return null;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: rows.map(({ citationId, title, anchor }) => {
 		const part = anchor.parts[0];
+		const name = title.split(/[\\/]/u).at(-1) || title;
 		return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_controls.Button, {
 			size: "sm",
-			title,
+			title: name,
 			"data-citer-citation": citationId,
-			onClick: () => entry.openDocument(parent, anchor.documentId, anchor.revision, anchor),
+			onClick: () => entry.openDocument(parent, anchor.documentId, anchor.revision, anchor, name),
 			children: [
-				title.slice(0, 24),
+				name.slice(0, 24),
 				" · ",
-				part.kind === "page" ? `PDF ${part.page}` : `L${part.line ?? 1}`
+				part.kind === "page" ? t("pageNumber", { n: part.page }) : t("lineNumber", { n: part.line ?? 1 })
 			]
 		}, citationId);
 	}) });
@@ -3522,13 +4153,23 @@ const captureJob = zod.z.strictObject({
 	width: zod.z.int().min(320).max(1920),
 	height: zod.z.int().min(180).max(1080)
 });
+const speaker = zod.z.enum([
+	"here",
+	"elsewhere",
+	"available"
+]);
 const lectureFrame = zod.z.discriminatedUnion("type", [
 	zod.z.strictObject({
 		type: zod.z.literal("baseline"),
 		calls: zod.z.array(feedCall).max(2e3),
 		legacy: zod.z.array(legacyCall).max(2e3),
 		live: zod.z.array(liveBeat).max(24),
-		writing: zod.z.boolean()
+		writing: zod.z.boolean(),
+		speaker
+	}),
+	zod.z.strictObject({
+		type: zod.z.literal("speaker"),
+		speaker
 	}),
 	zod.z.strictObject({
 		type: zod.z.literal("commit"),
@@ -3558,7 +4199,7 @@ const lectureFrame = zod.z.discriminatedUnion("type", [
 ]);
 const png = zod.z.string().min(1).max(4 * Math.ceil(2097152 / 3)).base64();
 const speakInput = zod.z.strictObject({
-	topicId: require_reader.sessionIdSchema,
+	topicId: require_ids.sessionIdSchema,
 	text: zod.z.string().min(1).max(400),
 	voice: zod.z.string().min(1).max(100).optional()
 });
@@ -3593,10 +4234,10 @@ const speechInfo = zod.z.discriminatedUnion("available", [zod.z.strictObject({
 	])
 })]);
 const BOARD_SCHEMAS = {
-	BoardTopicInput: zod.z.strictObject({ topicId: require_reader.sessionIdSchema }),
+	BoardTopicInput: zod.z.strictObject({ topicId: require_ids.sessionIdSchema }),
 	BoardLectureFrame: lectureFrame,
 	BoardCaptureReply: zod.z.strictObject({
-		topicId: require_reader.sessionIdSchema,
+		topicId: require_ids.sessionIdSchema,
 		jobId: zod.z.uuid(),
 		frames: zod.z.array(zod.z.strictObject({
 			at: zod.z.number().nonnegative(),
@@ -3615,6 +4256,11 @@ const BOARD_METHODS = {
 		mode: "stream",
 		input: "BoardTopicInput",
 		result: "BoardLectureFrame"
+	},
+	claimVoice: {
+		mode: "unary",
+		input: "BoardTopicInput",
+		result: "BoardCaptureResult"
 	},
 	captureReply: {
 		mode: "unary",
@@ -3648,7 +4294,7 @@ function parseBoardAddress(address) {
 	} catch (_malformedEscape) {
 		return;
 	}
-	return require_reader.sessionIdSchema.safeParse(decoded).success ? decoded : void 0;
+	return require_ids.sessionIdSchema.safeParse(decoded).success ? decoded : void 0;
 }
 const BOARD_TOOLS = {
 	lecture: "board_lecture",
@@ -3658,7 +4304,25 @@ const BOARD_TOOLS = {
 //#endregion
 //#region src/client/board/board-client.ts
 function boardClient(ctx) {
+	let writeVoice;
+	ctx.inject(["configForms"], (scope) => {
+		const form = scope.configForms.get("citeciter");
+		scope.effect(() => {
+			writeVoice = (on) => form.set("boardVoice", on);
+			return () => {
+				writeVoice = void 0;
+			};
+		}, "citeciter: voice setting");
+	});
 	return {
+		positions: /* @__PURE__ */ new Map(),
+		played: /* @__PURE__ */ new Map(),
+		voice: (on) => writeVoice?.(on) ?? Promise.resolve(false),
+		async claimVoice(topicId) {
+			const result = await ctx.remote.citeciter.claimVoice({ topicId });
+			return result.ok && result.value.ok;
+		},
+		answer: async (input) => (await ctx.remote.citeciter.profileAnswer(input)).ok,
 		lecture: (topicId) => ctx.remote.$stream({
 			name: `citeciter lecture ${topicId}`,
 			open: (signal) => ctx.remote.citeciter.lecture({ topicId }, signal),
@@ -3675,7 +4339,7 @@ function boardClient(ctx) {
 //#endregion
 //#region src/client/board/board-placement.ts
 const READABLE_BOARD_WIDTH = 640;
-const CHROME_HEIGHT = 200;
+const CHROME_HEIGHT = 136;
 const PADDING = 24;
 const MARGIN = 16;
 const TOP = 56;
@@ -3706,12 +4370,33 @@ const en = {
 	empty: "No lecture yet. Ask Citer to explain something on the board.",
 	play: "Play",
 	pause: "Pause",
+	expand: "Open a larger floating board",
+	teacher: "Waiting for the next step…",
+	billing: "Speech synthesis is billed by character. Enable it for all boards?",
+	enable: "Enable",
+	cancel: "Cancel",
+	dismiss: "Dismiss notice",
+	renderFailed: "Could not draw the board. Reopen it to try again. {message}",
+	mute: "Turn off narration",
+	otherWindow: "Audio is playing in another window. Click to play here.",
+	takeVoice: "Play audio in this window",
+	unmute: "Turn on narration",
+	preparing: "Preparing narration…",
+	retry: "Retry",
+	unlock: "Allow sound",
+	voiceBlocked: "The browser paused audio. Click to allow narration.",
+	voiceTimeout: "speech synthesis timed out",
+	voiceInvalid: "the provider returned incomplete audio",
+	voiceSaveFailed: "Could not save the narration setting. Try again.",
 	previous: "Previous step",
 	next: "Next step",
 	continue: "Continue",
 	replay: "Replay",
 	seek: "Lecture position",
 	speed: "Speed",
+	outline: "Lecture outline",
+	untitled: "Board",
+	step: "Step {number}",
 	ask: "Ask about this moment",
 	asked: "The moment is quoted in the Topic composer.",
 	askFailed: "The quote could not be placed in the Topic composer.",
@@ -3719,6 +4404,14 @@ const en = {
 	held: "A step was rejected; the teacher will rewrite it.",
 	ended: "End of lecture",
 	check: "Question",
+	answer: "Answer: {answer}.",
+	answerLabel: "Your answer",
+	answerPlaceholder: "Optional answer for your learning profile",
+	answerFailed: "Your answer could not be saved.",
+	reply: "Answer",
+	think: "Continue when ready",
+	countdown: "Continues in {seconds}s",
+	frozen: "Paused · {seconds}s left",
 	correct: "Correct.",
 	wrong: "Not quite.",
 	hint: "Hint: {hint}",
@@ -3749,12 +4442,33 @@ const zh = {
 	empty: "还没有板书。可以请 Citer 用黑板讲解。",
 	play: "播放",
 	pause: "暂停",
+	expand: "在悬浮窗中放大黑板",
+	teacher: "正在等老师写下一步…",
+	billing: "语音合成按字数计费。为所有黑板开启语音旁白？",
+	enable: "开启",
+	cancel: "取消",
+	dismiss: "关闭提示",
+	renderFailed: "板书绘制失败，请重开黑板后再试。{message}",
+	mute: "关闭语音旁白",
+	otherWindow: "正在另一个窗口播放声音，点击切换到这里",
+	takeVoice: "在这个窗口播放声音",
+	unmute: "开启语音旁白",
+	preparing: "正在准备语音…",
+	retry: "重试",
+	unlock: "允许播放",
+	voiceBlocked: "浏览器暂停了声音，点击后可播放语音旁白。",
+	voiceTimeout: "语音合成超时",
+	voiceInvalid: "语音服务返回的音频不完整",
+	voiceSaveFailed: "语音设置保存失败，请重试。",
 	previous: "上一步",
 	next: "下一步",
 	continue: "继续",
 	replay: "重播",
 	seek: "讲解进度",
 	speed: "速度",
+	outline: "讲解提纲",
+	untitled: "板书",
+	step: "第 {number} 步",
 	ask: "就此刻提问",
 	asked: "已把此刻放入 Topic 输入框。",
 	askFailed: "无法把引用放入 Topic 输入框。",
@@ -3762,8 +4476,16 @@ const zh = {
 	held: "有一步未通过检查，老师会重写。",
 	ended: "讲解结束",
 	check: "小问题",
+	answer: "答案是：{answer}。",
+	answerLabel: "你的回答",
+	answerPlaceholder: "可选，回答会记入学习档案",
+	answerFailed: "回答未能保存。",
+	reply: "回答",
+	think: "想好了再继续",
+	countdown: "{seconds} 秒后继续",
+	frozen: "已暂停 · 剩 {seconds} 秒",
 	correct: "答对了。",
-	wrong: "再想想。",
+	wrong: "这次答错了。",
 	hint: "提示：{hint}",
 	voiceFailed: "讲解语音不可用，改为静音播放：{message}",
 	quoteLabel: "黑板 {time}",
@@ -3797,14 +4519,16 @@ const DEFAULTS = Object.freeze({
 	boardCaptions: true,
 	boardVoice: false,
 	boardSpeed: 1,
-	boardMotion: "full"
+	boardMotion: "full",
+	boardCheckTimeout: 30
 });
 const FIELDS = [
 	"boardAutoOpen",
 	"boardCaptions",
 	"boardVoice",
 	"boardSpeed",
-	"boardMotion"
+	"boardMotion",
+	"boardCheckTimeout"
 ];
 function boardSettings(config) {
 	let last = DEFAULTS;
@@ -3815,10 +4539,12 @@ function boardSettings(config) {
 	return {
 		getSnapshot() {
 			const speed = config.boardSpeed?.get();
+			const timeout = config.boardCheckTimeout?.get();
 			const next = {
 				boardAutoOpen: flag("boardAutoOpen"),
 				boardCaptions: flag("boardCaptions"),
 				boardVoice: flag("boardVoice"),
+				boardCheckTimeout: timeout === 0 || timeout === 15 || timeout === 60 ? timeout : 30,
 				boardSpeed: typeof speed === "number" && speed >= .5 && speed <= 2 ? speed : DEFAULTS.boardSpeed,
 				boardMotion: config.boardMotion?.get() === "reduced" ? "reduced" : "full"
 			};
@@ -3842,8 +4568,15 @@ function boardSettings(config) {
 const BOARD_TAB_ID = "@kirkchinese/dsh-citeciter/board";
 const FLOAT_HEADER = 36;
 const AUTO_OPEN_QUIET_MS = 6e5;
-const BoardPage = (0, react.lazy)(() => require.async("./client.board-page.js", { deps: ["./client.client-streams.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js","./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.page.js"] }).then((n) => n.board_page_exports));
-const LectureCard = (0, react.lazy)(() => require.async("./client.card.js", { deps: ["./client.client-ui-controls.module.css.js","./client.client-ui-icons.js","./client.client-board-board-model.js"] }));
+const BoardPage = (0, react.lazy)(() => require.async("./client.board-page.js", { deps: ["./client.client-streams.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js","./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-topic-icons.js","./client.page.js"] }).then((n) => n.board_page_exports));
+const LectureCard = (0, react.lazy)(() => require.async("./client.card.js", { deps: ["./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js"] }));
+function BoardTitle({ useTabInfo, useSceneTitles, useSessions, t }) {
+	const id = parseBoardAddress(useTabInfo().tab.contentId);
+	const scene = useSceneTitles((titles) => id === void 0 ? void 0 : titles[id]);
+	const topic = useSessions((state) => id === void 0 ? void 0 : state.byId[id]?.title);
+	const title = scene?.trim() || topic?.trim();
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: title ? t("titleOf", { title }) : t("title") });
+}
 function LectureCardRow(props) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
 		fallback: null,
@@ -3911,7 +4644,11 @@ function BoardTab(props) {
 	};
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 		ref: root,
-		style: { minWidth: 0 },
+		style: {
+			minWidth: 0,
+			minHeight: 0,
+			height: "100%"
+		},
 		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
 			fallback: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: props.t("loading") }),
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(BoardPage, {
@@ -3921,6 +4658,17 @@ function BoardTab(props) {
 				settings,
 				playRequest: request,
 				client: props.client,
+				scene: props.scene,
+				expand: panel.isFloating ? void 0 : () => {
+					const el = root.current;
+					const win = el?.ownerDocument.defaultView;
+					if (!el || !win) return;
+					if (sidebar.fullscreen) layout.exitFullscreen();
+					layout.float(tab.id, readableFloatRect({
+						width: win.innerWidth,
+						height: win.innerHeight
+					}, el.getBoundingClientRect().left));
+				},
 				ask: props.ask,
 				classMode,
 				portal,
@@ -3934,6 +4682,17 @@ function registerBoard(ctx, host, config) {
 	const t = ctx.locale.bind(BOARD_LOCALE);
 	const settings = boardSettings(config);
 	const client = boardClient(ctx);
+	let titles = {};
+	const titleListeners = /* @__PURE__ */ new Set();
+	const sceneTitles = {
+		getSnapshot: () => titles,
+		subscribe(listener) {
+			titleListeners.add(listener);
+			return () => {
+				titleListeners.delete(listener);
+			};
+		}
+	};
 	let requests = {};
 	let seq = 0;
 	const requestListeners = /* @__PURE__ */ new Set();
@@ -3981,6 +4740,7 @@ function registerBoard(ctx, host, config) {
 	ctx.effect(() => ctx.sidebarRightTabs.register({
 		id: BOARD_TAB_ID,
 		kind: BOARD_TAB_KIND,
+		keepMounted: true,
 		patterns: [BOARD_ADDRESS_PATTERN],
 		canOpen: (address) => parseBoardAddress(address) !== void 0,
 		title: (address) => {
@@ -3995,6 +4755,14 @@ function registerBoard(ctx, host, config) {
 			playRequests
 		},
 		client,
+		scene(topicId, title) {
+			if (title === titles[topicId]) return;
+			const next = { ...titles };
+			if (title) next[topicId] = title;
+			else delete next[topicId];
+			titles = next;
+			for (const listener of titleListeners) listener();
+		},
 		ask: (sourceId, topicId, quote, summary) => host.draft({
 			sourceId,
 			topicId,
@@ -4031,6 +4799,12 @@ function registerBoard(ctx, host, config) {
 		locale: BOARD_LOCALE,
 		inject: () => tabInjected
 	}, BoardTab));
+	ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({
+		name: "sidebar.right.pane.tab.title",
+		key: BOARD_TAB_ID,
+		locale: BOARD_LOCALE,
+		inject: () => ({ hooks: { sceneTitles } })
+	}, BoardTitle));
 	const autoOpened = /* @__PURE__ */ new Map();
 	const cardInjected = {
 		hooks: { settings },
@@ -4056,6 +4830,16 @@ function registerBoard(ctx, host, config) {
 //#endregion
 //#region src/shared/migration.ts
 const count = zod.z.int().nonnegative();
+const kind = zod.z.enum([
+	"document",
+	"topic",
+	"source"
+]);
+const migrationWarningSchema = zod.z.enum([
+	"draft",
+	"citation",
+	"document"
+]);
 const input = zod.z.strictObject({ action: zod.z.enum(["plan", "copy"]) });
 const frame = zod.z.discriminatedUnion("type", [
 	zod.z.strictObject({ type: zod.z.literal("discovering") }),
@@ -4063,11 +4847,7 @@ const frame = zod.z.discriminatedUnion("type", [
 		type: zod.z.literal("item"),
 		index: count,
 		total: count,
-		kind: zod.z.enum([
-			"document",
-			"topic",
-			"source"
-		]),
+		kind,
 		id: zod.z.string().max(240),
 		status: zod.z.enum([
 			"pending",
@@ -4076,11 +4856,7 @@ const frame = zod.z.discriminatedUnion("type", [
 			"quarantined"
 		]),
 		events: count.optional(),
-		warning: zod.z.enum([
-			"draft",
-			"citation",
-			"document"
-		]).optional()
+		warning: migrationWarningSchema.optional()
 	}),
 	zod.z.strictObject({
 		type: zod.z.literal("done"),
@@ -4099,12 +4875,27 @@ const migrationDetailsSchema = zod.z.strictObject({
 	}).optional(),
 	draft: zod.z.string().max(11e3).optional()
 });
+const migrationIssueSchema = zod.z.strictObject({
+	kind,
+	path: zod.z.string().min(1).max(4096),
+	reason: zod.z.string().min(1).max(300)
+});
+const entry = zod.z.union([migrationIssueSchema, migrationIssueSchema.extend({
+	kind: zod.z.literal("topic"),
+	title: zod.z.string().max(500),
+	reason: migrationWarningSchema
+})]);
 const MIGRATION_SCHEMAS = {
 	MigrationInput: input,
 	MigrationFrame: frame,
 	MigrationEmpty: zod.z.strictObject({}),
-	MigrationStatus: zod.z.strictObject({ complete: zod.z.boolean() }),
-	MigrationTopic: zod.z.strictObject({ topicId: require_reader.sessionIdSchema }),
+	MigrationStatus: zod.z.strictObject({
+		complete: zod.z.boolean(),
+		dismissed: zod.z.literal(true).optional(),
+		interrupted: zod.z.literal(true).optional()
+	}),
+	MigrationIssues: zod.z.strictObject({ issues: zod.z.array(entry) }),
+	MigrationTopic: zod.z.strictObject({ topicId: require_ids.sessionIdSchema }),
 	MigrationDetails: migrationDetailsSchema
 };
 const MIGRATION_METHODS = {
@@ -4112,6 +4903,16 @@ const MIGRATION_METHODS = {
 		mode: "unary",
 		input: "MigrationEmpty",
 		result: "MigrationStatus"
+	},
+	migrationDismiss: {
+		mode: "unary",
+		input: "MigrationEmpty",
+		result: "MigrationStatus"
+	},
+	migrationIssues: {
+		mode: "unary",
+		input: "MigrationEmpty",
+		result: "MigrationIssues"
 	},
 	migration: {
 		mode: "stream",
@@ -4128,19 +4929,19 @@ const MIGRATION_METHODS = {
 //#endregion
 //#region src/shared/typert.ts
 const TOPIC_SCHEMAS = {
-	TopicsInput: topicsInputSchema,
-	TopicsFrame: topicsFrameSchema,
-	PrepareInput: prepareInputSchema,
-	PrepareResult: prepareResultSchema,
-	TopicInput: topicInputSchema,
-	AttachFrame: attachFrameSchema,
-	DeliverInput: deliverInputSchema,
-	DeliverResult: deliverResultSchema,
-	RenameInput: renameInputSchema,
-	ArchiveInput: archiveInputSchema,
-	TopicResult: topicResultSchema,
-	DeleteInput: deleteInputSchema,
-	DeleteResult: deleteResultSchema
+	TopicsInput: require_addresses.topicsInputSchema,
+	TopicsFrame: require_addresses.topicsFrameSchema,
+	PrepareInput: require_addresses.prepareInputSchema,
+	PrepareResult: require_addresses.prepareResultSchema,
+	TopicInput: require_addresses.topicInputSchema,
+	AttachFrame: require_addresses.attachFrameSchema,
+	DeliverInput: require_addresses.deliverInputSchema,
+	DeliverResult: require_addresses.deliverResultSchema,
+	RenameInput: require_addresses.renameInputSchema,
+	ArchiveInput: require_addresses.archiveInputSchema,
+	TopicResult: require_addresses.topicResultSchema,
+	DeleteInput: require_addresses.deleteInputSchema,
+	DeleteResult: require_addresses.deleteResultSchema
 };
 const TOPIC_METHODS = {
 	topics: {
@@ -4183,15 +4984,17 @@ const SCHEMAS = {
 	...TOPIC_SCHEMAS,
 	...require_reader.READER_SCHEMAS,
 	...BOARD_SCHEMAS,
-	...TEACHER_SCHEMAS,
-	...MIGRATION_SCHEMAS
+	...require_addresses.TEACHER_SCHEMAS,
+	...MIGRATION_SCHEMAS,
+	...require_profile.PROFILE_SCHEMAS
 };
 const METHODS = {
 	...TOPIC_METHODS,
 	...require_reader.READER_METHODS,
 	...BOARD_METHODS,
-	...TEACHER_METHODS,
-	...MIGRATION_METHODS
+	...require_addresses.TEACHER_METHODS,
+	...MIGRATION_METHODS,
+	...require_profile.PROFILE_METHODS
 };
 const RESERVED_METHOD_NAMES = [
 	"ctx",
@@ -4224,21 +5027,23 @@ assertDisjoint("schema", [
 	TOPIC_SCHEMAS,
 	require_reader.READER_SCHEMAS,
 	BOARD_SCHEMAS,
-	TEACHER_SCHEMAS,
-	MIGRATION_SCHEMAS
+	require_addresses.TEACHER_SCHEMAS,
+	MIGRATION_SCHEMAS,
+	require_profile.PROFILE_SCHEMAS
 ]);
 assertDisjoint("method", [
 	TOPIC_METHODS,
 	require_reader.READER_METHODS,
 	BOARD_METHODS,
-	TEACHER_METHODS,
-	MIGRATION_METHODS
+	require_addresses.TEACHER_METHODS,
+	MIGRATION_METHODS,
+	require_profile.PROFILE_METHODS
 ]);
 for (const name of Object.keys(METHODS)) if (RESERVED_METHOD_NAMES.includes(name)) throw new Error(`citeciter: method "${name}" collides with the Remote namespace service`);
 function strictCodec(name) {
 	return {
 		mode: "strict",
-		typeSymbol: `${require_reader.PACKAGE}#${name}`,
+		typeSymbol: `${require_ids.PACKAGE}#${name}`,
 		create: () => SCHEMAS[name]
 	};
 }
@@ -4254,9 +5059,9 @@ function resultCodec(spec) {
 }
 function describe(method, spec) {
 	return {
-		id: `${require_reader.PACKAGE}#${require_reader.SERVICE}/${method}`,
-		service: require_reader.SERVICE,
-		namespace: require_reader.SERVICE,
+		id: `${require_ids.PACKAGE}#${require_ids.SERVICE}/${method}`,
+		service: require_ids.SERVICE,
+		namespace: require_ids.SERVICE,
 		method,
 		...spec.mode === "stream" ? { mode: "stream" } : {},
 		invocation: { kind: "direct" },
@@ -4275,13 +5080,13 @@ const DESCRIPTORS = Object.entries(METHODS).map(([method, spec]) => describe(met
 //#endregion
 //#region src/client/remote.ts
 const TYPERT_REMOTE = {
-	package: require_reader.PACKAGE,
+	package: require_ids.PACKAGE,
 	descriptors: DESCRIPTORS
 };
 
 //#endregion
 //#region src/client/settings/settings-section.tsx
-const SettingsPage = (0, react.lazy)(() => require.async("./client.settings-page.js", { deps: ["./client.client-model.js","./client.client-ui-controls.module.css.js","./client.client-ui-icons.js"] }));
+const SettingsPage = (0, react.lazy)(() => require.async("./client.settings-page.js", { deps: ["./client.client-model.js","./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-profile-index.js","./client.client-settings-settings.module.css.js"] }));
 function SettingsSection(props) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
 		fallback: null,
@@ -4289,209 +5094,45 @@ function SettingsSection(props) {
 			useSettings: props.useSettings,
 			write: props.write,
 			defaultPresets: props.defaultPresets,
-			t: props.t
+			t: props.t,
+			MigrationSettings: props.MigrationSettings,
+			profile: props.profile
 		})
 	});
 }
 
 //#endregion
-//#region \0citeciter-css:src/client/teacher/teacher.module.css.mjs
-var teacher_module_css_default = {
-	"hint": "_2vcI9G_hint",
-	"list": "_2vcI9G_list",
-	"offer": "_2vcI9G_offer",
-	"preview": "_2vcI9G_preview",
-	"row": "_2vcI9G_row"
-};
-
-//#endregion
-//#region src/client/teacher/index.tsx
-const TAB_KINDS = /* @__PURE__ */ new Set([
-	HOME_TAB_KIND,
-	TOPIC_TAB_KIND,
-	DOC_TAB_KIND,
-	"citeciter-board"
-]);
-const BUDGET = 6144;
-function TeacherDock(props) {
-	const { useMounted, useSessions, sessionId } = props;
-	const mounted = useMounted((id) => id === sessionId);
-	const source = useSessions((state) => {
-		const row = state.byId[sessionId];
-		return !!row && row.origin !== "side" && row.origin !== "subagent";
-	});
-	return mounted && source ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SourceDock, { ...props }, sessionId) : null;
-}
-function SourceDock(props) {
-	const { sessionId, useOpenTabs, useSettings, enabled } = props;
-	const open = useOpenTabs((tabs) => tabs.some((tab) => tab.sessionId === sessionId && TAB_KINDS.has(tab.kind)));
-	const on = useSettings((form) => form.status === "ready" ? require_model$1.readSettings(form.value).teacherMarkers : enabled());
-	return open && on ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Review, { ...props }) : null;
-}
-function Review({ sessionId, useDocumentPortal, watch, draft, t }) {
-	const portal = useDocumentPortal();
-	const [markers, setMarkers] = (0, react.useState)([]);
-	const [selected, select] = (0, react.useState)();
-	const [pending, setPending] = (0, react.useState)(false);
-	const [failed, setFailed] = (0, react.useState)(false);
-	(0, react.useEffect)(() => watch(sessionId, (frame) => {
-		if (frame.type === "baseline") {
-			setMarkers(frame.markers);
-			select(void 0);
-		} else if (frame.type === "remove") setMarkers((old) => old.filter((item) => item.id !== frame.id));
-		else setMarkers((old) => [frame.marker, ...old.filter((item) => item.id !== frame.marker.id)]);
-	}), [sessionId, watch]);
-	const newest = markers[0];
-	if (!newest) return null;
-	const marker = markers.find((item) => item.id === selected);
-	const reason = (item) => t(`teacher.${item.reason}`, { subject: item.subject });
-	const prompt = t("teacher.prompt");
-	const preview = marker ? `${marker.quote.replace(/^/gmu, "> ")}\n\n${prompt}` : "";
-	const bytes = new TextEncoder().encode(preview).length;
-	const choose = (id) => {
-		setFailed(false);
-		select(id);
+//#region src/client/teacher-loader.ts
+function onTeacherEnabled(settings, fallback, load, install, failed) {
+	let loading = false;
+	let disposed = false;
+	const enabled = () => {
+		const form = settings.getSnapshot();
+		return form.status === "ready" ? require_model$1.readSettings(form.value).teacherMarkers : fallback();
 	};
-	const dismiss = () => {
-		choose(void 0);
-		setMarkers((old) => old.filter((item) => item.id !== selected));
-	};
-	const add = async () => {
-		if (!marker || pending || bytes > BUDGET) return;
-		setPending(true);
-		try {
-			if (await draft(sessionId, marker, prompt, reason(marker))) dismiss();
-			else setFailed(true);
-		} catch (_draftFailed) {
-			setFailed(true);
-		} finally {
-			setPending(false);
-		}
-	};
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-		className: teacher_module_css_default.offer,
-		type: "button",
-		"aria-haspopup": "dialog",
-		"data-citeciter-review": "",
-		onClick: () => choose(newest.id),
-		children: t("teacher.review", { count: markers.length })
-	}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_controls.Dialog, {
-		open: selected !== void 0,
-		portal,
-		title: t("teacher.title"),
-		closeLabel: t("dialog.close"),
-		onClose: () => {
-			if (!pending) choose();
-		},
-		footer: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
-			disabled: !marker || pending,
-			onClick: dismiss,
-			children: t("teacher.dismiss")
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
-			variant: "primary",
-			disabled: !marker || pending || bytes > BUDGET,
-			onClick: () => {
-				add();
-			},
-			children: t("teacher.draft")
-		})] }),
-		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: teacher_module_css_default.list,
-				children: markers.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-					type: "button",
-					"aria-pressed": item.id === selected,
-					className: teacher_module_css_default.row,
-					disabled: pending,
-					onClick: () => choose(item.id),
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: reason(item) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("small", { children: item.seqs.map((seq) => `#${seq}`).join(" · ") })]
-				}, item.id))
-			}),
-			marker ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("pre", {
-				className: teacher_module_css_default.preview,
-				"data-citeciter-review-preview": "",
-				children: preview
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: teacher_module_css_default.hint,
-				children: t("teacher.size", {
-					bytes,
-					limit: BUDGET
-				})
-			})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("teacher.expired") }),
-			failed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				role: "alert",
-				children: t("teacher.failed")
-			})
-		]
-	})] });
-}
-function registerTeacher(ctx, host, config) {
-	ctx.inject(["configForms"], (scope) => {
-		const { mounted, openTabs } = scope.sidebarRight;
-		const injected = {
-			hooks: {
-				mounted,
-				openTabs,
-				settings: scope.configForms.get("citeciter")
-			},
-			enabled: () => config.teacherMarkers?.get() === true,
-			watch(sourceId, receive) {
-				const stream = scope.remote.$stream({
-					name: `citeciter teacher ${sourceId}`,
-					open: (signal) => scope.remote.citeciter.teacher({ sourceId }, signal),
-					ended: () => /* @__PURE__ */ new Error("Teacher watch closed")
-				});
-				let active = true;
-				const pump = async () => {
-					try {
-						for await (const item of stream) {
-							if (!active) return;
-							if (item.value.type === "baseline") item.accept();
-							receive(item.value);
-						}
-					} catch (error) {
-						if (active) scope.logger("citeciter").warn("teacher watch ended: %s", error);
-					} finally {
-						if (active) receive({
-							type: "baseline",
-							markers: []
-						});
-					}
-				};
-				pump();
-				return () => {
-					active = false;
-					stream.dispose();
-				};
-			},
-			async draft(sourceId, marker, prompt, title) {
-				if (mounted.getSnapshot() !== sourceId) return false;
-				const result = await scope.remote.citeciter.prepare({
-					sourceId,
-					target: "active",
-					title: title.slice(0, 60),
-					evidence: {
-						kind: "teacher",
-						markerId: marker.id
-					}
-				});
-				if (!result.ok || result.value.draft?.quote !== marker.quote || mounted.getSnapshot() !== sourceId) return false;
-				return (await host.draft({
-					sourceId,
-					topicId: result.value.topicId,
-					quote: marker.quote,
-					prompt
-				})).ok;
+	const check = () => {
+		if (disposed || loading || !enabled()) return;
+		loading = true;
+		load().then((module) => {
+			if (disposed) return;
+			if (!enabled()) {
+				loading = false;
+				return;
 			}
-		};
-		scope.slots.inject("conversation.composer.dock", () => scope.slots.register({
-			name: "conversation.composer.dock",
-			id: "citeciter.teacher",
-			order: 2,
-			locale: LOCALE_NAMESPACE,
-			inject: () => injected
-		}, TeacherDock));
-	});
+			install(module);
+			stop();
+		}).catch((error) => {
+			loading = false;
+			if (!disposed) failed(error);
+		});
+	};
+	const unsubscribe = settings.subscribe(check);
+	const stop = () => {
+		if (!disposed) unsubscribe();
+		disposed = true;
+	};
+	check();
+	return stop;
 }
 
 //#endregion
@@ -4539,7 +5180,7 @@ const INITIAL = Object.freeze({
 	topics: EMPTY_TOPICS,
 	failure: void 0
 });
-function createTopicFeeds(open) {
+function createTopicFeeds(open, removed) {
 	const entries = /* @__PURE__ */ new Map();
 	const closing = /* @__PURE__ */ new Set();
 	let disposed = false;
@@ -4562,6 +5203,7 @@ function createTopicFeeds(open) {
 						topics,
 						failure: void 0
 					});
+					if (item.value.type === "remove") removed?.(sourceId, item.value.topicId);
 				}
 			} catch (error) {
 				if (stream === current) publish({
@@ -4637,7 +5279,7 @@ function sessionListed(ctx, id, signal) {
 }
 function topicRoute(ctx) {
 	return async function* openTopic(address, { signal }) {
-		const topicId = parseTopicAddress(address);
+		const topicId = require_addresses.parseTopicAddress(address);
 		if (topicId === void 0) {
 			yield resourceFailure(`citeciter: invalid Topic address "${address}"`);
 			return;
@@ -4691,63 +5333,6 @@ function topicRoute(ctx) {
 }
 
 //#endregion
-//#region \0citeciter-css:src/client/topic/topic.module.css.mjs
-var topic_module_css_default = {
-	"root": "_7JMD3W_root",
-	"status": "_7JMD3W_status"
-};
-
-//#endregion
-//#region src/client/topic/topic-tab.tsx
-function TopicTab({ sessionId, useTabInfo, useResource, SessionProvider, renderSlot, TopicNotice, t }) {
-	const { tab } = useTabInfo();
-	const resource = useResource(tab.contentId);
-	const value = resource.value;
-	if (value?.kind !== "topic") {
-		const message = resource.status === "failed" ? t("topic.failed", { message: resource.failure?.message ?? "" }) : t("topic.loading");
-		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: topic_module_css_default.status,
-			role: resource.status === "failed" ? "alert" : void 0,
-			children: message
-		});
-	}
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		className: topic_module_css_default.root,
-		"data-citeciter-topic": value.value.sessionId,
-		children: [TopicNotice !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TopicNotice, {
-			sourceId: sessionId,
-			topicId: value.value.sessionId
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SessionProvider, {
-			session: value.value,
-			children: renderSlot("citeciter.topic.conversation", {})
-		})]
-	});
-}
-function TopicViews(props) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: props.renderSlot("conversation.session", { view: "chat" }) });
-}
-const noWorkspace = () => Promise.resolve();
-function TopicConversation({ sessionId, useSession, useSessions, useConversation, renderFactorySlot }) {
-	const engaged = useConversation((conversation) => conversation.activeTargets.size > 0);
-	const started = useSession((session) => !session.blank && !session.awaitingFirstTurn);
-	const running = useSession((session) => session.running);
-	const loading = useSession((session) => session.openState === "loading");
-	const listedBlank = useSessions((state) => state.byId[sessionId]?.blank === true);
-	return renderFactorySlot("conversation.content", {
-		variant: "embedded",
-		phase: !engaged && !started && !running && loading && !listedBlank ? "settling" : "active",
-		hero: false,
-		onWorkspaceSelected: noWorkspace
-	}, { slots: { views: TopicViews } });
-}
-function TopicTitle({ useTabInfo, useTopics, useSessions, t }) {
-	const { tab } = useTabInfo();
-	const topicId = parseTopicAddress(tab.contentId);
-	const title = [useTopics((snapshot) => snapshot.topics.topics.find((topic) => topic.topicId === topicId)?.title), useSessions((state) => topicId === void 0 ? void 0 : state.byId[topicId]?.title)].find((value) => value !== void 0 && value.trim() !== "");
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: title ?? t("topic.untitled") });
-}
-
-//#endregion
 //#region src/client/index.tsx
 const HOME_TAB_ID = "@kirkchinese/dsh-citeciter/home";
 const TOPIC_TAB_ID = "@kirkchinese/dsh-citeciter/topic";
@@ -4769,23 +5354,34 @@ async function apply(root, config = {}) {
 		register(ctx, config);
 	});
 }
-function topicsStream(ctx, includeArchived) {
+function topicsStream(ctx, removed) {
 	return createTopicFeeds((sourceId) => ctx.remote.$stream({
-		name: `citeciter topics ${sourceId}${includeArchived ? " +archived" : ""}`,
+		name: `citeciter topics ${sourceId}`,
 		open: (signal) => ctx.remote.citeciter.topics({
 			sourceId,
-			includeArchived
+			includeArchived: true
 		}, signal),
 		ended: () => require_streams.carrierLost("citeciter topics stream ended")
-	}));
+	}), removed);
 }
 function register(ctx, config) {
 	ctx.effect(() => ctx.locale.register(LOCALE_NAMESPACE, DICTIONARIES), "citeciter: dictionary");
 	const t = ctx.locale.bind(LOCALE_NAMESPACE);
-	const feeds = topicsStream(ctx, false);
-	const archivedFeeds = topicsStream(ctx, true);
-	ctx.effect(() => () => Promise.all([feeds.dispose(), archivedFeeds.dispose()]).then(() => void 0), "citeciter: Topic feeds");
-	const controller = createController(ctx, t, config);
+	const drafts = require_drafts.createDraftIndex({
+		getItem: (key) => window.localStorage.getItem(key),
+		setItem: (key, value) => {
+			window.localStorage.setItem(key, value);
+		},
+		removeItem: (key) => {
+			window.localStorage.removeItem(key);
+		}
+	});
+	const feeds = topicsStream(ctx, (sourceId, topicId) => {
+		drafts.note(topicId, void 0);
+		controller.workspace.get(sourceId).clear(topicId);
+	});
+	ctx.effect(() => () => feeds.dispose(), "citeciter: Topic feeds");
+	const controller = createController(ctx, t, config, feeds, drafts);
 	const resources = createCiteciterResources();
 	const host = {
 		routeResources: resources.route,
@@ -4795,11 +5391,17 @@ function register(ctx, config) {
 	ctx.effect(() => resources.route("topic", topicRoute(ctx)), "citeciter: Topic resources");
 	const reader = registerReader(ctx, host);
 	const board = registerBoard(ctx, host, config);
-	registerTeacher(ctx, host, config);
-	const extensions = {};
+	const profile = require_profile$1.createProfile(ctx);
+	const links = sourceLinks(ctx, t);
 	const migration = registerMigration(ctx, host, reader);
-	extensions.HomeCard = migration.HomeCard;
-	extensions.TopicNotice = migration.TopicNotice;
+	const extensions = {
+		profile,
+		board,
+		links,
+		HomeCard: migration.HomeCard,
+		TopicNotice: migration.TopicNotice,
+		MigrationLifetime: migration.Lifetime
+	};
 	ctx.effect(() => ctx.resources.register(resources.provider), "citeciter: resources");
 	const stores = createMenuStores();
 	registerMenus(ctx, {
@@ -4808,12 +5410,11 @@ function register(ctx, config) {
 		stores,
 		feeds,
 		reader,
-		openBoard: (sourceId, topicId) => {
-			board.open(sourceId, topicId);
-		}
+		openProfile: profile.open,
+		openBoard: board.open
 	});
-	registerTabs(ctx, t, controller, feeds, archivedFeeds, stores.renameRequest, reader, extensions);
-	registerEntries(ctx, controller, reader);
+	registerTabs(ctx, t, controller, feeds, stores.renameRequest, reader, extensions);
+	registerEntries(ctx, controller, reader, links);
 	const dialogs = {
 		hooks: { dialog: stores.dialog },
 		close: () => {
@@ -4829,7 +5430,12 @@ function register(ctx, config) {
 		inject: () => dialogs
 	}, DialogHost));
 	ctx.inject(["configForms"], (scope) => {
-		registerSettings(scope, t, controller);
+		registerSettings(scope, t, controller, migration.Settings, profile);
+		scope.effect(() => onTeacherEnabled(scope.configForms.get(SETTINGS_ENTRY), () => config.teacherMarkers?.get() === true, () => require.async("./client.teacher.js", { deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-model.js","./client.client-ui-controls.module.css.js"] }), (module) => {
+			module.registerTeacher(scope, host, config);
+		}, (error) => {
+			controller.notify(t("notice.actionFailed", { message: String(error) }));
+		}), "citeciter: load teacher on opt-in");
 	});
 	ctx.inject(["shortcuts"], (scope) => {
 		registerShortcuts(scope, t, controller);
@@ -4838,10 +5444,34 @@ function register(ctx, config) {
 		registerActivity(scope, t, controller, feeds);
 	});
 }
-function registerTabs(ctx, t, controller, feeds, archivedFeeds, renameRequest, reader, extensions) {
+function registerTabs(ctx, t, controller, feeds, renameRequest, reader, extensions) {
+	const topic = (sessionId) => ({
+		hooks: { topics: feeds.get(sessionId) },
+		TopicNotice: extensions.TopicNotice,
+		profile: extensions.profile,
+		drafts: controller.drafts,
+		observeDraft: (topicId, marker, edited) => {
+			controller.observeDraft(sessionId, topicId, marker, edited);
+		},
+		jump: extensions.links.jump,
+		openBoard: (topicId, anchor) => {
+			extensions.board.open(sessionId, topicId, void 0, anchor);
+		},
+		openTopic: (topicId) => {
+			controller.openTopic(sessionId, topicId);
+		},
+		starter: controller.starter,
+		newTopic: () => {
+			controller.openActive(sessionId, true);
+		},
+		back: () => {
+			controller.openHome(sessionId);
+		}
+	});
 	ctx.effect(() => ctx.sidebarRightTabs.register({
 		id: HOME_TAB_ID,
-		kind: HOME_TAB_KIND,
+		kind: require_addresses.HOME_TAB_KIND,
+		keepMounted: true,
 		title: () => t("home.title"),
 		guide: [{
 			id: "citeciter.home",
@@ -4855,32 +5485,49 @@ function registerTabs(ctx, t, controller, feeds, archivedFeeds, renameRequest, r
 		name: "sidebar.right.pane.tab",
 		key: HOME_TAB_ID,
 		locale: LOCALE_NAMESPACE,
+		store: workspaceStore,
+		children: { "citeciter.workspace.conversation": {
+			kind: "single",
+			scope: "session"
+		} },
 		inject: (sessionId) => ({
+			...topic(sessionId),
 			hooks: {
 				topics: feeds.get(sessionId),
-				archived: archivedFeeds.get(sessionId),
+				selection: controller.workspace.get(sessionId),
 				renameRequest
 			},
-			openTopic: (topicId) => {
-				controller.openTopic(sessionId, topicId);
-			},
-			newTopic: () => {
-				controller.openActive(sessionId, true);
+			restoreTopic: (topicId) => {
+				controller.workspace.select(sessionId, topicId);
 			},
 			openLibrary: () => {
 				reader.openLibrary(sessionId);
 			},
+			retryDeletion: (topicId) => controller.remove({
+				sourceId: sessionId,
+				topicId
+			}),
 			rename: (topicId, title) => controller.rename(topicId, title),
-			HomeCard: extensions.HomeCard
+			HomeCard: extensions.HomeCard,
+			MigrationLifetime: extensions.MigrationLifetime
 		})
 	}, HomeTab));
+	const conversation = (id) => ({ hooks: { tokenUsage: ctx.sessions.binding(id).session.projections.faceOf("tokenUsage") } });
+	ctx.slots.inject("citeciter.workspace.conversation", () => ctx.slots.register({
+		name: "citeciter.workspace.conversation",
+		inject: conversation
+	}, TopicConversation));
+	ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({
+		name: "sidebar.right.pane.tab.title",
+		key: HOME_TAB_ID
+	}, HomeTitle));
 	ctx.effect(() => ctx.sidebarRightTabs.register({
 		id: TOPIC_TAB_ID,
-		kind: TOPIC_TAB_KIND,
-		patterns: [TOPIC_ADDRESS_PATTERN],
-		canOpen: (address) => parseTopicAddress(address) !== void 0,
+		kind: require_addresses.TOPIC_TAB_KIND,
+		patterns: [require_addresses.TOPIC_ADDRESS_PATTERN],
+		canOpen: (address) => require_addresses.parseTopicAddress(address) !== void 0,
 		title: (address) => {
-			const topicId = parseTopicAddress(address);
+			const topicId = require_addresses.parseTopicAddress(address);
 			const title = topicId === void 0 ? void 0 : ctx.sessions.list.getSnapshot().byId[topicId]?.title;
 			return title !== void 0 && title.trim() !== "" ? title : t("topic.untitled");
 		}
@@ -4889,13 +5536,16 @@ function registerTabs(ctx, t, controller, feeds, archivedFeeds, renameRequest, r
 		name: "sidebar.right.pane.tab",
 		key: TOPIC_TAB_ID,
 		locale: LOCALE_NAMESPACE,
-		inject: () => ({ TopicNotice: extensions.TopicNotice }),
+		inject: topic,
 		children: { "citeciter.topic.conversation": {
 			kind: "single",
 			scope: "session"
 		} }
 	}, TopicTab));
-	ctx.slots.inject("citeciter.topic.conversation", () => ctx.slots.register({ name: "citeciter.topic.conversation" }, TopicConversation));
+	ctx.slots.inject("citeciter.topic.conversation", () => ctx.slots.register({
+		name: "citeciter.topic.conversation",
+		inject: conversation
+	}, TopicConversation));
 	ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({
 		name: "sidebar.right.pane.tab.title",
 		key: TOPIC_TAB_ID,
@@ -4903,8 +5553,9 @@ function registerTabs(ctx, t, controller, feeds, archivedFeeds, renameRequest, r
 		inject: (sessionId) => ({ hooks: { topics: feeds.get(sessionId) } })
 	}, TopicTitle));
 }
-function registerEntries(ctx, controller, reader) {
+function registerEntries(ctx, controller, reader, links) {
 	const entry = {
+		registerAnchor: links.register,
 		ask: (request) => {
 			controller.ask(request);
 		},
@@ -4943,6 +5594,12 @@ function registerEntries(ctx, controller, reader) {
 		locale: LOCALE_NAMESPACE,
 		inject: () => entry
 	}, ReplyAction));
+	ctx.slots.inject("conversation.chat.user-actions", () => ctx.slots.register({
+		name: "conversation.chat.user-actions",
+		id: "citeciter.source",
+		locale: LOCALE_NAMESPACE,
+		inject: () => ({ registerAnchor: links.register })
+	}, SourceAnchor));
 	ctx.slots.inject("conversation.session.header.utilities", () => ctx.slots.register({
 		name: "conversation.session.header.utilities",
 		id: "citeciter.open",
@@ -4965,10 +5622,12 @@ function registerEntries(ctx, controller, reader) {
 		})
 	}, ReadAction));
 }
-function registerSettings(ctx, t, controller) {
+function registerSettings(ctx, t, controller, MigrationSettings, profile) {
 	const form = ctx.configForms.get(SETTINGS_ENTRY);
 	const injected = {
 		hooks: { settings: form },
+		MigrationSettings,
+		profile,
 		write: (field, value) => form.set(field, value),
 		defaultPresets: () => controller.presets()
 	};
@@ -5060,7 +5719,7 @@ function registerActivity(ctx, t, controller, feeds) {
 				const snapshot = feed.getSnapshot();
 				if (snapshot === last) return items;
 				last = snapshot;
-				items = snapshot.topics.topics.filter((topic) => !topic.archived).map((topic) => ({
+				items = snapshot.topics.topics.filter((topic) => !topic.archived && !topic.deletionPending).map((topic) => ({
 					id: topic.topicId,
 					status: require_model$1.topicStatus(topic),
 					text: topic.title.trim() === "" ? t("topic.untitled") : topic.title,
@@ -5111,7 +5770,5 @@ exports.apply = apply;
 exports.inject = inject;
 return module.exports; },
 meta: () => ({ stylesheets: {
-  "src/client/entry/actions.module.css": { text: (context) => `.GIZmgG_pillAction{color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap;cursor:pointer;background:0 0;border:0;border-radius:0;align-items:center;gap:2px;padding:5px 10px;display:inline-flex}.GIZmgG_pillChevron{color:var(--dsw-alias-label-secondary);padding:5px 8px 5px 2px}.GIZmgG_pillChevron>svg{width:14px;height:14px}.GIZmgG_pillAction:focus-visible{background:var(--dsw-alias-button-floating-hover)}@media (hover:hover){.GIZmgG_pillAction:hover{background:var(--dsw-alias-button-floating-hover)}}` },
-  "src/client/teacher/teacher.module.css": { text: (context) => `._2vcI9G_offer,._2vcI9G_row{border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer;background:0 0;border:0}._2vcI9G_offer{font-size:var(--dsh-content-font-size-secondary,12px);white-space:nowrap;padding:1px 6px;line-height:20px}._2vcI9G_offer:hover,._2vcI9G_row:hover{background:var(--dsw-alias-interactive-bg-hover)}._2vcI9G_list{grid-template-columns:minmax(0,1fr);max-height:20vh;display:grid;overflow:auto}._2vcI9G_row{text-align:start;gap:2px;padding:6px 8px;display:grid}._2vcI9G_row[aria-pressed=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-active)}._2vcI9G_row span{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}._2vcI9G_row small,._2vcI9G_hint{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}._2vcI9G_preview{border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;font:inherit;font-size:var(--dsh-content-font-size,14px);user-select:text;margin:0;padding:10px;overflow:auto}` },
-  "src/client/topic/topic.module.css": { text: (context) => `._7JMD3W_root{flex-direction:column;width:100%;min-width:0;height:100%;min-height:0;display:flex}._7JMD3W_status{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);margin:0;padding:16px;line-height:20px}` },
+  "src/client/entry/actions.module.css": { text: (context) => `.GIZmgG_pillAction{color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap;cursor:pointer;background:0 0;border:0;border-radius:0;align-items:center;gap:2px;padding:5px 10px;display:inline-flex}.GIZmgG_pillChevron{color:var(--dsw-alias-label-secondary);padding:5px 8px 5px 2px}.GIZmgG_pillChevron>svg{width:14px;height:14px}.GIZmgG_replyAnchor{border-radius:var(--dsw-radius-sm);display:inline-flex;position:relative}.GIZmgG_userAnchor{pointer-events:none;border-radius:var(--dsw-radius-sm);width:28px;height:28px;position:absolute}.GIZmgG_jumpLabel{z-index:1;pointer-events:none;white-space:nowrap;font:12px/18px var(--dsw-font-family);color:var(--dsw-alias-label-primary);border-radius:var(--dsw-radius-sm);position:absolute;top:50%;left:100%;transform:translateY(-50%)}.GIZmgG_userAnchor .GIZmgG_jumpLabel{left:auto;right:100%}.GIZmgG_jumpLabel:not(:empty){background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-soft);padding:4px 8px}.GIZmgG_pillAction:focus-visible{background:var(--dsw-alias-button-floating-hover)}@media (hover:hover){.GIZmgG_pillAction:hover{background:var(--dsw-alias-button-floating-hover)}}` },
 } }) });
