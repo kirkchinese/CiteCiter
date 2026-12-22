@@ -59,6 +59,24 @@ export async function dismissPreviewNotice(page: Page): Promise<void> {
 }
 
 /**
+ * Dock every floating panel back into the sidebar, so a board left floating by an earlier run does not cover the
+ * page. Nothing is closed.
+ * @param page - lab page.
+ * @returns how many panels were docked.
+ */
+export async function dockFloatingPanels(page: Page): Promise<number> {
+  let docked = 0
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const dock = page.locator('section[data-dockkit-float]').getByRole('button', { name: /^(收回到侧边栏|Dock to sidebar|Return to sidebar)$/u }).first()
+    if (await dock.count() === 0) break
+    await dock.click({ timeout: 5_000 })
+    await page.waitForTimeout(500)
+    docked++
+  }
+  return docked
+}
+
+/**
  * Save a screenshot under `.artifacts/shots`.
  * @param page - lab page.
  * @param name - file name without extension.

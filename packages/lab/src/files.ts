@@ -21,12 +21,17 @@ export interface FileState {
 export async function snapshotFiles(roots: readonly string[]): Promise<Map<string, FileState>> {
   const states = new Map<string, FileState>()
   const visit = async (path: string): Promise<void> => {
-    const info = await stat(path)
-    if (info.isDirectory()) {
-      for (const name of await readdir(path)) await visit(join(path, name))
-      return
+    try {
+      const info = await stat(path)
+      if (info.isDirectory()) {
+        for (const name of await readdir(path)) await visit(join(path, name))
+        return
+      }
+      states.set(path, { size: info.size, sha256: createHash('sha256').update(await readFile(path)).digest('hex') })
+    } catch (error: unknown) {
+      // A file renamed or removed while listing (such as an atomic write's temporary file) is not part of the state.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-    states.set(path, { size: info.size, sha256: createHash('sha256').update(await readFile(path)).digest('hex') })
   }
   for (const root of roots) if (existsSync(root)) await visit(root)
   return states
