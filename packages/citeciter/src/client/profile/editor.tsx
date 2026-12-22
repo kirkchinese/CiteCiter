@@ -1,0 +1,247 @@
+/** Loaded only for first use, an explicit profile request, or the Citer settings page. */
+import { useEffect, useId, useState } from 'react'
+import { editPoint, FOCUS, markdown, POINT_STATES, pointsOf, PROFILE_BYTES, readProfile, SUBJECT_BYTES,
+  type Focus, type ProfileBody, type ProfileEntry, type ProfilePoint } from '../../shared/profile.ts'
+import { Button, Segmented, TextArea, TextInput } from '../ui/controls.tsx'
+import type { ProfileProps } from './index.tsx'
+import css from './profile.module.css'
+
+type Props = ProfileProps & { main: ProfileBody; first: boolean; settings: boolean }
+
+function FirstUse({ profile, main, t }: Props) {
+  const [background, change] = useState('')
+  const [status, setStatus] = useState<'idle' | 'busy' | 'error'>('idle')
+  const busy = status === 'busy'
+  const save = async (focus?: Focus) => {
+    if (busy) return
+    setStatus('busy')
+    try {
+      const text = markdown('profile', 'profile', focus ? background : '', focus ?? 'balanced')
+      await profile.save({ ...main, text })
+    } catch (_saveFailed) { setStatus('error') }
+  }
+  return <section className={`${css.inline} ${css.first}`} data-citer-profile="first">
+    <div className={css.heading}>
+      <h3>{t('profile.first')}</h3>
+      <Button size="sm" disabled={busy} onClick={() => { void save() }}>{t('profile.skip')}</Button>
+    </div>
+    <div className={css.choices}>
+      {FOCUS.map(value => <button type="button" disabled={busy} key={value} data-focus={value} onClick={() => { void save(value) }}>
+        <strong>{t(`profile.${value}`)}</strong>
+        <span className={css.hint}>{t(`profile.${value}Hint`)}</span>
+      </button>)}
+    </div>
+    <details className={css.extra}>
+      <summary>{t('profile.background')}</summary>
+      <TextInput value={background} onChange={e => change(e.target.value)} maxLength={160} disabled={busy}
+        aria-label={t('profile.background')} placeholder={t('profile.example')} />
+      <p className={css.hint}>{t('profile.privacy')}</p>
+    </details>
+    {status === 'error' && <p className={css.error} role="alert">{t('profile.error')}</p>}
+  </section>
+}
+
+export default function Editor(props: Props) {
+  return props.first ? <FirstUse {...props} /> : <ProfileEditor {...props} />
+}
+
+function ProfileEditor(props: Props) {
+  const { t, profile, main, settings } = props
+  const [file, setFile] = useState<ProfileBody>()
+  const [rows, setRows] = useState<ProfileEntry[]>([])
+  const [failure, setFailure] = useState(false)
+  const [subject, select] = useState<ProfileEntry>()
+  const [update, refresh] = useState(0)
+  const [saved, setSaved] = useState<string>()
+  useEffect(() => {
+    let active = true
+    void profile.list().then(files => { if (active) setRows(files) }, () => { if (active) setFailure(true) })
+    return () => { active = false }
+  }, [profile, update])
+  useEffect(() => {
+    if (!subject) return
+    let active = true
+    setFailure(false)
+    void profile.read(subject.name).then(row => { if (active) setFile(row) }, () => { if (active) setFailure(true) })
+    return () => { active = false }
+  }, [profile, subject])
+  const back = () => { select(undefined); setFile(undefined); setFailure(false) }
+  const changed = (next: ProfileBody) => {
+    if (!next.revision) back()
+    else if (next.name !== 'profile') setFile(next)
+    setSaved(next.revision || undefined)
+    refresh(n => n + 1)
+  }
+  return (
+    <section className={settings ? css.settings : css.inline} data-citer-profile="editor">
+      <div className={css.heading}>
+        {subject ? <Button size="sm" onClick={back}>‹ {t('profile.back')}</Button> : <h3>{t('profile.title')}</h3>}
+        {!settings && <Button size="sm" onClick={profile.close}>{t('profile.close')}</Button>}
+      </div>
+      <div className={css.body}>
+        {failure && <p className={css.error} role="alert">{t('profile.loadError')}</p>}
+        {subject ? <>
+          <strong className={css.title}>{subject.title}</strong>
+          {subject.kind === 'answers' && <p className={css.hint}>{t('profile.answerHint')}</p>}
+          {file && <Points key={file.revision} profile={profile} t={t} file={file} changed={changed} />}
+        </> : <>
+          <p className={css.hint}>{t('profile.about')}</p>
+          <Preferences key={main.revision} {...props} saved={saved === main.revision} changed={changed} />
+          {(['subject', 'answers'] as const).map(kind => {
+            const entries = rows.filter(row => row.kind === kind)
+            return entries.length > 0 && <div className={css.group} key={kind}>
+              <strong className={css.title}>{t(kind === 'answers' ? 'profile.answers' : 'profile.notes')}</strong>
+              {entries.map(row => <button type="button" data-citer-subject="" className={css.subject} key={row.id} onClick={() => select(row)}>
+                <span>{row.title}</span>
+                <span className={css.hint}>{row.count === 1 ? t('profile.single') : t('profile.count', { count: row.count })} · {new Date(row.updatedAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</span>
+                <span aria-hidden="true">›</span>
+              </button>)}
+            </div>
+          })}
+          {settings && <Vault profile={profile} t={t} />}
+        </>}
+      </div>
+    </section>
+  )
+}
+
+function Preferences({ profile, t, main: file, changed, saved }: Props & { saved: boolean; changed(file: ProfileBody): void }) {
+  const initial = readProfile(file.text)
+  const [focus, choose] = useState<Focus>(initial.focus ?? 'balanced')
+  const [content, change] = useState(initial.background)
+  const [confirm, ask] = useState(false)
+  const [status, setStatus] = useState<'idle' | 'busy' | 'error'>('idle')
+  const body = markdown('profile', 'profile', content, focus)
+  const count = new TextEncoder().encode(body).length
+  const busy = status === 'busy'
+  const unchanged = focus === initial.focus && content === initial.background
+  const edit = (text: string) => { change(text); ask(false); setStatus('idle') }
+  const save = async (text: string | null) => {
+    if (busy) return
+    setStatus('busy')
+    try {
+      changed(await profile.save({ name: file.name, revision: file.revision, text }))
+      setStatus('idle')
+      ask(false)
+    } catch (_saveFailed) { setStatus('error') }
+  }
+  return <>
+    <Segmented<Focus> label={t('profile.focus')} disabled={busy} value={focus}
+      options={FOCUS.map(value => ({ value, label: t(`profile.${value}`) }))}
+      onChange={value => { choose(value); edit(content) }} />
+    <p className={css.hint}>{t(`profile.${focus}Hint`)}</p>
+    <TextArea value={content} disabled={busy} aria-label={t('profile.background')} placeholder={t('profile.example')} rows={2} onChange={e => edit(e.target.value)} />
+    {count > PROFILE_BYTES * 0.85 && <p className={count > PROFILE_BYTES ? css.error : css.hint}>{t('profile.nearLimit', { used: count, limit: PROFILE_BYTES })}</p>}
+    {status === 'error' && <p role="alert" className={css.error}>{t('profile.error')}</p>}
+    {file.revision && <p className={css.hint}>{t('profile.retained')}</p>}
+    <div className={css.actions}>
+      {file.revision && <Button size="sm" disabled={busy} variant={confirm ? 'danger' : 'ghost'} onClick={() => {
+        if (confirm) void save(null)
+        else ask(true)
+      }}>{t(confirm ? 'profile.confirm' : 'profile.reset')}</Button>}
+      {confirm ? <Button size="sm" disabled={busy} onClick={() => ask(false)}>{t('profile.cancel')}</Button>
+        : <Button size="sm" variant="primary" disabled={busy || count > PROFILE_BYTES || unchanged} onClick={() => { void save(body) }}>
+          {t(unchanged && saved ? 'profile.saved' : 'profile.save')}
+        </Button>}
+    </div>
+  </>
+}
+
+function Points({ profile, t, file, changed }: ProfileProps & { file: ProfileBody; changed(file: ProfileBody): void }) {
+  const [editing, edit] = useState<ProfilePoint>()
+  const [remove, confirm] = useState<string>()
+  const [status, setStatus] = useState<'idle' | 'busy' | 'error'>('idle')
+  const points = pointsOf(file.text)
+  const busy = status === 'busy'
+  const bytes = new TextEncoder().encode(file.text).length
+  const save = async (text: string | null) => {
+    setStatus('busy')
+    try {
+      changed(await profile.save({ ...file, text }))
+      setStatus('idle'); edit(undefined); confirm(undefined)
+    } catch (_saveFailed) { setStatus('error') }
+  }
+  const deletion = (point?: ProfilePoint) => {
+    const key = point?.id ?? 'all'
+    if (key !== remove) return <Button size="sm" disabled={busy} onClick={() => { edit(undefined); confirm(key) }}>
+      {t(!point && !file.name.startsWith('answers-') ? 'profile.removeSubject' : 'profile.delete')}
+    </Button>
+    return <>
+      <Button size="sm" disabled={busy} onClick={() => confirm(undefined)}>{t('profile.cancel')}</Button>
+      <Button size="sm" disabled={busy} variant="danger" onClick={() => {
+        void save(point && (point.state !== 'answers' || points.length > 1) ? editPoint(file.text, point, null) : null)
+      }}>{t('profile.confirm')}</Button>
+    </>
+  }
+  return <>
+    {!points.length && <p className={css.hint}>{t('profile.empty')}</p>}
+    {[...POINT_STATES, 'answers' as const].map(state => {
+      const group = points.filter(point => point.state === state)
+      return group.length > 0 && <div className={css.group} key={state}>
+        <span className={css.hint}>{t(`profile.${state}`)}</span>
+        {group.map(point => <div className={css.point} key={point.id}>
+          {editing?.id === point.id ? <>
+            {editing.state !== 'answers' && <Segmented label={t('profile.notes')} value={editing.state} disabled={busy}
+              options={POINT_STATES.map(value => ({ value, label: t(`profile.${value}`) }))} onChange={value => edit({ ...editing, state: value })} />}
+            <TextArea autoFocus rows={2} aria-label={t('profile.edit')} disabled={busy} value={editing.text} onChange={e => edit({ ...editing, text: e.target.value })} />
+            <div className={css.actions}>
+              <Button size="sm" disabled={busy} onClick={() => edit(undefined)}>{t('profile.cancel')}</Button>
+              <Button size="sm" variant="primary" disabled={busy || !editing.text.trim()} onClick={() => { void save(editPoint(file.text, point, editing)) }}>{t('profile.save')}</Button>
+            </div>
+          </> : <>
+            <span>{point.text}</span>
+            <div className={css.actions}>
+              {remove !== point.id && <Button size="sm" disabled={busy} onClick={() => { confirm(undefined); edit(point) }}>{t('profile.edit')}</Button>}
+              {deletion(point)}
+            </div>
+          </>}
+        </div>)}
+      </div>
+    })}
+    {bytes > SUBJECT_BYTES * 0.85 && <p className={css.hint}>{t('profile.nearLimit', { used: bytes, limit: SUBJECT_BYTES })}</p>}
+    {status === 'error' && <p role="alert" className={css.error}>{t('profile.error')}</p>}
+    <p className={css.hint}>{t('profile.retained')}</p>
+    <div className={css.actions}>{deletion()}</div>
+  </>
+}
+
+function Vault({ profile, t }: ProfileProps) {
+  const id = useId()
+  const [choices, setChoices] = useState<string[]>([])
+  const [folder, setFolder] = useState('')
+  const [original, setOriginal] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    let active = true
+    void profile.vaults().then(next => {
+      if (!active) return
+      setChoices(next.choices); setOriginal(next.folder); setFolder(next.folder)
+    }, () => { if (active) setError(true) })
+    return () => { active = false }
+  }, [profile])
+  const edit = (text: string) => { setFolder(text); setError(false) }
+  const save = async (path: string) => {
+    if (path && !/^(?:\/|[a-z]:[\\/]|\\\\)/iu.test(path)) { setError(true); return }
+    setBusy(true)
+    try {
+      if (await profile.connect(path)) { edit(path); setOriginal(path) }
+      else setError(true)
+    } catch (_writeFailed) { setError(true) } finally { setBusy(false) }
+  }
+  return <div className={css.vault}>
+    <label htmlFor={id}>{t('profile.vault')}</label>
+    <p className={css.hint}>{t('profile.vaultHint')}</p>
+    {choices.length > 0 && <select className={css.select} aria-label={t('profile.detected')} value=""
+      disabled={busy} onChange={e => edit(e.target.value)}>
+      <option value="" disabled>{t('profile.detected')}</option>
+      {choices.map(path => <option value={path} key={path}>{path}</option>)}
+    </select>}
+    <TextInput id={id} value={folder} placeholder={t('profile.path')} maxLength={1024} disabled={busy || original === undefined} onChange={e => edit(e.target.value)} />
+    {error && <p className={css.error} role="alert">{t('profile.vaultError')}</p>}
+    <div className={css.actions}>
+      {original && <Button size="sm" disabled={busy} onClick={() => { void save('') }}>{t('profile.disconnect')}</Button>}
+      <Button size="sm" variant="primary" disabled={busy || original === undefined || original === folder.trim()} onClick={() => { void save(folder.trim()) }}>{t('profile.save')}</Button>
+    </div>
+  </div>
+}
