@@ -23,6 +23,40 @@
   height: 14px;
 }
 
+.replyAnchor {
+  position: relative;
+  display: inline-flex;
+  border-radius: var(--dsw-radius-sm);
+}
+
+.userAnchor {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  pointer-events: none;
+  border-radius: var(--dsw-radius-sm);
+}
+
+.jumpLabel {
+  position: absolute;
+  z-index: 1;
+  left: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  white-space: nowrap;
+  font: 12px/18px var(--dsw-font-family);
+  color: var(--dsw-alias-label-primary);
+  border-radius: var(--dsw-radius-sm);
+}
+
+.userAnchor .jumpLabel { left: auto; right: 100%; }
+.jumpLabel:not(:empty) {
+  padding: 4px 8px;
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: var(--dsw-elevation-soft);
+}
+
 .pillAction:focus-visible {
   background: var(--dsw-alias-button-floating-hover);
 }

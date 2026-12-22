@@ -22,6 +22,7 @@ export interface CiterSettings {
   readonly boardAutoOpen: boolean
   readonly boardCaptions: boolean
   readonly boardVoice: boolean
+  readonly boardCheckTimeout: 0 | 15 | 30 | 60
   readonly boardSpeed: number
   readonly boardMotion: 'full' | 'reduced'
   readonly teacherMarkers: boolean
@@ -36,6 +37,7 @@ export const DEFAULT_SETTINGS: CiterSettings = Object.freeze({
   boardAutoOpen: true,
   boardCaptions: true,
   boardVoice: false,
+  boardCheckTimeout: 30,
   boardSpeed: 1,
   boardMotion: 'full',
   teacherMarkers: false,
@@ -110,6 +112,8 @@ export function readSettings(value: unknown): CiterSettings {
     boardAutoOpen: field(source, 'boardAutoOpen', isBoolean, DEFAULT_SETTINGS.boardAutoOpen),
     boardCaptions: field(source, 'boardCaptions', isBoolean, DEFAULT_SETTINGS.boardCaptions),
     boardVoice: field(source, 'boardVoice', isBoolean, DEFAULT_SETTINGS.boardVoice),
+    boardCheckTimeout: source.boardCheckTimeout === 0 || source.boardCheckTimeout === 15 || source.boardCheckTimeout === 60
+      ? source.boardCheckTimeout : DEFAULT_SETTINGS.boardCheckTimeout,
     boardSpeed: speed >= 0.5 && speed <= 2 ? speed : DEFAULT_SETTINGS.boardSpeed,
     boardMotion: source.boardMotion === 'reduced' ? 'reduced' : 'full',
     teacherMarkers: field(source, 'teacherMarkers', isBoolean, DEFAULT_SETTINGS.teacherMarkers),
@@ -166,25 +170,24 @@ export function replyText(nodes: Iterable<unknown>, messageId: string): string |
   return undefined
 }
 
-/** A coarse age for list rows, as a dictionary key and its count. */
-export interface RelativeAge {
-  readonly key: 'time.now' | 'time.minutes' | 'time.hours' | 'time.days'
-  readonly count: number
+/** Keep the origin in the actual Markdown quote, not just a chip the model cannot see. */
+export function attributedQuote(title: string, text: string, time: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  const date = `${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())} ${pad(time.getHours())}:${pad(time.getMinutes())}`
+  return `Citer · ${title.trim().replace(/\s+/gu, ' ')} · ${date}\n${text}`
 }
 
-/**
- * Coarse age of a timestamp. Rows compute it when they render; nothing ticks.
- * @param now - current epoch milliseconds.
- * @param then - epoch milliseconds of the event.
- * @returns the age bucket.
- */
-export function relativeAge(now: number, then: number): RelativeAge {
-  const minutes = Math.max(0, Math.floor((now - then) / 60_000))
-  if (minutes < 1) return { key: 'time.now', count: 0 }
-  if (minutes < 60) return { key: 'time.minutes', count: minutes }
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return { key: 'time.hours', count: hours }
-  return { key: 'time.days', count: Math.floor(hours / 24) }
+/** A pre-message-id quote can still reach the source action by its committed event sequence. */
+export function messageAt(nodes: Iterable<unknown>, seq: number): string | undefined {
+  for (const node of nodes) {
+    type Message = { seq?: number; messageId?: string }
+    const entry = node as { anchorSeq?: number; data?: Message & { closing?: { finalNode?: Message }; finalNode?: Message } }
+    const data = entry.data
+    const final = data?.closing?.finalNode ?? data?.finalNode
+    if (final?.seq === seq) return final.messageId
+    if (data?.messageId !== undefined && (data.seq ?? entry.anchorSeq) === seq) return data.messageId
+  }
+  return undefined
 }
 
 /** Session panel status of one Topic. */

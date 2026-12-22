@@ -3,7 +3,7 @@
  * conversation header) and the one dialog host for renaming and deleting a Topic. Menu rows are host-rendered data;
  * the dialog renders through the host portal from the `shell.overlay` layer, which exists for dialogs and toasts.
  */
-import { useEffect, useState } from 'react'
+import { Suspense } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
@@ -17,7 +17,7 @@ import type { RenameRequest } from './home/home-tab.tsx'
 import type { ReaderEntry } from './reader/index.tsx'
 import { BOARD_TAB_KIND } from './resources.ts'
 import type { TopicFeeds } from './topic-feed.ts'
-import { Button, Dialog, TextInput } from './ui/controls.tsx'
+import { TopicDialogBody } from './tabs.tsx'
 
 /** A Topic as menus and dialogs name it. */
 export interface TopicMenuTarget {
@@ -26,7 +26,7 @@ export interface TopicMenuTarget {
   readonly title: string
   readonly archived: boolean
   /** Where the menu opened: home rows rename inline, tabs rename in a dialog. */
-  readonly surface: 'home' | 'tab'
+  readonly surface: 'home' | 'tab' | 'workspace' | 'separate'
 }
 
 declare module '@deepseek-ai/dsh-client-ui-context-menu/client' {
@@ -70,6 +70,7 @@ export function registerMenus(ctx: Context, deps: {
   readonly stores: MenuStores
   readonly feeds: TopicFeeds
   readonly reader: ReaderEntry
+  readonly openProfile: () => void
   /** Open a Topic's board beside the Topic (the board module's entry). */
   readonly openBoard: (sourceId: string, topicId: string) => void
 }): void {
@@ -77,7 +78,9 @@ export function registerMenus(ctx: Context, deps: {
   let renameSeq = 0
 
   const topicActions = (topic: TopicMenuTarget): MenuAction[] => [
-    { id: 'citeciter.open', label: t('menu.open'), run: () => { controller.openTopic(topic.sourceId, topic.topicId) } },
+    ...topic.surface === 'home' || topic.surface === 'tab' ? [
+      { id: 'citeciter.open', label: t('menu.open'), run: () => { controller.openTopic(topic.sourceId, topic.topicId) } },
+    ] : [],
     {
       id: 'citeciter.rename', label: t('menu.rename'), run: () => {
         if (topic.surface === 'home') stores.renameRequest.set({ topicId: topic.topicId, seq: (renameSeq += 1) })
@@ -88,6 +91,13 @@ export function registerMenus(ctx: Context, deps: {
       id: 'citeciter.archive', label: t(topic.archived ? 'menu.restore' : 'menu.archive'),
       run: () => controller.setArchived(topic, !topic.archived),
     },
+    ...topic.surface === 'separate' ? [] : [
+      { id: 'citeciter.separate', label: t('menu.separate'), run: () => { controller.openSeparate(topic.sourceId, topic.topicId) } },
+    ],
+    ...topic.surface === 'workspace' || topic.surface === 'separate' ? [
+      { id: 'citeciter.library', label: t('home.library'), separatorBefore: true, run: () => { reader.openLibrary(topic.sourceId) } },
+      { id: 'citeciter.profile', label: t('profile.title'), run: deps.openProfile },
+    ] : [],
     {
       id: 'citeciter.delete', label: t('menu.delete'), danger: true, separatorBefore: true,
       run: () => { stores.dialog.set({ kind: 'delete', topic }) },
@@ -126,12 +136,12 @@ export function registerMenus(ctx: Context, deps: {
       if (topicId === undefined) return []
       const row = feeds.get(sessionId).getSnapshot().topics.topics.find(topic => topic.topicId === topicId)
       const title = row?.title ?? ctx.sessions.list.getSnapshot().byId[topicId as SessionId]?.title ?? ''
-      const target: TopicMenuTarget = { topicId, sourceId: sessionId, title, archived: row?.archived ?? false, surface: 'tab' }
-      const board: MenuAction[] = ctx.sidebarRightTabs.get(BOARD_TAB_KIND) === undefined ? [] : [{
+      const target: TopicMenuTarget = { topicId, sourceId: sessionId, title, archived: row?.archived ?? false, surface: 'separate' }
+      const board: MenuAction[] = row?.lecture === undefined || ctx.sidebarRightTabs.get(BOARD_TAB_KIND) === undefined ? [] : [{
         id: 'citeciter.board', label: t('menu.board'),
         run: () => { openBoard(sessionId, topicId) },
       }]
-      return [...board, ...topicActions(target).filter(action => action.id !== 'citeciter.open')]
+      return [...board, ...topicActions(target)]
     },
   }), 'citeciter: Topic tab menu')
 
@@ -164,59 +174,10 @@ export type DialogHostProps = PropsRuntime<'shell.overlay'> & InjectFace<DialogH
  * @param props - the dialog store, verbs and the document portal.
  * @returns the open dialog, if any.
  */
-export function DialogHost({ useDialog, useDocumentPortal, close, rename, remove, t }: DialogHostProps) {
-  const dialog = useDialog(value => value)
-  const portal = useDocumentPortal()
-  const [title, setTitle] = useState('')
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    setTitle(dialog?.topic.title ?? '')
-    setBusy(false)
-  }, [dialog])
+export function DialogHost(props: DialogHostProps) {
+  const dialog = props.useDialog(value => value)
   if (dialog === null) return null
-  const run = (work: () => Promise<boolean>): void => {
-    setBusy(true)
-    void work().then((done) => {
-      if (done) close()
-      else setBusy(false)
-    })
-  }
-  if (dialog.kind === 'rename') {
-    const submit = (): void => {
-      const next = title.trim()
-      if (next === '' || next === dialog.topic.title) {
-        close()
-        return
-      }
-      run(() => rename(dialog.topic.topicId, next))
-    }
-    return (
-      <Dialog open title={t('dialog.renameTitle')} closeLabel={t('dialog.close')} onClose={close} portal={portal} footer={(
-        <>
-          <Button size="sm" variant="outline" onClick={close}>{t('dialog.cancel')}</Button>
-          <Button size="sm" variant="primary" disabled={busy || title.trim() === ''} onClick={submit}>{t('dialog.renameConfirm')}</Button>
-        </>
-      )}>
-        <TextInput
-          data-dialog-autofocus=""
-          aria-label={t('home.renameLabel')}
-          value={title}
-          maxLength={200}
-          onChange={(event) => { setTitle(event.target.value) }}
-          onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) submit() }}
-        />
-      </Dialog>
-    )
-  }
-  return (
-    <Dialog open title={t('dialog.deleteTitle')} closeLabel={t('dialog.close')} onClose={close} portal={portal} footer={(
-      <>
-        <Button size="sm" variant="outline" data-dialog-autofocus="" onClick={close}>{t('dialog.cancel')}</Button>
-        <Button size="sm" variant="danger" disabled={busy} onClick={() => { run(() => remove(dialog.topic)) }}>{t('dialog.deleteConfirm')}</Button>
-      </>
-    )}>
-      <p>{t('dialog.deleteBody')}</p>
-      <p>{t('dialog.deleteId', { id: dialog.topic.topicId })}</p>
-    </Dialog>
-  )
+  return <Suspense fallback={null}>
+    <TopicDialogBody key={`${dialog.topic.topicId}:${dialog.kind}`} {...props} dialog={dialog} />
+  </Suspense>
 }

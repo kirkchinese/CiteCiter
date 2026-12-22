@@ -1,11 +1,14 @@
 /** Citer's settings page entry: the page itself loads in its own chunk when Settings first shows it. */
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, type ComponentType } from 'react'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { ProfileClient } from '../profile/index.tsx'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** Settings form of the Citer Host entry, injected as a hook. */
 export interface SettingsInjected {
   readonly hooks: { readonly settings: ConfigForm<unknown> }
+  readonly MigrationSettings: ComponentType
+  readonly profile: ProfileClient
   /** Write one field; resolves whether the Host accepted it. */
   write(field: string, value: unknown): Promise<boolean>
   /** Localized default presets, shown until the user saves a list. */
@@ -25,7 +28,8 @@ const SettingsPage = lazy(() => import('./settings-page.tsx'))
 export function SettingsSection(props: SettingsSectionProps) {
   return (
     <Suspense fallback={null}>
-      <SettingsPage useSettings={props.useSettings} write={props.write} defaultPresets={props.defaultPresets} t={props.t} />
+      <SettingsPage useSettings={props.useSettings} write={props.write} defaultPresets={props.defaultPresets} t={props.t}
+        MigrationSettings={props.MigrationSettings} profile={props.profile} />
     </Suspense>
   )
 }

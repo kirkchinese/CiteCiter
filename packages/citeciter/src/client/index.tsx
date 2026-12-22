@@ -18,29 +18,37 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { HOME_TAB_KIND, parseTopicAddress, TOPIC_ADDRESS_PATTERN, TOPIC_TAB_KIND } from '../shared/addresses.ts'
 import type { TopicsFrame } from '../shared/protocol.ts'
 import { createController, type CiterController, type SyncedFields } from './controller.ts'
-import { AskAction, HeaderButton, ReadAction, ReplyAction, SendBackSelection, type EntryInjected } from './entry/actions.tsx'
-import { HomeTab, type HomeTabInjected } from './home/home-tab.tsx'
+import { createDraftIndex } from './drafts.ts'
+import { AskAction, HeaderButton, ReadAction, ReplyAction, SendBackSelection, SourceAnchor, type EntryInjected } from './entry/actions.tsx'
+import { sourceLinks, type SourceLinks } from './entry/source-links.ts'
+import type { HomeTabInjected } from './home/home-tab.tsx'
 import type { CiterClientHost } from './host-seams.ts'
 import { DICTIONARIES, LOCALE_NAMESPACE } from './i18n.ts'
 import { createMenuStores, DialogHost, registerMenus, type DialogHostInjected } from './menus.tsx'
 import { registerMigration } from './migration/index.tsx'
+import { createProfile, type ProfileClient } from './profile/index.tsx'
 import { isTopicSession, topicStatus } from './model.ts'
 import { registerReader } from './reader/index.tsx'
-import { registerBoard } from './board/index.tsx'
+import { registerBoard, type BoardEntry } from './board/index.tsx'
 import { TYPERT_REMOTE } from './remote.ts'
 import { createCiteciterResources } from './resources.ts'
 import { SettingsSection, type SettingsInjected } from './settings/settings-section.tsx'
 import { carrierLost } from './streams.ts'
-import { registerTeacher } from './teacher/index.tsx'
+import { onTeacherEnabled } from './teacher-loader.ts'
 import { createTopicFeeds, type TopicFeed, type TopicFeeds, type TopicListSnapshot } from './topic-feed.ts'
 import { topicRoute } from './topic-lease.ts'
-import { TopicConversation, TopicTab, TopicTitle, type TopicTabInjected, type TopicTitleInjected } from './topic/topic-tab.tsx'
+import type { TopicTabInjected } from './topic/topic-tab.tsx'
+import { HomeTab, HomeTitle, TopicConversation, TopicTab, TopicTitle, workspaceStore, type TopicTitleInjected } from './tabs.tsx'
 import { CiterIcon } from './ui/icons.tsx'
 
 /** Surfaces feature modules add to Citer's own tabs. */
 interface CiterExtensions {
   HomeCard?: HomeTabInjected['HomeCard']
+  MigrationLifetime: HomeTabInjected['MigrationLifetime']
   TopicNotice?: TopicTabInjected['TopicNotice']
+  profile: ProfileClient
+  board: BoardEntry
+  links: SourceLinks
 }
 
 /** Implementation identities of Citer's tab types: the keys of their bodies and titles. */
@@ -67,40 +75,45 @@ export async function apply(root: Context, config: SyncedFields = {}): Promise<v
   root.inject(['remote.citeciter'], (ctx) => { register(ctx, config) })
 }
 
-function topicsStream(ctx: Context, includeArchived: boolean): TopicFeeds {
+function topicsStream(ctx: Context, removed: (sourceId: string, topicId: string) => void): TopicFeeds {
   return createTopicFeeds(sourceId => ctx.remote.$stream<TopicsFrame>({
-    name: `citeciter topics ${sourceId}${includeArchived ? ' +archived' : ''}`,
-    open: signal => ctx.remote.citeciter.topics({ sourceId, includeArchived }, signal),
+    name: `citeciter topics ${sourceId}`,
+    open: signal => ctx.remote.citeciter.topics({ sourceId, includeArchived: true }, signal),
     ended: () => carrierLost('citeciter topics stream ended'),
-  }))
+  }), removed)
 }
 
 function register(ctx: Context, config: SyncedFields): void {
   ctx.effect(() => ctx.locale.register(LOCALE_NAMESPACE, DICTIONARIES), 'citeciter: dictionary')
   const t = ctx.locale.bind(LOCALE_NAMESPACE)
 
-  const feeds = topicsStream(ctx, false)
-  const archivedFeeds = topicsStream(ctx, true)
-  ctx.effect(() => () => Promise.all([feeds.dispose(), archivedFeeds.dispose()]).then(() => undefined), 'citeciter: Topic feeds')
+  const drafts = createDraftIndex({
+    getItem: key => window.localStorage.getItem(key), setItem: (key, value) => { window.localStorage.setItem(key, value) },
+    removeItem: key => { window.localStorage.removeItem(key) },
+  })
+  const feeds = topicsStream(ctx, (sourceId, topicId) => {
+    drafts.note(topicId, undefined)
+    controller.workspace.get(sourceId).clear(topicId)
+  })
+  ctx.effect(() => () => feeds.dispose(), 'citeciter: Topic feeds')
 
-  const controller = createController(ctx, t, config)
+  const controller = createController(ctx, t, config, feeds, drafts)
   const resources = createCiteciterResources()
   const host: CiterClientHost = { routeResources: resources.route, draft: controller.draft, isTopicSession }
   // Routes register before the provider, so a restored tab never opens against an empty route table.
   ctx.effect(() => resources.route('topic', topicRoute(ctx)), 'citeciter: Topic resources')
   const reader = registerReader(ctx, host)
   const board = registerBoard(ctx, host, config)
-  registerTeacher(ctx, host, config)
-  const extensions: CiterExtensions = {}
+  const profile = createProfile(ctx)
+  const links = sourceLinks(ctx, t)
   const migration = registerMigration(ctx, host, reader)
-  extensions.HomeCard = migration.HomeCard
-  extensions.TopicNotice = migration.TopicNotice
+  const extensions: CiterExtensions = { profile, board, links, HomeCard: migration.HomeCard, TopicNotice: migration.TopicNotice, MigrationLifetime: migration.Lifetime }
   ctx.effect(() => ctx.resources.register(resources.provider), 'citeciter: resources')
 
   const stores = createMenuStores()
-  registerMenus(ctx, { t, controller, stores, feeds, reader, openBoard: (sourceId, topicId) => { board.open(sourceId, topicId) } })
-  registerTabs(ctx, t, controller, feeds, archivedFeeds, stores.renameRequest, reader, extensions)
-  registerEntries(ctx, controller, reader)
+  registerMenus(ctx, { t, controller, stores, feeds, reader, openProfile: profile.open, openBoard: board.open })
+  registerTabs(ctx, t, controller, feeds, stores.renameRequest, reader, extensions)
+  registerEntries(ctx, controller, reader, links)
 
   const dialogs: DialogHostInjected = {
     hooks: { dialog: stores.dialog },
@@ -112,17 +125,36 @@ function register(ctx: Context, config: SyncedFields): void {
     name: 'shell.overlay', id: 'citeciter.dialogs', locale: LOCALE_NAMESPACE, inject: () => dialogs,
   }, DialogHost))
 
-  ctx.inject(['configForms'], (scope) => { registerSettings(scope, t, controller) })
+  ctx.inject(['configForms'], (scope) => {
+    registerSettings(scope, t, controller, migration.Settings, profile)
+    scope.effect(() => onTeacherEnabled(scope.configForms.get<unknown>(SETTINGS_ENTRY), () => config.teacherMarkers?.get() === true,
+      () => import('./teacher/index.tsx'), module => { module.registerTeacher(scope, host, config) },
+      error => { controller.notify(t('notice.actionFailed', { message: String(error) })) }), 'citeciter: load teacher on opt-in')
+  })
   ctx.inject(['shortcuts'], (scope) => { registerShortcuts(scope, t, controller) })
   ctx.inject(['sessionPanelActivities'], (scope) => { registerActivity(scope, t, controller, feeds) })
 }
 
 function registerTabs(ctx: Context, t: TranslateNS<'citeciter'>, controller: CiterController, feeds: TopicFeeds,
-  archivedFeeds: TopicFeeds, renameRequest: HomeTabInjected['hooks']['renameRequest'], reader: { openLibrary(sourceId: string): void },
+  renameRequest: HomeTabInjected['hooks']['renameRequest'], reader: { openLibrary(sourceId: string): void },
   extensions: CiterExtensions): void {
+  const topic = (sessionId: SessionId): TopicTabInjected => ({
+    hooks: { topics: feeds.get(sessionId) },
+    TopicNotice: extensions.TopicNotice,
+    profile: extensions.profile,
+    drafts: controller.drafts,
+    observeDraft: (topicId, marker, edited) => { controller.observeDraft(sessionId, topicId, marker, edited) },
+    jump: extensions.links.jump,
+    openBoard: (topicId, anchor) => { extensions.board.open(sessionId, topicId, undefined, anchor) },
+    openTopic: topicId => { controller.openTopic(sessionId, topicId) },
+    starter: controller.starter,
+    newTopic: () => { void controller.openActive(sessionId, true) },
+    back: () => { controller.openHome(sessionId) },
+  })
   ctx.effect(() => ctx.sidebarRightTabs.register({
     id: HOME_TAB_ID,
     kind: HOME_TAB_KIND,
+    keepMounted: true,
     title: () => t('home.title'),
     guide: [{ id: 'citeciter.home', order: 500, title: () => t('home.title'), description: () => t('home.guide'), icon: CiterIcon }],
   }), 'citeciter: home tab type')
@@ -130,15 +162,24 @@ function registerTabs(ctx: Context, t: TranslateNS<'citeciter'>, controller: Cit
     name: 'sidebar.right.pane.tab',
     key: HOME_TAB_ID,
     locale: LOCALE_NAMESPACE,
+    store: workspaceStore,
+    children: { 'citeciter.workspace.conversation': { kind: 'single', scope: 'session' } },
     inject: (sessionId: SessionId): HomeTabInjected => ({
-      hooks: { topics: feeds.get(sessionId), archived: archivedFeeds.get(sessionId), renameRequest },
-      openTopic: (topicId) => { controller.openTopic(sessionId, topicId) },
-      newTopic: () => { void controller.openActive(sessionId, true) },
+      ...topic(sessionId),
+      hooks: { topics: feeds.get(sessionId), selection: controller.workspace.get(sessionId), renameRequest },
+      restoreTopic: topicId => { controller.workspace.select(sessionId, topicId) },
       openLibrary: () => { reader.openLibrary(sessionId) },
+      retryDeletion: topicId => controller.remove({ sourceId: sessionId, topicId }),
       rename: (topicId, title) => controller.rename(topicId, title),
       HomeCard: extensions.HomeCard,
+      MigrationLifetime: extensions.MigrationLifetime,
     }),
   }, HomeTab))
+  const conversation = (id: SessionId) => ({ hooks: { tokenUsage: ctx.sessions.binding(id)!.session.projections.faceOf('tokenUsage') } })
+  ctx.slots.inject('citeciter.workspace.conversation', () => ctx.slots.register({ name: 'citeciter.workspace.conversation', inject: conversation }, TopicConversation))
+  ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
+    name: 'sidebar.right.pane.tab.title', key: HOME_TAB_ID,
+  }, HomeTitle))
 
   ctx.effect(() => ctx.sidebarRightTabs.register({
     id: TOPIC_TAB_ID,
@@ -155,10 +196,10 @@ function registerTabs(ctx: Context, t: TranslateNS<'citeciter'>, controller: Cit
     name: 'sidebar.right.pane.tab',
     key: TOPIC_TAB_ID,
     locale: LOCALE_NAMESPACE,
-    inject: (): TopicTabInjected => ({ TopicNotice: extensions.TopicNotice }),
+    inject: topic,
     children: { 'citeciter.topic.conversation': { kind: 'single', scope: 'session' } },
   }, TopicTab))
-  ctx.slots.inject('citeciter.topic.conversation', () => ctx.slots.register({ name: 'citeciter.topic.conversation' }, TopicConversation))
+  ctx.slots.inject('citeciter.topic.conversation', () => ctx.slots.register({ name: 'citeciter.topic.conversation', inject: conversation }, TopicConversation))
   ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab.title',
     key: TOPIC_TAB_ID,
@@ -168,8 +209,9 @@ function registerTabs(ctx: Context, t: TranslateNS<'citeciter'>, controller: Cit
 }
 
 function registerEntries(ctx: Context, controller: CiterController,
-  reader: { canRead(path: string): boolean; openWorkspace(sourceId: string, path: string): void }): void {
+  reader: { canRead(path: string): boolean; openWorkspace(sourceId: string, path: string): void }, links: SourceLinks): void {
   const entry: EntryInjected = {
+    registerAnchor: links.register,
     ask: (request) => { void controller.ask(request) },
     openAskMenu: (request, point, opener) => { ctx.contextMenus.open({ kind: 'citeciterAsk', value: request }, point, { opener }) },
     sendBack: (topicId, text) => { void controller.sendBack(topicId, text) },
@@ -185,6 +227,9 @@ function registerEntries(ctx: Context, controller: CiterController,
   ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
     name: 'conversation.chat.assistant-actions', id: 'citeciter.reply', order: 30, locale: LOCALE_NAMESPACE, inject: () => entry,
   }, ReplyAction))
+  ctx.slots.inject('conversation.chat.user-actions', () => ctx.slots.register({
+    name: 'conversation.chat.user-actions', id: 'citeciter.source', locale: LOCALE_NAMESPACE, inject: () => ({ registerAnchor: links.register }),
+  }, SourceAnchor))
   ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
     name: 'conversation.session.header.utilities', id: 'citeciter.open', order: -4, locale: LOCALE_NAMESPACE,
     inject: () => ({ openHome: (sourceId: string) => { controller.openHome(sourceId) } }),
@@ -195,10 +240,13 @@ function registerEntries(ctx: Context, controller: CiterController,
   }, ReadAction))
 }
 
-function registerSettings(ctx: Context, t: TranslateNS<'citeciter'>, controller: CiterController): void {
+function registerSettings(ctx: Context, t: TranslateNS<'citeciter'>, controller: CiterController,
+  MigrationSettings: SettingsInjected['MigrationSettings'], profile: ProfileClient): void {
   const form = ctx.configForms.get<unknown>(SETTINGS_ENTRY)
   const injected: SettingsInjected = {
     hooks: { settings: form },
+    MigrationSettings,
+    profile,
     write: (field, value) => form.set(field, value),
     defaultPresets: () => controller.presets(),
   }
@@ -259,7 +307,7 @@ function registerActivity(ctx: Context, t: TranslateNS<'citeciter'>, controller:
         const snapshot = feed.getSnapshot()
         if (snapshot === last) return items
         last = snapshot
-        items = snapshot.topics.topics.filter(topic => !topic.archived).map(topic => ({
+        items = snapshot.topics.topics.filter(topic => !topic.archived && !topic.deletionPending).map(topic => ({
           id: topic.topicId,
           status: topicStatus(topic),
           text: topic.title.trim() === '' ? t('topic.untitled') : topic.title,

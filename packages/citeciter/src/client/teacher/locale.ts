@@ -1,5 +1,6 @@
 /** The prompt is editable user text, not a hidden instruction. */
 export const teacherEn = {
+  'teacher.close': 'Close',
   'teacher.review': 'Review · {count}',
   'teacher.title': 'Review the evidence',
   'teacher.recovered': 'Command failed, then succeeded: {subject}',
@@ -15,6 +16,7 @@ export const teacherEn = {
 }
 
 export const teacherZh: Record<keyof typeof teacherEn, string> = {
+  'teacher.close': '关闭',
   'teacher.review': '复盘 · {count}',
   'teacher.title': '复盘证据',
   'teacher.recovered': '命令先失败，后成功：{subject}',
@@ -27,4 +29,10 @@ export const teacherZh: Record<keyof typeof teacherEn, string> = {
   'teacher.draft': '加入 Topic 草稿',
   'teacher.failed': '未能加入复盘内容。请检查 Topic 草稿，必要时再试。',
   'teacher.expired': '这条标记已过期，请选择其他标记。',
+}
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface LocaleNamespaceMap {
+    citeciterTeacher: keyof typeof teacherEn
+  }
 }

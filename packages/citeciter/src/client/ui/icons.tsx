@@ -1,7 +1,7 @@
 /** Citer's inline glyphs: 16px artwork in `currentColor` with the host's 1.3 stroke, hidden from assistive technology. */
 import type { ReactNode } from 'react'
 
-function Glyph({ children }: { readonly children: ReactNode }) {
+export function Glyph({ children }: { readonly children: ReactNode }) {
   return (
     <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.3"
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
@@ -10,13 +10,14 @@ function Glyph({ children }: { readonly children: ReactNode }) {
   )
 }
 
-/** Citer's mark: a speech bubble carrying a quote. */
-export function CiterIcon() {
+/** A pair of solid quotation marks, on the same tinted tile at guide and toolbar sizes. */
+export function CiterIcon({ size = 16, className }: { size?: number | undefined; className?: string | undefined }) {
   return (
-    <Glyph>
-      <path d="M3.2 2.8h9.6a1.4 1.4 0 0 1 1.4 1.4v6a1.4 1.4 0 0 1-1.4 1.4H8.4L5.2 13.8v-2.2h-2a1.4 1.4 0 0 1-1.4-1.4v-6a1.4 1.4 0 0 1 1.4-1.4Z" />
-      <path d="M5.9 6v1.6M8.4 6v1.6" />
-    </Glyph>
+    <svg viewBox="0 0 24 24" width={size} height={size} className={className} aria-hidden="true" focusable="false"
+      fill="var(--dsw-alias-state-business-primary)">
+      <rect width="24" height="24" rx="6.5" opacity=".14" />
+      <path d="M5 8.8C5 7.8 5.8 7 6.8 7h2.5c1 0 1.8.8 1.8 1.8v2.7c0 3-1.8 5-4.5 5.8l-.8-1.7c1.8-.8 2.6-1.5 2.8-2.8H6.8c-1 0-1.8-.8-1.8-1.8zM13 8.8c0-1 .8-1.8 1.8-1.8h2.5c1 0 1.8.8 1.8 1.8v2.7c0 3-1.8 5-4.5 5.8l-.8-1.7c1.8-.8 2.6-1.5 2.8-2.8h-1.8c-1 0-1.8-.8-1.8-1.8z" />
+    </svg>
   )
 }
 

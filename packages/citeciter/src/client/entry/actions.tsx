@@ -3,7 +3,8 @@
  * row (Explain, or Send back inside a Topic), the conversation header button and the document preview header action.
  * Components receive callbacks through their registration's `inject` and never look up services.
  */
-import { useId, type MouseEvent } from 'react'
+import { useId, useMemo, useRef, type MouseEvent, type ReactNode } from 'react'
+import type { SourceLinks } from './source-links.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -12,6 +13,7 @@ import type {} from '@deepseek-ai/dsh-message-quotes/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AskOrigin, AskRequest } from '../controller.ts'
 import { isTopicSession, replyText, type CiterPreset } from '../model.ts'
+import { preloadWorkspace } from '../tabs.tsx'
 import { IconButton } from '../ui/controls.tsx'
 import { BookIcon, ChevronDownIcon, CiterIcon, ExplainIcon, SendBackIcon } from '../ui/icons.tsx'
 import css from './actions.module.css'
@@ -29,6 +31,7 @@ export interface AskMenuRequest {
 
 /** Verbs injected into the selection and reply entries. */
 export interface EntryInjected {
+  readonly registerAnchor: SourceLinks['register']
   ask(request: AskRequest): void
   openAskMenu(request: AskMenuRequest, point: { readonly x: number; readonly y: number }, opener: string): void
   sendBack(topicId: string, text: string): void
@@ -80,7 +83,7 @@ export function AskAction(props: AskActionProps) {
   const keep = (event: { preventDefault(): void }): void => { event.preventDefault() }
   return (
     <>
-      <button type="button" className={css.pillAction} onPointerDown={keep} onClick={() => {
+      <button type="button" className={css.pillAction} onPointerEnter={preloadWorkspace} onFocus={preloadWorkspace} onPointerDown={keep} onClick={() => {
         const text = read()
         if (text === undefined) return
         ask({ origin: facts.origin, text })
@@ -136,6 +139,37 @@ export function SendBackSelection(props: AskActionProps) {
 /** Full props of the reply action entry. */
 export type ReplyActionProps = PropsRuntime<'conversation.chat.assistant-actions'> & InjectFace<EntryInjected> & PropsLocale<'citeciter'>
 
+/** The ref lives exactly as long as this action. A jump never looks up or edits host DOM. */
+export function SourceAnchor({ sessionId, messageId, registerAnchor, children, t }: PropsLocale<'citeciter'> & {
+  sessionId: string; messageId: string; registerAnchor: SourceLinks['register']; children?: ReactNode
+}) {
+  const label = useRef<HTMLSpanElement>(null)
+  const user = children === undefined
+  const mount = useMemo(() => {
+    let remove: (() => void) | undefined
+    let fade: Animation | undefined
+    return (node: HTMLSpanElement | null): void => {
+      remove?.()
+      fade?.cancel()
+      if (node === null) return
+      remove = registerAnchor(sessionId, messageId, () => {
+        node.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+        node.focus({ preventScroll: true })
+        const status = label.current
+        if (status === null) return
+        fade?.cancel()
+        status.textContent = t(user ? 'source.question' : 'source.answer')
+        const reduced = node.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches === true
+        fade = status.animate([{ opacity: 1 }, { opacity: 1, offset: .94 }, { opacity: reduced ? 1 : 0 }], { duration: 3000 })
+        fade.onfinish = () => { status.textContent = '' }
+      })
+    }
+  }, [sessionId, messageId, registerAnchor, user, t])
+  return <span ref={mount} tabIndex={-1} className={user ? css.userAnchor : css.replyAnchor}>
+    {children}<span ref={label} role="status" aria-atomic="true" className={css.jumpLabel} />
+  </span>
+}
+
 /**
  * One finalized reply's Citer action: Explain in the main conversation, Send back inside a Topic.
  * @param props - the reply's message id, Session and Chat hooks, injected verbs.
@@ -162,10 +196,13 @@ export function ReplyAction(props: ReplyActionProps) {
     )
   }
   return (
-    <IconButton look="message" label={t('explain.action')} icon={<ExplainIcon />} portal={portal} tooltipSide="top" onClick={() => {
-      const found = text()
-      if (found !== undefined) ask({ origin: facts.origin, text: found, messageId, preset: explainPreset() })
-    }} />
+    <SourceAnchor sessionId={props.sessionId} messageId={messageId} registerAnchor={props.registerAnchor} t={t}>
+      <IconButton look="message" label={t('explain.action')} icon={<ExplainIcon />} portal={portal} tooltipSide="top"
+        onPointerEnter={preloadWorkspace} onFocus={preloadWorkspace} onClick={() => {
+        const found = text()
+        if (found !== undefined) ask({ origin: facts.origin, text: found, messageId, preset: explainPreset() })
+      }} />
+    </SourceAnchor>
   )
 }
 
@@ -187,7 +224,8 @@ export function HeaderButton({ sessionId, useSession, useSessions, useDocumentPo
   const topic = useSessions(state => isTopicSession(state.byId[sessionId]))
   const portal = useDocumentPortal()
   if (subagent || topic) return null
-  return <IconButton label={t('header.open')} icon={<CiterIcon />} portal={portal} onClick={() => { openHome(sessionId) }} />
+  return <IconButton label={t('header.open')} icon={<CiterIcon />} portal={portal} onPointerEnter={preloadWorkspace}
+    onFocus={preloadWorkspace} onClick={() => { openHome(sessionId) }} />
 }
 
 /** Verbs of the document preview action. */

@@ -1,27 +1,24 @@
-/** Citer home page: the Topic list of the on-screen conversation, its archive, and the empty state. */
-import { useEffect, useState, type KeyboardEvent } from 'react'
+/** Citer home: a single column of this conversation's Topics, with a searchable archive. */
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import type { TopicSummary } from '../../shared/protocol.ts'
 import type { HomeTabProps } from './home-tab.tsx'
-import mascot from '../../../assets/citeciter-mascot.png'
-import { relativeAge } from '../model.ts'
-import type { TopicListSnapshot } from '../topic-feed.ts'
-import { Button, IconButton, Segmented, TextInput } from '../ui/controls.tsx'
-import { BookIcon, PlusIcon } from '../ui/icons.tsx'
+import { matchingTopics } from '../topic/presentation.ts'
+import { WorkspaceFocus } from './focus.tsx'
+import { TopicFilter, Activity, type FilterProps } from '../topic/filter.tsx'
+import { Button, IconButton, TextInput, type Portal } from '../ui/controls.tsx'
+import { BoardIcon, BookIcon, PlusIcon, CiterIcon } from '../ui/icons.tsx'
 import css from './home-page.module.css'
 
-/** What the tab body hands the page. */
-export type HomePageProps = Pick<HomeTabProps,
-  'useTopics' | 'useArchived' | 'useRenameRequest' | 'useContextMenu' | 'renderFactorySlot'
-  | 'openTopic' | 'newTopic' | 'openLibrary' | 'rename' | 'HomeCard' | 't'> & { readonly sourceId: string }
-
-type ListProps = HomePageProps & {
-  readonly snapshot: TopicListSnapshot
-  readonly archived: boolean
+type HomePageProps = HomeTabProps & FilterProps
+type RowProps = HomePageProps & {
+  readonly topic: TopicSummary
+  readonly draft: string | undefined
+  readonly portal: Portal
   readonly renaming: string | undefined
   readonly setRenaming: (topicId: string | undefined) => void
 }
 
-function RenameField({ topic, rename, setRenaming, t }: Pick<ListProps, 'rename' | 'setRenaming' | 't'> & { readonly topic: TopicSummary }) {
+function RenameField({ topic, rename, setRenaming, t }: RowProps) {
   const [value, setValue] = useState(topic.title)
   const commit = (): void => {
     setRenaming(undefined)
@@ -36,127 +33,91 @@ function RenameField({ topic, rename, setRenaming, t }: Pick<ListProps, 'rename'
       setRenaming(undefined)
     }
   }
-  return (
-    <div className={css.renaming}>
-      <TextInput
-        className={css.renameInput}
-        aria-label={t('home.renameLabel')}
-        value={value}
-        maxLength={200}
-        // The field replaces the row the user chose to rename, so it takes focus at once.
-        autoFocus
-        onChange={(event) => { setValue(event.target.value) }}
-        onKeyDown={keys}
-        onBlur={commit}
-      />
-    </div>
-  )
+  return <TextInput className={css.renaming} aria-label={t('home.renameLabel')} value={value} maxLength={200} autoFocus
+    onChange={event => { setValue(event.target.value) }} onKeyDown={keys} onBlur={commit} />
 }
 
-function TopicRow(props: ListProps & { readonly topic: TopicSummary; readonly now: number }) {
-  const { topic, now, sourceId, useContextMenu, renderFactorySlot, openTopic, t } = props
+/** Once any files may be gone, Retry is the only available action. */
+function DeletionRow({ topic, retryDeletion, t }: Pick<RowProps, 'topic' | 'retryDeletion' | 't'>) {
+  const [busy, setBusy] = useState(false)
+  return <li className={css.row} data-citeciter-topic-row={topic.topicId}>
+    <div className={css.pending}>
+      <span className={css.rowTitle}>{topic.title.trim() || t('topic.untitled')}</span>
+      <span>{t('home.deletionPending')}</span>
+    </div>
+    <Button size="sm" variant="outline" disabled={busy} onClick={() => {
+      setBusy(true)
+      void retryDeletion(topic.topicId).finally(() => { setBusy(false) })
+    }}>{t('home.retry')}</Button>
+  </li>
+}
+
+function TopicRow(props: RowProps) {
+  const { topic, sessionId, portal, useContextMenu, renderFactorySlot, openTopic, t } = props
   const { getTriggerProps } = useContextMenu()
+  const title = topic.title.trim() || t('topic.untitled')
   const target = {
     kind: 'citeciterTopic' as const,
-    value: { topicId: topic.topicId, sourceId, title: topic.title, archived: topic.archived, surface: 'home' as const },
+    value: { topicId: topic.topicId, sourceId: sessionId, title: topic.title, archived: topic.archived, surface: 'home' as const },
   }
-  const age = relativeAge(now, topic.updatedAt)
-  const state = topic.attention ? 'attention' : topic.running ? 'running' : undefined
-  return (
-    <li className={css.row} data-citeciter-topic-row={topic.topicId}>
-      {props.renaming === topic.topicId
-        ? <RenameField topic={topic} rename={props.rename} setRenaming={props.setRenaming} t={t} />
-        : (
-          <button type="button" className={css.rowMain} {...getTriggerProps(target)} onClick={() => { openTopic(topic.topicId) }}>
-            <span className={css.rowLine}>
-              {state !== undefined && <span className={`${css.dot} ${css[state]}`} aria-hidden="true" />}
-              <span className={css.rowTitle}>{topic.title.trim() === '' ? t('topic.untitled') : topic.title}</span>
-            </span>
-            <span className={css.rowMeta}>
-              <span>{state === 'attention' ? t('home.attention') : state === 'running' ? t('home.running') : t(age.key, { count: age.count })}</span>
-              {topic.lecture !== undefined && topic.lecture.beats > 0 && <span className={css.badge}>{t('home.beats', { count: topic.lecture.beats })}</span>}
-              {topic.document !== undefined && <span className={css.badge}>{topic.document.title}</span>}
-              {topic.modelSelectionRequired === true && <span className={css.badge}>{t('home.chooseModel')}</span>}
-            </span>
-          </button>
-        )}
-      {renderFactorySlot('contextMenu.button', { target, label: t('home.more', { title: topic.title }), size: 'row' })}
-    </li>
-  )
+  const excerpt = props.draft || topic.quote?.excerpt || topic.document?.title
+  return <li className={css.row} data-citeciter-topic-row={topic.topicId}>
+    {props.renaming === topic.topicId ? <RenameField {...props} /> : (
+      <button type="button" className={css.rowMain} {...getTriggerProps(target)} onClick={() => { openTopic(topic.topicId) }}>
+        <span className={css.rowTitle}>{props.draft !== undefined && <span className={css.draft}>{t('home.draft')}</span>}{title}</span>
+        {excerpt !== undefined && excerpt !== title && <span className={css.excerpt}>{excerpt}</span>}
+        <Activity row={topic} t={t} />
+      </button>
+    )}
+    {topic.lecture !== undefined && topic.lecture.beats > 0 && <IconButton portal={portal} label={t('menu.board')} icon={<BoardIcon />}
+      onClick={() => { props.openBoard(topic.topicId) }} />}
+    {renderFactorySlot('contextMenu.button', { target, label: t('home.more', { title }), size: 'row' })}
+  </li>
 }
 
-function TopicList(props: ListProps) {
-  const { snapshot, archived, t } = props
-  if (snapshot.failure !== undefined) return <p className={css.status} role="alert">{t('home.failed', { message: snapshot.failure })}</p>
-  if (!snapshot.topics.loaded) return <p className={css.status}>{t('home.loading')}</p>
-  const topics = snapshot.topics.topics.filter(topic => topic.archived === archived)
-  if (topics.length === 0) {
-    if (archived) return <p className={css.status}>{t('home.emptyArchived')}</p>
-    return (
-      <div className={css.empty} data-citeciter-empty="">
-        <img className={css.emptyMark} src={mascot} alt="" />
-        <p className={css.emptyText}>{t('home.empty')}</p>
-        <div className={css.emptyActions}>
-          <Button variant="outline" size="sm" icon={<PlusIcon />} onClick={props.newTopic}>{t('home.new')}</Button>
-          <Button variant="outline" size="sm" icon={<BookIcon />} onClick={props.openLibrary}>{t('home.library')}</Button>
-        </div>
-      </div>
-    )
-  }
-  const now = Date.now()
-  return (
-    <ul className={css.list} aria-label={t(archived ? 'home.archivedTab' : 'home.active')}>
-      {topics.map(topic => <TopicRow key={topic.topicId} {...props} topic={topic} now={now} />)}
-    </ul>
-  )
-}
-
-/** The archive opens its own stream only while shown. */
-function ArchivedList(props: Omit<ListProps, 'snapshot' | 'archived'>) {
-  const snapshot = props.useArchived(value => value)
-  return <TopicList {...props} snapshot={snapshot} archived />
-}
-
-function ActiveList(props: Omit<ListProps, 'snapshot' | 'archived'>) {
-  const snapshot = props.useTopics(value => value)
-  return <TopicList {...props} snapshot={snapshot} archived={false} />
-}
-
-/**
- * Home page.
- * @param props - the source's Topic lists, menu bindings and verbs.
- * @returns the page.
- */
 export default function HomePage(props: HomePageProps) {
-  const { t } = props
-  const [view, setView] = useState<'active' | 'archived'>('active')
-  const [renaming, setRenaming] = useState<string | undefined>(undefined)
+  const { t, archived, query, HomeCard, profile } = props
+  const [renaming, setRenaming] = useState<string>()
   const request = props.useRenameRequest(value => value)
+  const previous = useRef(request)
   useEffect(() => {
-    if (request !== null) setRenaming(request.topicId)
+    if (request !== null && request !== previous.current) setRenaming(request.topicId)
+    previous.current = request
   }, [request])
-  const listProps = { ...props, renaming, setRenaming }
-  return (
-    <div className={css.frame}>
-      <div className={css.page} data-citeciter-home="">
-        <header className={css.header}>
-          <img className={css.mark} src={mascot} alt="" />
-          <h2 className={css.title}>{t('home.title')}</h2>
-          <div className={css.tools}>
-            <IconButton label={t('home.library')} icon={<BookIcon />} onClick={props.openLibrary} />
-            <Button size="sm" icon={<PlusIcon />} onClick={props.newTopic}>{t('home.new')}</Button>
-          </div>
-        </header>
-        <Segmented
-          className={css.filter}
-          label={t('home.filter')}
-          value={view}
-          options={[{ value: 'active', label: t('home.active') }, { value: 'archived', label: t('home.archivedTab') }]}
-          onChange={setView}
-        />
-        {props.HomeCard !== undefined && <props.HomeCard sourceId={props.sourceId} />}
-        {view === 'active' ? <ActiveList {...listProps} /> : <ArchivedList {...listProps} />}
-      </div>
+  const snapshot = props.useTopics(value => value)
+  const markers = useSyncExternalStore(props.drafts.state.subscribe, props.drafts.state.getSnapshot)
+  const { tab } = props.useTabInfo()
+  const topics = matchingTopics(snapshot.topics.topics, archived, query)
+  const portal = props.useDocumentPortal()
+  const content = () => {
+    if (snapshot.failure !== undefined) return <p className={css.status} role="alert">{t('home.failed', { message: snapshot.failure })}</p>
+    if (!snapshot.topics.loaded) return <p className={css.status}>{t('home.loading')}</p>
+    if (topics.length !== 0) return (
+      <ul className={css.list} aria-label={t(archived ? 'home.archivedTab' : 'home.active')}>
+        {topics.map(topic => topic.deletionPending ? <DeletionRow key={topic.topicId} topic={topic} retryDeletion={props.retryDeletion} t={t} />
+          : <TopicRow key={topic.topicId} {...props} topic={topic} portal={portal}
+          draft={topic.turns === 0 && !topic.archived ? markers.get(topic.topicId) ?? undefined : undefined} renaming={renaming} setRenaming={setRenaming} />)}
+      </ul>
+    )
+    if (query.trim() !== '') return <div className={css.status}>{t('home.noMatches')} <Button size="sm" onClick={() => { props.setQuery('') }}>{t('home.clear')}</Button></div>
+    if (archived) return <p className={css.status}>{t('home.emptyArchived')}</p>
+    return <div className={css.empty} data-citeciter-empty="">
+      <CiterIcon size={28} />
+      <h3>{t('home.emptyTitle')}</h3>
+      <p>{t('home.empty')}</p>
     </div>
-  )
+  }
+  return <div className={css.frame}>
+    <div className={css.page} data-citeciter-home="">
+      <header className={css.header}>
+        <h2>{t('home.active')}</h2>
+        <Button size="sm" icon={<BookIcon />} onClick={props.openLibrary}>{t('home.library')}</Button>
+        <Button size="sm" variant="primary" icon={<PlusIcon />} onClick={props.newTopic}>{t('home.new')}</Button>
+      </header>
+      <WorkspaceFocus profile={profile} t={t} visible={tab.visible} landing="list" />
+      {HomeCard !== undefined && <HomeCard sourceId={props.sessionId} />}
+      <TopicFilter {...props} />
+      {content()}
+    </div>
+  </div>
 }

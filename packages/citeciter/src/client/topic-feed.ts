@@ -52,9 +52,10 @@ interface FeedEntry {
 /**
  * Create the feed registry.
  * @param open - open the reconnecting `topics` stream of one source.
+ * @param removed - discard page state when the Host forgets a Topic in this source.
  * @returns the registry; dispose it with its owner.
  */
-export function createTopicFeeds(open: (sourceId: string) => FeedStream): TopicFeeds {
+export function createTopicFeeds(open: (sourceId: string) => FeedStream, removed?: (sourceId: string, topicId: string) => void): TopicFeeds {
   const entries = new Map<string, FeedEntry>()
   const closing = new Set<Promise<void>>()
   let disposed = false
@@ -77,6 +78,7 @@ export function createTopicFeeds(open: (sourceId: string) => FeedStream): TopicF
           if (item.value.type === 'baseline') item.accept()
           const topics = applyTopicsFrame(snapshot.topics, item.value)
           if (topics !== snapshot.topics || snapshot.failure !== undefined) publish({ topics, failure: undefined })
+          if (item.value.type === 'remove') removed?.(sourceId, item.value.topicId)
         }
       } catch (error: unknown) {
         if (stream === current) publish({ ...snapshot, failure: failureText(error) })

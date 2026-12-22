@@ -1,10 +1,15 @@
-/** Body of the Citer home tab: hands the injected hooks and verbs to the lazy home page. */
-import { lazy, Suspense, type ComponentType } from 'react'
-import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+/** A source's Citer workspace: either the catalog or a single retained Topic. */
+import { useEffect, useState, type ComponentType } from 'react'
+import type { ObservableSnapshot, PropsStore } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
-import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { TopicFeed } from '../topic-feed.ts'
+import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { TopicPanel, type TopicTabInjected } from '../topic/topic-tab.tsx'
+import type { workspaceStore } from '../tabs.tsx'
+import HomePage from './home-page.tsx'
+
+export { TopicTab, TopicConversation } from '../topic/topic-tab.tsx'
+export { TopicDialogBody } from './topic-dialog.tsx'
 
 /** A request, from a row menu, to rename one Topic inline; `seq` repeats a request for the same Topic. */
 export interface RenameRequest {
@@ -13,48 +18,48 @@ export interface RenameRequest {
 }
 
 /** Business face the home tab registration injects for one source conversation. */
-export interface HomeTabInjected {
-  readonly hooks: {
-    readonly topics: TopicFeed
-    readonly archived: TopicFeed
+export interface HomeTabInjected extends TopicTabInjected {
+  readonly hooks: TopicTabInjected['hooks'] & {
+    readonly selection: ObservableSnapshot<string | undefined>
     readonly renameRequest: ObservableSnapshot<RenameRequest | null>
   }
-  openTopic(topicId: string): void
-  newTopic(): void
   openLibrary(): void
+  retryDeletion(topicId: string): Promise<boolean>
+  restoreTopic(topicId: string): void
   rename(topicId: string, title: string): Promise<boolean>
-  /** Optional card above the Topic list, such as the old-data import; renders nothing when it has nothing to say. */
   readonly HomeCard?: ComponentType<{ readonly sourceId: string }> | undefined
+  readonly MigrationLifetime: ComponentType<{ sourceId: string; signal: AbortSignal }>
 }
 
-/** Props the slot renderer composes for the home tab. */
-export type HomeTabProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsRenderFactories & InjectFace<HomeTabInjected> & PropsLocale<'citeciter'>
+export type HomeTabProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsRenderFactories & PropsRenderSlots<'citeciter.workspace.conversation'> & PropsStore<typeof workspaceStore>
+  & InjectFace<HomeTabInjected> & PropsLocale<'citeciter'>
 
-/** The page arrives in its own chunk the first time a home tab renders. */
-const HomePage = lazy(() => import('./home-page.tsx'))
-
-/**
- * Home tab body.
- * @param props - the source's Topic lists, menus and verbs.
- * @returns the page.
- */
+/** Keep filters in the tab, not the list, so Back restores the previous search. */
 export function HomeTab(props: HomeTabProps) {
-  return (
-    <Suspense fallback={null}>
-      <HomePage
-        sourceId={props.sessionId}
-        useTopics={props.useTopics}
-        useArchived={props.useArchived}
-        useRenameRequest={props.useRenameRequest}
-        useContextMenu={props.useContextMenu}
-        renderFactorySlot={props.renderFactorySlot}
-        openTopic={props.openTopic}
-        newTopic={props.newTopic}
-        openLibrary={props.openLibrary}
-        rename={props.rename}
-        HomeCard={props.HomeCard}
-        t={props.t}
-      />
-    </Suspense>
-  )
+  const topicId = props.useSelection(value => value)
+  const { tab } = props.useTabInfo()
+  const saved = props.useStore(state => state.tab === tab.id && typeof state.topic === 'string' ? state.topic : null)
+  const { topics: catalog, failure } = props.useTopics(snapshot => snapshot)
+  const [resuming, setResuming] = useState(topicId === undefined && saved !== null)
+  const { actions, restoreTopic } = props
+  useEffect(() => {
+    if (resuming) {
+      if (!catalog.loaded && failure === undefined && topicId === undefined) return
+      setResuming(false)
+      if (topicId === undefined && saved !== null && catalog.topics.some(row => row.topicId === saved && !row.deletionPending)) {
+        restoreTopic(saved)
+        return
+      }
+    }
+    if ((topicId ?? null) !== saved) actions.remember(tab.id, topicId ?? null)
+  }, [actions, catalog, failure, resuming, saved, restoreTopic, tab.id, topicId])
+  const [query, setQuery] = useState('')
+  const [archived, setArchived] = useState(false)
+  return <>
+    <props.MigrationLifetime sourceId={props.sessionId} signal={tab.signal} />
+    {topicId !== undefined ? <TopicPanel key={topicId} {...props} topicId={topicId} separate={false}>
+      {props.renderSlot('citeciter.workspace.conversation', {})}
+    </TopicPanel> : resuming ? <div aria-busy="true" style={{ height: 40 }} />
+      : <HomePage {...props} query={query} setQuery={setQuery} archived={archived} setArchived={setArchived} />}
+  </>
 }

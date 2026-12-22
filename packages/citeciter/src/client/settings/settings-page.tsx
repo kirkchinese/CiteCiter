@@ -6,11 +6,12 @@ import { useEffect, useId, useState, type ReactNode } from 'react'
 import { BOARD_SPEEDS, nextPresetId, readSettings, type CiterPreset, type PresetDelivery } from '../model.ts'
 import { Button, IconButton, Segmented, Switch, TextArea, TextInput } from '../ui/controls.tsx'
 import { PlusIcon } from '../ui/icons.tsx'
+import { ProfileSettings } from '../profile/index.tsx'
 import type { SettingsSectionProps } from './settings-section.tsx'
 import css from './settings.module.css'
 
 /** What the section entry hands the page. */
-export type SettingsPageProps = Pick<SettingsSectionProps, 'useSettings' | 'write' | 'defaultPresets' | 't'>
+export type SettingsPageProps = Pick<SettingsSectionProps, 'useSettings' | 'write' | 'defaultPresets' | 't' | 'MigrationSettings' | 'profile'>
 
 type T = SettingsPageProps['t']
 
@@ -104,7 +105,7 @@ function PresetEditor({ presets, disabled, save, t }: {
  * @param props - the settings form hook, the write verb, default presets and the translator.
  * @returns the page.
  */
-export default function SettingsPage({ useSettings, write, defaultPresets, t }: SettingsPageProps) {
+export default function SettingsPage({ useSettings, write, defaultPresets, t, MigrationSettings, profile }: SettingsPageProps) {
   const status = useSettings(form => form.status)
   const writable = useSettings(form => form.writable)
   const value = useSettings(form => form.value)
@@ -136,6 +137,7 @@ export default function SettingsPage({ useSettings, write, defaultPresets, t }: 
             onChange={(on) => { set('topicPermission', on ? 'read-only' : 'inherit') }} />
         </Row>
       </Group>
+      <ProfileSettings profile={profile} t={t} />
       <Group title={t('settings.presets')}>
         <p className={`${css.hint} ${css.cardNote}`}>{t('settings.presetsHint')}</p>
         <PresetEditor presets={settings.presets ?? defaultPresets()} disabled={disabled} t={t}
@@ -159,6 +161,11 @@ export default function SettingsPage({ useSettings, write, defaultPresets, t }: 
             options={BOARD_SPEEDS.map(speed => ({ value: String(speed), label: `${String(speed)}×` }))}
             onChange={(speed) => { set('boardSpeed', Number(speed)) }}
           />
+        </Row>
+        <Row label={t('settings.timeout')}>
+          <Segmented label={t('settings.timeout')} disabled={disabled} value={String(settings.boardCheckTimeout)}
+            options={[15, 30, 60, 0].map(count => ({ value: String(count), label: count === 0 ? t('settings.off') : t('settings.seconds', { count }) }))}
+            onChange={seconds => { set('boardCheckTimeout', Number(seconds)) }} />
         </Row>
         <Row label={t('settings.motion')}>
           <Segmented<'full' | 'reduced'>
@@ -185,6 +192,7 @@ export default function SettingsPage({ useSettings, write, defaultPresets, t }: 
             }} />
         </Row>
       </Group>
+      <MigrationSettings />
       {error !== undefined && <p className={`${css.status} ${css.error}`} role="alert">{error}</p>}
     </section>
   )

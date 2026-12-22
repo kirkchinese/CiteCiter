@@ -5,7 +5,7 @@
  */
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ResourceOpenContext, ResourceProvider } from '@deepseek-ai/dsh-client-resources/client'
-import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type { RemoteError, RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { RESOURCE_PROTOCOL } from '../shared/addresses.ts'
 
 /** Value of each resource kind. A feature module adds its kind by declaration merging on this interface. */
@@ -80,7 +80,9 @@ export function resourceKindOf(address: string): string | undefined {
  * @param message - diagnostic text shown by the tab's failure state.
  * @returns the frame.
  */
-export function resourceFailure(message: string): { readonly ok: false; readonly error: RemoteError<'gateway/internal'> } {
+export async function resourceFailure(message: string): Promise<{ readonly ok: false; readonly error: RemoteError<'gateway/internal'> }> {
+  // Keep the protocol's error machinery off the startup path. Every caller is an async resource generator.
+  const { RemoteError } = await import('@deepseek-ai/dsh-typert-protocol')
   return { ok: false, error: new RemoteError('gateway/internal', message, {}) }
 }
 

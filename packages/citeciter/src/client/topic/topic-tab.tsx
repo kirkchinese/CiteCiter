@@ -1,102 +1,160 @@
-/**
- * The Topic tab: the tab's resource holds the residency lease and the retained Session, the body binds that Session
- * around a session-scoped child slot, and the child renders the host's own Conversation (`conversation.content`,
- * embedded, Chat only). Citer draws no transcript, composer or tool card of its own.
- */
-import type { ComponentType } from 'react'
+/** The workspace and standalone tab share one native Conversation with a session-scoped child slot per owner. */
+import { createContext, useContext, useLayoutEffect, useRef, type ComponentType } from 'react'
 import type { ConversationViewsProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { parseTopicAddress } from '../../shared/addresses.ts'
+import { parseTopicAddress, topicAddress } from '../../shared/addresses.ts'
 import type { TopicFeed } from '../topic-feed.ts'
+import type { BoardAnchor } from '../board/board-placement.ts'
+import type { SourceLinks } from '../entry/source-links.ts'
+import { draftMarker, type DraftIndex, type DraftMarker } from '../drafts.ts'
+import type { ProfileClient } from '../profile/index.tsx'
+import { WorkspaceFocus } from '../home/focus.tsx'
 import type {} from '../resources.ts'
+import { TopicBar, Starters, type TopicView } from './topic-bar.tsx'
+import { Button } from '../ui/controls.tsx'
+import { totalTokens } from './presentation.ts'
 import css from './topic.module.css'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
-    /** Session-scoped Conversation occurrence hosted by one Citer Topic tab. */
     'citeciter.topic.conversation': { kind: 'single'; scope: 'session' }
+    'citeciter.workspace.conversation': { kind: 'single'; scope: 'session' }
   }
 }
 
-/** Optional notice above a Topic's conversation, such as a migrated Topic's old draft; renders nothing when idle. */
 export interface TopicTabInjected {
+  readonly hooks: { readonly topics: TopicFeed }
   readonly TopicNotice?: ComponentType<{ readonly sourceId: string; readonly topicId: string }> | undefined
+  readonly profile: ProfileClient
+  readonly drafts: DraftIndex
+  observeDraft(topicId: string, marker: DraftMarker | undefined, edited: boolean): void
+  readonly jump: SourceLinks['jump']
+  openTopic(topicId: string): void
+  openBoard(topicId: string, anchor?: BoardAnchor): void
+  starter(topicId: string, prompt: string): void
+  newTopic(): void
+  back(): void
 }
 
-/** Full props of the Topic tab body. */
-export type TopicTabProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsRenderSlots<'citeciter.topic.conversation'>
-  & InjectFace<TopicTabInjected> & PropsLocale<'citeciter'>
+type PanelProps = PropsRuntime<'sidebar.right.pane.tab'> & InjectFace<TopicTabInjected> & PropsLocale<'citeciter'> & PropsRenderFactories
+export type TopicTabProps = PanelProps & PropsRenderSlots<'citeciter.topic.conversation'>
 
-/**
- * Topic tab body.
- * @param props - tab hooks, the resource hook and the Session binding helpers.
- * @returns the native Conversation of the Topic, or its loading or failure line.
- */
-export function TopicTab({ sessionId, useTabInfo, useResource, SessionProvider, renderSlot, TopicNotice, t }: TopicTabProps) {
-  const { tab } = useTabInfo()
-  const resource = useResource<'citeciter'>(tab.contentId)
+const View = createContext<TopicView | null>(null)
+const Blank = createContext(false)
+
+/** Resource-backed tabs remain available for side-by-side reading and restored layouts. */
+export function TopicTab(props: TopicTabProps) {
+  const { tab } = props.useTabInfo()
+  const topicId = parseTopicAddress(tab.contentId)
+  if (topicId === undefined) return <p role="alert">{props.t('notice.unavailable')}</p>
+  return (
+    <TopicPanel key={topicId} {...props} topicId={topicId} separate>
+      {props.renderSlot('citeciter.topic.conversation', {})}
+    </TopicPanel>
+  )
+}
+
+/** This boundary reads the source hooks. Everything inside SessionProvider reads the Topic's hooks. */
+export function TopicPanel(props: PanelProps & Pick<TopicTabProps, 'SessionProvider'> & {
+  topicId: string; separate: boolean; children: ReturnType<TopicTabProps['renderSlot']>
+}) {
+  const { sessionId, topicId, SessionProvider, TopicNotice, t, children, profile } = props
+  const resource = props.useResource<'citeciter'>(topicAddress(topicId))
+  const source = props.useSessions(state => state.byId[sessionId]?.title)?.trim() || t('topic.main')
+  const nodes = props.useChat(snapshot => snapshot.nodes)
+  const catalog = props.useTopics(snapshot => snapshot)
+  const row = catalog.topics.topics.find(topic => topic.topicId === topicId)
+  const sessionTitle = props.useSessions(state => state.byId[topicId as SessionId]?.title)
+  const title = row?.title.trim() || sessionTitle?.trim() || t('topic.untitled')
+  const { tab } = props.useTabInfo()
+  const portal = props.useDocumentPortal()
   const value = resource.value
-  if (value?.kind !== 'topic') {
-    const message = resource.status === 'failed' ? t('topic.failed', { message: resource.failure?.message ?? '' }) : t('topic.loading')
-    return <p className={css.status} role={resource.status === 'failed' ? 'alert' : undefined}>{message}</p>
+  // A failed DSH resource retains its last value, but the lease has already released that reference.
+  if (resource.status !== 'live' || value?.kind !== 'topic' || value.value.sessionId !== topicId) {
+    const failed = resource.status === 'failed'
+    return <div className={css.status} role={failed ? 'alert' : 'status'}>
+      <Button size="sm" onClick={props.back}>{t('topic.back')}</Button>
+      <p>{failed ? t('topic.failed', { message: resource.failure?.message ?? '' }) : t('topic.loading')}</p>
+    </div>
+  }
+  const quote = row?.quote
+  const view: TopicView = {
+    source, title, topicId, row, catalog, t, portal, drafts: props.drafts, visible: tab.visible, openTopic: props.openTopic, back: props.back,
+    observeDraft: props.observeDraft,
+    newTopic: props.newTopic, starter: prompt => { props.starter(topicId, prompt) },
+    board: anchor => { props.openBoard(topicId, anchor) },
+    jump: quote?.messageId === undefined && quote?.seq === undefined ? undefined : () => { void props.jump(sessionId, quote, nodes) },
+    menu: props.renderFactorySlot('contextMenu.button', {
+      target: { kind: 'citeciterTopic', value: { topicId, sourceId: sessionId, title, archived: row?.archived ?? false, surface: props.separate ? 'separate' : 'workspace' } },
+      label: t('home.more', { title }), size: 'row',
+    }),
+    notices: <div className={css.notices}>
+      <WorkspaceFocus profile={profile} t={t} visible={tab.visible} landing="topic" />
+      {TopicNotice !== undefined && <TopicNotice sourceId={sessionId} topicId={topicId} />}
+    </div>,
   }
   return (
-    <div className={css.root} data-citeciter-topic={value.value.sessionId}>
-      {TopicNotice !== undefined && <TopicNotice sourceId={sessionId} topicId={value.value.sessionId} />}
-      <SessionProvider session={value.value}>{renderSlot('citeciter.topic.conversation', {})}</SessionProvider>
+    <div className={css.root} data-citeciter-topic={topicId}>
+      <View.Provider value={view}>
+        <SessionProvider session={value.value}>{children}</SessionProvider>
+      </View.Provider>
     </div>
   )
 }
 
-/** The Topic's one View: the host Chat. */
+/** Even when blank, the native Chat seat binds draft persistence. It returns no visible content until the first turn. */
 function TopicViews(props: ConversationViewsProps) {
-  return <>{props.renderSlot('conversation.session', { view: 'chat' })}</>
+  const view = useContext(View)
+  const blank = useContext(Blank)
+  return <>
+    {blank && view !== null && <Starters view={view} />}
+    {props.renderSlot('conversation.session', { view: 'chat' })}
+  </>
 }
 
-/** Workspace picks never happen in a Topic (no hero); the handler exists because the Factory requires it. */
 const noWorkspace = (): Promise<void> => Promise.resolve()
 
-/** Full props of the session-scoped Conversation child. */
 export type TopicConversationProps = PropsRuntime<'citeciter.topic.conversation'> & PropsRenderFactories
+  & InjectFace<{ hooks: { tokenUsage: ObservableSnapshot<unknown> } }>
 
-/**
- * The host Conversation of the bound Topic, without the new-session hero (S0 §5.8).
- * @param props - Session and Conversation hooks and the Factory renderer.
- * @returns the embedded Conversation content.
- */
-export function TopicConversation({ sessionId, useSession, useSessions, useConversation, renderFactorySlot }: TopicConversationProps) {
+/** Isolate edits from the surrounding conversation. Previews stay in memory; only an empty/draft flag persists. */
+function DraftObserver({ view, useInput, blank }: Pick<TopicConversationProps, 'useInput'> & { view: TopicView; blank: boolean }) {
+  const marker = useInput(input => blank ? draftMarker(input) : undefined)
+  const { row, observeDraft, visible } = view
+  const inactive = visible && view.catalog.topics.activeTopicId !== view.topicId
+  const revision = useInput(input => inactive && input.draft !== '' ? input.draftRev : 0)
+  const last = useRef({ inactive, revision })
+  useLayoutEffect(() => {
+    const edited = inactive && last.current.inactive && revision !== 0 && last.current.revision !== revision
+    last.current = { inactive, revision }
+    if (row !== undefined) observeDraft(row.topicId, marker, edited)
+  }, [observeDraft, marker, row, inactive, revision])
+  return null
+}
+
+/** Native Chat only; never build a second transcript, input, or approval surface. */
+export function TopicConversation({ sessionId, useSession, useSessions, useConversation, useInput, useTokenUsage, renderFactorySlot }: TopicConversationProps) {
+  const view = useContext(View)
   const engaged = useConversation(conversation => conversation.activeTargets.size > 0)
   const started = useSession(session => !session.blank && !session.awaitingFirstTurn)
-  const running = useSession(session => session.running)
+  const running = useSession(session => session.running || session.awaitingFirstTurn || session.pendingSubmissions.length > 0)
   const loading = useSession(session => session.openState === 'loading')
   const listedBlank = useSessions(state => state.byId[sessionId]?.blank === true)
+  const total = useTokenUsage(totalTokens)
   const settling = !engaged && !started && !running && loading && !listedBlank
-  return renderFactorySlot('conversation.content', {
-    variant: 'embedded', phase: settling ? 'settling' : 'active', hero: false, onWorkspaceSelected: noWorkspace,
-  }, { slots: { views: TopicViews } })
-}
-
-/** Topic list hook injected into the title. */
-export interface TopicTitleInjected {
-  readonly hooks: { readonly topics: TopicFeed }
-}
-
-/** Full props of the live tab title. */
-export type TopicTitleProps = PropsRuntime<'sidebar.right.pane.tab.title'> & InjectFace<TopicTitleInjected> & PropsLocale<'citeciter'>
-
-/**
- * Live title of a Topic tab: the catalog title of the sidebar's conversation, else the Session's title.
- * @param props - tab info, the source's Topic list and the Session list.
- * @returns the title text.
- */
-export function TopicTitle({ useTabInfo, useTopics, useSessions, t }: TopicTitleProps) {
-  const { tab } = useTabInfo()
-  const topicId = parseTopicAddress(tab.contentId)
-  const catalog = useTopics(snapshot => snapshot.topics.topics.find(topic => topic.topicId === topicId)?.title)
-  const session = useSessions(state => topicId === undefined ? undefined : state.byId[topicId as SessionId]?.title)
-  const title = [catalog, session].find(value => value !== undefined && value.trim() !== '')
-  return <>{title ?? t('topic.untitled')}</>
+  const blank = !started && !running && !settling
+  return <>
+    {view !== null && !settling && <DraftObserver view={view} useInput={useInput} blank={blank} />}
+    {view !== null && <TopicBar view={view} tokens={total} blank={blank} />}
+    {view?.notices}
+    <Blank.Provider value={blank}>
+      {renderFactorySlot('conversation.content', {
+        variant: 'embedded', phase: settling ? 'settling' : 'active', hero: false, onWorkspaceSelected: noWorkspace,
+      }, { slots: { views: TopicViews } })}
+    </Blank.Provider>
+  </>
 }

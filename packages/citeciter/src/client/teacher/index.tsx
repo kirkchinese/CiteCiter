@@ -7,7 +7,7 @@ import { DOC_TAB_KIND, HOME_TAB_KIND, TOPIC_TAB_KIND } from '../../shared/addres
 import type { TeacherFrame, TeacherMarker } from '../../shared/teacher.ts'
 import type { SyncedFields } from '../controller.ts'
 import type { CiterClientHost } from '../host-seams.ts'
-import { LOCALE_NAMESPACE } from '../i18n.ts'
+import { teacherEn, teacherZh } from './locale.ts'
 import { readSettings } from '../model.ts'
 import { Button, Dialog } from '../ui/controls.tsx'
 import css from './teacher.module.css'
@@ -23,7 +23,7 @@ interface TeacherInjected {
   draft(sourceId: string, marker: TeacherMarker, prompt: string, title: string): Promise<boolean>
 }
 
-type Props = PropsRuntime<'conversation.composer.dock'> & InjectFace<TeacherInjected> & PropsLocale<'citeciter'>
+type Props = PropsRuntime<'conversation.composer.dock'> & InjectFace<TeacherInjected> & PropsLocale<'citeciterTeacher'>
 const TAB_KINDS = new Set([HOME_TAB_KIND, TOPIC_TAB_KIND, DOC_TAB_KIND, 'citeciter-board'])
 const BUDGET = 6144
 
@@ -83,7 +83,7 @@ function Review({ sessionId, useDocumentPortal, watch, draft, t }: Props) {
     <>
       <button className={css.offer} type="button" aria-haspopup="dialog" data-citeciter-review=""
         onClick={() => choose(newest.id)}>{t('teacher.review', { count: markers.length })}</button>
-      <Dialog open={selected !== undefined} portal={portal} title={t('teacher.title')} closeLabel={t('dialog.close')}
+      <Dialog open={selected !== undefined} portal={portal} title={t('teacher.title')} closeLabel={t('teacher.close')}
         onClose={() => { if (!pending) choose() }} footer={(
           <>
             <Button disabled={!marker || pending} onClick={dismiss}>{t('teacher.dismiss')}</Button>
@@ -111,6 +111,7 @@ function Review({ sessionId, useDocumentPortal, watch, draft, t }: Props) {
 
 /** Inject snapshots and draft-only verbs; the component has no service or send access. */
 export function registerTeacher(ctx: Context, host: CiterClientHost, config: SyncedFields): void {
+  ctx.effect(() => ctx.locale.register('citeciterTeacher', { zh: teacherZh, en: teacherEn }), 'citeciter: teacher dictionary')
   ctx.inject(['configForms'], scope => {
     const { mounted, openTabs } = scope.sidebarRight
     const settings = scope.configForms.get<unknown>('citeciter')
@@ -150,7 +151,7 @@ export function registerTeacher(ctx: Context, host: CiterClientHost, config: Syn
       },
     }
     scope.slots.inject('conversation.composer.dock', () => scope.slots.register({
-      name: 'conversation.composer.dock', id: 'citeciter.teacher', order: 2, locale: LOCALE_NAMESPACE, inject: () => injected,
+      name: 'conversation.composer.dock', id: 'citeciter.teacher', order: 2, locale: 'citeciterTeacher', inject: () => injected,
     }, TeacherDock))
   })
 }
