@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import type { Context } from '@deepseek-ai/cordis'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { fileStem, TopicRows, TopicStore, type TopicRecord } from '../src/host/catalog.ts'
+import { FirstQuote, restoreCatalogFacts } from '../src/host/catalog-facts.ts'
+import { evidenceNotice } from '../src/host/evidence.ts'
+import { TopicDeletionError, TopicRuntime } from '../src/host/topics.ts'
+import { ProfileStore } from '../src/host/profile/store.ts'
+import { profileFeature } from '../src/host/profile/feature.ts'
+import type { Config } from '../src/host/settings.ts'
+import { userEvent } from './source-events.ts'
 import type { TopicsFrame, TopicSummary } from '../src/shared/protocol.ts'
 
 function topic(topicId: string, sourceId: string, patch: Partial<TopicSummary> = {}): TopicSummary {
@@ -30,6 +39,12 @@ async function take(frames: AsyncGenerator<TopicsFrame>, count: number): Promise
 
 async function tempRoot(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'citer-catalog-'))
+}
+
+function runtimeFor(root: string, warnings: string[] = []): TopicRuntime {
+  return new TopicRuntime({
+    on() {}, sessionPersistence: { stat: async () => undefined }, logger: { warn: (message: string) => { warnings.push(message) } },
+  } as unknown as Context, { root } as Config)
 }
 
 test('a follower receives a baseline of its source, then one frame per change', async () => {
@@ -88,6 +103,22 @@ test('archiving removes a Topic from a follower that hides archived Topics', asy
   abort.abort()
 })
 
+test('only invalidating the incumbent can require an active-row rescan', () => {
+  const rows = new TopicRows()
+  let reads = 0
+  const old = topic('old', 'main')
+  Object.defineProperty(old, 'usedAt', { get() { reads++; return 1 } })
+  rows.upsert(old)
+  for (let at = 2; at <= 100; at++) rows.upsert(topic(`row-${at}`, 'main', { usedAt: at }))
+  assert.equal(reads, 1, 'building a catalog does not repeatedly revisit older rows')
+  rows.upsert(topic('row-100', 'main', { usedAt: 2 }))
+  assert.equal(rows.active('main'), 'row-99')
+  rows.upsert(topic('row-99', 'main', { usedAt: 99, deletionPending: true }))
+  assert.equal(rows.active('main'), 'row-98')
+  rows.remove('row-98')
+  assert.equal(rows.active('main'), 'row-97')
+})
+
 test('rows cannot move between sources', () => {
   const rows = new TopicRows()
   rows.upsert(topic('a', 's1'))
@@ -121,6 +152,166 @@ test('the store writes records atomically and loads them back', async () => {
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('old v1 records load unchanged and fill cold facts once from the first ordinary restore', async () => {
+  const root = await tempRoot()
+  try {
+    const store = new TopicStore(root)
+    const original = record('session-older')
+    await store.write(original)
+    const old = (await store.load()).records[0]!
+    assert.deepEqual(old, original)
+    const notice = evidenceNotice('u1', ['A quoted line'], [{ quote: 0, location: 'source', record: { kind: 'chat', seq: 0 } }])
+    const events = [userEvent(0, 'No quote yet.'), userEvent(1, '> A quoted\n> line'), userEvent(2, '> Not the first'),
+      { type: 'user/message', data: notice }, { type: 'turn/end' }, { type: 'turn/end' }, { type: 'turn/start' }] as SessionEvent[]
+    const boundary = { lastTurn: 3, openTurnStartSeq: 6 }
+    const next = restoreCatalogFacts(old, events, boundary)
+    assert.deepEqual(next, { ...original, turns: 2, quote: { excerpt: 'A quoted line', seq: 0 } })
+    const saved = { ...next, lecture: { scenes: 3, beats: 12 } }
+    await store.write(saved)
+    const restored = (await store.load()).records[0]!
+    assert.deepEqual(restored, saved)
+    assert.equal(restoreCatalogFacts(restored, [], boundary), restored, 'later restores do not re-fold the log')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('restore repairs stale counters from the committed Session projection, not by scanning a log', () => {
+  const old = record('session-stale', { turns: 0 })
+  const events = new Proxy<SessionEvent[]>([], { get() { throw new Error('unnecessary log scan') } })
+  const repaired = restoreCatalogFacts(old, events, { lastTurn: 1, openTurnStartSeq: null })
+  assert.equal(repaired.turns, 1)
+  assert.equal(restoreCatalogFacts(repaired, events, { lastTurn: 2, openTurnStartSeq: 10 }), repaired)
+})
+
+test('a background answer can lead the list but cannot steal the next Ask from the last explicit open', async () => {
+  const root = await tempRoot()
+  try {
+    const store = new TopicStore(root)
+    await store.write(record('session-a', { updatedAt: 50 }))
+    await store.write(record('session-b', { updatedAt: 20 }))
+    const runtime = runtimeFor(root)
+    const sourceId = 'session-source'
+    const signal = new AbortController().signal
+    await runtime.ready()
+    assert.equal(runtime.rows.active(sourceId), 'session-a')
+    const opened = { sourceId, target: { topicId: 'session-b' } }
+    await runtime.prepare(opened, undefined, signal)
+    const before = runtime.topic('session-b')!
+    await runtime.prepare(opened, undefined, signal)
+    assert.equal(runtime.topic('session-b'), before, 'an already active open writes nothing')
+    const a = runtime.topic('session-a')!
+    runtime.rows.upsert({ ...a, usedAt: a.updatedAt, updatedAt: before.usedAt! + 100, turns: 1 })
+    assert.equal(runtime.rows.list(sourceId, false)[0]?.topicId, 'session-a')
+    assert.equal((await runtime.prepare({ sourceId, target: 'active' }, undefined, signal)).topicId, 'session-b')
+    const restart = runtimeFor(root)
+    await restart.ready()
+    assert.equal(restart.rows.active(sourceId), 'session-b')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('crash recovery removes pending answers before signing a receipt, even if a hook failed previously', async () => {
+  const root = await tempRoot()
+  try {
+    const profiles = new ProfileStore(root)
+    const store = new TopicStore(root)
+    const doomed = record('session-doomed')
+    await store.write(doomed)
+    await profiles.record({ topicId: doomed.topicId, sceneId: 'scene', beatId: 'beat', question: 'Example', answer: 'Private answer' })
+    await store.markDeleting(doomed)
+    const warnings: string[] = []
+    const runtime = runtimeFor(root, warnings)
+    runtime.register(profileFeature(profiles, () => ''))
+    runtime.register({ name: 'interrupted', deleting: () => { throw new Error('interrupt before receipt') } })
+    await runtime.ready()
+    assert.equal(warnings.length, 1)
+    assert.equal(runtime.rows.get(doomed.topicId)?.deletionPending, true)
+    assert.equal((await profiles.pending(doomed.topicId)).text, '')
+    assert.equal(await store.receipt(doomed.topicId), undefined)
+    assert.equal((await store.load()).deleting.length, 1)
+    const retry = runtimeFor(root)
+    retry.register(profileFeature(profiles, () => ''))
+    await retry.ready()
+    assert.ok(await store.receipt(doomed.topicId))
+    assert.equal((await profiles.pending(doomed.topicId)).text, '')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('failure before a marker does not remove, alter or partially clean a Topic', async () => {
+  const root = await tempRoot()
+  try {
+    const store = new TopicStore(root)
+    const existing = record('session-intact')
+    await store.write(existing)
+    const runtime = runtimeFor(root)
+    let hooks = 0
+    runtime.register({ name: 'data', deleting: () => { hooks++ } })
+    await runtime.ready()
+    const original = runtime.topic(existing.topicId)
+    // The atomic marker rename cannot overwrite a directory.
+    await mkdir(join(root, 'catalog', `${existing.topicId}.deleting.json`))
+    await assert.rejects(runtime.delete({ topicId: existing.topicId, confirm: existing.topicId }),
+      error => error instanceof TopicDeletionError && error.state === 'intact')
+    assert.equal(runtime.topic(existing.topicId), original)
+    assert.equal(runtime.rows.active(existing.sourceId), existing.topicId)
+    assert.equal(hooks, 0)
+    assert.equal(await store.receipt(existing.topicId), undefined)
+    await runtime.rename({ topicId: existing.topicId, title: 'Still writable' })
+    assert.equal(runtime.topic(existing.topicId)?.title, 'Still writable')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a failed feature hook leaves a retryable deletion, never an editable Topic', async () => {
+  const root = await tempRoot()
+  try {
+    const store = new TopicStore(root)
+    const doomed = record('session-deleting')
+    const { topicId, sourceId } = doomed
+    await store.write(doomed)
+    const runtime = runtimeFor(root)
+    const release = runtime.register({ name: 'busy', deleting: () => { throw new Error('sharing violation') } })
+    const request = { topicId, confirm: topicId }
+    await assert.rejects(runtime.delete(request), error => error instanceof TopicDeletionError && error.state === 'pending')
+    assert.equal(runtime.topic(topicId), undefined)
+    assert.equal(runtime.rows.list(sourceId, false)[0]?.deletionPending, true)
+    assert.equal(runtime.rows.active(sourceId), undefined)
+    assert.equal((await store.load()).deleting.length, 1)
+    await assert.rejects(runtime.rename({ topicId, title: 'New title' }), /does not exist/u)
+    await assert.rejects(runtime.archive({ topicId, archived: true }), /does not exist/u)
+    await assert.rejects(runtime.acquire(topicId, new AbortController().signal), /does not exist/u)
+    await assert.rejects(runtime.deliver({ topicId, preset: 'explain' }, new AbortController().signal), /does not exist/u)
+    await assert.rejects(runtime.prepare({ sourceId, target: { topicId } }, undefined, new AbortController().signal), /does not exist/u)
+    await assert.rejects(runtime.importTopic(doomed), /already exists/u)
+    assert.equal(await store.receipt(topicId), undefined)
+    release()
+    assert.deepEqual(await runtime.delete(request), { deleted: true })
+    assert.ok(await store.receipt(topicId))
+    assert.equal((await store.load()).deleting.length, 0)
+    assert.equal(runtime.rows.list(sourceId, true).length, 0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('only the matching committed evidence notice locates a bounded excerpt', () => {
+  const first = new FirstQuote()
+  const quote = 'a'.repeat(199) + '🙂 and more'
+  const notice = (id: string) => ({ type: 'user/message', data: evidenceNotice(id, [quote], [
+    { quote: 0, location: 'source', record: { kind: 'chat', messageId: 'source-message', seq: 22 } },
+  ]) }) as SessionEvent
+  assert.equal(first.append(userEvent(0, '> not a user quote', 'notice', 'runtime-context')), undefined)
+  assert.deepEqual(first.append(userEvent(1, `> ${quote}`)), { excerpt: 'a'.repeat(199) })
+  assert.equal(first.append(notice('another')), undefined)
+  assert.deepEqual(first.append(notice('u1')), { excerpt: 'a'.repeat(199), messageId: 'source-message', seq: 22 })
+  assert.equal(first.append(userEvent(4, '> replacement')), undefined)
 })
 
 test('one unreadable record is quarantined and never blocks the others', async () => {

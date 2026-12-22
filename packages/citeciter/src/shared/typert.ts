@@ -16,6 +16,7 @@ import {
 import { BOARD_METHODS, BOARD_SCHEMAS } from './board.ts'
 import { READER_METHODS, READER_SCHEMAS } from './reader.ts'
 import { MIGRATION_METHODS, MIGRATION_SCHEMAS } from './migration.ts'
+import { PROFILE_METHODS, PROFILE_SCHEMAS } from './profile.ts'
 import type { MethodSpec } from './remote-spec.ts'
 import { TEACHER_METHODS, TEACHER_SCHEMAS } from './teacher.ts'
 
@@ -51,7 +52,7 @@ const TOPIC_METHODS = {
 
 /** Every wire schema by its Typert type name (`<package>#<name>`). */
 export const SCHEMAS = {
-  ...TOPIC_SCHEMAS, ...READER_SCHEMAS, ...BOARD_SCHEMAS, ...TEACHER_SCHEMAS, ...MIGRATION_SCHEMAS,
+  ...TOPIC_SCHEMAS, ...READER_SCHEMAS, ...BOARD_SCHEMAS, ...TEACHER_SCHEMAS, ...MIGRATION_SCHEMAS, ...PROFILE_SCHEMAS,
 } as const satisfies Record<string, ZodType>
 
 /** Name of a registered wire schema. */
@@ -66,7 +67,7 @@ type CheckedSpec = MethodSpec & { readonly input: SchemaName; readonly result: S
  * fails to mount the namespace.
  */
 export const METHODS = {
-  ...TOPIC_METHODS, ...READER_METHODS, ...BOARD_METHODS, ...TEACHER_METHODS, ...MIGRATION_METHODS,
+  ...TOPIC_METHODS, ...READER_METHODS, ...BOARD_METHODS, ...TEACHER_METHODS, ...MIGRATION_METHODS, ...PROFILE_METHODS,
 } as const satisfies Record<string, CheckedSpec>
 
 /**
@@ -94,8 +95,8 @@ function assertDisjoint(kind: string, lists: readonly object[]): void {
   }
 }
 
-assertDisjoint('schema', [TOPIC_SCHEMAS, READER_SCHEMAS, BOARD_SCHEMAS, TEACHER_SCHEMAS, MIGRATION_SCHEMAS])
-assertDisjoint('method', [TOPIC_METHODS, READER_METHODS, BOARD_METHODS, TEACHER_METHODS, MIGRATION_METHODS])
+assertDisjoint('schema', [TOPIC_SCHEMAS, READER_SCHEMAS, BOARD_SCHEMAS, TEACHER_SCHEMAS, MIGRATION_SCHEMAS, PROFILE_SCHEMAS])
+assertDisjoint('method', [TOPIC_METHODS, READER_METHODS, BOARD_METHODS, TEACHER_METHODS, MIGRATION_METHODS, PROFILE_METHODS])
 for (const name of Object.keys(METHODS)) {
   if (RESERVED_METHOD_NAMES.includes(name)) throw new Error(`citeciter: method "${name}" collides with the Remote namespace service`)
 }

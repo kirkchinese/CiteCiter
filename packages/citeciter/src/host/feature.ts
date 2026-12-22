@@ -164,7 +164,7 @@ export interface TopicHost {
    */
   resident(topicId: string): Agent | undefined
   /**
-   * Set feature-owned fields of a Topic row and publish the row to `topics` followers. Not persisted.
+   * Set feature-owned fields of a Topic row and publish the row to `topics` followers. Lecture counts persist.
    * @param topicId - Topic id.
    * @param decoration - fields to set; `undefined` values clear a field.
    */

@@ -40,6 +40,17 @@ export const CITER_PERSONA = [
   '- When the evidence is missing or does not support an answer, say so instead of guessing.',
 ].join('\n')
 
+/** Only static instructions belong here. Revocable learner data enters the log at user submission, never on mount. */
+export function installPersona(prompt: Pick<Context['systemPrompt'], 'section' | 'getSectionOrder'>, features: readonly TopicFeature[]): void {
+  prompt.section({
+    name: PERSONA_PREFIX_SECTION,
+    order: prompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),
+    text: [CITER_PERSONA, ...features.map(feature => feature.prompt?.trim())].filter(Boolean).join('\n\n'),
+    interpolate: false,
+    complete: true,
+  })
+}
+
 /** A model choice as the agent records it. */
 export interface TopicModel {
   readonly provider: string
@@ -121,14 +132,7 @@ export function topicAgentSetup(options: TopicSetupOptions): AgentSetup {
     agentCtx.plugin(ToolFsSearch, { sampleOverCapGlobResults: false })
     agentCtx.plugin(ToolWeb, { fetch: true })
     agentCtx.plugin(ToolAskUser)
-    const persona = [CITER_PERSONA, ...options.features.flatMap(feature => (feature.prompt === undefined || feature.prompt.trim() === '' ? [] : [feature.prompt.trim()]))].join('\n\n')
-    agentCtx.systemPrompt.section({
-      name: PERSONA_PREFIX_SECTION,
-      order: agentCtx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),
-      text: persona,
-      interpolate: false,
-      complete: true,
-    })
+    installPersona(agentCtx.systemPrompt, options.features)
     agentCtx.systemPrompt.suppressRuntimeContext()
     agentCtx.isolate('compaction').plugin(BasicCompactionEngine)
     agentCtx.on('agent/status', () => { options.statusChanged(agent) })

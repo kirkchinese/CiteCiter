@@ -15,6 +15,19 @@ const titleSchema = z.string().max(500)
 /** Who chose a Topic title: the quoted excerpt, the host title service, or the user. */
 export const titleSourceSchema = z.enum(['excerpt', 'provider', 'user'])
 
+/** Cold-list facts. Older v1 records acquire these from the Topic's normal restore, never a catalog-wide log read. */
+export const topicFacts = {
+  /** User intent, separate from background completion time. Older v1 rows fall back to `updatedAt`. */
+  usedAt: z.number().int().nonnegative().optional(),
+  turns: z.number().int().nonnegative().optional(),
+  quote: z.object({
+    excerpt: z.string().max(200),
+    messageId: z.string().min(1).max(200).optional(),
+    seq: z.number().int().nonnegative().optional(),
+  }).optional(),
+  lecture: z.object({ scenes: z.number().int().nonnegative(), beats: z.number().int().nonnegative() }).optional(),
+}
+
 /** One Topic as catalog rows and the Topic list show it. Times are epoch milliseconds. */
 export const topicSummarySchema = z.object({
   topicId: sessionIdSchema,
@@ -22,6 +35,8 @@ export const topicSummarySchema = z.object({
   title: titleSchema,
   titleSource: titleSourceSchema,
   archived: z.boolean(),
+  /** A durable deletion marker exists. Only a retry is safe; no ordinary operations remain. */
+  deletionPending: z.literal(true).optional(),
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
   running: z.boolean(),
@@ -29,7 +44,7 @@ export const topicSummarySchema = z.object({
   /** The Topic's model is unavailable; the user must pick one before sending. */
   modelSelectionRequired: z.boolean().optional(),
   document: z.object({ documentId: z.string().min(1).max(200), title: titleSchema }).optional(),
-  lecture: z.object({ scenes: z.number().int().nonnegative(), beats: z.number().int().nonnegative() }).optional(),
+  ...topicFacts,
 })
 export type TopicSummary = z.infer<typeof topicSummarySchema>
 
@@ -126,5 +141,8 @@ export const deleteInputSchema = z.object({ topicId: sessionIdSchema, confirm: s
 export type DeleteInput = z.infer<typeof deleteInputSchema>
 
 /** `delete` result. */
-export const deleteResultSchema = z.object({ deleted: z.literal(true) })
+export const deleteResultSchema = z.discriminatedUnion('deleted', [
+  z.object({ deleted: z.literal(true) }),
+  z.object({ deleted: z.literal(false), state: z.enum(['intact', 'pending']) }),
+])
 export type DeleteResult = z.infer<typeof deleteResultSchema>

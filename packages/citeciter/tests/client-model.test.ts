@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  askRoute, DEFAULT_SETTINGS, isTopicSession, nextPresetId, readPreset, readPresets, readSettings, relativeAge, replyText,
-  topicStatus,
+  askRoute, DEFAULT_SETTINGS, isTopicSession, nextPresetId, readPreset, readPresets, readSettings, replyText,
+  attributedQuote, messageAt, topicStatus,
 } from '../src/client/model.ts'
+import { elapsedTime, matchingTopics, relativeAge, totalTokens } from '../src/client/topic/presentation.ts'
+import type { TopicSummary } from '../src/shared/protocol.ts'
 
 test('readSettings takes each valid field and defaults the rest', () => {
   assert.deepEqual(readSettings(undefined), DEFAULT_SETTINGS)
@@ -69,12 +71,44 @@ test('relativeAge buckets without ticking', () => {
   assert.deepEqual(relativeAge(now, now - 3 * 3_600_000), { key: 'time.hours', count: 3 })
   assert.deepEqual(relativeAge(now, now - 50 * 3_600_000), { key: 'time.days', count: 2 })
   assert.deepEqual(relativeAge(now, now + 60_000), { key: 'time.now', count: 0 })
+  assert.equal(elapsedTime(1_000, 64_900), '1:03')
+  assert.equal(elapsedTime(0, 3_601_000), '1:00:01')
+  assert.equal(elapsedTime(100, 30), '0:00')
 })
 
 test('topicStatus prefers attention over running', () => {
   assert.equal(topicStatus({ running: true, attention: true }), 'attention')
   assert.equal(topicStatus({ running: true, attention: false }), 'running')
   assert.equal(topicStatus({ running: false, attention: false }), 'done')
+})
+
+test('list and switcher search titles and committed quotes, keeping order and archive boundaries', () => {
+  const base: TopicSummary = { sourceId: 's', topicId: 'a', title: 'Hash table', titleSource: 'user', createdAt: 1,
+    updatedAt: 1, archived: false, running: false, attention: false }
+  const rows = [base, { ...base, topicId: 'b', title: 'Average cost', quote: { excerpt: 'Hash  TABLE 查找' } },
+    { ...base, topicId: 'c', archived: true }]
+  assert.deepEqual(matchingTopics(rows, false, ' ＨＡＳＨ table ').map(row => row.topicId), ['a', 'b'])
+  assert.deepEqual(matchingTopics(rows, false, '查找').map(row => row.topicId), ['b'])
+  assert.deepEqual(matchingTopics(rows, true, '').map(row => row.topicId), ['c'])
+})
+
+test('send-back origin is a single line in the quote itself; selected text is left intact', () => {
+  assert.equal(attributedQuote('My\nTopic', 'a\nb', new Date(2026, 0, 2, 3, 4)), 'Citer · My Topic · 2026-01-02 03:04\na\nb')
+})
+
+test('old evidence with only a seq points to the correct source action', () => {
+  const nodes = [{ anchorSeq: 4, data: { messageId: 'question' } }, { data: { closing: { finalNode: { seq: 8, messageId: 'reply' } } } }]
+  assert.equal(messageAt(nodes, 4), 'question')
+  assert.equal(messageAt(nodes, 8), 'reply')
+  assert.equal(messageAt(nodes, 5), undefined)
+})
+
+test('usage adds the four disjoint buckets, never reasoning twice, and hides incomplete projections', () => {
+  assert.equal(totalTokens({ uncachedInputTokens: 12, cacheReadTokens: 8, cacheWriteTokens: 2, outputTokens: 9, reasoningTokens: 4 }), 31)
+  assert.equal(totalTokens({ outputTokens: 2 }), 0)
+  assert.equal(totalTokens(undefined), 0)
+  assert.equal(readSettings({ boardCheckTimeout: 0 }).boardCheckTimeout, 0)
+  assert.equal(readSettings({ boardCheckTimeout: 'off' }).boardCheckTimeout, 30)
 })
 
 test('a Session retained by a Citer tab is a Topic', () => {

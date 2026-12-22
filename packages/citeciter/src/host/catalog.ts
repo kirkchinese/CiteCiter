@@ -5,10 +5,11 @@
  * streams, one frame per change. Neither class scans session storage; the store lists its own folder once.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { sessionIdSchema, titleSourceSchema, type TopicsFrame, type TopicsInput, type TopicSummary } from '../shared/protocol.ts'
+import { sessionIdSchema, titleSourceSchema, topicFacts, type TopicsFrame, type TopicsInput, type TopicSummary } from '../shared/protocol.ts'
+import { movePath } from './move-path.ts'
 
 /** Durable record of one Topic. Running and attention are live state and never stored. */
 export const topicRecordSchema = z.object({
@@ -20,6 +21,7 @@ export const topicRecordSchema = z.object({
   updatedAt: z.number().int().nonnegative(),
   archivedAt: z.number().int().nonnegative().nullable(),
   title: z.object({ text: z.string().max(500), source: titleSourceSchema }),
+  ...topicFacts,
   model: z.object({ provider: z.string().min(1).max(200), model: z.string().min(1).max(200), reasoningEffort: z.string().min(1).max(64).optional() }).optional(),
   /** The document a Topic reads; `revision` is a reader edition number or a SHA-256 content digest. */
   document: z.object({
@@ -75,15 +77,15 @@ export function fileStem(topicId: string): string {
  */
 export async function writeFileAtomic(file: string, text: string): Promise<void> {
   const temporary = `${file}.${randomUUID()}.tmp`
-  const handle = await open(temporary, 'wx', 0o600)
   try {
-    await handle.writeFile(text, 'utf8')
-    await handle.sync()
-  } finally {
-    await handle.close()
-  }
-  try {
-    await rename(temporary, file)
+    const handle = await open(temporary, 'wx', 0o600)
+    try {
+      await handle.writeFile(text, 'utf8')
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await movePath(temporary, file)
   } catch (error: unknown) {
     await rm(temporary, { force: true })
     throw error
@@ -220,7 +222,7 @@ export class TopicStore {
     const dir = join(this.#catalogDir, 'quarantine')
     await mkdir(dir, { recursive: true })
     const target = join(dir, `${Date.now()}-${file.slice(this.#catalogDir.length + 1)}`)
-    await rename(file, target)
+    await movePath(file, target)
     return { file: target, reason }
   }
 
@@ -241,7 +243,7 @@ type RowChange =
   | { readonly type: 'active'; readonly sourceId: string; readonly topicId: string | null }
 
 /**
- * Rank of a row for "the most recently used unarchived Topic" (product rule 7).
+ * Display order of rows by last activity, including answers that completed in the background.
  * @param a - one row.
  * @param b - another row of the same source.
  * @returns whether `a` was used more recently than `b`.
@@ -250,6 +252,14 @@ function newer(a: TopicSummary, b: TopicSummary): boolean {
   if (a.updatedAt !== b.updatedAt) return a.updatedAt > b.updatedAt
   if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt
   return a.topicId > b.topicId
+}
+
+/** Product rule 7 follows explicit use; a background completion must not redirect the next Ask. */
+function moreRecentlyUsed(a: TopicSummary, b: TopicSummary): boolean {
+  const left = a.usedAt ?? a.updatedAt
+  const right = b.usedAt ?? b.updatedAt
+  if (left !== right) return left > right
+  return a.createdAt !== b.createdAt ? a.createdAt > b.createdAt : a.topicId > b.topicId
 }
 
 /** In-memory Topic rows grouped by source Session, with the active Topic of each source derived from them. */
@@ -271,7 +281,14 @@ export class TopicRows {
     if (ids === undefined) this.#bySource.set(topic.sourceId, ids = new Set())
     ids.add(topic.topicId)
     this.#emit({ type: 'upsert', topic, previous })
-    this.#refreshActive(topic.sourceId)
+    const activeId = this.#active.get(topic.sourceId)
+    const eligible = !topic.archived && !topic.deletionPending
+    if (activeId === topic.topicId) {
+      // The incumbent only needs a replacement if it left the pool or lost rank.
+      if (!eligible || (previous !== undefined && moreRecentlyUsed(previous, topic))) this.#refreshActive(topic.sourceId)
+    } else if (eligible && (activeId === undefined || moreRecentlyUsed(topic, this.#rows.get(activeId)!))) {
+      this.#setActive(topic.sourceId, topic.topicId)
+    }
   }
 
   /**
@@ -285,7 +302,7 @@ export class TopicRows {
     const ids = this.#bySource.get(topic.sourceId)
     ids?.delete(topicId)
     if (ids?.size === 0) this.#bySource.delete(topic.sourceId)
-    this.#refreshActive(topic.sourceId)
+    if (this.#active.get(topic.sourceId) === topicId) this.#refreshActive(topic.sourceId)
     this.#emit({ type: 'remove', topic })
   }
 
@@ -374,9 +391,12 @@ export class TopicRows {
     let best: TopicSummary | undefined
     for (const topicId of this.#bySource.get(sourceId) ?? []) {
       const topic = this.#rows.get(topicId)
-      if (topic !== undefined && !topic.archived && (best === undefined || newer(topic, best))) best = topic
+      if (topic !== undefined && !topic.archived && !topic.deletionPending && (best === undefined || moreRecentlyUsed(topic, best))) best = topic
     }
-    const next = best?.topicId
+    this.#setActive(sourceId, best?.topicId)
+  }
+
+  #setActive(sourceId: string, next: string | undefined): void {
     if (this.#active.get(sourceId) === next) return
     if (next === undefined) this.#active.delete(sourceId)
     else this.#active.set(sourceId, next)

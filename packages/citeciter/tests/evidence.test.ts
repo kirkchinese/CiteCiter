@@ -33,6 +33,7 @@ test('chat evidence is found newest first, preferring the named message', async 
   assert.equal(newest, undefined)
   const found = await resolveChatEvidence(arrayLog(events), 'A hash map trades memory for speed.', undefined, signal)
   assert.equal(found?.seq, 3)
+  assert.equal(found?.messageId, 'a3')
   assert.equal(found?.role, 'assistant')
   const named = await resolveChatEvidence(arrayLog(events), 'A hash map trades memory for speed.', 'a1', signal)
   assert.equal(named?.seq, 1)

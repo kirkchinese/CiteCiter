@@ -16,10 +16,11 @@ import { withBoard } from './board/remote.ts'
 import { excludeTopics } from './exclusions.ts'
 import type { TopicFeature, TopicHost } from './feature.ts'
 import { withMigration } from './migration/remote.ts'
+import { withProfile } from './profile/remote.ts'
 import { withReader } from './reader/remote.ts'
 import type { Config } from './settings.ts'
 import { withTeacher } from './teacher/remote.ts'
-import { TopicRuntime } from './topics.ts'
+import { TopicDeletionError, TopicRuntime } from './topics.ts'
 
 /**
  * Resolve when `signal` aborts.
@@ -121,8 +122,13 @@ export class TopicRemote extends TypertRemoteService {
 
   /** Delete a Topic's Citer-owned files. */
   @Remote('delete')
-  delete(input: DeleteInput, _signal: AbortSignal): Promise<DeleteResult> {
-    return this.runtime.delete(input)
+  async delete(input: DeleteInput, _signal: AbortSignal): Promise<DeleteResult> {
+    try {
+      return await this.runtime.delete(input)
+    } catch (error: unknown) {
+      if (error instanceof TopicDeletionError) return { deleted: false, state: error.state }
+      throw error
+    }
   }
 }
 
@@ -130,4 +136,4 @@ export class TopicRemote extends TypertRemoteService {
 export type TopicRemoteClass = (new (...args: any[]) => TopicRemote) & { readonly inject: readonly string[] }
 
 /** The served class: the Topic core plus one mixin per feature. */
-export const CiteciterRemote = withTeacher(withBoard(withMigration(withReader(TopicRemote))))
+export const CiteciterRemote = withProfile(withTeacher(withBoard(withMigration(withReader(TopicRemote)))))

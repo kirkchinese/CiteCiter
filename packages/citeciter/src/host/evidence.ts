@@ -198,6 +198,8 @@ export async function* newestFirst(log: SourceLog, signal: AbortSignal, bounds: 
 /** Where a chat quote was found. */
 export interface ChatEvidence extends EvidenceRecord {
   readonly kind: 'chat'
+  /** Older notices only carry the source event sequence. */
+  readonly messageId?: string
   readonly seq: number
   readonly role: 'user' | 'assistant'
   readonly start: number
@@ -229,7 +231,7 @@ export async function resolveChatEvidence(
     const span = locate(message.text, quote)
     if (span === undefined) continue
     const found: ChatEvidence = {
-      kind: 'chat', seq: message.seq, role: message.role, start: span.start, end: span.end,
+      kind: 'chat', seq: message.seq, messageId: message.messageId, role: message.role, start: span.start, end: span.end,
       hash: spanHash(message.text.slice(span.start, span.end)),
     }
     if (messageId === undefined || message.messageId === messageId) return found

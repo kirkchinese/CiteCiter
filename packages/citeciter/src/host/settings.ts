@@ -44,6 +44,10 @@ export interface Config {
   readonly boardSpeed: Volatile<number>
   /** Board motion: full animation, or fades and cuts. */
   readonly boardMotion: Volatile<'full' | 'reduced'>
+  /** Seconds before playback continues past an unanswered check; zero waits indefinitely. */
+  readonly boardCheckTimeout: Volatile<0 | 15 | 30 | 60>
+  /** Absolute path of the selected read-only notes folder. Empty means disconnected. */
+  readonly obsidianVault: Volatile<string>
   /** Local teacher markers (product rule 3). */
   readonly teacherMarkers: Volatile<boolean>
   /** How long a Topic stays resident after its last tab closed and no turn runs; 0 releases it at once (rule 26). */
@@ -70,6 +74,8 @@ export const Config = z.object({
   boardVoice: z.boolean().default(false).volatile().description('Speak the narration.'),
   boardSpeed: z.number().min(0.5).max(2).step(0.25).default(1).volatile().description('Board playback speed.'),
   boardMotion: z.union(['full', 'reduced'] as const).default('full').volatile().description('Board motion.'),
+  boardCheckTimeout: z.union([0, 15, 30, 60] as const).default(30).volatile().description('Seconds before continuing past an unanswered question; 0 waits.'),
+  obsidianVault: z.string().max(1024).pattern(/^[^\r\n\u0000]*$/u).default('').volatile().description('Read-only Obsidian vault; empty disconnects it.'),
   teacherMarkers: z.boolean().default(false).volatile().description('Mark reviewable evidence in source conversations.'),
   residencyGraceMs: z.natural().default(0).volatile()
     .description('Milliseconds a Topic stays resident after its last tab closed.'),

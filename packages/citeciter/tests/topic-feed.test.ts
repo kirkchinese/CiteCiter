@@ -100,3 +100,20 @@ test('dispose closes open streams and later subscribers open none', async () => 
   feeds.get('s2').subscribe(() => {})
   assert.equal(streams.length, 1)
 })
+
+test('remove frames invalidate window-owned Topic state once the row is absent', async () => {
+  const stream = new FakeStream()
+  const removed: string[] = []
+  const feeds = createTopicFeeds(() => stream, (source, id) => {
+    assert.equal(feeds.get(source).getSnapshot().topics.topics.length, 0)
+    removed.push(id)
+  })
+  const off = feeds.get('main').subscribe(() => {})
+  stream.push({ type: 'baseline', topics: [{ topicId: 'old', sourceId: 'main', title: '', titleSource: 'excerpt',
+    archived: false, running: false, attention: false, createdAt: 1, updatedAt: 2 }], activeTopicId: 'old' })
+  stream.push({ type: 'remove', topicId: 'old' })
+  await tick()
+  assert.deepEqual(removed, ['old'])
+  off()
+  await feeds.dispose()
+})

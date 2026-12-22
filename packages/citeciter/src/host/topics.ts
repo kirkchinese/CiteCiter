@@ -25,6 +25,7 @@ import type {
   RenameInput, TopicResult, TopicSummary,
 } from '../shared/protocol.ts'
 import { fileStem, TopicRows, TopicStore, type TopicRecord } from './catalog.ts'
+import { FirstQuote, restoreCatalogFacts } from './catalog-facts.ts'
 import { topicAgentOptions, topicAgentSetup, type TopicModel } from './composition.ts'
 import {
   chatLocation, evidenceNotice, messageText, project, quotesOf, resolveChatEvidence, type ChatEvidence, type SourceLog,
@@ -39,6 +40,16 @@ import { READ_SOURCE_TOOL, readSourceTool, type OpenedSource } from './tools/rea
 /** Error of a request naming a Topic that does not exist (or no longer exists). */
 export class TopicNotFoundError extends Error {
   override readonly name = 'TopicNotFoundError'
+}
+
+/** Only a failure before the durable marker permits ordinary access again. */
+export class TopicDeletionError extends Error {
+  readonly state: 'intact' | 'pending'
+
+  constructor(state: 'intact' | 'pending', cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause })
+    this.state = state
+  }
 }
 
 /** Live state of a Topic row; never stored. */
@@ -61,6 +72,8 @@ interface PendingEvidence {
 
 /** Most prepared chat quotes remembered per Topic. */
 const PENDING_PER_TOPIC = 32
+/** Bound the number of warm quote buckets; evicted drafts still resolve by bounded source search on submission. */
+const PENDING_TOPICS = 16
 
 /** The Topic runtime of one Host instance. */
 export class TopicRuntime implements TopicHost {
@@ -71,13 +84,16 @@ export class TopicRuntime implements TopicHost {
   readonly #config: Config
   readonly #store: TopicStore
   readonly #records = new Map<string, TopicRecord>()
+  readonly #firstQuote = new Map<string, FirstQuote>()
   readonly #live = new Map<string, LiveState>()
   readonly #decorations = new Map<string, TopicDecoration>()
   readonly #features = new Set<TopicFeature>()
-  readonly #pending = new Map<string, PendingEvidence>()
+  readonly #pending = new Map<string, Map<string, PendingEvidence>>()
   /** Topics whose agent is starting or resident, for the log folds. */
   readonly #resident = new Set<string>()
   readonly #deleting = new Set<string>()
+  /** Once marked, a record is available only to a deletion retry, never to ordinary Topic operations. */
+  readonly #pendingDeletion = new Map<string, TopicRecord>()
   /** Sandbox chosen at creation, applied by the first restore of a new Topic. */
   readonly #sandboxes = new Map<string, 'read-only' | 'workspace-write' | 'danger-full-access'>()
   readonly #residency: TopicResidency<AgentHandle>
@@ -117,7 +133,7 @@ export class TopicRuntime implements TopicHost {
    * @returns `true` for Topics, including resident ones being deleted.
    */
   isTopic(sessionId: string): boolean {
-    return this.#records.has(sessionId) || this.#resident.has(sessionId)
+    return this.#records.has(sessionId) || this.#resident.has(sessionId) || this.#pendingDeletion.has(sessionId)
   }
 
   /**
@@ -142,7 +158,7 @@ export class TopicRuntime implements TopicHost {
   }
 
   topic(topicId: string): TopicSummary | undefined {
-    return this.rows.get(topicId)
+    return this.#pendingDeletion.has(topicId) ? undefined : this.rows.get(topicId)
   }
 
   async lease(topicId: string, signal: AbortSignal): Promise<TopicLease> {
@@ -155,21 +171,26 @@ export class TopicRuntime implements TopicHost {
   }
 
   decorate(topicId: string, decoration: TopicDecoration): void {
-    if (!this.#records.has(topicId)) return
+    const record = this.#records.get(topicId)
+    if (record === undefined || this.#deleting.has(topicId)) return
     const next: Record<string, unknown> = { ...this.#decorations.get(topicId) }
     for (const [key, value] of Object.entries(decoration)) {
       if (value === undefined) delete next[key]
       else next[key] = value
     }
     this.#decorations.set(topicId, next as TopicDecoration)
+    if ('lecture' in decoration && (record.lecture?.beats !== decoration.lecture?.beats || record.lecture?.scenes !== decoration.lecture?.scenes)) {
+      this.#background(this.#write({ ...record, lecture: decoration.lecture }), topicId)
+      return
+    }
     this.#publish(topicId)
   }
 
   async importTopic(record: TopicRecord): Promise<void> {
     await this.ready()
-    if (this.#records.has(record.topicId) || this.#deleting.has(record.topicId)) throw new Error(`Topic "${record.topicId}" already exists`)
+    if (this.isTopic(record.topicId) || this.#deleting.has(record.topicId)) throw new Error(`Topic "${record.topicId}" already exists`)
     if (await this.#store.receipt(record.topicId) !== undefined) throw new Error(`Topic "${record.topicId}" was deleted and is not imported again`)
-    if (this.#records.has(record.sourceId)) throw new Error('A Topic cannot be the source of another Topic')
+    if (this.isTopic(record.sourceId)) throw new Error('A Topic cannot be the source of another Topic')
     await this.#store.write(record)
     this.#records.set(record.topicId, record)
     this.#publish(record.topicId)
@@ -198,7 +219,7 @@ export class TopicRuntime implements TopicHost {
    */
   async prepare(input: PrepareInput, peer: PeerScope | undefined, signal: AbortSignal): Promise<PrepareResult> {
     await this.ready()
-    if (this.#records.has(input.sourceId)) throw new Error('A Topic cannot be the source of another Topic')
+    if (this.isTopic(input.sourceId)) throw new Error('A Topic cannot be the source of another Topic')
     let topicId: string | undefined
     if (typeof input.target === 'object') {
       const record = this.#require(input.target.topicId)
@@ -213,8 +234,10 @@ export class TopicRuntime implements TopicHost {
     if (created) {
       const title = input.title ?? (evidence === undefined ? '' : excerptTitle(evidence.draft.quote))
       await this.#create(id, input.sourceId, title, signal)
-    } else {
-      await this.#touch(id)
+    } else if (evidence !== undefined) await this.#touch(id)
+    else if (this.rows.active(input.sourceId) !== id) {
+      const record = this.#require(id)
+      if (record.archivedAt === null) await this.#write({ ...record, usedAt: this.#nextUse(input.sourceId) })
     }
     return {
       topicId: id,
@@ -236,7 +259,7 @@ export class TopicRuntime implements TopicHost {
     // Only a preset the user set to direct send may call the model (product rule 1).
     const preset = (this.#config.presets.get() ?? []).find(candidate => candidate.id === input.preset)
     if (preset?.delivery !== 'send') return { accepted: false, reason: 'unknown-preset' }
-    const pending = input.evidenceId === undefined ? undefined : this.#pending.get(input.evidenceId)
+    const pending = input.evidenceId === undefined ? undefined : this.#pending.get(input.topicId)?.get(input.evidenceId)
     const quote = input.text ?? (pending?.topicId === input.topicId ? pending.text : undefined)
     const text = [quote === undefined ? '' : quote.replace(/\r\n?/gu, '\n').split('\n').map(line => `> ${line}`).join('\n'), preset.prompt]
       .filter(part => part.trim() !== '').join('\n\n')
@@ -297,7 +320,7 @@ export class TopicRuntime implements TopicHost {
   async delete(input: DeleteInput): Promise<DeleteResult> {
     if (input.confirm !== input.topicId) throw new Error('delete requires confirm to repeat the exact Topic id')
     await this.ready()
-    const record = this.#records.get(input.topicId)
+    const record = this.#records.get(input.topicId) ?? this.#pendingDeletion.get(input.topicId)
     if (record === undefined) {
       if (await this.#store.receipt(input.topicId) !== undefined) return { deleted: true }
       throw new TopicNotFoundError(`Topic "${input.topicId}" does not exist`)
@@ -305,19 +328,22 @@ export class TopicRuntime implements TopicHost {
     if (this.#deleting.has(input.topicId)) throw new Error(`Topic "${input.topicId}" is already being deleted`)
     this.#deleting.add(input.topicId)
     try {
-      await this.#store.markDeleting(record)
+      if (!this.#pendingDeletion.has(input.topicId)) await this.#store.markDeleting(record)
+      this.#pendingDeletion.set(input.topicId, record)
       this.rows.remove(input.topicId)
-      for (const feature of this.#features) {
-        try {
-          await feature.deleting?.(input.topicId)
-        } catch (error: unknown) {
-          this.#ctx.logger.warn('feature %s failed to release Topic %s: %s', feature.name, input.topicId, error)
-        }
+      try {
+        await this.#residency.evict(input.topicId)
+      } finally {
+        this.#forget(input.topicId)
       }
-      await this.#residency.evict(input.topicId)
       await this.#purge(record)
-      this.#forget(input.topicId)
+      this.#pendingDeletion.delete(input.topicId)
       return { deleted: true }
+    } catch (error: unknown) {
+      const marked = this.#pendingDeletion.has(input.topicId)
+      if (marked) this.#publishDeletion(record)
+      this.#ctx.logger.warn('could not delete Topic %s: %s', input.topicId, error)
+      throw new TopicDeletionError(marked ? 'pending' : 'intact', error)
     } finally {
       this.#deleting.delete(input.topicId)
     }
@@ -337,9 +363,20 @@ export class TopicRuntime implements TopicHost {
       try {
         await this.#purge(record)
       } catch (error: unknown) {
+        this.#publishDeletion(record)
         this.#ctx.logger.warn('could not finish deleting Topic %s: %s', record.topicId, error)
       }
     }
+  }
+
+  /** A retry row remains discoverable without reviving the record or exposing partially deleted content. */
+  #publishDeletion(record: TopicRecord): void {
+    this.#pendingDeletion.set(record.topicId, record)
+    this.rows.upsert({
+      topicId: record.topicId, sourceId: record.sourceId, title: record.title.text, titleSource: record.title.source,
+      archived: record.archivedAt !== null, createdAt: record.createdAt, updatedAt: record.updatedAt,
+      running: false, attention: false, deletionPending: true,
+    })
   }
 
   #require(topicId: string): TopicRecord {
@@ -368,6 +405,10 @@ export class TopicRuntime implements TopicHost {
       archived: record.archivedAt !== null,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
+      ...record.usedAt === undefined ? {} : { usedAt: record.usedAt },
+      ...record.turns === undefined ? {} : { turns: record.turns },
+      ...record.quote === undefined ? {} : { quote: record.quote },
+      ...record.lecture === undefined ? {} : { lecture: record.lecture },
       running: live?.running ?? false,
       attention: live?.attention ?? false,
       ...live?.modelSelectionRequired === true ? { modelSelectionRequired: true } : {},
@@ -385,26 +426,38 @@ export class TopicRuntime implements TopicHost {
   }
 
   async #write(record: TopicRecord): Promise<void> {
-    await this.#store.write(record)
-    if (this.#deleting.has(record.topicId) || !this.#records.has(record.topicId)) return
+    const previous = this.#require(record.topicId)
+    // Reserve the next snapshot before yielding. A title, lecture and turn end can arrive in the same tick;
+    // the store serializes writes but each later writer must also see the preceding fields.
     this.#records.set(record.topicId, record)
+    try {
+      await this.#store.write(record)
+    } catch (error: unknown) {
+      if (this.#records.get(record.topicId) === record) this.#records.set(record.topicId, previous)
+      throw error
+    }
     this.#publish(record.topicId)
   }
 
+  /** Keep two explicit uses in the same clock tick ordered without touching the completion timestamp. */
+  #nextUse(sourceId: string): number {
+    const active = this.rows.active(sourceId)
+    const previous = active === undefined ? undefined : this.#records.get(active)
+    return Math.max(Date.now(), (previous?.usedAt ?? previous?.updatedAt ?? 0) + 1)
+  }
+
   /** Mark a Topic as just used, which makes it the active Topic of its source (product rule 7). */
-  async #touch(topicId: string): Promise<void> {
+  async #touch(topicId: string, quote?: TopicRecord['quote']): Promise<void> {
     const record = this.#records.get(topicId)
     if (record === undefined) return
-    await this.#write({ ...record, updatedAt: Math.max(Date.now(), record.updatedAt + 1) })
+    await this.#write({ ...record, ...quote === undefined ? {} : { quote }, usedAt: this.#nextUse(record.sourceId), updatedAt: Math.max(Date.now(), record.updatedAt + 1) })
   }
 
   #forget(topicId: string): void {
     this.#records.delete(topicId)
     this.#live.delete(topicId)
     this.#decorations.delete(topicId)
-    for (const [evidenceId, pending] of this.#pending) {
-      if (pending.topicId === topicId) this.#pending.delete(evidenceId)
-    }
+    this.#pending.delete(topicId)
   }
 
   /** Create the Topic's record; its first lease creates the log and starts the agent. */
@@ -416,7 +469,7 @@ export class TopicRuntime implements TopicHost {
     const now = Date.now()
     const record: TopicRecord = {
       version: 1, topicId, sourceId, sourceCwd: source.cwd, createdAt: now, updatedAt: now, archivedAt: null,
-      title: { text: title, source: 'excerpt' },
+      title: { text: title, source: 'excerpt' }, turns: 0, usedAt: this.#nextUse(sourceId),
       ...model === undefined ? {} : { model: { provider: model.provider, model: model.model, ...model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort } } },
     }
     await this.#store.write(record)
@@ -497,6 +550,7 @@ export class TopicRuntime implements TopicHost {
     const features = [...this.#features]
     this.#resident.add(topicId)
     try {
+      if (record.quote === undefined) this.#firstQuote.set(topicId, new FirstQuote())
       for (const feature of features) feature.fold?.restored(topicId, events)
       // A Topic without events starts as a new Session.
       const handle = await this.#ctx.agents.createFromData(data, {
@@ -521,11 +575,18 @@ export class TopicRuntime implements TopicHost {
         }),
       })
       this.#sandboxes.delete(topicId)
+      const currentRecord = this.#records.get(topicId)
+      if (currentRecord !== undefined && !this.#deleting.has(topicId)) {
+        const restored = restoreCatalogFacts(currentRecord, events, this.#ctx.agents.turnBoundaryOf(handle.agent.session))
+        if (restored.quote !== undefined) this.#firstQuote.delete(topicId)
+        if (restored !== currentRecord) this.#background(this.#write(restored), topicId)
+      }
       const current = handle.agent.model.current()
       this.#setLive(topicId, { running: handle.agent.status === 'running', modelSelectionRequired: current === undefined || !await this.#modelAvailable(current) })
       return handle
     } catch (error: unknown) {
       this.#resident.delete(topicId)
+      this.#firstQuote.delete(topicId)
       for (const feature of features) feature.fold?.released?.(topicId)
       await data.close().catch((_closeFailed: unknown) => {
         // The restore failure stays primary when releasing the write handle fails too.
@@ -539,6 +600,7 @@ export class TopicRuntime implements TopicHost {
       await handle.dispose()
     } finally {
       this.#resident.delete(topicId)
+      this.#firstQuote.delete(topicId)
       for (const feature of this.#features) feature.fold?.released?.(topicId)
       this.#setLive(topicId, { running: false })
     }
@@ -588,8 +650,8 @@ export class TopicRuntime implements TopicHost {
     }
     quotes.forEach((quote, index) => {
       const key = project(quote).text
-      for (const pending of this.#pending.values()) {
-        if (pending.topicId === record.topicId && pending.key === key && pending.evidence !== undefined) {
+      for (const pending of this.#pending.get(record.topicId)?.values() ?? []) {
+        if (pending.key === key && pending.evidence !== undefined) {
           add({ quote: index, record: pending.evidence, location: chatLocation(pending.evidence) })
           return
         }
@@ -651,9 +713,12 @@ export class TopicRuntime implements TopicHost {
   }
 
   #remember(pending: PendingEvidence): void {
-    this.#pending.set(pending.evidenceId, pending)
-    const ofTopic = [...this.#pending.values()].filter(entry => entry.topicId === pending.topicId)
-    for (const stale of ofTopic.slice(0, Math.max(0, ofTopic.length - PENDING_PER_TOPIC))) this.#pending.delete(stale.evidenceId)
+    const bucket = this.#pending.get(pending.topicId) ?? new Map<string, PendingEvidence>()
+    bucket.set(pending.evidenceId, pending)
+    if (bucket.size > PENDING_PER_TOPIC) bucket.delete(bucket.keys().next().value!)
+    this.#pending.delete(pending.topicId)
+    this.#pending.set(pending.topicId, bucket)
+    if (this.#pending.size > PENDING_TOPICS) this.#pending.delete(this.#pending.keys().next().value!)
   }
 
   /** Open a source conversation for bounded reads: the live Session, else a host observation of the stored log. */
@@ -692,14 +757,22 @@ export class TopicRuntime implements TopicHost {
         this.#background(this.#write({ ...record, title: { text: event.data.title, source: kind === 'user' ? 'user' : 'provider' } }), topicId)
         return
       }
-      case 'user/message':
-        if (event.data.source.kind === 'user') this.#background(this.#touch(topicId), topicId)
+      case 'user/message': {
+        const quote = this.#firstQuote.get(topicId)?.append(event)
+        if (event.data.source.kind === 'user') this.#background(this.#touch(topicId, quote), topicId)
+        else if (quote !== undefined) {
+          this.#firstQuote.delete(topicId)
+          this.#background(this.#write({ ...record, quote }), topicId)
+        }
         return
+      }
       case 'turn/start':
         this.#setLive(topicId, { attention: false })
         return
       case 'turn/end': {
         const reason = event.data.reason.kind
+        this.#background(this.#write({ ...record, turns: event.data.turn, usedAt: record.usedAt ?? record.updatedAt,
+          updatedAt: Math.max(Date.now(), record.updatedAt) }), topicId)
         this.#setLive(topicId, { attention: reason !== 'completed' && reason !== 'aborted' })
         return
       }
@@ -718,6 +791,9 @@ export class TopicRuntime implements TopicHost {
 
   /** Remove a Topic's log directory, its assets, then its record and marker, leaving the receipt. */
   async #purge(record: TopicRecord): Promise<void> {
+    // Both explicit deletion and startup recovery come here after eviction. Hooks are idempotent: on failure
+    // leave the durable marker intact for retry and never sign a receipt while a feature still owns data.
+    for (const feature of this.#features) await feature.deleting?.(record.topicId)
     await this.#removeLog(record.topicId)
     await rm(this.assetsDir(record.topicId), { recursive: true, force: true })
     await this.#store.finishDeleting(record, Date.now())
