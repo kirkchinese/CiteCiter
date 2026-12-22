@@ -101,6 +101,40 @@ function boardPlacement(page: Page, topicId: string): Promise<{ floating: boolea
   }, topicId)
 }
 
+/** Drag the actual DSH resize handle. The canvas and controls must fit even in a shorter-than-wide floating panel. */
+export async function checkBoardFit(page: Page, topicId: string, shots: string): Promise<void> {
+  const board = page.locator(`[data-citeciter-board="${topicId}"]`)
+  const pane = page.locator('[data-dockkit-float]').filter({ has: board })
+  const viewport = page.viewportSize()!
+  await page.setViewportSize({ width: Math.max(viewport.width, 1800), height: 1560 })
+  try {
+    for (const [width, height] of [[1008, 702], [640, 1400], [1000, 420]] as const) {
+      const box = await pane.boundingBox()
+      if (box === null) throw new Error('board is not floating')
+      await page.mouse.move(box.x + box.width - 7, box.y + box.height - 7)
+      await page.mouse.down()
+      try { await page.mouse.move(box.x + width - 7, box.y + height - 7, { steps: 10 }) }
+      finally { await page.mouse.up() }
+      await page.waitForFunction(({ id, width, height }) => {
+        const panel = document.querySelector(`[data-citeciter-board="${id}"]`)?.closest('[data-dockkit-float]')?.getBoundingClientRect()
+        return panel !== undefined && Math.abs(panel.width - width) < 2 && Math.abs(panel.height - height) < 2
+      }, { id: topicId, width, height }, { timeout: 4_000 })
+      await pane.screenshot({ path: join(shots, `${width}x${height}.png`) })
+      const ok = await board.evaluate((element, tall) => {
+        const rect = element.closest('[data-dockkit-float]')!.getBoundingClientRect()
+        const canvas = element.querySelector('canvas')!.getBoundingClientRect()
+        const controls = element.querySelectorAll('[data-board-transport] :is(button, input, select)')
+        const outline = element.querySelector('[data-board-outline]')
+        return controls.length >= 7 && canvas.height > 100 && Math.abs(canvas.height * 16 / 9 - canvas.width) < 1
+          && (!tall || (outline !== null && outline.clientHeight > 100))
+          && [canvas, ...Array.from(controls, control => control.getBoundingClientRect())].every(r =>
+            r.left >= rect.left && r.right <= rect.right && r.top >= rect.top && r.bottom <= rect.bottom)
+      }, height > 1000)
+      if (!ok) throw new Error(`canvas, outline or controls do not fit ${width}×${height}`)
+    }
+  } finally { await page.setViewportSize(viewport) }
+}
+
 /**
  * When the model's tool-call arguments arrived, from one logged `assistant/message` stream (spike S3): single chunks
  * carry `time`, compressed runs carry `time0` and gaps `dt`.
@@ -258,7 +292,8 @@ async function lecture(lab: LabPage, prompt: { name: string; text: string }, che
   lab.traffic.phase(`lecture-${prompt.name}`)
   const turnsBefore = (await topicLog(topicId)).filter(event => event.type === 'turn/end').length
   const sentAt = await page.evaluate(() => performance.now())
-  const editor = page.locator('[data-citeciter-topic]:not([data-lab-seen]) [contenteditable="true"]').filter({ visible: true }).first()
+  const editor = page.locator('[data-citeciter-topic] [contenteditable="true"]').filter({ visible: true })
+  if (await editor.count() !== 1 || !await editor.evaluate((el, id) => el.closest('[data-citeciter-topic]')?.getAttribute('data-citeciter-topic') === id, topicId)) throw new Error('the only visible Topic editor must be the newly created lab Topic')
   await editor.click()
   await page.keyboard.press('End')
   await page.keyboard.type(prompt.text)
@@ -349,6 +384,7 @@ async function lecture(lab: LabPage, prompt: { name: string; text: string }, che
   const afterClass = await boardPlacement(page, topicId)
   await screenshot(page, `board-${prompt.name}-06-after-class-mode`)
   check(!placement.floating || afterClass.floating, `${prompt.name}: the board did not float again after class mode`)
+  if (afterClass.floating) await checkBoardFit(page, topicId, join(artifactsDir, 'shots'))
   // Close this board so it does not cover the next lecture's selection.
   await closeFloatingBoards(page)
 

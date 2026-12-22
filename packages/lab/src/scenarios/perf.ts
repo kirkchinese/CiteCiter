@@ -282,12 +282,12 @@ export async function perfScenario(options: { idleMs: number; topicId?: string |
     timings['largeTopicSettledMs'] = Date.now() - opened
     windows.push(await measure(lab, cdp, 'large Topic open, idle', options.idleMs))
 
-    // Its board, from the Topic tab's context menu.
-    await page.locator('[data-sidebar-right-panel] [role="tab"][aria-selected="true"]').filter({ visible: true }).first().click({ button: 'right' })
-    const boardItem = page.getByRole('menuitem', { name: /^(打开黑板|Open board)$/u })
+    // Citer shows the selected Topic inside its workspace tab. Only separate tabs have a Topic context menu.
+    const bar = page.locator(`[data-citeciter-topic="${candidate.topicId}"] [data-citeciter-bar]`).filter({ visible: true })
+    const boardItem = bar.getByRole('button', { name: /^(打开黑板|Open board)$/u })
     const boardOpened = Date.now()
     await boardItem.click({ timeout: 10_000 })
-    await page.locator('[data-citeciter-board]').filter({ visible: true }).first().waitFor({ timeout: 60_000 })
+    await page.locator(`[data-citeciter-board="${candidate.topicId}"]`).filter({ visible: true }).waitFor({ timeout: 60_000 })
     timings['boardVisibleMs'] = Date.now() - boardOpened
     await page.waitForTimeout(3_000)
     windows.push(await measure(lab, cdp, 'large Topic board open, idle', options.idleMs))
