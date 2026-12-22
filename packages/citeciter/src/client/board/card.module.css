@@ -1,0 +1,60 @@
+/* Lecture card in the Topic transcript: one compact row in the host's tool-row style. */
+
+.card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+}
+
+.icon {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--dsw-alias-label-caption);
+}
+
+.title {
+  flex: none;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.separator {
+  flex: none;
+  width: 2px;
+  height: 2px;
+  border-radius: 1px;
+  corner-shape: round;
+  margin: 0 2px;
+  background: var(--dsw-alias-label-caption);
+}
+
+.summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card[data-state='error'] .summary {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.card[data-state='stopped'] .summary {
+  color: var(--dsw-alias-state-warn-label);
+}
+
+.card[data-state='writing'] .summary {
+  color: var(--dsw-alias-label-caption);
+}
+
+.play {
+  flex: none;
+}
