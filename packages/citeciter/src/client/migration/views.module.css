@@ -1,0 +1,10 @@
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  color: var(--dsw-text-secondary);
+  font-size: 13px;
+}
+.row > span { flex: 1 1 180px; }
