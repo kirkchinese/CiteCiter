@@ -12,12 +12,24 @@ export function withMigration<B extends TopicRemoteClass & (new (...args: any[])
     constructor(...args: ConstructorParameters<TopicRemoteClass>) {
       super(...args)
       this.ctx.effect(() => () => this.importer.close(), 'citeciter: migration')
+      this.feature({ name: 'migration', deleting: id => this.importer.deleting(id) })
     }
 
     @Remote('migrationStatus')
     migrationStatus(_input: Record<string, never>, signal: AbortSignal) {
       signal.throwIfAborted()
       return this.importer.status()
+    }
+
+    @Remote('migrationDismiss')
+    migrationDismiss(_input: Record<string, never>, signal: AbortSignal) {
+      signal.throwIfAborted()
+      return this.importer.dismiss()
+    }
+
+    @Remote('migrationIssues')
+    migrationIssues(_input: Record<string, never>, signal: AbortSignal) {
+      return this.importer.issues(signal)
     }
 
     @Remote({ name: 'migration', mode: 'stream' })

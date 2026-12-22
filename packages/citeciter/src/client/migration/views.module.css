@@ -1,10 +1,23 @@
-.row {
+.row, .banner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  color: var(--dsw-text-secondary);
+  color: var(--dsw-alias-label-secondary);
   font-size: 13px;
+  line-height: 20px;
 }
 .row > span { flex: 1 1 180px; }
+.banner {
+  flex-wrap: nowrap;
+  min-width: 0;
+  gap: 6px;
+  padding: 6px 4px 6px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg);
+}
+.banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.banner > button { flex: none; }
+.path, .reason { overflow-wrap: anywhere; user-select: text; }
+.reason { font-size: 13px; line-height: 20px; }

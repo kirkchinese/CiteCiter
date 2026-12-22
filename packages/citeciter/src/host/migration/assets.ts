@@ -4,16 +4,17 @@ import { copyFile, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { anchor, buildFlow, decodeFlow, flowPart, type Anchor, type Edition } from '@citeciter/reader'
 import { z } from 'zod'
-import { migrationDetailsSchema, type MigrationDetails, type MigrationFrame } from '../../shared/migration.ts'
+import { migrationDetailsSchema, type MigrationDetails, type MigrationWarning } from '../../shared/migration.ts'
 import { writeFileAtomic } from '../catalog.ts'
 import { absent, directory, fileSize, readJson } from '../reader/files.ts'
 import type { ReaderLibrary } from '../reader/library.ts'
 import { folder, type TopicItem } from './discover.ts'
 
-type Warning = Extract<MigrationFrame, { type: 'item' }>['warning']
 const documentCitation = z.object({ entry: z.object({ kind: z.literal('document-range'), documentId: z.uuid(),
   startOffset: z.int().nonnegative(), endOffset: z.int().positive() }), sourceText: z.string().optional() })
-const draftState = z.object({ version: z.literal(1), content: z.object({ text: z.string().max(11_000) }), pending: z.json().nullish() })
+const draftState = z.object({ version: z.literal(1), content: z.object({ text: z.string().max(11_000),
+  files: z.array(z.unknown()).max(32).optional(), references: z.array(z.unknown()).max(64).optional(),
+}), pending: z.json().nullish() })
 
 /** Translate absolute v1 UTF-16 offsets into revision-pinned flow blocks; this is a navigation link, not a tool grant. */
 export function legacyAnchor(edition: Edition, bytes: Buffer, citation: z.infer<typeof documentCitation>): Anchor {
@@ -50,8 +51,9 @@ async function archive(source: string, target: string, limit: number) {
 }
 
 /** Keep complete draft data for recovery. Never auto-insert text, resend pending content or restore partial uploads. */
-async function drafts(item: TopicItem, assets: string): Promise<string | undefined> {
+async function drafts(item: TopicItem, assets: string) {
   let text: string | undefined
+  let partial = false
   for (const name of ['draft', 'question-drafts']) {
     const src = join(item.path, name)
     if (!await folder(src)) continue
@@ -62,19 +64,24 @@ async function drafts(item: TopicItem, assets: string): Promise<string | undefin
       if (file === 'state.json') {
         const state = await readJson(join(dst, file), draftState, 100 * 1024 * 1024)
         if (state.pending == null && state.content.text.trim()) text = state.content.text
+        // Native draft restoration is text-only, even when the raw attachment archive was copied successfully.
+        partial = !!(state.content.files?.length || state.content.references?.length)
       }
     }
   }
-  return text
+  return { text, partial }
 }
 
 /** The raw citation and draft archives are private assets. Only the bounded navigation/draft summary leaves the Host. */
 export async function migrateAssets(item: TopicItem, assets: string, library: ReaderLibrary, revision: (id: string) => Promise<string | undefined>, signal: AbortSignal) {
   await directory(assets)
   const details: MigrationDetails = {}
-  let warning: Warning
+  const warnings: MigrationWarning[] = []
   if (item.meta.citation != null) await writeFileAtomic(join(assets, 'legacy-citation.json'), JSON.stringify(item.meta.citation) + '\n')
   const citation = documentCitation.safeParse(item.meta.citation).data
+  if (!citation && z.object({ entry: z.object({ kind: z.literal('document-range') }) }).safeParse(item.meta.citation).success) {
+    warnings.push('citation')
+  }
   const documentId = item.meta.documentId ?? citation?.entry.documentId
   if (documentId) {
     try {
@@ -86,7 +93,7 @@ export async function migrateAssets(item: TopicItem, assets: string, library: Re
         const bytes = await readFile(book.index.path, { signal })
         details.document.anchor = legacyAnchor(book.edition, bytes, citation)
       }
-    } catch (unavailableDocument) { signal.throwIfAborted(); warning = details.document ? 'citation' : 'document' }
+    } catch (unavailableDocument) { signal.throwIfAborted(); warnings.push(details.document ? 'citation' : 'document') }
   }
   for (const child of item.children) {
     const root = await directory(join(assets, 'legacy-children'))
@@ -96,10 +103,11 @@ export async function migrateAssets(item: TopicItem, assets: string, library: Re
   }
   try {
     const draft = await drafts(item, assets)
-    if (draft) details.draft = draft
-  } catch (unreadableDraft) { warning ??= 'draft' }
+    if (draft.text) details.draft = draft.text
+    if (draft.partial) warnings.push('draft')
+  } catch (unreadableDraft) { warnings.push('draft') }
   await writeFileAtomic(join(assets, 'migration.json'), JSON.stringify(migrationDetailsSchema.parse(details)) + '\n')
-  return { details, warning, documentId }
+  return { details, warnings, documentId }
 }
 
 /** Fetch only the summary, never the pending send, original citation or uploaded bytes. */

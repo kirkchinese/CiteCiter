@@ -2,13 +2,44 @@ import { constants, createReadStream } from 'node:fs'
 import { copyFile, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { textMathProvider } from '@citeciter/lecture-engine'
 import type { Context } from '@deepseek-ai/cordis'
-import { SessionId, checkSessionLog, interruptedTurnClosers } from '@deepseek-ai/dsh-session'
+import { SessionId, checkSessionLog, interruptedTurnClosers, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import * as Backend from '@deepseek-ai/dsh-session-persistence-jsonl'
+import { TopicLecture } from '../board/lecture.ts'
+import type { TopicRecord } from '../catalog.ts'
 import { directory } from '../reader/files.ts'
 import type { Log, TopicItem } from './discover.ts'
 import { repairInterruptedTurn } from './interruption.ts'
+
+/** Derive list metadata once while the verified log is already in memory, without touching its source conversation. */
+async function facts(item: TopicItem, events: readonly SessionEvent[]) {
+  const result: Pick<TopicRecord, 'turns' | 'quote' | 'lecture'> = {}
+  const citation = item.meta.citation
+  if (citation && typeof citation === 'object' && !Array.isArray(citation)) {
+    const text = citation.displayText || citation.sourceText
+    const entry = citation.entry
+    const document = entry && typeof entry === 'object' && !Array.isArray(entry) && entry.kind === 'document-range'
+    const seq = citation.anchorSeq
+    if (typeof text === 'string' && text.trim()) result.quote = {
+      excerpt: text.trim().slice(0, 200).toWellFormed(),
+      ...(!document && typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0 && { seq }),
+    }
+  }
+  const board = new TopicLecture({ math: async () => textMathProvider, counted: () => {}, warn: () => {} })
+  let turns = 0, changed = false
+  for (const event of events) {
+    if (event.type === 'turn/end') turns++
+    if (board.fold(event)) changed = true
+  }
+  result.turns = turns
+  if (changed) {
+    try { await board.ready(); result.lecture = board.counts() }
+    catch (_unsupportedBoard) { /* A display-only count must not block copying the conversation. */ }
+  }
+  return result
+}
 
 async function copy(root: string, log: Log) {
   const project = await directory(join(root, log.project))
@@ -74,7 +105,7 @@ export async function copyLog(folder: string, item: TopicItem, host: Context, si
       await using verified = await destination.open(id, 'read', { signal })
       if (!isDeepStrictEqual(verified.header, header) || verified.inheritedEventCount !== inheritedEventCount ||
         !isDeepStrictEqual((await verified.read(0, undefined, { signal })).events, events)) throw new Error('Topic log verification failed')
-      return { events: events.length, ...(repair && { repair }) }
+      return { log: { events: events.length, ...(repair && { repair }) }, facts: await facts(item, events) }
     } finally { await consumer.dispose(); await plugin.dispose() }
   } finally { await rm(root, { recursive: true, force: true }) }
 }

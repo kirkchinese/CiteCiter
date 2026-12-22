@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { buildSessionHeader, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import * as Backend from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { textMathProvider } from '@citeciter/lecture-engine'
+import { Conversion } from '../src/client/migration/run.ts'
 import { TopicLecture } from '../src/host/board/lecture.ts'
 import { TopicStore, type TopicRecord } from '../src/host/catalog.ts'
 import { Migration } from '../src/host/migration/migration.ts'
@@ -14,13 +16,14 @@ import { ReaderLibrary } from '../src/host/reader/library.ts'
 import { MIGRATION_SCHEMAS } from '../src/shared/migration.ts'
 
 const signal = new AbortController().signal
+
 async function json(path: string, value: unknown) {
   await mkdir(dirname(path), { recursive: true })
   await writeFile(path, JSON.stringify(value) + '\n')
 }
 
 async function fixture(t: TestContext) {
-  const home = await mkdtemp(join(process.cwd(), '.migration-test-'))
+  const home = await mkdtemp(join(tmpdir(), 'citer-migration-test-'))
   const base = join(home, 'citeciter'), root = join(base, 'v1')
   const ctx = new Context()
   const backend = ctx.plugin(Backend, { root: join(root, 'topics'), compression: 'none' })
@@ -108,6 +111,9 @@ test('copy verifies the DSH log, restores old board calls, pinned title, documen
   assert.equal(record.topicId, id); assert.equal(record.archivedAt, 30); assert.equal(record.sourceId, f.sourceSessionId)
   assert.deepEqual(record.title, { text: 'Saved title', source: 'user' })
   assert.deepEqual(record.model, { provider: 'test', model: 'example', reasoningEffort: 'low' })
+  assert.equal(record.turns, 1)
+  assert.deepEqual(record.lecture, { scenes: 1, beats: 1 })
+  assert.deepEqual(record.quote, { excerpt: '版文' })
   assert.equal(record.migratedFrom?.kind, 'source')
   assert.equal(record.document?.documentId, documentId)
   const details = MIGRATION_SCHEMAS.MigrationDetails.parse(await f.migration.details(id))
@@ -149,7 +155,137 @@ test('central and hosted generations copy by identity; damage, deletion and wron
   assert.deepEqual(await readFile(torn.file), bytes)
   assert.deepEqual(f.records.map(r => r.topicId), [first.id, second.id])
   assert.deepEqual(await f.migration.details(second.id), {})
-  assert.deepEqual(await f.migration.status(), { complete: false })
+  assert.deepEqual(await f.migration.status(), { complete: true })
+  assert.equal(JSON.parse(await readFile(join(f.root, 'migration', 'complete.json'), 'utf8')).version, 1)
+  const report = await f.migration.issues(signal)
+  assert.equal(report.issues.length, 2)
+  assert.ok(report.issues.some(issue => issue.path.endsWith('citeciter/5') && issue.reason === 'Invalid Topic metadata, owner or session layout'))
+})
+
+test('alpha.0 with receipts and unresolved items but no completion marker is recognized without a scan or writes', async t => {
+  const f = await fixture(t)
+  const root = join(f.root, 'migration')
+  for (let i = 0; i < 122; i++) {
+    await json(join(root, 'receipts', `topic-${i}.json`), { version: 1, kind: 'topic', id: `citeciter-${randomUUID()}`, events: 5 })
+  }
+  const reason = 'Invalid Topic metadata, owner or session layout'
+  for (const id of [1, 2]) await json(join(root, 'quarantine', `topic-${id}.json`), {
+    version: 1, kind: 'topic', path: `sessions/--test--/session-a/citeciter/${id}`, reason,
+  })
+  const before = await readdir(root, { recursive: true })
+  assert.deepEqual(await f.migration.status(), { complete: true })
+  const report = MIGRATION_SCHEMAS.MigrationIssues.parse(await f.migration.issues(signal))
+  assert.deepEqual(report.issues.map(issue => issue.reason), [reason, reason])
+  assert.deepEqual(await readdir(root, { recursive: true }), before)
+  assert.equal(f.records.length, 0)
+})
+
+test('a cancelled copy with a failure stays resumable; explicit retry removes only resolved diagnostics', async t => {
+  const f = await fixture(t)
+  const item = await f.addTopic(1, { meta: { sourceSessionId: 'not-owner' } })
+  await f.addTopic(2)
+  const run = f.migration.run({ action: 'copy' }, signal)
+  await run.next(); await run.next(); await run.return(undefined)
+  assert.deepEqual(await f.migration.status(), { complete: false, interrupted: true })
+  assert.equal((await f.migration.issues(signal)).issues.length, 1)
+  await f.run()
+  assert.deepEqual(await f.migration.status(), { complete: true })
+  assert.equal((await f.migration.issues(signal)).issues.length, 1)
+  const file = join(item.path, 'topic.json')
+  await json(file, { ...JSON.parse(await readFile(file, 'utf8')), sourceSessionId: f.sourceSessionId })
+  assert.deepEqual((await f.run()).at(-1), { type: 'done', copied: 1, already: 1, pending: 0, quarantined: 0 })
+  assert.deepEqual(await f.migration.issues(signal), { issues: [] })
+  assert.equal(f.records.length, 2)
+})
+
+test('switching from list to Topic and back keeps the same stream; closing its tab aborts and does not restart', async () => {
+  const tab = new AbortController()
+  const opened = Promise.withResolvers<AbortSignal>()
+  const progress = Promise.withResolvers<void>()
+  let starts = 0
+  const run = new Conversion(async function* (signal) {
+    starts++
+    opened.resolve(signal)
+    await progress.promise
+    yield { type: 'item', kind: 'topic', index: 1, total: 2, id: 't', status: 'copied' }
+    if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+  }, () => assert.fail('Interrupted copy cannot publish completion'))
+  const unbind = run.bindTab('source', tab.signal)
+  const leaveList = run.subscribe(() => {})
+  const copying = run.start('source')
+  const stream = await opened.promise
+  leaveList()
+  assert.equal(stream.aborted, false)
+  const item = Promise.withResolvers<void>()
+  const back = run.subscribe(() => { if (run.snapshot()?.type === 'item') item.resolve() })
+  progress.resolve(); await item.promise
+  assert.equal(run.snapshot()?.type, 'item')
+  assert.equal(starts, 1)
+  tab.abort(); unbind(); back(); await copying
+  assert.equal(stream.aborted, true)
+  assert.equal(run.snapshot()?.type, 'paused')
+  run.bindTab('source', new AbortController().signal)()
+  assert.equal(starts, 1)
+})
+
+test('closing during discovery leaves a durable interruption even before the first item', async t => {
+  const f = await fixture(t)
+  const run = f.migration.run({ action: 'copy' }, signal)
+  await run.next(); await run.return(undefined)
+  assert.deepEqual(await f.migration.status(), { complete: false, interrupted: true })
+  assert.equal(f.records.length, 0)
+})
+
+test('a successful owner rediscovery retires its source diagnostic even with no Topic items', async t => {
+  const f = await fixture(t)
+  await json(join(f.owner, 'owner.json'), {})
+  await f.run()
+  assert.equal((await f.migration.issues(signal)).issues.length, 1)
+  await json(join(f.owner, 'owner.json'), { kind: 'citeciter-source', version: 1, sourceSessionId: f.sourceSessionId })
+  await f.run('plan')
+  assert.equal((await f.migration.issues(signal)).issues.length, 1)
+  assert.deepEqual((await f.run()).at(-1), { type: 'done', pending: 0, already: 0, copied: 0, quarantined: 0 })
+  assert.deepEqual(await f.migration.issues(signal), { issues: [] })
+})
+
+test('all partial-copy warnings survive a retry, follow renamed Topics and never show after deletion', async t => {
+  const f = await fixture(t)
+  const first = await f.addTopic(1, { meta: { documentId: randomUUID(), cachedTitle: 'First' } })
+  await json(join(first.path, 'draft', 'state.json'), { version: 999 })
+  const documentId = await f.addDocument('hello')
+  const citation = { entry: { kind: 'document-range', documentId, startOffset: 0, endOffset: 999 } }
+  await f.addTopic(2, { meta: { documentId, citation, cachedTitle: 'Second' } })
+  assert.deepEqual((await f.run()).at(-1), { type: 'done', pending: 0, copied: 3, already: 0, quarantined: 0 })
+  const read = async () => MIGRATION_SCHEMAS.MigrationIssues.parse(await f.migration.issues(signal)).issues
+    .map(issue => ['title' in issue ? issue.title : null, issue.reason]).sort()
+  assert.deepEqual(await read(), [['First', 'document'], ['First', 'draft'], ['Second', 'citation']])
+  await f.run()
+  await f.store.write({ ...f.records[0]!, title: { source: 'user', text: 'Renamed' } })
+  assert.deepEqual(await read(), [['Renamed', 'document'], ['Renamed', 'draft'], ['Second', 'citation']])
+  await f.store.finishDeleting(f.records[0]!, Date.now())
+  assert.deepEqual(await read(), [['Second', 'citation']])
+})
+
+test('a text-only draft restoration warns about the attachments it cannot insert in the native composer', async t => {
+  const f = await fixture(t)
+  const topic = await f.addTopic(1)
+  const id = randomUUID()
+  await json(join(topic.path, 'draft', 'state.json'), { version: 1, content: { text: 'Keep this part', files: [{ id }] }, pending: null })
+  await writeFile(join(topic.path, 'draft', `${id}.bin`), 'fixture')
+  await f.run()
+  assert.deepEqual(await f.migration.details(topic.id), { draft: 'Keep this part' })
+  assert.deepEqual((await f.migration.issues(signal)).issues.map(issue => issue.reason), ['draft'])
+  assert.equal(await readFile(join(f.host.assetsDir(topic.id), 'draft', `${id}.bin`), 'utf8'), 'fixture')
+})
+
+test('dismissing the home offer is durable but never runs a conversion or disables settings', async t => {
+  const f = await fixture(t)
+  await f.addTopic(1)
+  await f.migration.dismiss()
+  assert.deepEqual(await f.migration.status(), { complete: false, dismissed: true })
+  assert.equal(f.records.length, 0)
+  assert.deepEqual((await f.run()).at(-1), { type: 'done', copied: 1, already: 0, pending: 0, quarantined: 0 })
+  assert.equal((await f.migration.status()).complete, true)
 })
 
 test('cancellation stops work until explicitly resumed; UUIDs remain distinct and document conflicts never overwrite', async t => {

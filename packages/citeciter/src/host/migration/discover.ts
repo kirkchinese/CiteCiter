@@ -61,11 +61,17 @@ async function localLogs(path: string) {
   return result
 }
 
-/** Enumerate directory names and Citer markers only, never open source conversations or recurse into their assets. */
-export async function discover(root: string, signal: AbortSignal): Promise<LegacyItem[]> {
-  const central = dirname(root), sessions = join(dirname(central), 'sessions')
+/** Validate the storage boundary before discovery or recording the start of a copy. */
+export async function legacyRoot(root: string) {
+  const central = dirname(root)
   if (basename(root) !== 'v1' || basename(central) !== 'citeciter' || !isAbsolute(root)) throw new Error('Unexpected Citer data root')
   await folder(central)
+  return central
+}
+
+/** Enumerate directory names and Citer markers only, never open source conversations or recurse into their assets. */
+export async function discover(root: string, signal: AbortSignal): Promise<LegacyItem[]> {
+  const central = await legacyRoot(root), sessions = join(dirname(central), 'sessions')
   const items: LegacyItem[] = []
   const known = new Set<string>(), hosted = new Map<string, string[]>(), privateLogs = new Map<string, string[]>()
   const problem = (kind: LegacyItem['kind'], path: string, reason: string) => {
