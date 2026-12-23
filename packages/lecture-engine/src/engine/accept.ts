@@ -24,6 +24,7 @@ import { type ScheduleItem, clampMs, cueKey, scheduleBeat } from '../timing/sche
 import { textMathProvider } from '../math/provider.ts'
 import { OVERLAP_LIMIT } from '../layout/place.ts'
 import { overlapRatio } from '../util/rect.ts'
+import { layoutSheet } from './sheet.ts'
 
 export class BeatError extends Error {
   readonly path: string
@@ -407,7 +408,7 @@ function preferredDir(d: Draft, target: Resolved): Dir8 | undefined {
 
 // ---------------------------------------------------------------- elements
 
-const CONTENT_KEYS = ['text', 'math', 'list', 'code', 'table', 'shape', 'axes', 'plot', 'geo', 'svg', 'image', 'group'] as const
+const CONTENT_KEYS = ['text', 'math', 'list', 'code', 'sheet', 'table', 'shape', 'axes', 'plot', 'geo', 'svg', 'image', 'group'] as const
 
 function kindOf(el: ElementSpec, path: string): ElementKind {
   const present: string[] = CONTENT_KEYS.filter(k => el[k] !== undefined)
@@ -574,6 +575,13 @@ function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show',
   const label = el.id ?? unnamed(kind, el.text ?? el.math ?? el.code ?? el.list?.join(' ') ?? el.label ?? '')
   const fillColor = el.fill ?? 'none'
   const sw = strokeWidth(el.stroke, kind === 'axes' ? 'thin' : 'normal')
+
+  if (el.sheet) {
+    const box = pinnedBox ?? [72, 160, 928, 700]
+    const sheet = layoutSheet(el.sheet, box)
+    const model: ElementModel = { id, key, kind, role: 'content', panel: 1, box, inks: [], reveal: 'fade', color, text: el.sheet.path, parts: {}, minSize: sheet.size, sheet }
+    return { model, natural: 320, warnings }
+  }
 
   // Group: logical container over live members.
   if (kind === 'group') {
@@ -1229,10 +1237,10 @@ export type BeatOutcome = BeatAccepted | BeatRejected
  * @param options - math provider and image resolver.
  * @param pinned - resolution from the tool-result meta to replay instead of recomputing layout and timing.
  */
-export function acceptBeat(lecture: LectureState, raw: unknown, path: string, options: EngineOptions, pinned?: ResolvedBeat): BeatOutcome {
+export function acceptBeat(lecture: LectureState, raw: unknown, path: string, options: EngineOptions, pinned?: ResolvedBeat, compiled = pinned !== undefined): BeatOutcome {
   const scene = lecture.scenes[lecture.scenes.length - 1]
   if (scene === undefined) return { ok: false, path, message: 'no scene yet: start one with "scene": {"title": …}' }
-  const parsed = parseBeat(raw, path, pinned !== undefined)
+  const parsed = parseBeat(raw, path, pinned !== undefined, compiled)
   if ('issue' in parsed) return { ok: false, path: parsed.issue.path, message: parsed.issue.message }
   const spec = parsed.beat
   const index = scene.beats.length

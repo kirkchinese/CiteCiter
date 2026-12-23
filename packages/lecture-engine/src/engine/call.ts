@@ -6,7 +6,7 @@
 import type { Id, LectureCallMeta, ResolvedBeat, SceneSpec } from '../protocol/types.ts'
 import { LIMITS } from '../protocol/limits.ts'
 import { parseScene } from '../protocol/schema.ts'
-import { type BeatOutcome, acceptBeat, startScene, truncateScene } from './accept.ts'
+import { type BeatAccepted, type BeatOutcome, acceptBeat, startScene, truncateScene } from './accept.ts'
 import type { EngineOptions, LectureState } from './state.ts'
 import { ENGINE_ID } from '../version.ts'
 
@@ -43,6 +43,7 @@ export class LiveCall {
   #state: LectureState
   readonly #options: EngineOptions
   readonly #pinned: LectureCallMeta | undefined
+  readonly #compiled: boolean
   #started = false
   #newScene = false
   #replaceFrom: Id | undefined
@@ -51,11 +52,12 @@ export class LiveCall {
   #rejection: Rejection | undefined
   #total = 0
 
-  constructor(base: LectureState, options: EngineOptions, pinned?: LectureCallMeta) {
+  constructor(base: LectureState, options: EngineOptions, pinned?: LectureCallMeta, compiled = pinned !== undefined) {
     this.#base = base
     this.#state = base
     this.#options = options
     this.#pinned = pinned
+    this.#compiled = compiled
   }
 
   get state(): LectureState { return this.#state }
@@ -70,7 +72,7 @@ export class LiveCall {
     if (this.#started) return null
     this.#started = true
     if (scene !== undefined) {
-      const parsed = parseScene(scene)
+      const parsed = parseScene(scene, 'scene', this.#compiled)
       if ('issue' in parsed) return this.#reject({ beat: -1, path: parsed.issue.path, message: parsed.issue.message })
       if (this.#state.scenes.length >= LIMITS.scenes) return this.#reject({ beat: -1, path: 'scene', message: `a lecture has at most ${LIMITS.scenes} scenes` })
       this.#state = startScene(this.#state, parsed.scene)
@@ -113,7 +115,7 @@ export class LiveCall {
       return { ok: false, path: `beats[${index}]`, message }
     }
     const pinned = this.#pinned !== undefined && index < this.#pinned.accepted ? this.#pinned.beats[index] : undefined
-    const outcome = acceptBeat(this.#state, value, `beats[${index}]`, this.#options, pinned)
+    const outcome = acceptBeat(this.#state, value, `beats[${index}]`, this.#options, pinned, this.#compiled)
     if (!outcome.ok) {
       this.#reject({ beat: index, ...(outcome.beatId === undefined ? {} : { beatId: outcome.beatId }), path: outcome.path, message: outcome.message })
       return outcome
@@ -127,6 +129,16 @@ export class LiveCall {
   #reject(rejection: Rejection): Rejection {
     this.#rejection ??= rejection
     return rejection
+  }
+
+  /** A trailing note-only code beat decorates this call's last shot. No new action, timing or element is created. */
+  annotateLast(note: string): BeatAccepted | undefined {
+    const scene = this.#state.scenes.at(-1)
+    const last = scene?.beats.at(-1)
+    if (!this.#compiled || !this.#accepted.length || !scene || !last?.spec.say || !last.spec.code || last.spec.code.note) return undefined
+    const beat = { ...last, spec: { ...last.spec, code: { ...last.spec.code, note } } }
+    this.#state = { scenes: [...this.#state.scenes.slice(0, -1), { ...scene, beats: [...scene.beats.slice(0, -1), beat] }] }
+    return { ok: true, state: this.#state, beat, resolved: beat.resolved, warnings: [] }
   }
 
   /**

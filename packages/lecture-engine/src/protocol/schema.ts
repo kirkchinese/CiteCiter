@@ -5,6 +5,7 @@
  */
 import { z } from 'zod'
 import { ID_PATTERN, LIMITS } from './limits.ts'
+import { codeSceneSchema, sheetSchema, shotSchema } from '../code/pins.ts'
 import type { BeatSpec, BoardInspectArgs, SceneSpec } from './types.ts'
 
 const id = z.string().regex(ID_PATTERN, 'must be a letter followed by letters, digits, "_" or "-" (at most 32)')
@@ -137,7 +138,7 @@ export const actionSchema = z.object({
   dur: z.number().int().min(0).max(LIMITS.maxDurMs).optional(),
 }).strict()
 
-const checkSchema = z.object({
+export const checkSchema = z.object({
   ask: z.string().min(1).max(LIMITS.askChars),
   choices: z.array(z.string().min(1).max(LIMITS.choiceChars)).min(2).max(5).optional(),
   answer: z.number().int().min(0).max(4).optional(),
@@ -163,6 +164,12 @@ export const sceneSchema = z.object({
   params: z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,15}$/u), finite).optional(),
 }).strict()
 
+const compiledElement = elementSchema.extend({ sheet: sheetSchema.optional() })
+const compiledAction = actionSchema.extend({ el: compiledElement.optional() })
+const compiledBeat = beatSchema.extend({ code: shotSchema.optional(), do: z.array(compiledAction).max(48).optional() })
+const compiledScene = sceneSchema.extend({ code: codeSceneSchema.optional() })
+export const compiledArgsSchema = z.strictObject({ scene: compiledScene.optional(), replaceFrom: id.optional(), beats: z.array(compiledBeat).max(LIMITS.beatsPerCall) })
+
 export const inspectArgsSchema = z.object({
   at: z.array(z.string().min(1).max(40)).max(4).optional(),
   images: z.boolean().optional(),
@@ -177,7 +184,7 @@ function formatPath(prefix: string, path: readonly PropertyKey[]): string {
   return out
 }
 
-function firstIssue(prefix: string, error: z.ZodError): ShapeIssue {
+export function firstIssue(prefix: string, error: z.ZodError): ShapeIssue {
   const issue = error.issues[0]
   if (issue === undefined) return { path: prefix, message: 'invalid value' }
   // Unions report every branch; the first path segment still names the offending key.
@@ -324,14 +331,14 @@ function normalizeBeat(value: unknown, warnings: string[]): unknown {
 }
 
 /** Check one beat's shape. @returns the parsed beat or the first issue. */
-export function parseBeat(value: unknown, prefix: string, replay = false): { readonly beat: BeatSpec; readonly warnings: string[] } | { readonly issue: ShapeIssue } {
+export function parseBeat(value: unknown, prefix: string, replay = false, compiled = replay): { readonly beat: BeatSpec; readonly warnings: string[] } | { readonly issue: ShapeIssue } {
   // The action limit counts what the model wrote; an expanded multi-target mark counts once.
   // A validated replay may already contain the expanded marks. The schema still enforces the expanded upper bound.
-  if (!replay && plainObject(value) && Array.isArray(value['do']) && value['do'].length > LIMITS.actionsPerBeat) {
+  if (!compiled && !replay && plainObject(value) && Array.isArray(value['do']) && value['do'].length > LIMITS.actionsPerBeat) {
     return { issue: { path: `${prefix}.do`, message: `at most ${LIMITS.actionsPerBeat} actions per beat; split it into two beats` } }
   }
   const warnings: string[] = []
-  const result = beatSchema.safeParse(normalizeBeat(value, warnings))
+  const result = (compiled ? compiledBeat : beatSchema).safeParse(normalizeBeat(value, warnings))
   const problem = result.error?.issues[0]
   if (problem?.code === 'unrecognized_keys' && problem.keys[0]) {
     const suggestion = nearest(problem.keys[0])
@@ -347,8 +354,8 @@ export function parseBeat(value: unknown, prefix: string, replay = false): { rea
 }
 
 /** Check a scene header. */
-export function parseScene(value: unknown, prefix = 'scene'): { readonly scene: SceneSpec } | { readonly issue: ShapeIssue } {
-  const result = sceneSchema.safeParse(value)
+export function parseScene(value: unknown, prefix = 'scene', compiled = false): { readonly scene: SceneSpec } | { readonly issue: ShapeIssue } {
+  const result = (compiled ? compiledScene : sceneSchema).safeParse(value)
   return result.success ? { scene: result.data as SceneSpec } : { issue: firstIssue(prefix, result.error) }
 }
 

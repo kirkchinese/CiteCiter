@@ -136,7 +136,7 @@ export function inspect(timed: TimedScene, at: readonly string[] = ['end']): Ins
     // The end of a beat is the start of the next: sample just before it, so the next beat's instant actions do not show.
     const t = momentTime(address, resolved)
     const frame = frameAt(timed, t)
-    const items = frame.items.filter(i => i.reveal > 0 && i.opacity > 0 && (i.inks ?? model.elements.get(i.key)?.inks)?.length !== 0)
+    const items = frame.items.filter(i => i.reveal > 0 && i.opacity > 0 && (i.sheet || (i.inks ?? model.elements.get(i.key)?.inks)?.length !== 0))
     const panel = panelOf(frame.camera)
     const beat = beatAt(timed, t)
     const where = address === 'end' ? 'end' : address
@@ -167,6 +167,7 @@ export function inspect(timed: TimedScene, at: readonly string[] = ['end']): Ins
       const p = panelRect(panelOf(item.box))
       if (item.box[0] < p[0] - 1 || item.box[1] < -1 || item.box[0] + item.box[2] > p[0] + p[2] + 1 || item.box[1] + item.box[3] > BOARD_H + 1) { notes.push('off-board'); offBoard += 1 }
       const scale = item.inks === undefined && m.box[3] > 0 ? item.box[3] / m.box[3] : 1
+      if (m.sheet) smallest = Math.min(smallest ?? Infinity, m.sheet.size)
       for (const ink of item.inks ?? m.inks) if (ink.t === 'glyphs') smallest = Math.min(smallest ?? Infinity, ink.run.size * scale)
       if (m.id.startsWith('_') && notes.length === 0 && m.role === 'annotation') continue
       // The board's own ids (`_t4`) are not stable across calls, so elements written without an id are listed as such.

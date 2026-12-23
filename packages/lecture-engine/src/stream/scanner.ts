@@ -11,6 +11,7 @@ import { LIMITS } from '../protocol/limits.ts'
 export type ScanEvent =
   | { readonly type: 'scene'; readonly value: unknown }
   | { readonly type: 'replaceFrom'; readonly value: unknown }
+  | { readonly type: 'part' | 'plan' | 'effects'; readonly value: unknown }
   | { readonly type: 'beat'; readonly index: number; readonly value: unknown }
   | { readonly type: 'end' }
   | { readonly type: 'error'; readonly message: string }
@@ -53,6 +54,10 @@ const HEX = /^[0-9A-Fa-f]$/u
 const isNumberChar = (c: string): boolean => (c >= '0' && c <= '9') || c === '-' || c === '+' || c === '.' || c === 'e' || c === 'E'
 
 export class BeatStreamScanner {
+  readonly #code: boolean
+
+  constructor(code = false) { this.#code = code }
+
   readonly #stack: Container[] = []
   #ended = false
   #failed = false
@@ -230,7 +235,7 @@ export class BeatStreamScanner {
   #valueStarts(c: string, at: number, events: ScanEvent[]): void {
     const depth = this.#stack.length
     if (depth === 1 && this.#key === 'beats' && c !== '[') { this.#fail(events, 'beats must be an array'); return }
-    if (depth === 1 && (this.#key === 'scene' || this.#key === 'replaceFrom')) this.#capture = { kind: 'value', start: at, parts: [] }
+    if (depth === 1 && (this.#key === 'scene' || this.#key === 'replaceFrom' || (this.#code && ['part', 'plan', 'effects'].includes(this.#key!)))) this.#capture = { kind: 'value', start: at, parts: [] }
     else if (depth === 2 && this.#inBeats) {
       if (this.#beats >= SCAN_LIMITS.beats) { this.#fail(events, `at most ${SCAN_LIMITS.beats} beats per call`); return }
       this.#capture = { kind: 'beat', start: at, parts: [] }
@@ -266,7 +271,7 @@ export class BeatStreamScanner {
     if (capture === null) return
     const depth = this.#stack.length
     if (capture.kind === 'value' && depth === 1) {
-      const key = this.#key as 'scene' | 'replaceFrom'
+      const key = this.#key as 'scene' | 'replaceFrom' | 'part' | 'plan' | 'effects'
       const value = this.#parse(this.#take(end), events)
       if (!this.#failed) events.push({ type: key, value })
     } else if (capture.kind === 'beat' && depth === 2 && this.#inBeats) {

@@ -9,6 +9,7 @@ import type { TimedScene } from './timeline.ts'
 import { beatAt } from './timeline.ts'
 import { lerpRect } from '../util/rect.ts'
 import { revealFront } from './display.ts'
+import { sampleSheet } from './sheet.ts'
 
 export type Motion = 'full' | 'reduced'
 
@@ -128,6 +129,7 @@ function boxTransform(model: ElementModel, box: Rect): (p: Vec2) => Vec2 {
 export function frameAt(timed: TimedScene, t: number, options: FrameOptions = {}): FrameState {
   const motion = options.motion ?? 'full'
   const time = Math.max(0, Math.min(timed.duration, t))
+  const beat = beatAt(timed, time)
   const model = timed.model
   const params = paramsAt(timed, time, motion)
   const camera = cameraAt(timed, time, motion)
@@ -179,8 +181,9 @@ export function frameAt(timed: TimedScene, t: number, options: FrameOptions = {}
         const p = motion === 'reduced' ? 1 : progress(time, track)
         if (p >= 1) { visible = false; break }
         erase = p
-        eraseFront = track.sweep[0] + p * track.sweep[2]
         settled = false
+        if (el.sheet) continue
+        eraseFront = track.sweep[0] + p * track.sweep[2]
         const y = track.sweep[1] + track.sweep[3] / 2 + Math.sin(p * Math.PI * 6) * Math.min(60, track.sweep[3] / 3)
         eraser = { at: [eraseFront, y], alpha: clamp01(Math.min(p * 8, (1 - p) * 8)) }
       } else if (track.kind === 'move') {
@@ -247,9 +250,15 @@ export function frameAt(timed: TimedScene, t: number, options: FrameOptions = {}
     if (dim > 0 && dim < 1) settled = false
     const opacity = fade * (1 - dim * 0.75)
     boxes.set(key, box)
+    if (el.sheet) {
+      const { ink, text } = sampleSheet(el.sheet, timed, key, beat, time, motion === 'reduced')
+      const slide = easeInOut(erase)
+      const sheet = { ...ink, tx: box[0] - el.box[0] - slide * 1040, ty: box[1] - el.box[1], alpha: opacity * reveal * (1 - slide), settled: settled && ink.settled }
+      items.push({ key, reveal, erase, box, opacity, text, sheet, settled: sheet.settled })
+      continue
+    }
     items.push({ key, reveal: Math.max(0, reveal), erase, ...(eraseFront === undefined ? {} : { eraseFront }), box, opacity, ...(morph === undefined ? {} : { morph }), ...(inks === undefined ? {} : { inks }), ...(text === undefined ? {} : { text }), ...(inkRev === undefined ? {} : { inkRev }), settled })
   }
-  const beat = beatAt(timed, time)
   const pointer = pointerAt(timed, time, motion, (track, p) => {
     const el = model.elements.get(track.key)
     if (el === undefined) return null

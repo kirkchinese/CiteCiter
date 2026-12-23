@@ -1,6 +1,7 @@
 /** Shape check for pinned tool-result meta read back from a Topic log (a file boundary: validate field by field). */
 import { z } from 'zod'
 import type { LectureCallMeta } from '../protocol/types.ts'
+import { compiledArgsSchema } from '../protocol/schema.ts'
 
 const rect = z.tuple([z.number(), z.number(), z.number(), z.number()])
 const resolvedBeat = z.object({
@@ -24,6 +25,8 @@ const metaSchema = z.object({
   replaceFrom: z.string().optional(),
   accepted: z.number().int().nonnegative(),
   beats: z.array(resolvedBeat),
+  compiled: compiledArgsSchema.optional(),
+  repairs: z.array(z.string().max(200)).max(120).optional(),
 })
 
 /** @returns the meta when it has the expected shape and is internally consistent, otherwise null. */
@@ -31,5 +34,6 @@ export function checkMeta(value: unknown): LectureCallMeta | null {
   const parsed = metaSchema.safeParse(value)
   if (!parsed.success) return null
   if (parsed.data.beats.length !== parsed.data.accepted) return null
+  if (parsed.data.compiled && parsed.data.compiled.beats.length !== parsed.data.accepted) return null
   return parsed.data as LectureCallMeta
 }

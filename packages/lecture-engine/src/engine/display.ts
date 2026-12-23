@@ -206,6 +206,7 @@ function contentRev(model: ElementModel): string {
 }
 
 function elementOp(timed: TimedScene, item: FrameItem): ElementOp | null {
+  if (item.sheet) return item.sheet
   const model = timed.model.elements.get(item.key)
   if (model === undefined) return null
   const seedBase = hashString(item.key)

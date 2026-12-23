@@ -4,6 +4,8 @@
  * and may hold functions; only specs, resolved beats and frames cross thread boundaries.
  */
 import type { BeatSpec, BeatThen, ColorToken, FontToken, Id, Rect, ResolvedBeat, SceneSpec, Vec2 } from '../protocol/types.ts'
+import type { SheetLayout } from './sheet.ts'
+import type { ElementOp } from './display.ts'
 
 /** Palette token, or an exact CSS color kept for legacy scenes. */
 export type InkColor = ColorToken | `#${string}`
@@ -55,7 +57,7 @@ export type Ink =
   | { readonly t: 'image'; readonly asset: string; readonly rect: Rect; readonly crop?: Rect; readonly ms: number }
   | { readonly t: 'placeholder'; readonly rect: Rect; readonly label: string; readonly ms: number }
 
-export type ElementKind = 'text' | 'math' | 'list' | 'code' | 'table' | 'shape' | 'axes' | 'plot' | 'geo' | 'svg' | 'image' | 'group' | 'mark' | 'arrow'
+export type ElementKind = 'text' | 'math' | 'list' | 'code' | 'sheet' | 'table' | 'shape' | 'axes' | 'plot' | 'geo' | 'svg' | 'image' | 'group' | 'mark' | 'arrow'
 export type ElementRole = 'content' | 'annotation' | 'member' | 'frame'
 export type RevealMode = 'write' | 'draw' | 'fade'
 
@@ -80,6 +82,7 @@ export interface ElementModel {
   readonly panel: number
   /** Ink in element-local coordinates (origin = box top-left), in reveal order. */
   readonly inks: readonly Ink[]
+  readonly sheet?: SheetLayout
   readonly reveal: RevealMode
   readonly color: ColorToken
   /** Smallest font size used (reports). */
@@ -185,6 +188,8 @@ export interface SceneModel {
 
 /** Pure sample of a scene at one time; renderers only read this (plus the scene model). */
 export interface FrameItem {
+  /** Frozen rows and their annotations, sampled together to use the same scroll and reveal. */
+  readonly sheet?: ElementOp
   readonly key: string
   /** 0–1 reveal progress (1 = fully drawn). */
   readonly reveal: number

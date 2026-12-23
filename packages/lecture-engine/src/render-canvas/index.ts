@@ -19,6 +19,7 @@ const MAX_DASHES = 4096
 
 export interface CanvasRendererOptions {
   readonly theme?: Theme
+  readonly transparent?: boolean
   /** Resolve an image asset key to a bitmap (called once per key). */
   readonly loadAsset?: (key: string) => Promise<ImageBitmap | null>
   /** Called when an asset finished loading so the host can redraw. */
@@ -373,8 +374,11 @@ export class CanvasRenderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.globalCompositeOperation = 'source-over'
     ctx.globalAlpha = 1
-    ctx.fillStyle = this.#theme.background
-    ctx.fillRect(0, 0, this.#canvas.width, this.#canvas.height)
+    if (this.#options.transparent) ctx.clearRect(0, 0, this.#canvas.width, this.#canvas.height)
+    else {
+      ctx.fillStyle = this.#theme.background
+      ctx.fillRect(0, 0, this.#canvas.width, this.#canvas.height)
+    }
     ctx.drawImage(grained as CanvasImageSource, 0, 0)
     if (active.length > 0) {
       const layer = this.#layer('active')

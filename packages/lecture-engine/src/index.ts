@@ -5,6 +5,11 @@
  */
 export { LECTURE_ENGINE_VERSION, ENGINE_ID } from './version.ts'
 export type * from './protocol/types.ts'
+export type * from './code/types.ts'
+export { TOKEN_CLASSES } from './code/types.ts'
+export { CodeCall, acceptCodeCall } from './code/call.ts'
+export { codeOutline } from './code/outline.ts'
+export { codeLectureParameters, CODE_LECTURE_DESCRIPTION } from './code/tool.ts'
 export { LIMITS, ID_PATTERN } from './protocol/limits.ts'
 export { beatSchema, sceneSchema, elementSchema, actionSchema, inspectArgsSchema, parseBeat, parseScene, parseInspectArgs } from './protocol/schema.ts'
 export { boardLectureParameters, boardInspectParameters, type DshParameterSchema, type DshValueSchema } from './protocol/tool-schemas.ts'

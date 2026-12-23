@@ -22,6 +22,7 @@ export type ToHost =
   | { readonly type: 'motion'; readonly motion: Motion }
   | { readonly type: 'visible'; readonly visible: boolean }
   | { readonly type: 'capture'; readonly id: number; readonly at: readonly number[]; readonly width: number; readonly height: number }
+  | { readonly type: 'sketch'; readonly id: number; readonly scene: number; readonly beat: number; readonly width: number; readonly height: number; readonly transparent: boolean }
   /** Describe what is visible at global lecture time `t` (one line for a draft quote). */
   | { readonly type: 'describe'; readonly id: number; readonly t: number }
   | { readonly type: 'formula'; readonly id: number; readonly tex: string }
@@ -43,6 +44,7 @@ export interface HostStats {
 export type FromHost =
   | { readonly type: 'ready'; readonly mathMs: number; readonly fontMs: number; readonly cjkFont: string }
   | { readonly type: 'captured'; readonly id: number; readonly images: readonly Blob[] }
+  | { readonly type: 'sketch'; readonly id: number; readonly image: ImageBitmap; readonly aspect: number }
   | { readonly type: 'capture-failed'; readonly id: number; readonly message: string }
   | { readonly type: 'described'; readonly id: number; readonly text: string }
   /** Only geometry crosses the worker boundary, never arbitrary SVG or markup. */

@@ -2,6 +2,7 @@
  * Model-facing lecture protocol: what `board_lecture` accepts, what the engine resolves and pins in the tool result
  * `meta`, and the portable lecture document. All coordinates are board units: panel 1 spans 1600×900, x right, y down.
  */
+import type { CodeScene, CodeShot, CodeSlice } from '../code/types.ts'
 
 /** Model-chosen id: a letter, then letters, digits, '_' or '-', at most 32 characters. */
 export type Id = string
@@ -127,6 +128,8 @@ export interface ElementSpec extends PlacementSpec, StyleSpec {
   readonly list?: readonly string[]
   readonly ordered?: boolean
   readonly code?: string
+  /** Frozen source rows. Only the code compiler may supply these. */
+  readonly sheet?: CodeSlice
   readonly lang?: string
   readonly table?: readonly (readonly string[])[]
   readonly header?: boolean
@@ -197,6 +200,8 @@ export interface CheckSpec {
 export type BeatThen = 'go' | 'wait' | { readonly check: CheckSpec }
 
 export interface BeatSpec {
+  /** Absolute editor state, from the code compiler only. */
+  readonly code?: CodeShot
   /** Default `b<n>`, numbered across the scene. */
   readonly id?: Id
   /** Spoken narration with `[[cue]]` marks. */
@@ -210,6 +215,8 @@ export interface BeatSpec {
 }
 
 export interface SceneSpec {
+  /** Part header, from the code compiler only. */
+  readonly code?: CodeScene
   readonly title: string
   readonly layout?: LayoutTemplate
   readonly regions?: readonly { readonly id: Id; readonly cells: string }[]
@@ -250,6 +257,10 @@ export interface LectureCallMeta {
   /** Accepted prefix length of `beats`. */
   readonly accepted: number
   readonly beats: readonly ResolvedBeat[]
+  /** Accepted board arguments of a code lecture. Replay never resolves code references again. */
+  readonly compiled?: BoardLectureArgs
+  /** Unambiguous repairs of model input, kept out of the visible transcript. */
+  readonly repairs?: readonly string[]
 }
 
 /** Pinned layout and canonical timing of one accepted beat. */

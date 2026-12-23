@@ -84,16 +84,17 @@ export class LectureProjection {
   apply(record: LectureCallRecord): ProjectedCall {
     this.#calls += 1
     const meta = checkMeta(record.meta)
+    const args = meta?.compiled ?? record.args
     let outcome: CallOutcome | null = null
     if (meta !== null) {
-      const replayed = acceptCall(this.#state, record.args, this.#options, meta)
+      const replayed = acceptCall(this.#state, args, this.#options, meta)
       if (honors(replayed, meta)) outcome = replayed
     }
     const recomputed = outcome === null
     if (outcome === null) {
       // Recompute the call as one unit. A readable meta still records how many beats the call kept, so a beat that
       // was rejected then stays rejected even if this engine would accept it.
-      outcome = acceptCall(this.#state, record.args, this.#options, meta === null ? undefined : { ...meta, beats: [] })
+      outcome = acceptCall(this.#state, args, this.#options, meta === null ? undefined : { ...meta, beats: [] })
     }
     if (recomputed) {
       this.#recomputed += 1

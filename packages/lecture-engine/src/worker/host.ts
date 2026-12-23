@@ -8,7 +8,7 @@ import type { MathProvider } from '../math/provider.ts'
 import { type EngineOptions, type LectureState, sceneModel } from '../engine/state.ts'
 import { LectureProjection } from '../projection/fold.ts'
 import { acceptBeat, startScene, truncateScene } from '../engine/accept.ts'
-import { type TimedScene, timeScene } from '../engine/timeline.ts'
+import { beatAt, type TimedScene, timeScene } from '../engine/timeline.ts'
 import { type Motion, frameAt } from '../engine/frame.ts'
 import { displayList } from '../engine/display.ts'
 import { describeMoment } from '../engine/report.ts'
@@ -17,6 +17,7 @@ import { THEMES } from '../engine/style.ts'
 import type { FromHost, HostStats, ThemeId, ToHost } from './protocol.ts'
 import type { LiveBeat } from '../player/feed.ts'
 import { LIMITS } from '../protocol/limits.ts'
+import { expand, unionAll } from '../util/rect.ts'
 
 export interface HostEnvironment {
   readonly math: MathProvider
@@ -165,6 +166,7 @@ export class RenderHost {
         return
       }
       case 'capture': void this.#capture(message.id, message.at, message.width, message.height); return
+      case 'sketch': this.#sketch(message); return
       case 'stats': this.#env.post({ type: 'stats', id: message.id, stats: this.stats() }); return
       case 'formula': {
         let layout = null
@@ -177,7 +179,7 @@ export class RenderHost {
       case 'describe': {
         const { scene, local } = this.locate(message.t)
         const timed = this.timed()[scene]
-        this.#env.post({ type: 'described', id: message.id, text: timed === undefined ? '' : describeMoment(timed, local) })
+        this.#env.post({ type: 'described', id: message.id, text: timed === undefined ? '' : describeMoment(timed, this.#sampleTime(timed, local)) })
         return
       }
       case 'asset': this.#assetWaiters.get(message.key)?.(message.bitmap); this.#assetWaiters.delete(message.key); return
@@ -218,6 +220,15 @@ export class RenderHost {
     if (this.#raf !== null) { this.#env.cancelFrame(this.#raf); this.#raf = null }
   }
 
+  /** A paused jump to the beginning of a part should show its first explanation, not a blank board. */
+  #sampleTime(scene: TimedScene, t: number): number {
+    if (!this.#clock.playing && scene.model.spec.code) {
+      const index = beatAt(scene, t)
+      if (scene.beatStart[index] === t) return Math.max(t, (scene.beatStart[index + 1] ?? scene.duration) - 1)
+    }
+    return t
+  }
+
   #draw(): void {
     if (this.#renderer === null || !this.#visible) return
     const t = this.now()
@@ -230,12 +241,30 @@ export class RenderHost {
       this.#renderer.render({ camera: [0, 0, 1600, 900], elements: [], pointer: null, eraser: null })
       return
     }
-    const list = displayList(timed[scene]!, frameAt(timed[scene]!, local, { motion: this.#motion }))
+    const list = displayList(timed[scene]!, frameAt(timed[scene]!, this.#sampleTime(timed[scene]!, local), { motion: this.#motion }))
     const stats = this.#renderer.render(list)
     if (stats.rebuilt) this.#rebuilds += 1
     this.#frames += 1
     this.#frameTimes.push(performance.now() - start)
     if (this.#frameTimes.length > 600) this.#frameTimes.shift()
+  }
+
+  /** Editor cards crop the same pinned ink, including inherited sketches on later beats. No second player or clock. */
+  #sketch({ id, scene, beat, width, height, transparent }: Extract<ToHost, { type: 'sketch' }>): void {
+    const timed = this.timed()[scene]
+    if (!timed?.model.beats[beat]?.spec.code?.sketch || width <= 0 || height <= 0) return
+    try {
+      const t = (timed.beatStart[beat + 1] ?? timed.duration) - 0.01
+      const frame = frameAt(timed, t)
+      const list = displayList(timed, { ...frame, items: frame.items.filter(item => item.key.startsWith('sketch')) })
+      const rect = unionAll(list.elements.map(el => el.box))
+      if (!rect) return
+      const camera = expand(rect, 14)
+      const canvas = new OffscreenCanvas(width, height)
+      new CanvasRenderer(canvas, { theme: THEMES[this.#theme], transparent }).render({ ...list, camera, eraser: null, pointer: null })
+      const image = canvas.transferToImageBitmap()
+      this.#env.post({ type: 'sketch', id, image, aspect: camera[2] / camera[3] }, [image])
+    } catch (error) { this.#env.post({ type: 'error', message: `sketch: ${String(error)}` }) }
   }
 
   async #capture(id: number, at: readonly number[], width: number, height: number): Promise<void> {
