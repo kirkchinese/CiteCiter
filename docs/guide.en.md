@@ -76,7 +76,7 @@ The second shortcut neither quotes nor sends anything. It creates a Topic if nee
 
 ## Customize selection actions
 
-Open **Settings → Citer → Entry points**. Separate switches control the selection menu, reply action, conversation header, session panel and file actions. All are on by default.
+Open **Settings → Citer → Entry points**. Separate switches control the selection menu, replies, file changes, conversation header, session panel and file actions. All are on by default.
 
 Expand **Selection actions**. Edit **Explain**, **Give an example** or **Check it**, or choose **Add action**. For example, name an action “Counterexample” and give it the prompt “Show the smallest example where this claim fails.”
 
@@ -88,6 +88,8 @@ A busy Topic or unavailable model can prevent a direct send. If the connection d
 ## Choose a model and permissions
 
 Choose **Settings → Citer → Topics → Default model** to pick a model for new Topics only. By default, Citer uses the main conversation's model. If the source has no selection, Citer uses the DSH default.
+
+**Model recommendation (December 2026):** For lectures and papers, try DeepSeek Flash as Citer's default model. In our comparison, Flash gave clearer explanations and answered faster than DeepSeek V4 Pro. For the same PDF page, Flash received the page image, while V4 Pro received only text.
 
 If you see **Choose a model**, open the Topic and select an available model in the composer. Citer doesn't silently replace an unavailable model.
 
@@ -160,7 +162,7 @@ When you switch tabs or hide the window, audible narration continues. Silent pla
 This works only when **DSH and the browser run on the same computer**. It doesn't support a remote DSH host or a link shared with another device.
 
 1. In DSH, choose **Open in browser** in the board's playback controls. Move the browser window to your second screen and use fullscreen if you like.
-2. The browser shows only the lecture, not the Topic conversation or composer. New beats arrive live, but playback position and speed are independent. Pause, rewind or jump through the outline.
+2. The browser shows the lecture and its materials, not the Topic conversation or composer. New beats arrive live, but playback position and speed are independent. For code lectures, switch to the Editor to explore the saved code.
 3. For audio, enable narration in DSH first, then click the speaker in the browser. This transfers the sound. Only one window speaks per Topic.
 4. Question cards appear with the configured countdown. **Answer in DSH.** The second screen is for viewing only.
 
@@ -174,15 +176,50 @@ Unanswered questions advance after 30 seconds by default. A simple **Continue wh
 
 Answering doesn't call the model. Citer saves your answer on the host and sends it with your next message in **that same Topic**. Delete it under **My profile → Pending answers** to cancel. Skips and timeouts don't record an answer.
 
+## Walk through a code change
+
+Suppose the assistant fixed autosave. Which line stops a late response from overwriting your draft? Could a retry still overwrite it?
+
+Find the reply in the main conversation. When DSH recorded file changes, **Explain these changes** appears below the file list. **For small changes, clicking it immediately starts a new Topic and sends code to the model, using tokens.** Choose **Select files** first to check the scope and model.
+
+1. Check the files, line counts and model. The picker opens automatically for 12 or more files or 800 or more lines added and deleted combined. Generated files start unchecked; you can select them.
+2. Select the changes to explain and choose **Start lecture**. Each lecture can include up to 40 files and 1,500 changed lines. Long changes may be cut short.
+3. The model receives selected code changes and excerpts from that turn. The list shows only names and line counts for unchecked, protected, binary or oversized files. To find affected callers, the model can read other workspace code. **Unchecking a file isn't an access restriction.**
+
+The lecture displays code saved when the lecture started. **Changed sections only** means the saved copy doesn't include the entire file.
+
+| Goal | Action |
+| --- | --- |
+| Find the check that blocks a stale response | Follow the highlighted line on the board. Switch to **Editor** to compare versions without losing your place or narration. |
+| Explore another file | Scroll, choose a file or click a line in the Editor to pause. Press `F8` for the next change or choose **Back to lecture** to resume. |
+| Check the original reason | **Why this change?** jumps to the main conversation. It appears only when Citer can verify the quote. |
+| Review affected callers | Under **Affected code**, the model labels each location **Check** or **No change needed**. |
+| Ask about a line | Choose **Ask about this line** and check the path, line number and code in the draft. **Open file** shows the current file. Removed lines don't jump to unrelated new lines. |
+| Continue in the main conversation | **Send back to main chat** inserts a summary and affected locations in the main composer. Review and send it yourself. |
+
+**Citer checks code lines, quotes and affected locations. The model explains what went wrong, whether the fix works and what else needs changing. It can be wrong.**
+
+<!-- screenshot: ../assets/docs/change-editor.en.webp -->
+
+**Already explained · Open** reopens the saved lecture without a new model request. For another lecture, choose **Select files → Explain again**. If DSH loses a comparison after a restart, Citer tries to reconstruct edits from the conversation log. Shell commands and unrecoverable edits are missing.
+
+Choose a default view under **Settings → Citer → Blackboard → Open code lectures in**. The initial choice is the board. Switching views in DSH updates that preference; switching on the second screen affects only that screen. Hide the action under **Settings → Citer → Entry points**.
+
 ## Review and edit your profile
 
 Choose **My profile** in an open Topic's menu or go to **Settings → Citer → Profile**. Change your background and teaching style in [Teaching settings](#choose-a-teaching-style).
 
-**All Topics share one profile.** The model receives your teaching style, background and subject index. It reads individual notes on demand. It can add or revise points only during a turn you start, and the changes appear in that Topic.
+**All Topics share one profile.** If you say “I've written C for ten years but I'm new to React,” the model can record that under **About me**. It can also note when you explain a concept yourself or keep getting stuck at the same step.
 
-**Allow Citer to update my learning notes** is on by default. Turn it off to let the model read existing notes without adding or editing points. You can still edit them yourself.
+Citer always uses your background and general preferences. It matches your question and quotes against subject notes locally. Similar wording can bring relevant points into the model's context. Very different phrasing may miss a match.
 
-Under **Subjects**, review **Understood**, **Still unclear** and **Preferences**. Edit or delete points, or delete the subject. **Delete profile and focus** clears your background and teaching style, not subject notes. Deleting an entry doesn't rewrite past conversations.
+**Allow Citer to update my learning notes** is on by default. The model can update notes only in a turn you start, with changes visible in the conversation. Turning this off keeps existing notes readable but prevents model edits. You can still edit them yourself.
+
+Under **Subjects**, open a subject to see **Still unclear** first. Points show dates and evidence such as **You said so** or **You applied it**. A filter appears above 20 points. Edit or delete individual points, or delete the subject.
+
+**Review profile** prepares a draft in a new Topic. When sent, it asks the model to list duplicates and contradictions and wait for your approval before editing. **Delete profile and focus** doesn't erase subject notes. Deleting points doesn't rewrite earlier conversations.
+
+**Also use the main agent’s memory** is off by default. When enabled, Citer searches only the current project's user and feedback notes. Matching excerpts go to the Topic model and use extra tokens. Access is read-only, and the switch is unavailable if Citer can't find project memory.
 
 ## Connect an Obsidian vault
 
@@ -190,19 +227,31 @@ Under **Subjects**, review **Understood**, **Still unclear** and **Preferences**
 2. Choose a detected vault or enter the absolute path of its folder on the DSH host. Choose **Save**.
 3. Try “Check my notes first, explain sampling frequency and link to the note.” You can follow the link if your local Obsidian app can access that path.
 
-Citer uses the vault read-only, without copying or indexing it. **The model provider receives the vault path and excerpts the model reads.** Connect only a vault you're willing to share with that provider.
+The model can look up notes but cannot edit them. Citer doesn't copy or index the whole vault. **The model provider receives the vault path and excerpts the model reads.** Connect only a vault you're willing to share with that provider.
 
 Choose **Disconnect** in the same settings when you're done. Excerpts already sent remain in the Topic history.
+
+## Save to Obsidian
+
+**Saving makes no model call and uses no tokens.** Connect a vault under **Settings → Citer → Profile**, then enable **Save to Obsidian**. It's off by default. **Notes folder in vault** defaults to `Citer`; you can change it.
+
+1. Choose **Save to Obsidian** in the Topic menu or on the card at the end of a lecture.
+2. Choose **Open in Obsidian** after saving. The note is a Markdown file. Board images go in the `attachments` subfolder beside it.
+3. To keep a newer version, choose **Save another copy**. Citer creates files without overwriting existing notes.
+
+Each scene includes the board, narration, code locations, questions and recorded answers where available. Your conversation follows, without tool calls or reasoning. A Topic without a lecture saves only the conversation. The note flags missing images or omitted text.
 
 ## Open and annotate a document
 
 Open **Library** from the Topic list or an open Topic's menu. Choose **Import** and select a PDF, Markdown document or text file. Importing copies the file to the DSH host. Later edits to the original won't change this copy.
 
-For a workspace file, choose **Read with Citer** in the file menu or preview header. Previewing alone doesn't add it to the Library. Citer saves that version when you choose **Save copy**, ask, quote or highlight.
+For a workspace file, choose **Read with Citer** in the file menu or preview header. Previewing alone doesn't add it to the Library. Citer saves a copy when you ask, quote, annotate, start marking key points or select passages for comparison. You can also choose **Save copy**.
+
+PDFs can have up to 5,000 pages and be up to 128 MiB. If a PDF won't open, check the Reader's message for encryption, copying restrictions or damage.
 
 Use **Contents** and **Find** to navigate. In PDFs, you can jump by page number or label, fit the width, zoom and rotate. Search results may be incomplete during indexing or on pages without a text layer.
 
-Select a passage and choose **Highlight**, or type a **Note** first and then choose **Highlight**. Open **Annotations** to revisit or delete a mark. The Library saves your reading position.
+Select a passage and choose **Highlight**. To add your thoughts, choose **Note**, enter text and choose **Save note**. Open **Annotations** to revisit or delete a mark. The Library saves your reading position.
 
 ## Control what the model can read
 
@@ -220,6 +269,48 @@ Both actions prepare a draft. Access takes effect only when you send the matchin
 Diagrams and scans need a model that accepts images. A selected image is linked to its quote, not shown as an ordinary attachment. Keep the Reader visible if the model needs another view of the page so it can be rendered.
 
 Ask the model for a document citation. If the reply contains a verifiable citation, choose its button below the reply to return to the source. The highlighted evidence may be longer than your original selection.
+
+## Find the key points in a paper
+
+Suppose you want to know what an experiment measured and when its conclusions apply. Start with the pages covering the experiment and results, not the whole paper.
+
+1. In the PDF Reader, choose **Key points**, then **This page**, **This section**, **Pages** or **Whole document**. Each run covers at most 40 pages. Without a usable outline, start with the current page.
+2. Check the range, model, token estimate and pages without text. **Choosing Start creates a Topic and calls the model.** On one paper, Flash used about 20,000 tokens for one page and 190,000 for 15 pages. Totals include cached input and output, not a fixed rate per page.
+3. Marks appear on the original pages as they are read. Select a mark to expand its numbered card, or a card to return to the passage. Press `J` for the next mark and `K` for the previous one.
+
+Blue marks methods and definitions; orange marks questions, reasons and pitfalls. Green indicates details or examples, magenta results or theorems, and grey limits or terms. Each card also names its category. Numbers link cards to passages, not importance.
+
+In our sample, the quotes and locations Citer accepted matched the page. **About one in ten explanations by Flash was imprecise**, for example mistaking correlation for causation or omitting a condition.
+
+Compare important numbers and claims with the original page. When you see **Check the numbers against the page**, verify signs, decimal points and formulas. PDF text can disagree with the image. If no page has usable text, select an area to ask about the scan.
+
+| Card action | Result |
+| --- | --- |
+| Ask about this | Quotes the passage in the Topic that created these marks. Add your own question. |
+| Save to my notes | Adds the card to this document's **Annotations**, not Obsidian. |
+| Explain on the board | Puts the passage and a request for a lecture in a Topic draft for you to send. |
+
+**Stop** keeps marks already made. Switch to **Page** to read without the overlay. Under **Key points**, you can hide or show the marks again. **Deleting marks also deletes the Topic and conversation that produced them, not the document.**
+
+## Compare a paper with code
+
+The paper specifies a sample standard deviation. Does the implementation divide by `n` or `n − 1`? Open the PDF from a conversation with a local working folder and choose **Compare code**.
+
+1. Choose **Start comparing** to open the panel, then select a section or page range. Alternatively, select text and choose **Compare code** from the selection actions. You can pick up to 12 passages.
+2. Select the folder containing the implementation. **This is a starting point, not an access boundary.** The model can read other workspace code.
+3. Check the range, model and token estimate, then choose **Start comparing** in the panel. Each run covers up to 40 pages. For picked passages, the model can read only the pages they touch. Picking pages 2 and 30 grants access to those two whole pages, not the pages between them.
+
+Matching colors connect the passage to code. Choose **Open** to see the workspace file. Citer checks the passage location, file and line numbers. The model judges whether they match.
+
+| Verdict | Meaning |
+| --- | --- |
+| Same | The implementation follows this passage. |
+| Written differently | The model thinks the two forms do the same thing. |
+| Differs | The model sees a discrepancy. Compare the conditions and parameters on the indicated lines. |
+| Not found | No match in the files searched. Expand the list to check coverage before concluding that the project lacks an implementation. |
+| Not in the paper | The implementation adds a step the selected text doesn't describe. |
+
+<!-- screenshot: ../assets/docs/paper-code.en.webp -->
 
 ## Review with Teacher mode
 
@@ -264,4 +355,12 @@ Citer excludes Topics from DSH session-log uploads and session telemetry. That d
 
 Files with detected passwords, keys or tokens appear by name only. Detection can miss secrets, and filenames can be sensitive too.
 
-Source lookup is limited to the Topic's source conversation. Document grants govern the Reader, not the entire workspace. Other tools allowed by DSH may still read workspace files or web pages.
+Ordinary Topics can look up only their own source conversation. Document grants limit the Reader, not other DSH tools. Turning off codebase change reports doesn't block these tasks when you start them explicitly.
+
+| New Topic | What the model can receive or read | What Citer keeps with the Topic |
+| --- | --- | --- |
+| Code lecture | Selected code changes, turn excerpts and file list. It can read source messages and workspace code, but not the web. Writes require a permission change in this Topic. | Saved changes and related files. Citer may keep whole files when verified, otherwise only changed sections. |
+| Key points | Text in the chosen edition and page range, plus page images when supported. No source conversation or workspace access. | Marks, locations and cards. |
+| Compare code | Selected pages and workspace code found. Picking passages grants only their pages, including both pages if a passage spans two. No writes or web access. | Passage locations, code lines and verdicts. |
+
+The profile stores points, dates and supporting evidence. Relevant entries accompany your question to the model. With main agent memory enabled, this includes matching user and feedback notes from the project. Deleting a Topic leaves exported notes and images in your Obsidian vault.

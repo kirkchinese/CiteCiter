@@ -25,6 +25,10 @@ $DSH_HOME/citeciter/v1/
   topics/<project>/<topic>/           isolated JSONL session logs
   assets/<topic>/                     Topic-local assets and recovery data
     reader/                           citation receipts and selected images
+    code/                             frozen file bodies and lecture manifest
+    paper.json                        accepted PDF marks or paper/code pairs
+    paper-context.json                picked passages and preferred code folder
+    notes.json                        latest Obsidian save receipt, not the note
   receipts/deleted/                   completed Topic deletions
   workspace/                          shared repository snapshots and per-Topic cursors
   profile/
@@ -64,7 +68,9 @@ The [persistence mount](../packages/citeciter/src/host/persistence.ts) isolates 
 
 [Agent composition](../packages/citeciter/src/host/composition.ts) installs a tutor prompt and an allowlist, not the source agent's entire preset. The [source reader](../packages/citeciter/src/host/source-reader.ts) returns bounded windows from that source only.
 
-A manual send or a configured direct-send preset admits a message. The pre-step listener matches its quotes and appends an [evidence notice](../packages/citeciter/src/host/evidence.ts) to the Topic. Unmatched text stays unverified.
+A manual send or a configured direct-send preset admits an ordinary message. The pre-step listener matches its quotes and appends an [evidence notice](../packages/citeciter/src/host/evidence.ts) to the Topic. Unmatched text stays unverified.
+
+Explicit lecture and paper requests create [scoped Topics](../packages/citeciter/src/host/topics.ts) with assets prepared before submission. All start read-only. Code lectures can read the source and files. PDF runs cannot read the source; only code comparisons get workspace search and read tools.
 
 Starters and [follow-ups](../packages/citeciter/src/client/topic/follow-ups.tsx) append to drafts. Sending back quotes the Topic in the source composer, not its log. [Source links](../packages/citeciter/src/client/entry/source-links.ts) use host history and Citer's actions.
 
@@ -72,7 +78,7 @@ Starters and [follow-ups](../packages/citeciter/src/client/topic/follow-ups.tsx)
 
 ## Workspace snapshots
 
-When enabled, the [workspace check](../packages/citeciter/src/host/workspace/feature.ts) runs on each explicit Topic submission. A two-second deadline protects message delivery. The first successful local Git check establishes that Topic's baseline.
+When enabled, the [workspace check](../packages/citeciter/src/host/workspace/feature.ts) runs on each ordinary Topic submission. A two-second deadline protects message delivery. The first successful local Git check establishes that Topic's baseline.
 
 Each [snapshot](../packages/citeciter/src/host/workspace/snapshot.ts) records HEAD and a bounded overlay of changed, non-ignored paths. Git operations leave the repository untouched. Topics share a per-root pool with independent cursors. Deleting the last owner removes the pool.
 
@@ -80,11 +86,15 @@ The [report](../packages/citeciter/src/host/workspace/changes.ts) combines net c
 
 ## Profile and Obsidian
 
-The [profile store](../packages/citeciter/src/host/profile/store.ts) supplies a bounded index when a Topic becomes resident. The model reads subjects on demand. The [profile tool](../packages/citeciter/src/host/profile/feature.ts) can revise a point only during a user-started turn.
+The [store](../packages/citeciter/src/host/profile/store.ts) keeps dated learning points. Local [retrieval](../packages/citeciter/src/host/profile/recall.ts) matches them to user messages. Updates require a user-started turn and an enabled profile setting.
+
+Optional [project memory](../packages/citeciter/src/host/profile/memory.ts) reads only matching user and feedback notes from the source project. Its excerpts share the recall budget. The Topic log records what the model received.
 
 Preference and vault changes reach resident Topics as logged notices on the next submission. Board answers wait for a submission in their own Topic. Acknowledgement follows the committed notice, so a failed send cannot silently discard an answer. Deletion clears pending answers.
 
 The [vault adapter](../packages/citeciter/src/host/profile/vault.ts) supplies the selected path to the prompt, not a copy of the vault. Topic file tools search and read notes. Their mutation guard protects the vault and profile directories, not the entire host filesystem.
+
+An explicit [export](../packages/citeciter/src/host/notes/saves.ts) combines lectures, answers and chat without a model call. The browser renders end frames. The [writer](../packages/citeciter/src/host/notes/write.ts) creates images before Markdown and never replaces files.
 
 ## Blackboard
 
@@ -99,11 +109,17 @@ The host authorizes one speaker per Topic. A connected board can request a trans
 
 When hidden, narrated playback keeps its clock without drawing. Silent playback pauses and resumes on return unless the user paused it. A question countdown stops on hover, focus or a hidden silent board. Answers go to the profile store without calling the model.
 
+## Code lectures
+
+The [entry](../packages/citeciter/src/client/entry/change-row.tsx) requests one turn's comparison on demand. If DSH lost it, [reconstruction](../packages/citeciter/src/host/code/log-set.ts) uses recorded file operations, not shell activity. The host freezes checked files or hunks in the Topic.
+
+The [resolver](../packages/citeciter/src/host/code/source.ts) checks lines, quotes and affected symbols. The [compiler](../packages/lecture-engine/src/code/call.ts) puts board beats and editor positions on one timeline. Replay uses pinned results, not live files.
+
 ## Second-screen player
 
 A click opens a [loopback listener](../packages/citeciter/src/host/board/screen.ts) for one Topic on a random port. The [browser player](../packages/citeciter/src/client/board/screen.tsx) exchanges a single-use ticket for a viewer session. It receives no DSH credentials or transcript.
 
-The page follows lecture updates under its own lease and controls its own playback. It can claim enabled narration but cannot submit answers. Replacement or revocation ends the view immediately. A disconnect releases the speaker and starts a short reconnect deadline.
+The page follows updates under its own lease. It can fetch only published lecture file keys and claim enabled narration, not submit answers. Replacement or revocation ends the view immediately. A disconnect releases the speaker and starts a short reconnect deadline.
 
 ## Reader
 
@@ -111,6 +127,12 @@ The page follows lecture updates under its own lease and controls its own playba
 2. The [scheduler](../packages/citeciter/src/host/reader/scheduler.ts) prioritizes foreground reads over indexing. PDF.js extracts page shards in an isolated process. The browser requests byte ranges by handle. Markdown and text use [source-mapped blocks](../packages/reader/src/flow.ts).
 3. The host [validates anchors](../packages/reader/src/anchor.ts) before preparing a receipt. Only a matching committed human quote and evidence notice establish [access](../packages/citeciter/src/host/reader/evidence.ts). A filename or draft cannot grant it.
 4. [Reader tools](../packages/citeciter/src/host/reader/tools.ts) share a turn budget. Ask permits selected pages or blocks; Quote permits no expansion. Valid citation IDs in answers resolve to saved anchors, not model-supplied paths.
+
+The [glyph check](../packages/reader/src/glyphs.ts) compares suspicious PDF characters with drawing commands. It corrects only unambiguous minus and inequality signs. Uncertain mappings stay flagged, preserving offsets for existing selections.
+
+Each [run](../packages/citeciter/src/host/paper/run.ts) binds a revision and authorized pages. Selections grant only pages touched by validated anchors. Committed results update a [mark set](../packages/citeciter/src/host/paper/sets.ts) removed with its Topic. Only mounted pages draw marks.
+
+For a [code comparison](../packages/citeciter/src/host/paper/code.ts), the chosen folder guides search rather than restricting access. The host resolves actual source lines and derives searched files from tool results. Matching a passage to code remains a model judgement.
 
 ## Conversion
 

@@ -41,6 +41,22 @@ Targets DSH `>=0.3.0-rc.4 <0.3.1-0`.
 - Added a model picker for new Topics and controls for showing or hiding Citer entry points.
 - Hid the conversion prompt on fresh installations without earlier Citer data.
 
+### Changed since 1.0.0-alpha.2
+
+- Added Explain these changes after a turn that edited files. A new Topic walks through the actual lines, why they changed and which callers are affected.
+- After a restart, Citer can rebuild changes from recorded file edits. Changes made by shell commands are missing from that comparison.
+- Added settings to start code lectures on the blackboard or in the editor and to hide the Explain these changes entry.
+- Expanded credential checks in code changes, workspace comparisons and learning notes to cover more formats, including cloud access keys and signing keys.
+- Added key points for PDFs. The model marks up to 40 pages on the original layout and explains each mark in a card beside it. The panel shows the range, model and estimated tokens before anything is sent.
+- Added a comparison of papers with code. Passages and formulas appear next to the lines that implement them, with differences and missing steps named.
+- Learning notes now cover who you are, what you showed you understand and what is still unclear, each with its date and basis. Notes worded like your question come along with it.
+- Added Review profile, which drafts a request to merge duplicates and settle contradictions. Single notes can be deleted.
+- Added an option to consult the main agent's notes about you in the current project, off by default.
+- Added saving a lecture or a Topic as an Obsidian note, off by default. It uses no model and only creates files in its own folder.
+- Gave reader notes their own button, separate from highlights.
+- Corrected PDF minus and comparison signs when the printed shape contradicts the text layer. Existing highlights still point to the same characters.
+- Raised the PDF limit to 5,000 pages, explained why a file cannot open, and stopped indexing scans by their headers or footers alone.
+
 ## 0.9.0 — 2026-09-28 to 2026-12-08
 
 Prerelease series only. Use `0.9.0-beta.14` on DSH `>=0.2.0-rc.2 <0.2.3-0`. Betas 15 to 17 targeted DSH `>=0.3.0-alpha.1 <0.3.1-0`.

@@ -34,7 +34,7 @@ In an existing conversation, choose **Citer** in the header to see its Topics. F
 
 Create and switch Topics in one Citer tab. Click the title to search titles and quotes. To compare two Topics side by side, choose **Open in new tab** from the Topic menu.
 
-New Topics start read-only. Starters such as **Explain the latest answer** only fill the draft. The model runs when you submit a message or use an action set to **Send**. **Send to main conversation** inserts a quote with its Topic title and time.
+New Topics start read-only. Starters such as **Explain the latest answer** only fill a draft. Send your question yourself or use an action set to **Send**. **Send to main conversation** inserts a quote with its Topic title and time.
 
 Turn on [suggested follow-ups](docs/guide.en.md#use-suggested-follow-ups) for ideas about what to ask next. They're off by default.
 
@@ -42,9 +42,9 @@ Turn on [suggested follow-ups](docs/guide.en.md#use-suggested-follow-ups) for id
 
 ## Choose a teaching style
 
-On first use, choose **Engineering** for the conclusion first or **Learning** for a walkthrough from scratch. You can also skip. Change this under **Settings → Citer → Teaching**. Open **My profile** in the Topic menu to edit the subject notes shared across Topics.
+Choose **Engineering** for the conclusion first or **Learning** to start from scratch. You can skip this choice or change it under **Settings → Citer → Teaching**. Edit learning notes shared across Topics in **My profile**.
 
-You can [connect an Obsidian vault](docs/guide.en.md#connect-an-obsidian-vault). Access is read-only. Your model provider receives the vault path and any excerpts the model reads.
+[Connect an Obsidian vault](docs/guide.en.md#connect-an-obsidian-vault) for read-only lookup. The provider receives the path and excerpts read. Enable **Save to Obsidian** separately to save lectures and board images without tokens.
 
 ## Follow a Blackboard lecture
 
@@ -54,11 +54,23 @@ Use the speaker button for narration, billed per character. Reopen a closed boar
 
 ![Two Blackboard timelines show how the older request overwrites the newer draft](assets/docs/board.en.webp)
 
+## Explain a code change
+
+Choose **Explain these changes** below the edited files. Small changes start immediately, so choose **Select files** first to check the model and scope. The new Topic's model receives selected changes and conversation excerpts, not protected file contents.
+
+Follow real code on the board or in the Editor. **Why this change?** links to the original message, and **Affected code** shows callers to check.
+
+<!-- screenshot: assets/docs/change-board.en.webp -->
+
 ## Check a source in the Reader
 
 Import a PDF, Markdown document or text file from Citer's **Library**. Select text or a PDF area. **Quote** shares just the selection; **Ask Citer** also grants access to the selected pages or blocks. Citation buttons below a reply take you back to the source.
 
 ![The Reader shows the scope of Ask and Quote for a selected sentence about an oscillator](assets/docs/reader.en.webp)
+
+In a PDF, choose **Key points** to see methods, results and limits beside the page. **Compare code** connects formulas to implementation lines. Both show the scope, model and estimated tokens before you start.
+
+<!-- screenshot: assets/docs/paper-marks.en.webp -->
 
 ## Review with Teacher mode
 
@@ -78,7 +90,7 @@ Review [data and permissions](docs/guide.en.md#understand-data-and-permissions) 
 
 ## Limits
 
-Use area selection on scans without a text layer. Images require a model that accepts them. Blackboard self-checks cover layout and timing, not the accuracy of a derivation.
+For scans, select an area and use a model that accepts images. Check PDF numbers and signs against the page. Changes rebuilt from chat after a restart omit shell edits. Citer checks code lines and quotes, but the model's explanations can be wrong.
 
 ## Feedback
 
