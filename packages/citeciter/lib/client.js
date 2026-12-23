@@ -27,12 +27,228 @@ Object.defineProperty(exports, 'sessionIdSchema', {
   }
 });
 return module.exports; } });
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shared-code.js", deps: ["./client.shared-ids.js"], factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+const require_ids = require('./client.shared-ids.js');
+let zod = require("zod");
+
+//#region src/shared/code.ts
+const count = zod.z.int().nonnegative();
+const line = zod.z.int().positive();
+const path = zod.z.string().min(1).max(4096);
+const fileKey = zod.z.string().regex(/^f\d{1,4}$/u);
+const hunkId = zod.z.string().regex(/^h\d{1,4}$/u);
+const omitted = zod.z.enum([
+	"binary",
+	"oversized",
+	"protected",
+	"generated",
+	"unselected",
+	"limit",
+	"unavailable"
+]);
+const requested = zod.z.discriminatedUnion("kind", [
+	zod.z.strictObject({
+		kind: zod.z.literal("turn"),
+		seq: count
+	}),
+	zod.z.strictObject({ kind: zod.z.literal("uncommitted") }),
+	zod.z.strictObject({ kind: zod.z.literal("commit") })
+]);
+const origin = zod.z.discriminatedUnion("kind", [
+	zod.z.strictObject({
+		kind: zod.z.literal("turn"),
+		turn: line,
+		seq: count,
+		rebuilt: zod.z.literal(true).optional()
+	}),
+	zod.z.strictObject({ kind: zod.z.literal("uncommitted") }),
+	zod.z.strictObject({
+		kind: zod.z.literal("commit"),
+		commit: zod.z.string().max(64),
+		subject: zod.z.string().max(300)
+	})
+]);
+const changesInput = zod.z.strictObject({
+	sourceId: require_ids.sessionIdSchema,
+	origin: requested
+});
+const changedFile = zod.z.strictObject({
+	index: count,
+	path,
+	added: count,
+	deleted: count,
+	omitted: omitted.optional()
+});
+const changes = zod.z.discriminatedUnion("state", [zod.z.strictObject({
+	state: zod.z.literal("ready"),
+	origin,
+	model: zod.z.strictObject({
+		provider: zod.z.string(),
+		model: zod.z.string()
+	}).optional(),
+	files: zod.z.array(changedFile).max(500),
+	total: count,
+	added: count,
+	deleted: count
+}), zod.z.strictObject({ state: zod.z.literal("gone") })]);
+const explainResult = zod.z.discriminatedUnion("accepted", [zod.z.strictObject({
+	accepted: zod.z.literal(true),
+	topicId: require_ids.sessionIdSchema
+}), zod.z.strictObject({
+	accepted: zod.z.literal(false),
+	topicId: require_ids.sessionIdSchema.optional(),
+	reason: zod.z.enum([
+		"gone",
+		"changed",
+		"nothing",
+		"model-unavailable",
+		"failed"
+	]),
+	omitted: omitted.optional()
+})]);
+const hunk = zod.z.strictObject({
+	id: hunkId,
+	old: zod.z.tuple([count, count]),
+	new: zod.z.tuple([count, count])
+});
+const codeFile = zod.z.strictObject({
+	key: fileKey,
+	path,
+	status: zod.z.enum([
+		"added",
+		"modified",
+		"deleted",
+		"renamed",
+		"unchanged"
+	]),
+	from: path.optional(),
+	added: count,
+	deleted: count,
+	lang: zod.z.string().max(40),
+	body: zod.z.enum([
+		"full",
+		"hunks",
+		"none"
+	]),
+	omitted: omitted.optional(),
+	hunks: zod.z.array(hunk).max(2e3)
+});
+const material = zod.z.strictObject({
+	id: zod.z.uuid(),
+	origin,
+	files: zod.z.array(codeFile).max(600),
+	total: count,
+	added: count,
+	deleted: count
+});
+const codeRow = zod.z.strictObject({
+	kind: zod.z.enum([
+		"context",
+		"add",
+		"remove"
+	]),
+	old: line.optional(),
+	new: line.optional(),
+	text: zod.z.string().max(2e4),
+	tokens: zod.z.array(count).max(8192).optional(),
+	marks: zod.z.array(zod.z.tuple([count, count])).max(64).optional()
+});
+const fileBody = zod.z.strictObject({
+	file: fileKey,
+	rows: zod.z.array(codeRow).max(4e4)
+});
+const CODE_SCHEMAS = {
+	CodeChangesInput: changesInput,
+	CodeChanges: changes,
+	CodeExplainInput: changesInput.extend({
+		requestId: zod.z.uuid(),
+		title: zod.z.string().trim().min(1).max(200).optional(),
+		files: zod.z.array(count).min(1).max(500).optional(),
+		rebuilt: zod.z.boolean().optional()
+	}),
+	CodeExplainResult: explainResult,
+	CodeFileInput: zod.z.strictObject({
+		topicId: require_ids.sessionIdSchema,
+		file: fileKey
+	}),
+	CodeFileBody: fileBody
+};
+const CODE_METHODS = {
+	codeChanges: {
+		mode: "unary",
+		input: "CodeChangesInput",
+		result: "CodeChanges"
+	},
+	explainChanges: {
+		mode: "unary",
+		input: "CodeExplainInput",
+		result: "CodeExplainResult"
+	},
+	codeFile: {
+		mode: "unary",
+		input: "CodeFileInput",
+		result: "CodeFileBody"
+	}
+};
+const codeMaterialSchema = material;
+const codeOriginSchema = origin;
+const CHANGES_CONFIRM = {
+	files: 12,
+	lines: 800
+};
+const CODE_TOOL = "code_lecture";
+
+//#endregion
+Object.defineProperty(exports, 'CHANGES_CONFIRM', {
+  enumerable: true,
+  get: function () {
+    return CHANGES_CONFIRM;
+  }
+});
+Object.defineProperty(exports, 'CODE_METHODS', {
+  enumerable: true,
+  get: function () {
+    return CODE_METHODS;
+  }
+});
+Object.defineProperty(exports, 'CODE_SCHEMAS', {
+  enumerable: true,
+  get: function () {
+    return CODE_SCHEMAS;
+  }
+});
+Object.defineProperty(exports, 'CODE_TOOL', {
+  enumerable: true,
+  get: function () {
+    return CODE_TOOL;
+  }
+});
+Object.defineProperty(exports, 'codeMaterialSchema', {
+  enumerable: true,
+  get: function () {
+    return codeMaterialSchema;
+  }
+});
+Object.defineProperty(exports, 'codeOriginSchema', {
+  enumerable: true,
+  get: function () {
+    return codeOriginSchema;
+  }
+});
+Object.defineProperty(exports, 'codeRow', {
+  enumerable: true,
+  get: function () {
+    return codeRow;
+  }
+});
+return module.exports; } });
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.workspace-reader-src-model.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 let zod = require("zod");
 
 //#region ../reader/src/model.ts
-const MAX_PAGES = 2e3;
+const MAX_PAGES = 5e3;
 const MAX_PDF_BYTES = 134217728;
 const MAX_FLOW_BYTES = 16777216;
 const MAX_TEXT = 262144;
@@ -41,7 +257,8 @@ const MAX_BOXES = 128;
 const MAX_QUOTE = 32e3;
 const PDFJS_VERSION = "6.3.289";
 const PDF_ASSET_VERSION = "cmaps-fonts-wasm-f12ee329a6bace00";
-const PDF_PROJECTION = `pdfjs-${PDFJS_VERSION}/${PDF_ASSET_VERSION}/packed-strict-no-system-fonts/raw-eol-v1/fold-v1`;
+const PRIOR_PDF_PROJECTION = `pdfjs-${PDFJS_VERSION}/${PDF_ASSET_VERSION}/packed-strict-no-system-fonts/raw-eol-v1/fold-v1`;
+const PDF_PROJECTION = `${PRIOR_PDF_PROJECTION}/signs-scan-v1`;
 const offset = zod.z.int().nonnegative();
 const id = zod.z.string().min(1).max(160);
 const digest = zod.z.string().regex(/^[a-f0-9]{64}$/u);
@@ -167,9 +384,12 @@ const PageShardSchema = zod.z.strictObject({
 			"rtl",
 			"ttb"
 		]),
-		eol: zod.z.boolean()
+		eol: zod.z.boolean(),
+		advances: zod.z.array(fraction).max(MAX_TEXT).optional(),
+		unreliable: zod.z.literal(true).optional(),
+		original: zod.z.string().length(1).optional()
 	})).max(MAX_RUNS)
-}).refine((s) => s.runs.every((r, i) => r.start < r.end && r.end <= s.text.length && (!r.eol || s.text[r.end] === "\n") && (i === 0 || r.start >= s.runs[i - 1].end && r.item > s.runs[i - 1].item)));
+}).refine((s) => s.runs.every((r, i) => r.start < r.end && r.end <= s.text.length && (!r.eol || s.text[r.end] === "\n") && (!r.advances || r.advances.length === r.end - r.start - 1 && r.advances.every((x, i, a) => !i || x >= a[i - 1])) && (i === 0 || r.start >= s.runs[i - 1].end && r.item > s.runs[i - 1].item)));
 const FlowShardSchema = zod.z.strictObject({
 	unit: id,
 	line: zod.z.int().positive(),
@@ -317,6 +537,12 @@ Object.defineProperty(exports, 'PDF_PROJECTION', {
   enumerable: true,
   get: function () {
     return PDF_PROJECTION;
+  }
+});
+Object.defineProperty(exports, 'PRIOR_PDF_PROJECTION', {
+  enumerable: true,
+  get: function () {
+    return PRIOR_PDF_PROJECTION;
   }
 });
 Object.defineProperty(exports, 'PageShardSchema', {
@@ -552,7 +778,11 @@ const READER_SCHEMAS = {
 			jobId: id,
 			page: zod.z.int().positive(),
 			box: require_model.BoxSchema,
-			detail: zod.z.enum(["overview", "detail"])
+			detail: zod.z.enum([
+				"overview",
+				"detail",
+				"paper"
+			])
 		}),
 		zod.z.strictObject({ type: zod.z.literal("deleted") })
 	]),
@@ -698,9 +928,10 @@ Object.defineProperty(exports, 'readerFormat', {
   }
 });
 return module.exports; } });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shared-teacher.js", deps: ["./client.shared-ids.js","./client.workspace-reader-src-search.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shared-teacher.js", deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-search.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_ids = require('./client.shared-ids.js');
+const require_code = require('./client.shared-code.js');
 const require_reader = require('./client.workspace-reader-src-search.js');
 let zod = require("zod");
 
@@ -780,6 +1011,7 @@ const topicSummarySchema = zod.z.object({
 	running: zod.z.boolean(),
 	attention: zod.z.boolean(),
 	modelSelectionRequired: zod.z.boolean().optional(),
+	code: require_code.codeOriginSchema.optional(),
 	document: zod.z.object({
 		documentId: zod.z.string().min(1).max(200),
 		title: titleSchema
@@ -1077,6 +1309,12 @@ function withoutFollowUps(text) {
 
 //#endregion
 //#region src/client/model.ts
+function modelLabel(model, groups) {
+	const group = groups?.find((entry) => entry.id === model.provider);
+	const name = group?.models.find((entry) => entry.id === model.model)?.name;
+	if (!name || !group) return `${model.provider}/${model.model}`;
+	return groups?.some((entry) => entry.id !== model.provider && entry.models.some((other) => other.name === name || other.id === model.model)) ? `${name} (${group.name || group.id})` : name;
+}
 const PRESET_ID = /^[a-z][a-z0-9-]{0,63}$/u;
 const MAX_PRESETS = 12;
 function readPreset(value) {
@@ -1164,28 +1402,6 @@ function askRoute(session, fresh) {
 }
 
 //#endregion
-//#region src/client/entries.ts
-const ENTRY_KEYS = [
-	"selection",
-	"reply",
-	"header",
-	"panel",
-	"file"
-];
-function entryEnabled(value, key) {
-	return typeof value !== "object" || value === null || value[key] !== false;
-}
-function readEntries(value) {
-	return Object.fromEntries(ENTRY_KEYS.map((key) => [key, entryEnabled(value, key)]));
-}
-
-//#endregion
-Object.defineProperty(exports, 'ENTRY_KEYS', {
-  enumerable: true,
-  get: function () {
-    return ENTRY_KEYS;
-  }
-});
 Object.defineProperty(exports, 'FOLLOW_UPS', {
   enumerable: true,
   get: function () {
@@ -1204,12 +1420,6 @@ Object.defineProperty(exports, 'attributedQuote', {
     return attributedQuote;
   }
 });
-Object.defineProperty(exports, 'entryEnabled', {
-  enumerable: true,
-  get: function () {
-    return entryEnabled;
-  }
-});
 Object.defineProperty(exports, 'isTopicSession', {
   enumerable: true,
   get: function () {
@@ -1222,10 +1432,10 @@ Object.defineProperty(exports, 'messageAt', {
     return messageAt;
   }
 });
-Object.defineProperty(exports, 'readEntries', {
+Object.defineProperty(exports, 'modelLabel', {
   enumerable: true,
   get: function () {
-    return readEntries;
+    return modelLabel;
   }
 });
 Object.defineProperty(exports, 'readPresets', {
@@ -1348,118 +1558,6 @@ Object.defineProperty(exports, 'failureText', {
   enumerable: true,
   get: function () {
     return failureText;
-  }
-});
-return module.exports; } });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-ui-icons.js", factory: (require) => {
-var module = { exports: {} }; var exports = module.exports;
-let react_jsx_runtime = require("react/jsx-runtime");
-
-//#region src/client/ui/icons.tsx
-function Glyph({ children }) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
-		viewBox: "0 0 16 16",
-		width: "16",
-		height: "16",
-		fill: "none",
-		stroke: "currentColor",
-		strokeWidth: "1.3",
-		strokeLinecap: "round",
-		strokeLinejoin: "round",
-		"aria-hidden": "true",
-		focusable: "false",
-		children
-	});
-}
-function CiterIcon({ size = 16, className }) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
-		viewBox: "0 0 24 24",
-		width: size,
-		height: size,
-		className,
-		"aria-hidden": "true",
-		focusable: "false",
-		fill: "var(--dsw-alias-state-business-primary)",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
-			width: "24",
-			height: "24",
-			rx: "6.5",
-			opacity: ".14"
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M5 8.8C5 7.8 5.8 7 6.8 7h2.5c1 0 1.8.8 1.8 1.8v2.7c0 3-1.8 5-4.5 5.8l-.8-1.7c1.8-.8 2.6-1.5 2.8-2.8H6.8c-1 0-1.8-.8-1.8-1.8zM13 8.8c0-1 .8-1.8 1.8-1.8h2.5c1 0 1.8.8 1.8 1.8v2.7c0 3-1.8 5-4.5 5.8l-.8-1.7c1.8-.8 2.6-1.5 2.8-2.8h-1.8c-1 0-1.8-.8-1.8-1.8z" })]
-	});
-}
-function ExplainIcon() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 3 1.8 6 8 9l6.2-3L8 3Z" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M4.4 7.3v3.1c0 .9 1.6 1.9 3.6 1.9s3.6-1 3.6-1.9V7.3M14.2 6v3.4" })] });
-}
-function SendBackIcon() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M6 4.2 2.8 7.4 6 10.6" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M3 7.4h6.6a3.6 3.6 0 0 1 3.6 3.6v1" })] });
-}
-function ChevronDownIcon() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "m4.5 6.2 3.5 3.6 3.5-3.6" }) });
-}
-function PlusIcon() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 3.2v9.6M3.2 8h9.6" }) });
-}
-function BookIcon() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 4.4C6.8 3.5 5 3.1 2.6 3.2v8.9c2.4-.1 4.2.3 5.4 1.2 1.2-.9 3-1.3 5.4-1.2V3.2C11 3.1 9.2 3.5 8 4.4Z" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 4.4v8.9" })] });
-}
-function BoardIcon() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
-		x: "2.2",
-		y: "2.8",
-		width: "11.6",
-		height: "7.6",
-		rx: "1.2"
-	}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 10.4v1.4M5.4 13.4 8 11.8l2.6 1.6" })] });
-}
-
-//#endregion
-Object.defineProperty(exports, 'BoardIcon', {
-  enumerable: true,
-  get: function () {
-    return BoardIcon;
-  }
-});
-Object.defineProperty(exports, 'BookIcon', {
-  enumerable: true,
-  get: function () {
-    return BookIcon;
-  }
-});
-Object.defineProperty(exports, 'ChevronDownIcon', {
-  enumerable: true,
-  get: function () {
-    return ChevronDownIcon;
-  }
-});
-Object.defineProperty(exports, 'CiterIcon', {
-  enumerable: true,
-  get: function () {
-    return CiterIcon;
-  }
-});
-Object.defineProperty(exports, 'ExplainIcon', {
-  enumerable: true,
-  get: function () {
-    return ExplainIcon;
-  }
-});
-Object.defineProperty(exports, 'Glyph', {
-  enumerable: true,
-  get: function () {
-    return Glyph;
-  }
-});
-Object.defineProperty(exports, 'PlusIcon', {
-  enumerable: true,
-  get: function () {
-    return PlusIcon;
-  }
-});
-Object.defineProperty(exports, 'SendBackIcon', {
-  enumerable: true,
-  get: function () {
-    return SendBackIcon;
   }
 });
 return module.exports; } });
@@ -1641,6 +1739,8 @@ const path = zod.z.string().max(1024);
 const PROFILE_SCHEMAS = {
 	ProfileEmpty: zod.z.strictObject({}),
 	ProfileList: zod.z.strictObject({ files: zod.z.array(entry) }),
+	ProfileSource: zod.z.strictObject({ sourceId: require_ids.sessionIdSchema }),
+	ProfileMemory: zod.z.strictObject({ available: zod.z.boolean() }),
 	ProfileVaults: zod.z.strictObject({ vaults: zod.z.array(path) }),
 	ProfileVault: zod.z.strictObject({ folder: path }),
 	ProfileFile: file,
@@ -1668,6 +1768,11 @@ const PROFILE_METHODS = {
 		input: "ProfileEmpty",
 		result: "ProfileList"
 	},
+	profileMemory: {
+		mode: "unary",
+		input: "ProfileSource",
+		result: "ProfileMemory"
+	},
 	profileVaults: {
 		mode: "unary",
 		input: "ProfileEmpty",
@@ -1694,31 +1799,6 @@ const PROFILE_METHODS = {
 		result: "ProfileAck"
 	}
 };
-const POINT_STATES = [
-	"knows",
-	"unsure",
-	"prefers"
-];
-function pointsOf(text) {
-	const points = [];
-	const lines = text.split("\n");
-	for (let line = 0; line < lines.length; line++) {
-		const match = /^- \[([a-f0-9]{8}|[a-f0-9]{16})\] (?:(knows|unsure|prefers): )?(.+)$/u.exec(lines[line].trimEnd());
-		if (match) points.push({
-			id: match[1],
-			state: match[2] ?? "answers",
-			text: match[3],
-			line
-		});
-	}
-	return points;
-}
-function editPoint(body, point, change) {
-	const lines = body.split("\n");
-	if (change === null) lines.splice(point.line, 1);
-	else lines[point.line] = `- [${point.id}] ${change.state === "answers" ? "" : `${change.state}: `}${change.text.trim().replace(/[\r\n]+/gu, " ")}`;
-	return lines.join("\n");
-}
 const FOCUS = [
 	"engineering",
 	"learning",
@@ -1733,37 +1813,12 @@ function readProfile(text) {
 		background: body.slice(header.length).trim()
 	};
 }
-function markdown(name, type, body, focus, id) {
-	const description = {
-		profile: "Learner background and subjects",
-		subject: "Learning notes",
-		answers: "Pending board answers"
-	}[type];
-	return [
-		"---",
-		`name: ${JSON.stringify(name)}`,
-		`description: ${description}`,
-		"metadata:",
-		`  type: ${type}`,
-		...id ? [`  id: ${id}`] : [],
-		...focus ? [`  focus: ${focus}`] : [],
-		"---",
-		"",
-		body.trim()
-	].join("\n").trimEnd() + "\n";
-}
 
 //#endregion
 Object.defineProperty(exports, 'FOCUS', {
   enumerable: true,
   get: function () {
     return FOCUS;
-  }
-});
-Object.defineProperty(exports, 'POINT_STATES', {
-  enumerable: true,
-  get: function () {
-    return POINT_STATES;
   }
 });
 Object.defineProperty(exports, 'PROFILE_BYTES', {
@@ -1790,24 +1845,6 @@ Object.defineProperty(exports, 'SUBJECT_BYTES', {
     return SUBJECT_BYTES;
   }
 });
-Object.defineProperty(exports, 'editPoint', {
-  enumerable: true,
-  get: function () {
-    return editPoint;
-  }
-});
-Object.defineProperty(exports, 'markdown', {
-  enumerable: true,
-  get: function () {
-    return markdown;
-  }
-});
-Object.defineProperty(exports, 'pointsOf', {
-  enumerable: true,
-  get: function () {
-    return pointsOf;
-  }
-});
 Object.defineProperty(exports, 'readProfile', {
   enumerable: true,
   get: function () {
@@ -1815,7 +1852,7 @@ Object.defineProperty(exports, 'readProfile', {
   }
 });
 return module.exports; } });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-profile-index.js", deps: ["./client.client-ui-buttons.module.css.js","./client.shared-profile.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-locale-loader.js", deps: ["./client.client-ui-buttons.module.css.js","./client.shared-profile.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_buttons = require('./client.client-ui-buttons.module.css.js');
 const require_profile = require('./client.shared-profile.js');
@@ -1823,8 +1860,37 @@ let react = require("react");
 let _deepseek_ai_dsh_client_store = require("@deepseek-ai/dsh-client-store");
 let react_jsx_runtime = require("react/jsx-runtime");
 
+//#region src/client/locale-loader.ts
+function lazyLocale(ctx, name, parent) {
+	let disposed = false;
+	let translate;
+	ctx.effect(() => () => {
+		disposed = true;
+	}, `${name}: locale lifetime`);
+	return (dictionaries) => {
+		if (disposed) throw new Error(`${name} was unloaded`);
+		if (translate) return translate;
+		ctx.effect(() => ctx.locale.register(name, dictionaries), `${name}: dictionary`);
+		const common = ctx.locale.bind(parent ?? "citeciter");
+		const local = ctx.locale.bind(name);
+		const own = (key) => Object.hasOwn(dictionaries.en, key);
+		translate = (key, params) => own(key) ? local(key, params) : common(key, params);
+		return translate;
+	};
+}
+
+//#endregion
 //#region src/client/profile/index.tsx
-function createProfile(ctx, config) {
+function createProfile(ctx, config, draft) {
+	const register = lazyLocale(ctx, "citeciterProfile");
+	const Editor = (0, react.lazy)(async () => {
+		const editor = await require.async("./client.profile-editor.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-ui-controls.module.css.js"] });
+		const t = register(editor.dictionaries);
+		return { default: (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(editor.default, {
+			...props,
+			t
+		}) };
+	});
 	const state = (0, _deepseek_ai_dsh_client_store.createSnapshotStore)({
 		editing: false,
 		error: false
@@ -1833,6 +1899,7 @@ function createProfile(ctx, config) {
 	let folder = () => "";
 	let connect = (_path) => Promise.resolve(false);
 	let setUpdates = (_enabled) => Promise.resolve(false);
+	let setMemory = (_enabled) => Promise.resolve(false);
 	ctx.inject(["configForms"], (scope) => {
 		const form = scope.configForms.get("citeciter");
 		folder = () => {
@@ -1841,6 +1908,7 @@ function createProfile(ctx, config) {
 		};
 		connect = (path) => form.set("obsidianVault", path);
 		setUpdates = (enabled) => scope.configForms.get("citeciter").set("profileUpdates", enabled);
+		setMemory = (enabled) => scope.configForms.get("citeciter").set("profileMemory", enabled);
 	});
 	const read = async (name) => {
 		const result = await ctx.remote.citeciter.profileRead({ name });
@@ -1867,11 +1935,40 @@ function createProfile(ctx, config) {
 		state,
 		read,
 		load,
+		Editor,
 		updates: {
 			getSnapshot: () => config.profileUpdates?.get() !== false,
 			subscribe: (listener) => config.profileUpdates?.subscribe(listener) ?? (() => {})
 		},
 		setUpdates: (enabled) => setUpdates(enabled),
+		memory: {
+			getSnapshot: () => config.profileMemory?.get() === true,
+			subscribe: (listener) => config.profileMemory?.subscribe(listener) ?? (() => {})
+		},
+		setMemory: (enabled) => setMemory(enabled),
+		async memoryAvailable() {
+			const sourceId = ctx.sidebarRight.mounted.getSnapshot();
+			if (!sourceId) return false;
+			const result = await ctx.remote.citeciter.profileMemory({ sourceId });
+			if (!result.ok) throw new Error(result.error.message);
+			return result.value.available;
+		},
+		async tidy(title, prompt) {
+			const sourceId = ctx.sidebarRight.mounted.getSnapshot();
+			if (!sourceId || !draft) return false;
+			const result = await ctx.remote.citeciter.prepare({
+				sourceId,
+				target: "new",
+				title
+			});
+			if (!result.ok || ctx.sidebarRight.mounted.getSnapshot() !== sourceId) return false;
+			return (await draft({
+				sourceId,
+				topicId: result.value.topicId,
+				quote: "",
+				prompt
+			})).ok;
+		},
 		open() {
 			state.set({
 				...state.getSnapshot(),
@@ -1916,8 +2013,7 @@ function createProfile(ctx, config) {
 		}
 	};
 }
-const Editor = (0, react.lazy)(() => require.async("./client.editor.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-ui-controls.module.css.js"] }));
-function Profile({ profile, t, settings, teaching }) {
+function Profile({ profile, t, settings, teaching, notes }) {
 	const [keepFirst, keep] = (0, react.useState)(false);
 	const state = (0, react.useSyncExternalStore)(profile.state.subscribe, profile.state.getSnapshot);
 	(0, react.useEffect)(() => {
@@ -1942,13 +2038,13 @@ function Profile({ profile, t, settings, teaching }) {
 	if (first && !keepFirst && require_profile.readProfile(state.main.text).focus) return null;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
 		fallback: null,
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Editor, {
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(profile.Editor, {
 			profile,
-			t,
 			main: state.main,
 			first,
 			settings,
 			teaching,
+			notes,
 			keep
 		})
 	});
@@ -1985,23 +2081,285 @@ Object.defineProperty(exports, 'createProfile', {
     return createProfile;
   }
 });
+Object.defineProperty(exports, 'lazyLocale', {
+  enumerable: true,
+  get: function () {
+    return lazyLocale;
+  }
+});
 return module.exports; } });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-follow-ups.js","./client.client-drafts.js","./client.client-streams.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-profile.js","./client.client-profile-index.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-entries.js", factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+//#region src/client/entries.ts
+const ENTRY_KEYS = [
+	"selection",
+	"reply",
+	"changes",
+	"header",
+	"panel",
+	"file"
+];
+function entryEnabled(value, key) {
+	return typeof value !== "object" || value === null || value[key] !== false;
+}
+function readEntries(value) {
+	return Object.fromEntries(ENTRY_KEYS.map((key) => [key, entryEnabled(value, key)]));
+}
+
+//#endregion
+Object.defineProperty(exports, 'ENTRY_KEYS', {
+  enumerable: true,
+  get: function () {
+    return ENTRY_KEYS;
+  }
+});
+Object.defineProperty(exports, 'entryEnabled', {
+  enumerable: true,
+  get: function () {
+    return entryEnabled;
+  }
+});
+Object.defineProperty(exports, 'readEntries', {
+  enumerable: true,
+  get: function () {
+    return readEntries;
+  }
+});
+return module.exports; } });
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-ui-icons.js", factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+let react_jsx_runtime = require("react/jsx-runtime");
+
+//#region src/client/ui/icons.tsx
+function Glyph({ children }) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
+		viewBox: "0 0 16 16",
+		width: "16",
+		height: "16",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "1.3",
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": "true",
+		focusable: "false",
+		children
+	});
+}
+function CiterIcon({ size = 16, className }) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("svg", {
+		viewBox: "0 0 24 24",
+		width: size,
+		height: size,
+		className,
+		"aria-hidden": "true",
+		focusable: "false",
+		fill: "var(--dsw-alias-state-business-primary)",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
+			width: "24",
+			height: "24",
+			rx: "6.5",
+			opacity: ".14"
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M5 8.8C5 7.8 5.8 7 6.8 7h2.5c1 0 1.8.8 1.8 1.8v2.7c0 3-1.8 5-4.5 5.8l-.8-1.7c1.8-.8 2.6-1.5 2.8-2.8H6.8c-1 0-1.8-.8-1.8-1.8zM13 8.8c0-1 .8-1.8 1.8-1.8h2.5c1 0 1.8.8 1.8 1.8v2.7c0 3-1.8 5-4.5 5.8l-.8-1.7c1.8-.8 2.6-1.5 2.8-2.8h-1.8c-1 0-1.8-.8-1.8-1.8z" })]
+	});
+}
+function ExplainIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 3 1.8 6 8 9l6.2-3L8 3Z" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M4.4 7.3v3.1c0 .9 1.6 1.9 3.6 1.9s3.6-1 3.6-1.9V7.3M14.2 6v3.4" })] });
+}
+function SendBackIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M6 4.2 2.8 7.4 6 10.6" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M3 7.4h6.6a3.6 3.6 0 0 1 3.6 3.6v1" })] });
+}
+function ChevronDownIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "m4.5 6.2 3.5 3.6 3.5-3.6" }) });
+}
+function PlusIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 3.2v9.6M3.2 8h9.6" }) });
+}
+function BookIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 4.4C6.8 3.5 5 3.1 2.6 3.2v8.9c2.4-.1 4.2.3 5.4 1.2 1.2-.9 3-1.3 5.4-1.2V3.2C11 3.1 9.2 3.5 8 4.4Z" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 4.4v8.9" })] });
+}
+function BoardIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Glyph, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("rect", {
+		x: "2.2",
+		y: "2.8",
+		width: "11.6",
+		height: "7.6",
+		rx: "1.2"
+	}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 10.4v1.4M5.4 13.4 8 11.8l2.6 1.6" })] });
+}
+
+//#endregion
+Object.defineProperty(exports, 'BoardIcon', {
+  enumerable: true,
+  get: function () {
+    return BoardIcon;
+  }
+});
+Object.defineProperty(exports, 'BookIcon', {
+  enumerable: true,
+  get: function () {
+    return BookIcon;
+  }
+});
+Object.defineProperty(exports, 'ChevronDownIcon', {
+  enumerable: true,
+  get: function () {
+    return ChevronDownIcon;
+  }
+});
+Object.defineProperty(exports, 'CiterIcon', {
+  enumerable: true,
+  get: function () {
+    return CiterIcon;
+  }
+});
+Object.defineProperty(exports, 'ExplainIcon', {
+  enumerable: true,
+  get: function () {
+    return ExplainIcon;
+  }
+});
+Object.defineProperty(exports, 'Glyph', {
+  enumerable: true,
+  get: function () {
+    return Glyph;
+  }
+});
+Object.defineProperty(exports, 'PlusIcon', {
+  enumerable: true,
+  get: function () {
+    return PlusIcon;
+  }
+});
+Object.defineProperty(exports, 'SendBackIcon', {
+  enumerable: true,
+  get: function () {
+    return SendBackIcon;
+  }
+});
+return module.exports; } });
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shared-notes.js", deps: ["./client.shared-ids.js"], factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+const require_ids = require('./client.shared-ids.js');
+let zod = require("zod");
+
+//#region src/shared/notes.ts
+const PICTURE_BYTES = 2097152;
+const PICTURE_COUNT = 40;
+function reservedName(name) {
+	return /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/iu.test(name);
+}
+function validNotesFolder(value) {
+	return value.length <= 200 && value.split(/[\\/]/u).every((part) => !!part && part === part.trim() && !/^[.]|[.]$|[:*?"<>|\p{Cc}]|~\d+(?:\.|$)/u.test(part) && !reservedName(part));
+}
+const saveId = zod.z.uuid();
+const scene = zod.z.string().min(1).max(80);
+const refused = zod.z.strictObject({ refused: zod.z.enum([
+	"disabled",
+	"vault",
+	"folder",
+	"full",
+	"empty",
+	"expired",
+	"failed"
+]) });
+const begin = zod.z.strictObject({
+	topicId: require_ids.sessionIdSchema,
+	language: zod.z.enum(["zh", "en"]),
+	offset: zod.z.int().min(-840).max(840)
+});
+const started = zod.z.strictObject({
+	saveId,
+	scenes: zod.z.array(zod.z.strictObject({
+		key: scene,
+		title: zod.z.string().max(512)
+	})).max(40),
+	earlier: zod.z.iso.date().optional()
+});
+const picture = zod.z.strictObject({
+	saveId,
+	scene,
+	png: zod.z.string().min(1).max(4 * Math.ceil(PICTURE_BYTES / 3)).base64()
+});
+const finish = zod.z.strictObject({
+	saveId,
+	cancel: zod.z.boolean().optional()
+});
+const saved = zod.z.strictObject({
+	path: zod.z.string().min(1).max(2048),
+	omitted: zod.z.boolean()
+});
+const NOTES_SCHEMAS = {
+	NotesBegin: begin,
+	NotesStarted: zod.z.union([started, refused]),
+	NotesPicture: picture,
+	NotesReceived: zod.z.union([zod.z.strictObject({}), refused]),
+	NotesFinish: finish,
+	NotesSaved: zod.z.union([saved, refused])
+};
+const NOTES_METHODS = {
+	notesBegin: {
+		mode: "unary",
+		input: "NotesBegin",
+		result: "NotesStarted"
+	},
+	notesPicture: {
+		mode: "unary",
+		input: "NotesPicture",
+		result: "NotesReceived"
+	},
+	notesFinish: {
+		mode: "unary",
+		input: "NotesFinish",
+		result: "NotesSaved"
+	}
+};
+
+//#endregion
+Object.defineProperty(exports, 'NOTES_METHODS', {
+  enumerable: true,
+  get: function () {
+    return NOTES_METHODS;
+  }
+});
+Object.defineProperty(exports, 'NOTES_SCHEMAS', {
+  enumerable: true,
+  get: function () {
+    return NOTES_SCHEMAS;
+  }
+});
+Object.defineProperty(exports, 'PICTURE_BYTES', {
+  enumerable: true,
+  get: function () {
+    return PICTURE_BYTES;
+  }
+});
+Object.defineProperty(exports, 'validNotesFolder', {
+  enumerable: true,
+  get: function () {
+    return validNotesFolder;
+  }
+});
+return module.exports; } });
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-follow-ups.js","./client.client-drafts.js","./client.client-streams.js","./client.client-locale-loader.js","./client.client-entries.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-profile.js","./client.shared-notes.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 const require_ids = require('./client.shared-ids.js');
+const require_code = require('./client.shared-code.js');
 const require_model = require('./client.workspace-reader-src-model.js');
 const require_reader = require('./client.workspace-reader-src-search.js');
 const require_addresses = require('./client.shared-teacher.js');
-const require_entries = require('./client.client-follow-ups.js');
+const require_model$1 = require('./client.client-follow-ups.js');
 const require_drafts = require('./client.client-drafts.js');
 const require_streams = require('./client.client-streams.js');
+const require_profile = require('./client.client-locale-loader.js');
+const require_entries = require('./client.client-entries.js');
 const require_icons = require('./client.client-ui-icons.js');
 const require_buttons = require('./client.client-ui-buttons.module.css.js');
-const require_profile = require('./client.shared-profile.js');
-const require_profile$1 = require('./client.client-profile-index.js');
-let zod = require("zod");
+const require_profile$1 = require('./client.shared-profile.js');
+const require_notes = require('./client.shared-notes.js');
 let react = require("react");
+let zod = require("zod");
 let _deepseek_ai_dsh_client_store = require("@deepseek-ai/dsh-client-store");
 let react_jsx_runtime = require("react/jsx-runtime");
 
@@ -2258,9 +2616,9 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 		},
 		draft,
 		async ask(request) {
-			const text = require_entries.withoutFollowUps(request.text);
+			const text = require_model$1.withoutFollowUps(request.text);
 			if (!text.trim()) return notify(t("notice.noReply"));
-			const route = require_entries.askRoute(request.origin, request.fresh === true || !request.origin.topic && config.askTarget?.get() === "new");
+			const route = require_model$1.askRoute(request.origin, request.fresh === true || !request.origin.topic && config.askTarget?.get() === "new");
 			if (route === void 0) {
 				notify(t("notice.noSource"));
 				return;
@@ -2315,7 +2673,7 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 			});
 		},
 		async sendBack(topicId, text) {
-			const clean = require_entries.withoutFollowUps(text);
+			const clean = require_model$1.withoutFollowUps(text);
 			if (!clean.trim()) return notify(t("notice.noReply"));
 			const session = ctx.sessions.list.getSnapshot().byId[topicId];
 			const sourceId = session?.parentId;
@@ -2334,7 +2692,7 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 			}
 			const input = ctx.conversation.input.for(binding.ctx);
 			const title = rowOf(sourceId, topicId)?.title.trim() || session?.title?.trim() || t("topic.untitled");
-			const ok = input.insertQuote(require_entries.attributedQuote(title, clean, /* @__PURE__ */ new Date()));
+			const ok = input.insertQuote(require_model$1.attributedQuote(title, clean, /* @__PURE__ */ new Date()));
 			if (held !== void 0) {
 				if (ok) releaseWhenShared(ctx, held);
 				else held.release();
@@ -2418,7 +2776,7 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 			return true;
 		},
 		presets() {
-			return require_entries.readPresets(config.presets?.get()) ?? defaults();
+			return require_model$1.readPresets(config.presets?.get()) ?? defaults();
 		}
 	};
 }
@@ -2449,7 +2807,7 @@ const workspaceStore = (0, _deepseek_ai_dsh_client_store.defineStore)({
 });
 let preparing;
 let ready;
-const load = () => preparing ??= require.async("./client.home-tab.js", { deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-drafts.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-profile.js","./client.client-profile-index.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"] }).then((module) => ready = module);
+const load = () => preparing ??= require.async("./client.home-tab.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-drafts.js","./client.client-ui-buttons.module.css.js","./client.shared-profile.js","./client.client-locale-loader.js","./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"] }).then((module) => ready = module);
 function preloadWorkspace() {
 	if (preparing === void 0) load().catch(() => {
 		preparing = void 0;
@@ -2513,7 +2871,7 @@ const MAX_QUOTE = 2e4;
 function useSessionFacts(props) {
 	const { sessionId, useSession, useSessions } = props;
 	const subagent = useSession((session) => session.subagent !== null);
-	const topic = useSessions((state) => require_entries.isTopicSession(state.byId[sessionId]));
+	const topic = useSessions((state) => require_model$1.isTopicSession(state.byId[sessionId]));
 	const side = useSessions((state) => state.byId[sessionId]?.origin === "side");
 	const parentId = useSessions((state) => state.byId[sessionId]?.parentId);
 	return {
@@ -2586,7 +2944,7 @@ function AskAction(props) {
 }
 function SendBackSelection(props) {
 	const { readText, clearSelection, dismiss, sendBack, sessionId, useSessions, t } = props;
-	if (!useSessions((state) => require_entries.isTopicSession(state.byId[sessionId]))) return null;
+	if (!useSessions((state) => require_model$1.isTopicSession(state.byId[sessionId]))) return null;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 		type: "button",
 		className: actions_module_css_default.pillAction,
@@ -2616,7 +2974,7 @@ function SourceAnchor({ sessionId, messageId, registerAnchor, children, t }) {
 			remove?.();
 			fade?.cancel();
 			if (node === null) return;
-			remove = registerAnchor(sessionId, messageId, () => {
+			remove = registerAnchor(sessionId, messageId, (reason) => {
 				node.scrollIntoView({
 					block: "center",
 					inline: "nearest",
@@ -2626,7 +2984,7 @@ function SourceAnchor({ sessionId, messageId, registerAnchor, children, t }) {
 				const status = label.current;
 				if (status === null) return;
 				fade?.cancel();
-				status.textContent = t(user ? "source.question" : "source.answer");
+				status.textContent = t(reason ? "source.reason" : user ? "source.question" : "source.answer");
 				const reduced = node.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches === true;
 				fade = status.animate([
 					{ opacity: 1 },
@@ -2668,7 +3026,7 @@ function ReplyAction(props) {
 	const enabled = props.useEntries((value) => require_entries.entryEnabled(value, "reply"));
 	if (!facts.visible) return null;
 	const text = () => {
-		const found = require_entries.replyText(nodes.values(), messageId);
+		const found = require_model$1.replyText(nodes.values(), messageId);
 		if (found === void 0) notify(t("notice.noReply"));
 		return found?.slice(0, MAX_QUOTE);
 	};
@@ -2710,7 +3068,7 @@ function ReplyAction(props) {
 }
 function HeaderButton({ sessionId, useSession, useSessions, useEntries, useDocumentPortal, openHome, t }) {
 	const subagent = useSession((session) => session.subagent !== null);
-	const topic = useSessions((state) => require_entries.isTopicSession(state.byId[sessionId]));
+	const topic = useSessions((state) => require_model$1.isTopicSession(state.byId[sessionId]));
 	const portal = useDocumentPortal();
 	const enabled = useEntries((value) => require_entries.entryEnabled(value, "header"));
 	if (subagent || topic || !enabled) return null;
@@ -2751,14 +3109,14 @@ function sourceLinks(ctx, t) {
 				if (anchors.get(address) === reveal) anchors.delete(address);
 			};
 		},
-		async jump(sourceId, quote, nodes) {
+		async jump(sourceId, quote, reason = false) {
 			const binding = ctx.sessions.binding(sourceId);
 			const unavailable = () => {
 				ctx.contextMenus.notify(t("notice.missingMessage"), false);
 			};
 			if (ctx.sidebarRight.mounted.getSnapshot() !== sourceId || binding === void 0) return unavailable();
 			const find = () => {
-				const id = quote.messageId ?? (quote.seq === void 0 ? void 0 : require_entries.messageAt(nodes.values(), quote.seq));
+				const id = quote.messageId ?? (quote.seq === void 0 ? void 0 : require_model$1.messageAt(ctx.uiConversation.binding(binding).target("chat").getSnapshot()?.nodes.values() ?? [], quote.seq));
 				return id === void 0 ? void 0 : anchors.get(key(sourceId, id));
 			};
 			if (find() === void 0 && quote.seq !== void 0) try {
@@ -2771,167 +3129,11 @@ function sourceLinks(ctx, t) {
 			requestAnimationFrame(() => {
 				const reveal = find();
 				if (reveal === void 0 || ctx.sidebarRight.mounted.getSnapshot() !== sourceId) unavailable();
-				else reveal();
+				else reveal(reason);
 			});
 		}
 	};
 }
-
-//#endregion
-//#region src/client/migration/locale.ts
-const migrationEn = {
-	"migration.offer": "Copy earlier Topics, boards and documents.",
-	"migration.title": "Earlier Citer data",
-	"migration.dismiss": "Dismiss. Conversion stays available in Citer settings.",
-	"migration.dismissFailed": "Could not dismiss the notice. Try again.",
-	"migration.reportFailed": "Could not load the conversion report.",
-	"migration.complete": "Conversion complete",
-	"migration.unconverted": "Items not converted: {count}",
-	"migration.hint": "Original files stay unchanged. Retrying skips items already copied.",
-	"migration.retryIssues": "Retry conversion",
-	"migration.again": "Check and convert",
-	"migration.invalidTopic": "Invalid Topic metadata, owner or session layout",
-	"migration.invalidDocument": "Invalid document metadata or content size",
-	"migration.invalidReport": "Unreadable migration report",
-	"migration.start": "Start conversion",
-	"migration.search": "Looking for earlier Citer data…",
-	"migration.progress": "Converting {index} of {total}",
-	"migration.stop": "Stop",
-	"migration.retry": "Continue conversion",
-	"migration.paused": "Conversion stopped. You can continue.",
-	"migration.done": "Copied {copied} · Already copied {already} · Needs attention {skipped}",
-	"migration.warning.draft": "Topic copied. The earlier draft, its references or its files could not be fully restored.",
-	"migration.warning.citation": "Topic copied. The selected passage could not be located in the document.",
-	"migration.warning.document": "Topic copied. The linked document was unavailable.",
-	"migration.failed": "Conversion stopped. Check the data folder and try again.",
-	"migration.draft": "Restore draft text",
-	"migration.draftFailed": "Could not restore the draft. Check the composer.",
-	"migration.open": "Open earlier citation"
-};
-const migrationZh = {
-	"migration.offer": "复制旧版 Topic、黑板和文档",
-	"migration.title": "旧版 Citer 数据",
-	"migration.dismiss": "关闭提示，仍可在 Citer 设置中转换",
-	"migration.dismissFailed": "未能关闭提示，请重试。",
-	"migration.reportFailed": "未能读取转换记录。",
-	"migration.complete": "转换完成",
-	"migration.unconverted": "有 {count} 项未能转换",
-	"migration.hint": "原文件不会改动。重试会跳过已转换的项目。",
-	"migration.retryIssues": "重试转换",
-	"migration.again": "检查并转换",
-	"migration.invalidTopic": "Topic 元数据、所属会话或会话目录结构无效",
-	"migration.invalidDocument": "文档元数据或内容大小无效",
-	"migration.invalidReport": "无法读取转换记录",
-	"migration.start": "开始转换",
-	"migration.search": "正在查找旧版 Citer 数据…",
-	"migration.progress": "正在转换 {index} / {total}",
-	"migration.stop": "停止",
-	"migration.retry": "继续转换",
-	"migration.paused": "转换已停止，可继续。",
-	"migration.done": "已转换 {copied} 项 · 此前已转换 {already} 项 · 需检查 {skipped} 项",
-	"migration.warning.draft": "Topic 已转换，旧草稿、引用或附件未能完整恢复。",
-	"migration.warning.citation": "Topic 已转换，未能在文档中定位原引用。",
-	"migration.warning.document": "Topic 已转换，原先关联的文档不可用。",
-	"migration.failed": "转换中断。请检查数据目录后重试。",
-	"migration.draft": "恢复草稿文本",
-	"migration.draftFailed": "未能恢复草稿，请检查输入框。",
-	"migration.open": "打开旧版引用"
-};
-
-//#endregion
-//#region src/client/profile/locale.ts
-const profileEn = {
-	"profile.title": "My profile",
-	"profile.first": "How would you like Citer to explain things?",
-	"profile.focus": "Teaching style",
-	"profile.engineering": "Engineering",
-	"profile.learning": "Learning",
-	"profile.balanced": "Balanced",
-	"profile.engineeringHint": "Answer first. Skip the basics.",
-	"profile.learningHint": "Start from scratch. Ask as we go.",
-	"profile.balancedHint": "Adapt to the question.",
-	"profile.background": "Add background (optional)",
-	"profile.example": "e.g. I write Python and am learning statistics.",
-	"profile.skip": "Skip",
-	"profile.save": "Save",
-	"profile.saved": "Saved",
-	"profile.close": "Close",
-	"profile.about": "Topics share this profile. Citer can update learning notes during a turn you start. Your preferences apply with your next message.",
-	"profile.privacy": "Your background goes to the model with each Topic. Leave out secrets.",
-	"profile.notes": "Subjects",
-	"profile.count": "{count} points",
-	"profile.single": "1 point",
-	"profile.back": "Back to profile",
-	"profile.edit": "Edit",
-	"profile.removeSubject": "Delete subject",
-	"profile.knows": "Understood",
-	"profile.unsure": "Still unclear",
-	"profile.prefers": "Preferences",
-	"profile.empty": "No points yet.",
-	"profile.nearLimit": "Nearly full · {used} / {limit} bytes",
-	"profile.answers": "Pending answers",
-	"profile.answerHint": "These answers go with your next message in that Topic. Delete them to cancel.",
-	"profile.delete": "Delete",
-	"profile.confirm": "Confirm deletion",
-	"profile.retained": "Deleting does not remove information already sent in a Topic.",
-	"profile.cancel": "Cancel",
-	"profile.reset": "Delete profile and focus",
-	"profile.error": "Could not save. Check the size and remove any secrets. Reopen to load newer edits.",
-	"profile.loadError": "Could not open your profile.",
-	"profile.retry": "Retry",
-	"profile.vault": "Obsidian vault",
-	"profile.vaultHint": "Optional and read-only. The model can search these notes. Excerpts it reads are sent to your model provider.",
-	"profile.path": "Absolute vault folder path",
-	"profile.detected": "Choose a detected vault",
-	"profile.disconnect": "Disconnect",
-	"profile.vaultError": "Enter an absolute folder path and try saving again."
-};
-const profileZh = {
-	"profile.title": "我的档案",
-	"profile.first": "你希望 Citer 怎么讲？",
-	"profile.focus": "讲解方式",
-	"profile.engineering": "工程",
-	"profile.learning": "学习",
-	"profile.balanced": "均衡",
-	"profile.engineeringHint": "我有基础，先给结论，少提问",
-	"profile.learningHint": "从头讲起，边讲边问我",
-	"profile.balancedHint": "看问题调整",
-	"profile.background": "补充背景（可选）",
-	"profile.example": "例如：我会写 Python，正在学统计学。",
-	"profile.skip": "跳过",
-	"profile.save": "保存",
-	"profile.saved": "已保存",
-	"profile.close": "关闭",
-	"profile.about": "所有 Topic 共享这份档案。Citer 可在你发起的对话中更新学科笔记。偏好更改从下一条消息起生效。",
-	"profile.privacy": "背景会随 Topic 发给模型，请勿填写敏感信息。",
-	"profile.notes": "学科笔记",
-	"profile.count": "{count} 个知识点",
-	"profile.single": "1 个知识点",
-	"profile.back": "返回档案",
-	"profile.edit": "编辑",
-	"profile.removeSubject": "删除学科",
-	"profile.knows": "已掌握",
-	"profile.unsure": "仍困惑",
-	"profile.prefers": "偏好",
-	"profile.empty": "还没有知识点。",
-	"profile.nearLimit": "接近上限 · {used} / {limit} 字节",
-	"profile.answers": "待提交的回答",
-	"profile.answerHint": "回答会随你在该 Topic 的下一条消息发给模型，删除即可取消。",
-	"profile.delete": "删除",
-	"profile.confirm": "确认删除",
-	"profile.retained": "删除不会清除已发送到 Topic 的历史内容。",
-	"profile.cancel": "取消",
-	"profile.reset": "删除背景和讲解方式",
-	"profile.error": "保存失败。请检查大小和敏感信息；如有其他修改，请重新打开。",
-	"profile.loadError": "无法打开档案。",
-	"profile.retry": "重试",
-	"profile.vault": "Obsidian 笔记库",
-	"profile.vaultHint": "选填，只读。模型可以搜索这个笔记库，读到的摘录会发送给模型提供商。",
-	"profile.path": "笔记库文件夹的绝对路径",
-	"profile.detected": "选择本机检测到的笔记库",
-	"profile.disconnect": "断开连接",
-	"profile.vaultError": "请输入文件夹的绝对路径后重新保存。"
-};
 
 //#endregion
 //#region src/client/i18n.ts
@@ -2975,6 +3177,39 @@ const en$1 = {
 	"topic.main": "Main conversation",
 	"source.answer": "You quoted this answer",
 	"source.question": "You quoted this message",
+	"source.reason": "Reason for this change",
+	"changes.explain": "Explain these changes",
+	"changes.recipient": "Start a new Topic and send the code to {model}.",
+	"changes.unknown": "Start a new Topic and send the code to its model.",
+	"changes.tooMany": "Over 1,500 changed lines. Select fewer files.",
+	"changes.excluded": "No code to explain: {reason}. Select other files.",
+	"changes.open": "Already explained · Open",
+	"changes.pick": "Select files",
+	"changes.start": "Start lecture",
+	"changes.again": "Explain again",
+	"changes.starting": "Starting…",
+	"changes.loading": "Loading files…",
+	"changes.title": "Changes in turn {turn}",
+	"changes.selected": "Files selected: {selected} of {total}",
+	"changes.send": "Send the selected changes and excerpts from this turn to {model} in a new Topic. This uses tokens. The model can also read other code in this workspace to find what is affected.",
+	"changes.names": "Files you leave out are not explained. The list gives only their names and line counts.",
+	"changes.limitHint": "Up to 40 files and 1,500 changed lines. Large changes may be cut short.",
+	"changes.binary": "Binary",
+	"changes.oversized": "Too large",
+	"changes.protected": "Protected",
+	"changes.generated": "Generated",
+	"changes.unselected": "Not selected",
+	"changes.limit": "Over the limit",
+	"changes.unavailable": "Unavailable",
+	"changes.gone": "DSH no longer has this comparison, and the conversation log contains no recoverable file edits.",
+	"changes.changed": "The file list changed. Choose again.",
+	"changes.rebuilt": "Rebuilt from the conversation log. Changes made by shell commands are not included.",
+	"changes.nothing": "No code to explain. Files may be protected, binary, unselected or over the limit of 1,500 changed lines per lecture.",
+	"changes.model-unavailable": "The Topic model is unavailable.",
+	"changes.failed": "Could not start the lecture.",
+	"changes.manual": "Open Topic to send manually",
+	"changes.draft": "Explain the changes in this Topic using the saved code.",
+	"changes.uncertain": "No confirmation received. Retry to check the same request.",
 	"home.draft": "Draft",
 	"home.deletionPending": "Deletion incomplete",
 	"home.retry": "Retry",
@@ -2998,6 +3233,7 @@ const en$1 = {
 	"menu.delete": "Delete…",
 	"menu.board": "Open board",
 	"menu.boardLabel": "Board",
+	"notes.save": "Save to Obsidian",
 	"ask.button": "Ask Citer",
 	"ask.more": "More ways to ask Citer",
 	"ask.newTopic": "Ask in new Topic",
@@ -3035,94 +3271,26 @@ const en$1 = {
 	"dialog.deleteId": "Topic ID: {id}",
 	"dialog.deleteConfirm": "Delete",
 	"settings.title": "Citer",
-	"settings.topics": "Topics",
-	"settings.teaching": "Teaching",
 	"settings.changeStyle": "Change this anytime in Settings → Citer → Teaching.",
 	"settings.questions": "How often to ask me questions",
 	"settings.focus": "Use teaching style",
 	"settings.often": "Often",
 	"settings.few": "Rarely",
 	"settings.none": "Never",
-	"settings.lectureLength": "Lecture length",
-	"settings.lengthHint": "Longer lectures use more tokens.",
-	"settings.normal": "Standard",
-	"settings.short": "Short",
-	"settings.long": "Long",
-	"settings.askTarget": "Where to ask",
-	"settings.targetHint": "For Ask Citer and Explain in the main conversation.",
-	"settings.recent": "Latest Topic",
-	"settings.new": "New Topic",
-	"settings.placement": "Open the blackboard",
-	"settings.placementHint": "Uses a floating window when the sidebar is too narrow.",
-	"settings.auto": "Beside the Topic",
-	"settings.float": "Floating window",
-	"settings.entries": "Entry points",
-	"settings.wait": "Wait for me",
 	"settings.answersOne": "1 answer",
 	"settings.answersCount": "{count} answers",
-	"settings.graceHint": "Use 0 to release memory immediately. Keeping a Topic loaded makes it faster to reopen but uses more memory.",
-	"settings.entryTitle": "Show Citer in",
-	"settings.selection": "Text selection menu",
-	"settings.reply": "Explain under replies",
-	"settings.header": "Conversation header",
-	"settings.panel": "Topic list in the session panel",
-	"settings.file": "Read with Citer in file actions",
-	"settings.shortcutHint": "To change keyboard shortcuts, open Settings → Keyboard shortcuts and search for Citer.",
-	"settings.profile": "Profile",
 	"settings.profileUpdates": "Allow Citer to update my learning notes",
 	"settings.profileUpdatesHint": "Turning this off keeps your existing notes. You can still edit them yourself.",
-	"settings.more": "More",
-	"settings.inheritModel": "Use the main conversation’s model",
-	"settings.missingModel": "This model is unavailable. Your selection is saved until you choose another.",
-	"settings.invalidSeconds": "Enter zero or a positive number of seconds (up to 2,147,483.647).",
-	"settings.invalidName": "Enter a name with 1–40 characters.",
-	"settings.invalidPrompt": "Enter up to 2,000 characters.",
-	"settings.noCatalog": "Could not load the list of models.",
 	"starter.project": "What does this project do?",
 	"starter.concept": "Teach a concept on the blackboard",
 	"starter.library": "Open a PDF or notes",
 	"starter.projectDraft": "What does this project do? Explain its main parts and where to start reading.",
 	"starter.conceptDraft": "Use the blackboard to explain this concept: ",
-	"settings.model": "Default model",
-	"settings.modelHint": "Applies to new Topics only.",
-	"settings.readOnly": "Start new Topics read-only",
-	"settings.readOnlyHint": "Each Topic’s composer can still change its permission.",
 	"settings.followUps": "Suggested follow-ups",
-	"settings.followUpsHint": "Starting with your next message, Citer can suggest questions. Clicking one fills the draft without sending it.",
 	"settings.workspaceChanges": "Codebase changes",
-	"settings.workspaceChangesHint": "When you send a message, include the files changed since the last turn or their diffs. The model provider receives this information.",
 	"settings.files": "Files",
 	"settings.diffs": "Diffs",
-	"settings.presets": "Selection actions",
-	"settings.presetsHint": "Listed under Ask Citer. Draft only fills the Topic’s composer; Send asks the model at once.",
-	"settings.presetLabel": "Name",
-	"settings.presetPrompt": "Prompt",
-	"settings.presetDelivery": "Delivery of {label}",
-	"settings.deliveryDraft": "Draft",
-	"settings.deliverySend": "Send",
-	"settings.presetAdd": "Add action",
-	"settings.presetRemove": "Remove {label}",
-	"settings.presetNew": "New action",
-	"settings.board": "Blackboard",
-	"settings.autoOpen": "Open the board when a lecture starts",
-	"settings.captions": "Captions",
-	"settings.voice": "Voice narration",
-	"settings.voiceHint": "Speech is billed per character by the speech service.",
-	"settings.speed": "Playback speed",
-	"settings.timeout": "Continue after a question",
-	"settings.seconds": "{count} s",
 	"settings.off": "Off",
-	"settings.motion": "Board motion",
-	"settings.motionFull": "Full",
-	"settings.motionReduced": "Reduced",
-	"settings.teacher": "Teacher mode",
-	"settings.teacherMarkers": "Mark moments worth reviewing",
-	"settings.teacherHint": "Keep the Citer tab open to mark new evidence. Runs locally and never calls the model.",
-	"settings.advanced": "Advanced",
-	"settings.grace": "Keep a closed Topic loaded (seconds)",
-	"settings.loading": "Loading settings…",
-	"settings.unavailable": "Settings are unavailable while Citer’s Host part is not running.",
-	"settings.readOnlyDocument": "These settings are managed elsewhere and cannot be changed here.",
 	"settings.saveFailed": "Could not save: {message}",
 	"preset.explain": "Explain",
 	"preset.explainPrompt": "Explain this passage.",
@@ -3130,8 +3298,9 @@ const en$1 = {
 	"preset.examplePrompt": "Give a concrete example of this.",
 	"preset.check": "Check it",
 	"preset.checkPrompt": "Is this correct? Check it against the conversation.",
-	...profileEn,
-	...migrationEn
+	"profile.title": "My profile",
+	"profile.loadError": "Could not open your profile.",
+	"profile.retry": "Retry"
 };
 const zh$1 = {
 	"home.title": "Citer",
@@ -3172,6 +3341,39 @@ const zh$1 = {
 	"topic.main": "主对话",
 	"source.answer": "你引用的回答",
 	"source.question": "你引用的提问",
+	"source.reason": "这次改动的原因",
+	"changes.explain": "讲讲这次改动",
+	"changes.recipient": "在新 Topic 里讲解，代码会发给 {model}。",
+	"changes.unknown": "在新 Topic 里讲解，代码会发给该 Topic 的模型。",
+	"changes.tooMany": "改动超过 1,500 行，请选择更少的文件。",
+	"changes.excluded": "没有可讲的代码：{reason}。请选择其他文件。",
+	"changes.open": "讲过这次改动 · 打开",
+	"changes.pick": "选择文件",
+	"changes.start": "开始讲解",
+	"changes.again": "重新讲",
+	"changes.starting": "正在开讲…",
+	"changes.loading": "正在读取文件清单…",
+	"changes.title": "讲讲第 {turn} 轮改动",
+	"changes.selected": "已选 {selected} / {total} 个文件",
+	"changes.send": "将在新 Topic 中把选中的改动和本轮对话摘录发送给 {model}，消耗 token。模型还能只读查看工作区里的其他代码，用来找出受影响的地方。",
+	"changes.names": "没勾选的文件不讲，清单里只写文件名和增删行数。",
+	"changes.limitHint": "最多包含 40 个文件、1,500 行改动。内容过长会截断。",
+	"changes.binary": "二进制",
+	"changes.oversized": "文件过大",
+	"changes.protected": "受保护",
+	"changes.generated": "自动生成",
+	"changes.unselected": "未选择",
+	"changes.limit": "超出上限",
+	"changes.unavailable": "不可用",
+	"changes.gone": "DSH 已不再保留这次对比，对话记录中也没有能还原的文件改动。",
+	"changes.changed": "文件列表变了，请重新选择。",
+	"changes.rebuilt": "按对话记录还原，不含命令行做的改动。",
+	"changes.nothing": "没有可讲的代码。文件可能受保护、是二进制文件、未选中或超出每次 1,500 行改动的上限。",
+	"changes.model-unavailable": "当前 Topic 的模型不可用。",
+	"changes.failed": "未能开始讲解。",
+	"changes.manual": "打开 Topic 手动发送",
+	"changes.draft": "请用这个 Topic 保存的代码讲讲这次改动。",
+	"changes.uncertain": "没有收到确认。重试会核对同一次请求。",
 	"home.draft": "草稿",
 	"home.deletionPending": "删除未完成",
 	"home.retry": "重试",
@@ -3195,6 +3397,7 @@ const zh$1 = {
 	"menu.delete": "删除…",
 	"menu.board": "打开黑板",
 	"menu.boardLabel": "黑板",
+	"notes.save": "存进 Obsidian",
 	"ask.button": "问 Citer",
 	"ask.more": "更多提问方式",
 	"ask.newTopic": "在新 Topic 中提问",
@@ -3232,94 +3435,26 @@ const zh$1 = {
 	"dialog.deleteId": "Topic ID：{id}",
 	"dialog.deleteConfirm": "删除",
 	"settings.title": "Citer",
-	"settings.topics": "Topic",
-	"settings.teaching": "讲解",
 	"settings.changeStyle": "以后可以在「设置 → Citer → 讲解」中修改。",
 	"settings.questions": "提问频率",
 	"settings.focus": "跟随讲解方式",
 	"settings.often": "经常",
 	"settings.few": "偶尔",
 	"settings.none": "不提问",
-	"settings.lectureLength": "讲解篇幅",
-	"settings.lengthHint": "讲得越详细，消耗的 token 越多。",
-	"settings.normal": "适中",
-	"settings.short": "简短",
-	"settings.long": "详细",
-	"settings.askTarget": "提问去向",
-	"settings.targetHint": "适用于主对话中的“问 Citer”和“讲解”。",
-	"settings.recent": "最近的 Topic",
-	"settings.new": "新 Topic",
-	"settings.placement": "黑板打开方式",
-	"settings.placementHint": "侧栏太窄时改用悬浮窗。",
-	"settings.auto": "并排",
-	"settings.float": "悬浮窗",
-	"settings.entries": "入口",
-	"settings.wait": "一直等我",
 	"settings.answersOne": "1 个回答",
 	"settings.answersCount": "{count} 个回答",
-	"settings.graceHint": "0 表示关闭后立即释放。留一段时间，再次打开会更快，但多占内存。",
-	"settings.entryTitle": "显示 Citer 入口",
-	"settings.selection": "选中文字后的“问 Citer”",
-	"settings.reply": "回答下方的“讲解”",
-	"settings.header": "会话标题栏按钮",
-	"settings.panel": "会话面板中的 Topic 列表",
-	"settings.file": "文件操作中的“用 Citer 阅读”",
-	"settings.shortcutHint": "要修改快捷键，请在「设置 → 快捷键」中搜索 Citer。",
-	"settings.profile": "档案",
 	"settings.profileUpdates": "允许 Citer 更新学习笔记",
 	"settings.profileUpdatesHint": "关闭后保留已有笔记，你仍可以自己编辑。",
-	"settings.more": "更多",
-	"settings.inheritModel": "跟随主对话的模型",
-	"settings.missingModel": "这个模型暂时不可用。选择其他模型前，会保留当前设置。",
-	"settings.invalidSeconds": "请输入 0 或更大的秒数（最多 2,147,483.647）。",
-	"settings.invalidName": "请输入 1 至 40 个字符的名称。",
-	"settings.invalidPrompt": "提示词不能超过 2,000 个字符。",
-	"settings.noCatalog": "无法加载模型列表。",
 	"starter.project": "讲讲这个项目是做什么的",
 	"starter.concept": "用黑板讲一个概念",
 	"starter.library": "打开一份 PDF 或笔记",
 	"starter.projectDraft": "请介绍这个项目的用途、主要组成部分，以及从哪里开始阅读。",
 	"starter.conceptDraft": "请用黑板讲解这个概念：",
-	"settings.model": "默认模型",
-	"settings.modelHint": "仅影响之后新建的 Topic。",
-	"settings.readOnly": "新 Topic 默认只读",
-	"settings.readOnlyHint": "每个 Topic 仍可在输入框中切换权限。",
 	"settings.followUps": "建议追问",
-	"settings.followUpsHint": "从下一条消息起，Citer 可以在回答末尾建议追问。点击问题只填入草稿，不发送。",
 	"settings.workspaceChanges": "代码库感知",
-	"settings.workspaceChangesHint": "发送消息时，将自上一轮以来变动的文件清单或逐行改动发给模型服务商。",
 	"settings.files": "文件清单",
 	"settings.diffs": "逐行改动",
-	"settings.presets": "选区动作",
-	"settings.presetsHint": "显示在“问 Citer”菜单中。“草稿”只填入 Topic 输入框；“发送”会立即询问模型。",
-	"settings.presetLabel": "名称",
-	"settings.presetPrompt": "提示词",
-	"settings.presetDelivery": "“{label}”的发送方式",
-	"settings.deliveryDraft": "草稿",
-	"settings.deliverySend": "发送",
-	"settings.presetAdd": "添加动作",
-	"settings.presetRemove": "删除“{label}”",
-	"settings.presetNew": "新动作",
-	"settings.board": "黑板",
-	"settings.autoOpen": "开讲时自动打开黑板",
-	"settings.captions": "字幕",
-	"settings.voice": "语音旁白",
-	"settings.voiceHint": "语音由语音服务按字数计费。",
-	"settings.speed": "播放速度",
-	"settings.timeout": "提问后自动继续",
-	"settings.seconds": "{count} 秒",
 	"settings.off": "关闭",
-	"settings.motion": "黑板动效",
-	"settings.motionFull": "完整",
-	"settings.motionReduced": "减少",
-	"settings.teacher": "教师模式",
-	"settings.teacherMarkers": "标出值得回顾的时刻",
-	"settings.teacherHint": "保持 Citer 标签页打开，才会标出新证据。只在本地运行，从不调用模型。",
-	"settings.advanced": "高级",
-	"settings.grace": "关闭后 Topic 保持加载（秒）",
-	"settings.loading": "正在加载设置…",
-	"settings.unavailable": "Citer 的 Host 部分未运行时无法修改设置。",
-	"settings.readOnlyDocument": "这些设置由其他位置管理，无法在此修改。",
 	"settings.saveFailed": "无法保存：{message}",
 	"preset.explain": "讲解",
 	"preset.explainPrompt": "请讲解这段内容。",
@@ -3327,8 +3462,9 @@ const zh$1 = {
 	"preset.examplePrompt": "请为这段内容举一个具体的例子。",
 	"preset.check": "帮我核对",
 	"preset.checkPrompt": "这段内容对吗？请对照对话核对。",
-	...profileZh,
-	...migrationZh
+	"profile.title": "我的档案",
+	"profile.loadError": "无法打开档案。",
+	"profile.retry": "重试"
 };
 const DICTIONARIES = {
 	en: en$1,
@@ -3650,11 +3786,18 @@ var Conversion = class {
 
 //#endregion
 //#region src/client/migration/index.tsx
-const Card = (0, react.lazy)(() => require.async("./client.views.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] }).then((module) => ({ default: module.Card })));
-const Report = (0, react.lazy)(() => require.async("./client.views.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] }).then((module) => ({ default: module.Report })));
-const Notice = (0, react.lazy)(() => require.async("./client.views.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] }).then((module) => ({ default: module.Notice })));
 function registerMigration(ctx, host, reader) {
-	const t = ctx.locale.bind(LOCALE_NAMESPACE);
+	const register = require_profile.lazyLocale(ctx, "citeciterMigration");
+	let translate;
+	const t = (key, params) => translate(key, params);
+	const views = async () => {
+		const module = await require.async("./client.views.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] });
+		translate = register(module.dictionaries);
+		return module;
+	};
+	const Card = (0, react.lazy)(() => views().then((module) => ({ default: module.Card })));
+	const Report = (0, react.lazy)(() => views().then((module) => ({ default: module.Report })));
+	const Notice = (0, react.lazy)(() => views().then((module) => ({ default: module.Notice })));
 	const service = ctx.remote.citeciter;
 	const listeners = /* @__PURE__ */ new Set();
 	const changed = () => {
@@ -3713,9 +3856,48 @@ function registerMigration(ctx, host, reader) {
 }
 
 //#endregion
+//#region src/client/notes/index.tsx
+function registerNotes(ctx, config) {
+	const t = ctx.locale.bind("citeciter");
+	const register = require_profile.lazyLocale(ctx, "citeciterNotes");
+	const enabled = () => config.notesEnabled?.get() === true && !!config.obsidianVault?.get();
+	const subscribe = (changed) => {
+		const off = [config.notesEnabled, config.obsidianVault].map((field) => field?.subscribe(changed));
+		return () => {
+			for (const stop of off) stop?.();
+		};
+	};
+	const create = () => require.async("./client.save.js").then((module) => module.createNotes(ctx, register(module.dictionaries), enabled));
+	let instance;
+	const load = () => instance ??= create();
+	const Button = (0, react.lazy)(async () => ({ default: (await load()).Button }));
+	ctx.effect(() => ctx.contextMenus.register({
+		id: "citeciter.notes",
+		target: "citeciterTopic",
+		order: -2,
+		resolve: (topic) => enabled() && (topic.surface === "workspace" || topic.surface === "separate") ? [{
+			id: "citeciter.saveNote",
+			label: t("notes.save"),
+			run: () => {
+				load().then((client) => client.start(topic.topicId, true)).catch((error) => {
+					instance = void 0;
+					ctx.contextMenus.notify(t("notice.actionFailed", { message: String(error) }), false);
+				});
+			}
+		}] : []
+	}), "citeciter: save a note");
+	return function SaveNote({ topicId }) {
+		return (0, react.useSyncExternalStore)(subscribe, enabled) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+			fallback: null,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, { topicId })
+		}) : null;
+	};
+}
+
+//#endregion
 //#region src/client/reader/index.tsx
 const prefix = `dsh-resource://${require_addresses.RESOURCE_PROTOCOL}/doc/`;
-const id = "@kirkchinese/dsh-citeciter/reader";
+const id$1 = "@kirkchinese/dsh-citeciter/reader";
 function readerTitleKey(address) {
 	return address === prefix + "library" ? "home.library" : "reader.title";
 }
@@ -3787,14 +3969,14 @@ function registerReader(ctx, host) {
 		};
 	}), "citeciter: document resources");
 	ctx.effect(() => ctx.sidebarRightTabs.register({
-		id,
+		id: id$1,
 		kind: require_addresses.DOC_TAB_KIND,
 		patterns: [`${prefix}**`],
 		title: (address) => titles.getTitle(address) ?? t(readerTitleKey(address))
 	}), "citeciter: reader tab type");
 	ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({
 		name: "sidebar.right.pane.tab.title",
-		key: id,
+		key: id$1,
 		locale: LOCALE_NAMESPACE,
 		inject: () => titles
 	}, ReaderTitle));
@@ -3802,6 +3984,8 @@ function registerReader(ctx, host) {
 		entry,
 		isTopic: host.isTopicSession,
 		setTitle: titles.setTitle,
+		modelGroups: host.modelGroups,
+		openFile: host.openFile,
 		route(sourceId, address) {
 			const workspace = workspaces.get(address);
 			if (workspace?.sourceId === sourceId) return {
@@ -3828,7 +4012,7 @@ function registerReader(ctx, host) {
 		disposed = true;
 	}, "citeciter: reader lifetime");
 	const load = async () => {
-		const surface = await require.async("./client.surface.js", { deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-streams.js","./client.client-ui-buttons.module.css.js"] });
+		const surface = await require.async("./client.surface.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-streams.js","./client.client-ui-buttons.module.css.js"] });
 		if (disposed) throw new Error("Reader was unloaded");
 		ctx.effect(() => ctx.locale.register("citeciterReader", surface.dictionaries), "citeciter: reader dictionary");
 		return {
@@ -3869,7 +4053,7 @@ function registerReader(ctx, host) {
 	}
 	ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({
 		name: "sidebar.right.pane.tab",
-		key: id,
+		key: id$1,
 		locale: LOCALE_NAMESPACE,
 		inject: () => injected
 	}, ReaderTab));
@@ -3923,6 +4107,9 @@ const screenState = zod.z.enum([
 	"expired"
 ]);
 const screenOptions = zod.z.strictObject({
+	codeView: zod.z.enum(["board", "editor"]).optional(),
+	dark: zod.z.boolean().optional(),
+	title: zod.z.string().max(200).optional(),
 	language: zod.z.enum(["zh", "en"]),
 	captions: zod.z.boolean(),
 	speed: zod.z.number().min(.5).max(2),
@@ -3944,9 +4131,18 @@ const screenOptions = zod.z.strictObject({
 		]).optional()
 	}).optional()
 });
+const overviewPreview = zod.z.strictObject({
+	callId,
+	title: zod.z.string().min(1).max(120),
+	before: zod.z.string().min(1).max(300),
+	after: zod.z.string().min(1).max(300),
+	plan: zod.z.array(zod.z.string().min(1).max(120)).min(1).max(50)
+});
 const lectureFrame = zod.z.discriminatedUnion("type", [
 	zod.z.strictObject({
 		type: zod.z.literal("baseline"),
+		material: require_code.codeMaterialSchema.optional(),
+		preview: overviewPreview.optional(),
 		calls: zod.z.array(feedCall).max(2e3),
 		legacy: zod.z.array(legacyCall).max(2e3),
 		live: zod.z.array(liveBeat).max(24),
@@ -3957,6 +4153,14 @@ const lectureFrame = zod.z.discriminatedUnion("type", [
 	zod.z.strictObject({
 		type: zod.z.literal("screen"),
 		screen: screenState
+	}),
+	zod.z.strictObject({
+		type: zod.z.literal("material"),
+		material: require_code.codeMaterialSchema
+	}),
+	zod.z.strictObject({
+		type: zod.z.literal("preview"),
+		preview: overviewPreview
 	}),
 	zod.z.strictObject({
 		type: zod.z.literal("speaker"),
@@ -4107,14 +4311,17 @@ const BOARD_TOOLS = {
 function boardClient(ctx) {
 	let writeVoice;
 	let writeSpeed;
+	let writeView;
 	ctx.inject(["configForms"], (scope) => {
 		const form = scope.configForms.get("citeciter");
 		scope.effect(() => {
 			writeVoice = (on) => form.set("boardVoice", on);
 			writeSpeed = (rate) => form.set("boardSpeed", rate);
+			writeView = (view) => form.set("codeView", view);
 			return () => {
 				writeVoice = void 0;
 				writeSpeed = void 0;
+				writeView = void 0;
 			};
 		}, "citeciter: voice setting");
 	});
@@ -4125,6 +4332,15 @@ function boardClient(ctx) {
 			return result.value.url;
 		},
 		positions: /* @__PURE__ */ new Map(),
+		codeView: (view) => writeView?.(view) ?? Promise.resolve(false),
+		async file(topicId, file, signal) {
+			const result = await ctx.remote.citeciter.codeFile({
+				topicId,
+				file
+			}, signal);
+			if (!result.ok) throw new Error(result.error.message);
+			return result.value;
+		},
 		played: /* @__PURE__ */ new Map(),
 		voice: (on) => writeVoice?.(on) ?? Promise.resolve(false),
 		speed: (rate) => writeSpeed?.(rate) ?? Promise.resolve(false),
@@ -4184,183 +4400,31 @@ function readableFloatRect(viewport, columnLeft) {
 //#region src/client/board/locale.ts
 const en = {
 	title: "Board",
-	language: "en",
-	openScreen: "Open in browser",
-	closeScreen: "Stop sharing",
-	launching: "Waiting for the browser…",
-	launchFailed: "The browser did not connect. Allow pop-ups and make sure DSH is on this computer, not on another machine or behind a tunnel.",
-	reloading: "Browser disconnected. Reload within 30 seconds to resume.",
-	watching: "This board is open in your browser.",
-	listening: "This board is open in your browser with narration.",
-	inBrowser: "Narration is in your browser. Click to play here.",
-	voiceInDSH: "Enable narration in DSH first, then click the speaker here to take over.",
-	answerInDSH: "Answer in DSH. This window is for viewing only.",
-	captions: "Captions",
-	full: "Fullscreen",
-	exitFull: "Exit fullscreen",
-	replaced: "This board was opened in another browser window.",
-	disconnected: "Disconnected from DSH. Reload within 30 seconds, or reopen the board from DSH.",
-	closed: "This view was closed. Open the board in DSH and choose “Open in browser” again.",
 	titleOf: "Board · {title}",
 	loading: "Preparing the board…",
 	failed: "The board could not open: {message}",
-	empty: "No lecture yet. Ask Citer to explain something on the board.",
-	play: "Play",
-	pause: "Pause",
-	expand: "Open a larger floating board",
-	teacher: "Waiting for the next step…",
-	billing: "Speech synthesis is billed by character. Enable it for all boards?",
-	enable: "Enable",
-	cancel: "Cancel",
-	dismiss: "Dismiss notice",
-	renderFailed: "Could not draw the board. Reopen it to try again. {message}",
-	mute: "Turn off narration",
-	otherWindow: "Audio is playing in another window. Click to play here.",
-	takeVoice: "Play audio in this window",
-	unmute: "Turn on narration",
-	preparing: "Preparing narration…",
-	retry: "Retry",
-	unlock: "Allow sound",
-	voiceBlocked: "The browser paused audio. Click to allow narration.",
-	voiceTimeout: "speech synthesis timed out",
-	voiceInvalid: "the provider returned incomplete audio",
-	voiceSaveFailed: "Could not save the narration setting. Try again.",
-	previous: "Previous step",
-	next: "Next step",
-	continue: "Continue",
-	replay: "Replay",
-	seek: "Lecture position",
-	speed: "Speed",
-	speedFailed: "Could not save the playback speed. Try again.",
-	outline: "Lecture outline",
 	untitled: "Board",
-	step: "Step {number}",
-	ask: "Ask about this moment",
-	asked: "The moment is quoted in the Topic composer.",
-	askFailed: "The quote could not be placed in the Topic composer.",
-	writing: "Writing…",
-	held: "A step was rejected; the teacher will rewrite it.",
-	ended: "End of lecture",
-	check: "Question",
-	answer: "Answer: {answer}.",
-	answerLabel: "Your answer",
-	answerPlaceholder: "Optional answer for your learning profile",
-	answerFailed: "Your answer could not be saved.",
-	reply: "Answer",
-	think: "Continue when ready",
-	countdown: "Continues in {seconds}s",
-	frozen: "Paused · {seconds}s left",
-	correct: "Correct.",
-	wrong: "Not quite.",
-	hint: "Hint: {hint}",
-	voiceFailed: "Narration voice is unavailable, so the lecture plays silently: {message}",
-	quoteLabel: "Board {time}",
-	quoteTitle: "Board · {scene}",
-	quoteDetail: "Step {beat} · {time}",
 	card: "Board lecture",
 	cardWriting: "Writing on the board…",
 	cardSteps: "{scene} · {count} steps",
 	cardPartial: "{scene} · {accepted} of {total} steps",
 	cardFailed: "Rejected: {message}",
 	cardStopped: "Stopped",
-	cardPlay: "Play on the board",
-	legacy: "Earlier board",
-	classMode: "Class mode",
-	classModeExit: "Leave class mode",
-	voiceNoService: "this DSH has no speech synthesis (the Read Aloud bundle provides it)",
-	voiceSignIn: "speech synthesis needs a DeepSeek sign-in or API key",
-	voiceQuota: "the speech service is rate-limited or out of quota",
-	voiceOff: "voice narration is off in Citer settings"
+	cardPlay: "Play on the board"
 };
 const zh = {
 	title: "黑板",
-	language: "zh",
-	openScreen: "在浏览器中打开",
-	closeScreen: "停止共享",
-	launching: "正在等待浏览器连接…",
-	launchFailed: "浏览器未连接。请允许弹出窗口，并确认 DSH 运行在本机，没有通过隧道连接其他电脑。",
-	reloading: "浏览器已断开，30 秒内刷新浏览器页面可恢复。",
-	watching: "黑板已在浏览器中打开。",
-	listening: "黑板已在浏览器中打开，声音在浏览器播放。",
-	inBrowser: "声音在浏览器播放，点击切换到这里",
-	voiceInDSH: "请先在 DSH 开启语音旁白，再点击这里的扬声器接管声音。",
-	answerInDSH: "这里仅供观看，请在 DSH 中作答。",
-	captions: "字幕",
-	full: "全屏",
-	exitFull: "退出全屏",
-	replaced: "黑板已在另一个浏览器窗口中打开。",
-	disconnected: "与 DSH 的连接已断开。请在 30 秒内刷新，或从 DSH 重新打开。",
-	closed: "此页面已关闭。请回到 DSH 的黑板，重新选择“在浏览器中打开”。",
 	titleOf: "黑板 · {title}",
 	loading: "正在准备黑板…",
 	failed: "黑板无法打开：{message}",
-	empty: "还没有板书。可以请 Citer 用黑板讲解。",
-	play: "播放",
-	pause: "暂停",
-	expand: "在悬浮窗中放大黑板",
-	teacher: "正在等老师写下一步…",
-	billing: "语音合成按字数计费。为所有黑板开启语音旁白？",
-	enable: "开启",
-	cancel: "取消",
-	dismiss: "关闭提示",
-	renderFailed: "板书绘制失败，请重开黑板后再试。{message}",
-	mute: "关闭语音旁白",
-	otherWindow: "正在另一个窗口播放声音，点击切换到这里",
-	takeVoice: "在这个窗口播放声音",
-	unmute: "开启语音旁白",
-	preparing: "正在准备语音…",
-	retry: "重试",
-	unlock: "允许播放",
-	voiceBlocked: "浏览器暂停了声音，点击后可播放语音旁白。",
-	voiceTimeout: "语音合成超时",
-	voiceInvalid: "语音服务返回的音频不完整",
-	voiceSaveFailed: "语音设置保存失败，请重试。",
-	previous: "上一步",
-	next: "下一步",
-	continue: "继续",
-	replay: "重播",
-	seek: "讲解进度",
-	speed: "速度",
-	speedFailed: "未能保存播放速度，请重试。",
-	outline: "讲解提纲",
 	untitled: "板书",
-	step: "第 {number} 步",
-	ask: "就此刻提问",
-	asked: "已把此刻放入 Topic 输入框。",
-	askFailed: "无法把引用放入 Topic 输入框。",
-	writing: "正在板书…",
-	held: "有一步未通过检查，老师会重写。",
-	ended: "讲解结束",
-	check: "小问题",
-	answer: "答案是：{answer}。",
-	answerLabel: "你的回答",
-	answerPlaceholder: "可选，回答会记入学习档案",
-	answerFailed: "回答未能保存。",
-	reply: "回答",
-	think: "想好了再继续",
-	countdown: "{seconds} 秒后继续",
-	frozen: "已暂停 · 剩 {seconds} 秒",
-	correct: "答对了。",
-	wrong: "这次答错了。",
-	hint: "提示：{hint}",
-	voiceFailed: "讲解语音不可用，改为静音播放：{message}",
-	quoteLabel: "黑板 {time}",
-	quoteTitle: "黑板 · {scene}",
-	quoteDetail: "第 {beat} 步 · {time}",
 	card: "黑板讲解",
 	cardWriting: "正在板书…",
 	cardSteps: "{scene} · {count} 步",
 	cardPartial: "{scene} · {accepted}/{total} 步",
 	cardFailed: "未采用：{message}",
 	cardStopped: "已停止",
-	cardPlay: "在黑板上播放",
-	legacy: "旧版黑板",
-	classMode: "上课模式",
-	classModeExit: "退出上课模式",
-	voiceNoService: "这个 DSH 没有语音合成（由“朗读”组件提供）",
-	voiceSignIn: "语音合成需要登录 DeepSeek 账号或配置 API key",
-	voiceQuota: "语音服务限流或额度不足",
-	voiceOff: "Citer 设置中未开启语音旁白"
+	cardPlay: "在黑板上播放"
 };
 const dictionaries = {
 	en,
@@ -4371,6 +4435,7 @@ const BOARD_LOCALE = "citeciterBoard";
 //#endregion
 //#region src/client/board/board-settings.ts
 const DEFAULTS = Object.freeze({
+	codeView: "board",
 	boardAutoOpen: true,
 	boardCaptions: true,
 	boardVoice: false,
@@ -4384,7 +4449,8 @@ const FIELDS = [
 	"boardVoice",
 	"boardSpeed",
 	"boardMotion",
-	"boardCheckTimeout"
+	"boardCheckTimeout",
+	"codeView"
 ];
 function boardSettings(config) {
 	let last = DEFAULTS;
@@ -4397,6 +4463,7 @@ function boardSettings(config) {
 			const speed = config.boardSpeed?.get();
 			const timeout = config.boardCheckTimeout?.get();
 			const next = {
+				codeView: config.codeView?.get() === "editor" ? "editor" : "board",
 				boardAutoOpen: flag("boardAutoOpen"),
 				boardCaptions: flag("boardCaptions"),
 				boardVoice: flag("boardVoice"),
@@ -4424,7 +4491,6 @@ function boardSettings(config) {
 const BOARD_TAB_ID = "@kirkchinese/dsh-citeciter/board";
 const FLOAT_HEADER = 36;
 const AUTO_OPEN_QUIET_MS = 6e5;
-const BoardPage = (0, react.lazy)(() => require.async("./client.board-page.js", { deps: ["./client.client-streams.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js","./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-topic-icons.js","./client.page.js"] }).then((n) => n.board_page_exports));
 const LectureCard = (0, react.lazy)(() => require.async("./client.card.js", { deps: ["./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js"] }));
 function BoardTitle({ useTabInfo, useSceneTitles, useSessions, t }) {
 	const id = parseBoardAddress(useTabInfo().tab.contentId);
@@ -4507,9 +4573,10 @@ function BoardTab(props) {
 		},
 		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
 			fallback: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: props.t("loading") }),
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(BoardPage, {
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(props.Page, {
 				topicId,
 				sourceId: props.sessionId,
+				topicTitle: props.topicTitle(topicId),
 				visible: tab.visible,
 				settings,
 				playRequest: request,
@@ -4527,17 +4594,32 @@ function BoardTab(props) {
 				},
 				ask: props.ask,
 				classMode,
-				portal,
-				t: props.t
+				portal
 			}, topicId)
 		})
 	});
 }
-function registerBoard(ctx, host, config) {
+function registerBoard(ctx, host, config, SaveNote) {
 	ctx.effect(() => ctx.locale.register(BOARD_LOCALE, dictionaries), "citeciter: board dictionary");
 	const t = ctx.locale.bind(BOARD_LOCALE);
 	const settings = boardSettings(config);
 	const client = boardClient(ctx);
+	const register = require_profile.lazyLocale(ctx, "citeciterBoardPage", BOARD_LOCALE);
+	const Page = (0, react.lazy)(async () => {
+		const page = await require.async("./client.board-page.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-version.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js","./client.client-streams.js","./client.workspace-lecture-engine-src-player-feed.js"] });
+		const t = register(page.dictionaries);
+		host.registerCode(page.codeDictionaries);
+		const tCode = ctx.locale.bind("citeciterCode");
+		return { default: (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(page.default, {
+			...props,
+			t,
+			SaveNote,
+			tCode,
+			openReason: host.openReason,
+			openFile: host.openFile,
+			sendBack: host.sendBack
+		}) };
+	});
 	let titles = {};
 	const titleListeners = /* @__PURE__ */ new Set();
 	const sceneTitles = {
@@ -4608,6 +4690,7 @@ function registerBoard(ctx, host, config) {
 		}
 	}), "citeciter: board tab type");
 	const tabInjected = {
+		Page,
 		hooks: {
 			settings,
 			playRequests
@@ -4676,14 +4759,221 @@ function registerBoard(ctx, host, config) {
 		},
 		isTopic: host.isTopicSession
 	};
-	ctx.slots.inject("tool.call.toolview", () => ctx.slots.register({
+	for (const key of [BOARD_TOOLS.lecture, require_code.CODE_TOOL]) ctx.slots.inject("tool.call.toolview", () => ctx.slots.register({
 		name: "tool.call.toolview",
-		key: BOARD_TOOLS.lecture,
+		key,
 		locale: BOARD_LOCALE,
-		inject: () => cardInjected
+		inject: () => ({
+			...cardInjected,
+			tool: key
+		})
 	}, LectureCardRow));
 	return entry;
 }
+
+//#endregion
+//#region src/shared/paper.ts
+const count$1 = zod.z.int().nonnegative();
+const page = zod.z.int().positive();
+const id = zod.z.string().min(1).max(64);
+const title = zod.z.string().trim().min(1).max(80);
+const text = zod.z.string().trim().max(1200);
+const NOTE_KINDS = [
+	"question",
+	"method",
+	"reason",
+	"detail",
+	"result",
+	"limit",
+	"definition",
+	"theorem",
+	"example",
+	"pitfall",
+	"term"
+];
+const place = zod.z.strictObject({
+	anchor: require_model.AnchorSchema,
+	certainty: zod.z.enum([
+		"text",
+		"snapped",
+		"estimated"
+	])
+});
+const note = zod.z.strictObject({
+	id,
+	kind: zod.z.enum(NOTE_KINDS),
+	title,
+	text,
+	weight: zod.z.union([
+		zod.z.literal(1),
+		zod.z.literal(2),
+		zod.z.literal(3)
+	]),
+	place,
+	verify: zod.z.boolean().optional()
+});
+const part = zod.z.strictObject({
+	label: zod.z.string().trim().min(1).max(40),
+	boxes: zod.z.array(require_model.BoxSchema).max(8)
+});
+const codeBlock = zod.z.strictObject({
+	path: zod.z.string().min(1).max(4096),
+	lang: zod.z.string().max(40),
+	rows: zod.z.array(require_code.codeRow).min(1).max(120),
+	marks: zod.z.array(zod.z.strictObject({
+		line: page,
+		part: count$1.optional(),
+		label: zod.z.string().max(40)
+	})).max(60)
+});
+const pair = zod.z.strictObject({
+	id,
+	title,
+	text,
+	verdict: zod.z.enum([
+		"same",
+		"variant",
+		"differs",
+		"missing",
+		"extra"
+	]),
+	place: place.optional(),
+	page,
+	parts: zod.z.array(part).max(8),
+	code: zod.z.array(codeBlock).max(4),
+	searched: zod.z.array(zod.z.string().max(4096)).max(40).optional()
+});
+const set = zod.z.strictObject({
+	topicId: require_ids.sessionIdSchema,
+	kind: zod.z.enum(["notes", "code"]),
+	documentId: zod.z.uuid(),
+	revision: zod.z.string().regex(/^[a-f0-9]{64}$/u),
+	createdAt: count$1,
+	pages: zod.z.tuple([page, page]),
+	selectedPages: zod.z.array(page).min(1).max(40).optional(),
+	done: zod.z.array(page).max(5e3),
+	state: zod.z.enum([
+		"writing",
+		"ready",
+		"stopped",
+		"failed"
+	]),
+	notes: zod.z.array(note).max(2e3),
+	pairs: zod.z.array(pair).max(400)
+});
+const paperRecordSchema = zod.z.strictObject({
+	requestId: zod.z.uuid(),
+	kind: set.shape.kind,
+	documentId: set.shape.documentId,
+	revision: set.shape.revision,
+	pages: set.shape.pages,
+	selectedPages: set.shape.selectedPages
+});
+const PAPER_SCHEMAS = {
+	PaperFollow: zod.z.strictObject({
+		handle: zod.z.uuid(),
+		sourceId: require_ids.sessionIdSchema
+	}),
+	PaperFrame: zod.z.discriminatedUnion("type", [
+		zod.z.strictObject({
+			type: zod.z.literal("baseline"),
+			sets: zod.z.array(set).max(50)
+		}),
+		zod.z.strictObject({
+			type: zod.z.literal("set"),
+			set: set.omit({
+				notes: true,
+				pairs: true
+			})
+		}),
+		zod.z.strictObject({
+			type: zod.z.literal("notes"),
+			topicId: require_ids.sessionIdSchema,
+			notes: zod.z.array(note).max(24)
+		}),
+		zod.z.strictObject({
+			type: zod.z.literal("pairs"),
+			topicId: require_ids.sessionIdSchema,
+			pairs: zod.z.array(pair).max(12)
+		}),
+		zod.z.strictObject({
+			type: zod.z.literal("remove"),
+			topicId: require_ids.sessionIdSchema
+		})
+	]),
+	PaperStart: zod.z.strictObject({
+		requestId: zod.z.uuid(),
+		language: zod.z.enum(["zh", "en"]).optional(),
+		handle: zod.z.uuid(),
+		sourceId: require_ids.sessionIdSchema,
+		kind: zod.z.enum(["notes", "code"]),
+		pages: zod.z.tuple([page, page]),
+		selections: zod.z.array(zod.z.uuid()).max(12).optional(),
+		folder: zod.z.string().max(4096).optional()
+	}),
+	PaperStarted: zod.z.discriminatedUnion("accepted", [zod.z.strictObject({
+		accepted: zod.z.literal(true),
+		topicId: require_ids.sessionIdSchema
+	}), zod.z.strictObject({
+		accepted: zod.z.literal(false),
+		topicId: require_ids.sessionIdSchema.optional(),
+		reason: zod.z.enum([
+			"no-text",
+			"model-unavailable",
+			"failed",
+			"too-many"
+		])
+	})]),
+	PaperFolders: zod.z.strictObject({ sourceId: require_ids.sessionIdSchema }),
+	PaperFolderList: zod.z.strictObject({
+		root: zod.z.string().nullable(),
+		folders: zod.z.array(zod.z.string().max(4096)).max(300)
+	}),
+	PaperEstimate: zod.z.strictObject({
+		handle: zod.z.uuid(),
+		pages: zod.z.tuple([page, page]),
+		kind: set.shape.kind.optional(),
+		selections: zod.z.array(zod.z.uuid()).max(12).optional(),
+		folder: zod.z.string().max(4096).optional()
+	}),
+	PaperEstimated: zod.z.strictObject({
+		tokens: count$1,
+		pagesWithoutText: count$1,
+		model: zod.z.strictObject({
+			provider: zod.z.string(),
+			model: zod.z.string()
+		}).optional()
+	}),
+	PaperStop: zod.z.strictObject({ topicId: require_ids.sessionIdSchema }),
+	PaperStopped: zod.z.strictObject({ stopped: zod.z.boolean() })
+};
+const PAPER_METHODS = {
+	paperFollow: {
+		mode: "stream",
+		input: "PaperFollow",
+		result: "PaperFrame"
+	},
+	paperStart: {
+		mode: "unary",
+		input: "PaperStart",
+		result: "PaperStarted"
+	},
+	paperFolders: {
+		mode: "unary",
+		input: "PaperFolders",
+		result: "PaperFolderList"
+	},
+	paperEstimate: {
+		mode: "unary",
+		input: "PaperEstimate",
+		result: "PaperEstimated"
+	},
+	paperStop: {
+		mode: "unary",
+		input: "PaperStop",
+		result: "PaperStopped"
+	}
+};
 
 //#endregion
 //#region src/shared/migration.ts
@@ -4845,7 +5135,10 @@ const SCHEMAS = {
 	...BOARD_SCHEMAS,
 	...require_addresses.TEACHER_SCHEMAS,
 	...MIGRATION_SCHEMAS,
-	...require_profile.PROFILE_SCHEMAS
+	...require_profile$1.PROFILE_SCHEMAS,
+	...require_code.CODE_SCHEMAS,
+	...PAPER_SCHEMAS,
+	...require_notes.NOTES_SCHEMAS
 };
 const METHODS = {
 	...TOPIC_METHODS,
@@ -4853,7 +5146,10 @@ const METHODS = {
 	...BOARD_METHODS,
 	...require_addresses.TEACHER_METHODS,
 	...MIGRATION_METHODS,
-	...require_profile.PROFILE_METHODS
+	...require_profile$1.PROFILE_METHODS,
+	...require_code.CODE_METHODS,
+	...PAPER_METHODS,
+	...require_notes.NOTES_METHODS
 };
 const RESERVED_METHOD_NAMES = [
 	"ctx",
@@ -4888,7 +5184,10 @@ assertDisjoint("schema", [
 	BOARD_SCHEMAS,
 	require_addresses.TEACHER_SCHEMAS,
 	MIGRATION_SCHEMAS,
-	require_profile.PROFILE_SCHEMAS
+	require_profile$1.PROFILE_SCHEMAS,
+	require_code.CODE_SCHEMAS,
+	PAPER_SCHEMAS,
+	require_notes.NOTES_SCHEMAS
 ]);
 assertDisjoint("method", [
 	TOPIC_METHODS,
@@ -4896,7 +5195,10 @@ assertDisjoint("method", [
 	BOARD_METHODS,
 	require_addresses.TEACHER_METHODS,
 	MIGRATION_METHODS,
-	require_profile.PROFILE_METHODS
+	require_profile$1.PROFILE_METHODS,
+	require_code.CODE_METHODS,
+	PAPER_METHODS,
+	require_notes.NOTES_METHODS
 ]);
 for (const name of Object.keys(METHODS)) if (RESERVED_METHOD_NAMES.includes(name)) throw new Error(`citeciter: method "${name}" collides with the Remote namespace service`);
 function strictCodec(name) {
@@ -4945,22 +5247,22 @@ const TYPERT_REMOTE = {
 
 //#endregion
 //#region src/client/settings/settings-section.tsx
-const SettingsPage = (0, react.lazy)(() => require.async("./client.settings-page.js", { deps: ["./client.client-follow-ups.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-profile-index.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js","./client.client-settings-settings.module.css.js","./client.client-settings-values.js"] }));
-function SettingsSection(props) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
-		fallback: null,
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SettingsPage, {
-			useSettings: props.useSettings,
-			write: props.write,
-			defaultPresets: props.defaultPresets,
-			t: props.t,
-			MigrationSettings: props.MigrationSettings,
-			profile: props.profile,
-			catalog: props.catalog,
-			writeEntry: props.writeEntry,
-			editPresets: props.editPresets
-		})
+function settingsSection(ctx) {
+	const register = require_profile.lazyLocale(ctx, "citeciterSettings");
+	const Page = (0, react.lazy)(async () => {
+		const page = await require.async("./client.settings-page.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-locale-loader.js","./client.client-entries.js","./client.client-ui-icons.js","./client.shared-notes.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js","./client.client-settings-settings.module.css.js","./client.client-follow-ups.js","./client.client-settings-values.js"] });
+		const t = register(page.dictionaries);
+		return { default: (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(page.default, {
+			...props,
+			t
+		}) };
 	});
+	return function SettingsSection(props) {
+		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+			fallback: null,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Page, { ...props })
+		});
+	};
 }
 
 //#endregion
@@ -5208,6 +5510,7 @@ const inject = [
 	"slots",
 	"locale",
 	"conversation",
+	"uiConversation",
 	"contextMenus"
 ];
 async function apply(root, config = {}) {
@@ -5245,16 +5548,28 @@ function register(ctx, config) {
 	ctx.effect(() => () => feeds.dispose(), "citeciter: Topic feeds");
 	const controller = createController(ctx, t, config, feeds, drafts);
 	const resources = createCiteciterResources();
+	const links = sourceLinks(ctx, t);
+	const models = ctx.get("modelDirectories");
+	const absent = {
+		getSnapshot: () => void 0,
+		subscribe: () => () => {}
+	};
 	const host = {
 		routeResources: resources.route,
 		draft: controller.draft,
-		isTopicSession: require_entries.isTopicSession
+		isTopicSession: require_model$1.isTopicSession,
+		sendBack: controller.sendBack,
+		modelGroups: (id) => models?.directoryFor(id).store ?? absent,
+		registerCode: require_profile.lazyLocale(ctx, "citeciterCode"),
+		openReason: (source, seq) => links.jump(source, { seq }, true),
+		openFile(source, path, line) {
+			require.async("./client.open-file.js").then((module) => module.openFile(ctx, source, path, line)).catch((error) => controller.notify(t("notice.actionFailed", { message: String(error) })));
+		}
 	};
 	ctx.effect(() => resources.route("topic", topicRoute(ctx)), "citeciter: Topic resources");
 	const reader = registerReader(ctx, host);
-	const board = registerBoard(ctx, host, config);
-	const profile = require_profile$1.createProfile(ctx, config);
-	const links = sourceLinks(ctx, t);
+	const board = registerBoard(ctx, host, config, registerNotes(ctx, config));
+	const profile = require_profile.createProfile(ctx, config, controller.draft);
 	const migration = registerMigration(ctx, host, reader);
 	const extensions = {
 		profile,
@@ -5270,10 +5585,11 @@ function register(ctx, config) {
 	};
 	ctx.effect(() => ctx.resources.register(resources.provider), "citeciter: resources");
 	const stores = createMenuStores();
-	const entries = {
-		getSnapshot: () => config.entries?.get(),
-		subscribe: (listener) => config.entries?.subscribe(listener) ?? (() => {})
-	};
+	const field = (key) => ({
+		getSnapshot: () => config[key]?.get(),
+		subscribe: (listener) => config[key]?.subscribe(listener) ?? (() => {})
+	});
+	const entries = field("entries");
 	registerMenus(ctx, {
 		t,
 		controller,
@@ -5285,7 +5601,7 @@ function register(ctx, config) {
 		openBoard: board.open
 	});
 	registerTabs(ctx, t, controller, feeds, stores.renameRequest, reader, extensions);
-	registerEntries(ctx, controller, reader, links, entries);
+	registerEntries(ctx, controller, reader, links, entries, feeds, field("topicModel"), host.modelGroups);
 	const dialogs = {
 		hooks: { dialog: stores.dialog },
 		close: () => {
@@ -5302,7 +5618,7 @@ function register(ctx, config) {
 	}, DialogHost));
 	ctx.inject(["configForms"], (scope) => {
 		registerSettings(scope, t, controller, migration.Settings, profile);
-		scope.effect(() => onTeacherEnabled(scope.configForms.get(SETTINGS_ENTRY), () => config.teacherMarkers?.get() === true, () => require.async("./client.teacher.js", { deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-follow-ups.js","./client.client-settings-values.js"] }), (module) => {
+		scope.effect(() => onTeacherEnabled(scope.configForms.get(SETTINGS_ENTRY), () => config.teacherMarkers?.get() === true, () => require.async("./client.teacher.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-follow-ups.js","./client.client-entries.js","./client.shared-notes.js","./client.client-settings-values.js"] }), (module) => {
 			module.registerTeacher(scope, host, config);
 		}, (error) => {
 			controller.notify(t("notice.actionFailed", { message: String(error) }));
@@ -5398,7 +5714,7 @@ function registerTabs(ctx, t, controller, feeds, renameRequest, reader, extensio
 	const conversation = (id) => ({ hooks: { tokenUsage: ctx.sessions.binding(id).session.projections.faceOf("tokenUsage") } });
 	ctx.slots.inject("conversation.chat.markdown.fence", () => ctx.slots.register({
 		name: "conversation.chat.markdown.fence",
-		key: require_entries.FOLLOW_UPS,
+		key: require_model$1.FOLLOW_UPS,
 		id: "citeciter.follow-ups"
 	}, FollowUps));
 	ctx.slots.inject("citeciter.workspace.conversation", () => ctx.slots.register({
@@ -5441,7 +5757,27 @@ function registerTabs(ctx, t, controller, feeds, renameRequest, reader, extensio
 		inject: (sessionId) => ({ hooks: { topics: feeds.get(sessionId) } })
 	}, TopicTitle));
 }
-function registerEntries(ctx, controller, reader, links, entries) {
+const ChangeRow = (0, react.lazy)(() => require.async("./client.change-row.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.client-follow-ups.js","./client.client-streams.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js"] }));
+function ChangeEntry(props) {
+	const change = props.turn.data.get("deliverables")?.changes;
+	return change ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChangeSource, {
+		...props,
+		changeSeq: change.seq
+	}) : null;
+}
+function ChangeSource(props) {
+	const enabled = props.useEntries((value) => require_entries.entryEnabled(value, "changes"));
+	const main = props.useSessions((snapshot) => {
+		const row = snapshot.byId[props.sessionId];
+		return row && row.origin !== "side" && row.origin !== "subagent" && !require_model$1.isTopicSession(row);
+	});
+	const subagent = props.useSession((session) => session.subagent !== null);
+	return enabled && main && !subagent ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+		fallback: null,
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChangeRow, { ...props }, `${props.sessionId}:${props.changeSeq}`)
+	}) : null;
+}
+function registerEntries(ctx, controller, reader, links, entries, feeds, topicModel, modelGroups) {
 	const entry = {
 		hooks: { entries },
 		registerAnchor: links.register,
@@ -5483,6 +5819,33 @@ function registerEntries(ctx, controller, reader, links, entries) {
 		locale: LOCALE_NAMESPACE,
 		inject: () => entry
 	}, ReplyAction));
+	const uncertain = /* @__PURE__ */ new Map();
+	ctx.slots.inject("conversation.chat.turnTail", () => ctx.slots.register({
+		name: "conversation.chat.turnTail",
+		id: "citeciter.changes",
+		order: 10,
+		locale: LOCALE_NAMESPACE,
+		inject: (source) => ({
+			hooks: {
+				topics: feeds.get(source),
+				entries,
+				topicModel,
+				models: modelGroups(source)
+			},
+			uncertain,
+			async summary(input) {
+				const result = await ctx.remote.citeciter.codeChanges(input);
+				if (!result.ok) throw result.error;
+				return result.value;
+			},
+			async explain(input) {
+				const result = await ctx.remote.citeciter.explainChanges(input);
+				if (!result.ok) throw result.error;
+				return result.value;
+			},
+			open: (topic) => controller.openTopic(source, topic)
+		})
+	}, ChangeEntry));
 	ctx.slots.inject("conversation.chat.user-actions", () => ctx.slots.register({
 		name: "conversation.chat.user-actions",
 		id: "citeciter.source",
@@ -5531,7 +5894,7 @@ function registerSettings(ctx, t, controller, MigrationSettings, profile) {
 		target: "citeciterTopic",
 		order: -1,
 		observe: () => [form],
-		resolve: async (target) => target.surface === "workspace" || target.surface === "separate" ? (await require.async("./client.options.js", { deps: ["./client.client-follow-ups.js","./client.client-settings-values.js"] })).optionActions(form, t) : []
+		resolve: async (target) => target.surface === "workspace" || target.surface === "separate" ? (await require.async("./client.options.js", { deps: ["./client.client-follow-ups.js","./client.client-entries.js","./client.shared-ids.js","./client.shared-notes.js","./client.client-settings-values.js"] })).optionActions(form, t) : []
 	}), "citeciter: Topic options");
 	ctx.slots.inject("contextMenu.icon", () => ctx.slots.register({
 		name: "contextMenu.icon",
@@ -5539,7 +5902,7 @@ function registerSettings(ctx, t, controller, MigrationSettings, profile) {
 	}, MenuCheck));
 	const fields = () => form.getSnapshot().value;
 	const updateEntries = editQueue(() => require_entries.readEntries(fields()?.entries), (entries) => form.set("entries", entries));
-	const editPresets = editQueue(() => require_entries.readPresets(fields()?.presets) ?? controller.presets(), (presets) => form.set("presets", presets));
+	const editPresets = editQueue(() => require_model$1.readPresets(fields()?.presets) ?? controller.presets(), (presets) => form.set("presets", presets));
 	const injected = {
 		hooks: { settings: form },
 		catalog: () => catalog(),
@@ -5553,6 +5916,7 @@ function registerSettings(ctx, t, controller, MigrationSettings, profile) {
 		editPresets,
 		defaultPresets: () => controller.presets()
 	};
+	const SettingsSection = settingsSection(ctx);
 	ctx.slots.inject("settings.section", () => ctx.slots.register({
 		name: "settings.section",
 		id: SETTINGS_ENTRY,
@@ -5655,7 +6019,7 @@ function registerActivity(ctx, t, controller, feeds, entries) {
 				last = snapshot;
 				items = snapshot.topics.topics.filter((topic) => !topic.archived && !topic.deletionPending).map((topic) => ({
 					id: topic.topicId,
-					status: require_entries.topicStatus(topic),
+					status: require_model$1.topicStatus(topic),
 					text: topic.title.trim() === "" ? t("topic.untitled") : topic.title,
 					time: topic.updatedAt,
 					action: {

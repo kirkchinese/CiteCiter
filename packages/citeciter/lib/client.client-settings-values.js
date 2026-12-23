@@ -1,6 +1,8 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-settings-values.js", deps: ["./client.client-follow-ups.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-settings-values.js", deps: ["./client.client-follow-ups.js","./client.client-entries.js","./client.shared-notes.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-const require_entries = require('./client.client-follow-ups.js');
+const require_model = require('./client.client-follow-ups.js');
+const require_entries = require('./client.client-entries.js');
+const require_notes = require('./client.shared-notes.js');
 
 //#region src/client/settings/values.ts
 const DEFAULT_SETTINGS = Object.freeze({
@@ -11,8 +13,13 @@ const DEFAULT_SETTINGS = Object.freeze({
 	lectureLength: "normal",
 	askTarget: "recent",
 	boardPlacement: "auto",
+	codeView: "board",
 	entries: require_entries.readEntries(void 0),
 	profileUpdates: true,
+	profileMemory: false,
+	obsidianVault: "",
+	notesEnabled: false,
+	notesFolder: "Citer",
 	workspaceChanges: "files",
 	presets: void 0,
 	boardAutoOpen: true,
@@ -64,10 +71,15 @@ function readSettings(value) {
 		lectureLength: source.lectureLength === "short" || source.lectureLength === "long" ? source.lectureLength : "normal",
 		askTarget: source.askTarget === "new" ? "new" : "recent",
 		boardPlacement: source.boardPlacement === "float" ? "float" : "auto",
+		codeView: source.codeView === "editor" ? "editor" : "board",
 		entries: require_entries.readEntries(source.entries),
 		profileUpdates: source.profileUpdates !== false,
+		profileMemory: source.profileMemory === true,
+		obsidianVault: field(source, "obsidianVault", isString, "").trim(),
+		notesEnabled: source.notesEnabled === true,
+		notesFolder: typeof source.notesFolder === "string" && require_notes.validNotesFolder(source.notesFolder) ? source.notesFolder : DEFAULT_SETTINGS.notesFolder,
 		workspaceChanges: source.workspaceChanges === "off" || source.workspaceChanges === "diffs" ? source.workspaceChanges : "files",
-		presets: require_entries.readPresets(source.presets),
+		presets: require_model.readPresets(source.presets),
 		boardAutoOpen: field(source, "boardAutoOpen", isBoolean, DEFAULT_SETTINGS.boardAutoOpen),
 		boardCaptions: field(source, "boardCaptions", isBoolean, DEFAULT_SETTINGS.boardCaptions),
 		boardVoice: field(source, "boardVoice", isBoolean, DEFAULT_SETTINGS.boardVoice),

@@ -200,7 +200,11 @@ const READER_SCHEMAS = {
 			jobId: id,
 			page: zod.z.int().positive(),
 			box: require_model.BoxSchema,
-			detail: zod.z.enum(["overview", "detail"])
+			detail: zod.z.enum([
+				"overview",
+				"detail",
+				"paper"
+			])
 		}),
 		zod.z.strictObject({ type: zod.z.literal("deleted") })
 	]),

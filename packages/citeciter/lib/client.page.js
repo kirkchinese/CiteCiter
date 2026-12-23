@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.page.js", deps: ["./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.page.js", deps: ["./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.client-follow-ups.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-code-types.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 //#region \0rolldown/runtime.js
 var __defProp = Object.defineProperty;
@@ -19,8 +19,10 @@ var __exportAll = (all, no_symbols) => {
 //#endregion
 const require_model = require('./client.workspace-reader-src-model.js');
 const require_reader = require('./client.workspace-reader-src-search.js');
+const require_model$1 = require('./client.client-follow-ups.js');
 const require_icons = require('./client.client-ui-icons.js');
 const require_buttons = require('./client.client-ui-buttons.module.css.js');
+const require_diff = require('./client.workspace-lecture-engine-src-code-types.js');
 require('./client.client-ui-controls.module.css.js');
 const require_icons$1 = require('./client.client-topic-icons.js');
 let react = require("react");
@@ -380,6 +382,9 @@ function quote(shard, start, end) {
 function sameRevision(a, b) {
 	return a.documentId === b.documentId && a.revision === b.revision && a.rendition === b.rendition;
 }
+function canUpgradeSigns(value, edition) {
+	return value.projectionId === require_model.PRIOR_PDF_PROJECTION && edition.projectionId === require_model.PDF_PROJECTION && edition.format === "pdf";
+}
 function anchor(edition, parts) {
 	const { documentId, revision, rendition, projectionId } = edition;
 	return require_model.AnchorSchema.parse({
@@ -407,6 +412,19 @@ function lineBoxes(boxes) {
 function covered(page, span) {
 	return page.runs.filter((r) => r.end > span.start && r.start < span.end && page.text.slice(r.start, r.end).trim());
 }
+function measuredBox(run, span) {
+	const a = run.advances;
+	if (!a) return run.box;
+	const [l, t, r, b] = run.box;
+	const start = span.start > run.start ? a[span.start - run.start - 1] : 0;
+	const end = span.end < run.end ? a[span.end - run.start - 1] : 1;
+	return start < end ? [
+		l + (r - l) * start,
+		t,
+		l + (r - l) * end,
+		b
+	] : run.box;
+}
 function pagePart(page, span, boxes, label) {
 	const runs = covered(page, span);
 	return {
@@ -414,7 +432,7 @@ function pagePart(page, span, boxes, label) {
 		page: page.page,
 		items: runs.map((r) => r.item),
 		quote: quote(page, span.start, span.end),
-		boxes: lineBoxes(boxes ?? runs.map((r) => r.box)),
+		boxes: lineBoxes(boxes ?? runs.map((r) => measuredBox(r, span))),
 		...label !== void 0 && { label }
 	};
 }
@@ -446,6 +464,87 @@ function flowSelection(block, leaves) {
 		start,
 		end
 	}) : void 0;
+}
+
+//#endregion
+//#region ../reader/src/passages.ts
+function union(rows) {
+	const box = [
+		1,
+		1,
+		0,
+		0
+	];
+	for (const { box: [l, t, r, b] } of rows) {
+		box[0] = Math.min(box[0], l);
+		box[1] = Math.min(box[1], t);
+		box[2] = Math.max(box[2], r);
+		box[3] = Math.max(box[3], b);
+	}
+	return box;
+}
+function pageLayout(page) {
+	if (page.quality === "no-text" || page.quality === "failed") return {
+		lines: [],
+		columns: []
+	};
+	const rows = [];
+	for (const run of page.runs) {
+		const { start, end, box } = run;
+		if (!page.text.slice(start, end).trim()) continue;
+		const last = rows.at(-1), prev = last?.box;
+		const adjacent = prev && box[0] >= prev[2] - .002 && box[0] - prev[2] < .009;
+		if (last && prev && Math.min(prev[3], box[3]) - Math.max(prev[1], box[1]) >= Math.min(prev[3] - prev[1], box[3] - box[1]) * (adjacent ? .05 : .4) && Math.max(box[0] - prev[2], prev[0] - box[2]) < .025 && !/[^\t ]/u.test(page.text.slice(last.end, start))) {
+			last.end = end;
+			last.box = [
+				Math.min(prev[0], box[0]),
+				Math.min(prev[1], box[1]),
+				Math.max(prev[2], box[2]),
+				Math.max(prev[3], box[3])
+			];
+		} else rows.push({
+			number: 0,
+			start,
+			end,
+			text: "",
+			box
+		});
+	}
+	for (const row of rows) row.text = page.text.slice(row.start, row.end);
+	rows.sort((a, b) => a.box[1] - b.box[1] || a.box[0] - b.box[0]);
+	const ordered = [], band = [], columns = [], full = [];
+	const left = (line) => line.box[0] < .48;
+	function flushFull() {
+		if (full.length) {
+			columns.push(union(full));
+			ordered.push(...full);
+			full.length = 0;
+		}
+	}
+	function flush() {
+		const long = band.filter((r) => r.box[2] - r.box[0] > .17);
+		const n = long.filter(left).length;
+		if (n >= 3 && long.length - n >= 3) {
+			flushFull();
+			const l = band.filter(left), r = band.filter((line) => !left(line));
+			columns.push(union(l), union(r));
+			ordered.push(...l, ...r);
+		} else full.push(...band);
+		band.length = 0;
+	}
+	for (const row of rows) if (row.box[0] < .45 && row.box[2] > .55) {
+		flush();
+		full.push(row);
+	} else band.push(row);
+	flush();
+	flushFull();
+	ordered.forEach((r, i) => {
+		r.number = i + 1;
+	});
+	return {
+		lines: ordered,
+		columns
+	};
 }
 
 //#endregion
@@ -9418,7 +9517,7 @@ function planCrop(box, width, height, rotation, detail = "detail") {
 	const [x, y, right, bottom] = rotateBox(box, rotation);
 	const cw = (right - x) * width, ch = (bottom - y) * height;
 	if (!(cw >= .1 && ch >= .1) || !Number.isFinite(cw + ch)) throw new RangeError("Crop too small");
-	const scale = Math.min((detail === "detail" ? 1600 : 1024) / Math.max(cw, ch), Math.sqrt(2e6 / (cw * ch)));
+	const scale = Math.min((detail === "detail" ? 1600 : detail === "paper" ? 1568 : 1024) / Math.max(cw, ch), Math.sqrt(2e6 / (cw * ch)));
 	const pixels = {
 		width: Math.max(1, Math.floor(cw * scale)),
 		height: Math.max(1, Math.floor(ch * scale))
@@ -9539,6 +9638,222 @@ var RenderCleanup = class {
 const rasters = new RasterPool();
 
 //#endregion
+//#region ../reader/src/glyphs.ts
+function printedSign(path) {
+	if (path.length !== 13 && path.length !== 22 || path[0] !== 0 || path[path.length - 1] !== 4) return;
+	const xs = [], ys = [];
+	for (let i = 0; i < path.length - 1; i += 3) {
+		if (i && path[i] !== 1) return;
+		xs.push(path[i + 1]);
+		ys.push(path[i + 2]);
+	}
+	const left = Math.min(...xs), low = Math.min(...ys), w = Math.max(...xs) - left, h = Math.max(...ys) - low;
+	if (!(w >= .38 && w <= 1.05 && left >= -.05 && low + h / 2 >= .16 && low + h / 2 <= .45)) return;
+	function polygon(vertices, tolerance) {
+		return xs.some((_, i) => [1, -1].some((step) => vertices.every(([x, y], j) => {
+			const k = (i + step * j + xs.length) % xs.length;
+			return Math.abs((xs[k] - left) / w - x) < tolerance && Math.abs((ys[k] - low) / h - y) < tolerance;
+		})));
+	}
+	if (xs.length === 4) {
+		if (h > .018 && h < .13 && w >= h * 6 && polygon([
+			[0, 0],
+			[0, 1],
+			[1, 1],
+			[1, 0]
+		], .02)) return "−";
+		return;
+	}
+	if (h < .35 || h > .85 || w < h * .8 || w > h * 1.6) return;
+	const chevron = [
+		[1, 0],
+		[1, .08],
+		[.09, .5],
+		[1, .92],
+		[1, 1],
+		[0, .54],
+		[0, .46]
+	];
+	if (polygon(chevron, .035)) return "<";
+	if (polygon(chevron.map(([x, y]) => [1 - x, y]), .035)) return ">";
+}
+async function outlines(page, font, chars) {
+	const { commonObjs, _transport } = page;
+	const pathId = (c) => `${font}_path_${c}`;
+	if ([...chars].some((c) => !commonObjs.has(pathId(c)))) await _transport?.messageHandler?.sendWithPromise("FontFallback", { id: font });
+	return (c) => commonObjs.has(pathId(c)) ? commonObjs.get(pathId(c)).path : void 0;
+}
+function candidates(content, runs) {
+	const byFont = /* @__PURE__ */ new Map();
+	for (let i = 0; i + 1 < runs.length; i++) {
+		const run = runs[i], a = content.items[run.item];
+		if (run.dir !== "ltr" || a.hasEOL || !/^[0-9.,]$/u.test(a.str) || !(a.height > 0 && a.width >= a.height * .63)) continue;
+		const b = content.items[runs[i + 1].item];
+		if (a.fontName === b.fontName || !/^[.,]?\d/u.test(b.str) || Math.abs(a.transform[5] - b.transform[5]) > a.height * .15 || Math.abs(b.transform[4] - a.transform[4] - a.width) > a.height * .12) continue;
+		let list = byFont.get(a.fontName);
+		if (!list) byFont.set(a.fontName, list = []);
+		list.push(run);
+	}
+	return byFont;
+}
+function charMap(ops, fonts, measure) {
+	const maps = /* @__PURE__ */ new Map();
+	const stack = [];
+	let font = "";
+	for (let i = 0; i < ops.fnArray.length; i++) {
+		const args = ops.argsArray[i];
+		switch (ops.fnArray[i]) {
+			case 10:
+			case 74:
+				stack.push(font);
+				break;
+			case 11:
+			case 75:
+				font = stack.pop() ?? "";
+				break;
+			case 37:
+				font = args[0];
+				break;
+			case 44: {
+				if (!measure && !fonts.has(font)) break;
+				let map = maps.get(font);
+				if (!map) maps.set(font, map = /* @__PURE__ */ new Map());
+				for (const g of args[0]) {
+					if (typeof g === "number" || !measure && !/^[0-9.,]$/u.test(g.unicode)) continue;
+					const prior = map.get(g.unicode);
+					map.set(g.unicode, prior === void 0 || prior?.fontChar === g.fontChar && prior.width === g.width ? g : null);
+				}
+			}
+		}
+	}
+	return maps;
+}
+function measureRuns(runs, content, maps) {
+	for (const run of runs) {
+		const item = content.items[run.item], font = maps.get(item.fontName);
+		if (!font || run.dir !== "ltr" || item.str.length < 2 || item.height <= 0 || item.transform[0] <= 0 || Math.abs(item.transform[1]) > item.height * .02) continue;
+		const widths = [];
+		let total = 0, spaces = 0;
+		for (const c of item.str) {
+			const width = font.get(c)?.width;
+			if (c === " " && !width) {
+				spaces++;
+				widths.push(0);
+				continue;
+			}
+			if (!width || width < 0 || !Number.isFinite(width)) break;
+			if (c.length === 2) widths.push(width / 2);
+			widths.push(width / c.length);
+			total += width;
+		}
+		if (widths.length !== item.str.length || !total) continue;
+		const gap = spaces ? (item.width * 1e3 / item.height - total) / spaces : 0;
+		if (spaces && !(gap > 0 && gap < 2e3)) continue;
+		total += gap * spaces;
+		let x = 0;
+		run.advances = widths.slice(0, -1).map((w) => (x += w || gap) / total);
+	}
+}
+function scan(ops, view) {
+	const stack = [];
+	let matrix = [
+		1,
+		0,
+		0,
+		1,
+		0,
+		0
+	];
+	const [x, y, r, t] = view;
+	for (let i = 0; i < ops.fnArray.length; i++) {
+		const op = ops.fnArray[i], args = ops.argsArray[i];
+		if (op === 10 || op === 74) stack.push(matrix);
+		if (op === 11 || op === 75) {
+			matrix = stack.pop() ?? [
+				1,
+				0,
+				0,
+				1,
+				0,
+				0
+			];
+			continue;
+		}
+		const [a, b, c, d, e, f] = matrix;
+		if (op === 12 || op === 74 && args[0]) {
+			const [u, v, w, z, l, k] = op === 12 ? args : args[0];
+			matrix = [
+				a * u + c * v,
+				b * u + d * v,
+				a * w + c * z,
+				b * w + d * z,
+				a * l + c * k + e,
+				b * l + d * k + f
+			];
+		} else if (op === 85 || op === 86 || op === 83) {
+			const width = Math.min(r, e + Math.max(0, a) + Math.max(0, c)) - Math.max(x, e + Math.min(0, a) + Math.min(0, c));
+			const height = Math.min(t, f + Math.max(0, b) + Math.max(0, d)) - Math.max(y, f + Math.min(0, b) + Math.min(0, d));
+			if (width > (r - x) * .8 && height > (t - y) * .8 && Math.abs(a * d - b * c) > .7 * (r - x) * (t - y)) return true;
+		}
+	}
+	return false;
+}
+async function checkGlyphs(page, content, runs, text, measure) {
+	const fonts = candidates(content, runs);
+	const margin = text.length <= 512 && !!text.trim() && runs.length > 0 && runs.every((r) => r.box[3] < .09 || r.box[1] > .91 || !text.slice(r.start, r.end).trim());
+	if (!fonts.size && !margin && !measure) return {
+		text,
+		suspect: false,
+		scan: false
+	};
+	for (const list of fonts.values()) for (const run of list) run.unreliable = true;
+	try {
+		const ops = await page.getOperatorList({ annotationMode: 0 });
+		if (margin && scan(ops, page.view)) return {
+			text,
+			suspect: false,
+			scan: true
+		};
+		const maps = charMap(ops, fonts, measure);
+		if (measure) measureRuns(runs, content, maps);
+		if (fonts.size && fonts.size <= 8) {
+			const output = text.split("");
+			for (const [font, list] of fonts) {
+				const map = maps.get(font);
+				if (!map) continue;
+				const signs = /* @__PURE__ */ new Set();
+				for (const run of list) {
+					const g = map.get(text[run.start]);
+					if (g?.isInFont && !g.accent) signs.add(g.fontChar);
+				}
+				const path = await outlines(page, font, signs);
+				for (const run of list) {
+					const item = content.items[run.item], g = map.get(item.str);
+					const shape = g?.isInFont && !g.accent && path(g.fontChar);
+					const sign = shape && printedSign(shape);
+					if (!sign) continue;
+					run.original = item.str;
+					item.str = output[run.start] = sign;
+				}
+			}
+			text = output.join("");
+		}
+	} catch (unavailableOutline) {
+		text = content.items.map((i) => "str" in i ? i.str + (i.hasEOL ? "\n" : "") : "").join("");
+		return {
+			text,
+			suspect: true,
+			scan: false
+		};
+	}
+	return {
+		text,
+		suspect: !!fonts.size,
+		scan: false
+	};
+}
+
+//#endregion
 //#region ../reader/src/pdf.ts
 const pdfOptions = {
 	enableXfa: false,
@@ -9559,8 +9874,10 @@ function truncate(text, max) {
 	return text.slice(0, boundary(text, max) ? max : max - 1);
 }
 var CopyRestrictedError = class extends Error {};
+var PageLimitError = class extends Error {};
 async function checkPdf(doc, copyPermission) {
-	if (doc.numPages > 2e3 || doc.numPages < 1) throw new Error("Invalid page count");
+	if (doc.numPages > 5e3) throw new PageLimitError(`PDF_PAGE_LIMIT: maximum ${require_model.MAX_PAGES} pages`);
+	if (doc.numPages < 1) throw new Error("Invalid page count");
 	const permissions = await doc.getPermissions();
 	if (permissions && !permissions.has(copyPermission)) throw new CopyRestrictedError("PDF copying is restricted");
 }
@@ -9620,7 +9937,7 @@ function runBox(item, style, [l, b, r, t]) {
 	];
 	return box[0] < box[2] && box[1] < box[3] ? box : null;
 }
-async function projectPage(page, signal) {
+async function projectPage(page, signal, measure = false) {
 	const view = page.view;
 	const reader = page.streamTextContent({
 		disableNormalization: true,
@@ -9654,13 +9971,16 @@ async function projectPage(page, signal) {
 					if (box) {
 						const previous = runs.at(-1);
 						if (previous && (previous.box[1] - box[1] > .08 || box[0] - previous.box[2] > .2)) suspect = true;
+						const unreliable = /[\p{Co}\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F]/u.test(item.str);
+						if (unreliable) suspect = true;
 						runs.push({
 							start,
 							end: text.length,
 							item: index,
 							box,
 							dir: item.dir,
-							eol: item.hasEOL
+							eol: item.hasEOL,
+							...unreliable && { unreliable: true }
 						});
 					} else suspect = true;
 				}
@@ -9674,7 +9994,10 @@ async function projectPage(page, signal) {
 	} finally {
 		signal?.removeEventListener("abort", cancel);
 	}
-	suspect ||= text.trim().length < 12 || /[\u0000\uFFFD\p{Co}]/u.test(text) || !text.isWellFormed();
+	const audit = await checkGlyphs(page, content, runs, text, measure);
+	signal?.throwIfAborted();
+	text = audit.text;
+	suspect ||= audit.suspect || text.trim().length < 12 || /[\u0000\uFFFD\p{Co}]/u.test(text) || !text.isWellFormed();
 	return {
 		shard: require_model.PageShardSchema.parse({
 			page: page.pageNumber,
@@ -9684,7 +10007,7 @@ async function projectPage(page, signal) {
 			text,
 			textHash: textHash(text),
 			runs,
-			quality: !text.trim() ? "no-text" : suspect ? "suspect" : "text"
+			quality: !text.trim() || audit.scan ? "no-text" : suspect ? "suspect" : "text"
 		}),
 		content
 	};
@@ -9708,7 +10031,7 @@ function destination({ edition, target }) {
 	if (!target) return;
 	if ("anchor" in target) {
 		const a = target.anchor;
-		if (!sameRevision(a, edition) || a.projectionId !== edition.projectionId) return;
+		if (!sameRevision(a, edition) || a.projectionId !== edition.projectionId && !canUpgradeSigns(a, edition)) return;
 		const p = a.parts[0];
 		return {
 			unit: p.kind === "page" ? p.page : p.unit,
@@ -9864,6 +10187,22 @@ function useRows(props, count, estimate, max, overscan, target, fraction, toUnit
 
 //#endregion
 //#region ../reader/src/pdf-viewer.tsx
+function textBounds(shard) {
+	if (!shard.runs.length || shard.quality === "no-text") return;
+	let l = 1, t = 1, r = 0, b = 0;
+	for (const { box } of shard.runs) {
+		l = Math.min(l, box[0]);
+		t = Math.min(t, box[1]);
+		r = Math.max(r, box[2]);
+		b = Math.max(b, box[3]);
+	}
+	return [
+		l,
+		t,
+		r,
+		b
+	];
+}
 function boxStyle([x, y, right, bottom]) {
 	return {
 		left: `${x * 100}%`,
@@ -9998,6 +10337,8 @@ function Region({ submit }) {
 function Page(args) {
 	const { open, props, number, top, width, height, zoom, rotation, surfaces, measure, highlight, priority } = args;
 	const [page, setPage] = (0, react.useState)();
+	const [layout, setLayout] = (0, react.useState)();
+	const measured = (0, react.useRef)(void 0);
 	const [error, setError] = (0, react.useState)();
 	const [generation, setGeneration] = (0, react.useState)(0);
 	const evicted = (0, react.useRef)(false);
@@ -10026,7 +10367,14 @@ function Page(args) {
 		scale: 1,
 		rotation: angle
 	});
-	const requested = zoom === "fit" ? Math.max(1, width - 24) / (size?.width ?? 612) : zoom * 96 / 72;
+	const trim = zoom === "fit" && layout?.text && props.trim && props.trim.right > props.trim.left ? rotateBox([
+		clamp(Math.min(props.trim.left, layout.text[0] - .01)),
+		0,
+		clamp(Math.max(props.trim.right, layout.text[2] + .01)),
+		1
+	], angle) : void 0;
+	const visibleX = trim ? trim[2] - trim[0] : 1, visibleY = trim ? trim[3] - trim[1] : 1;
+	const requested = zoom === "fit" ? Math.max(1, width - 24) / ((size?.width ?? 612) * visibleX) : zoom * 96 / 72;
 	const scale = Math.min(requested, 12e3 / Math.max(size?.width ?? 612, size?.height ?? 792));
 	const [fitted, setFitted] = (0, react.useState)();
 	(0, react.useEffect)(() => {
@@ -10050,13 +10398,22 @@ function Page(args) {
 	const paintedScale = zoom === "fit" && fitted ? fitted : scale;
 	const ratio = scale / paintedScale;
 	const w = size ? size.width * scale : Math.max(1, width - 24), h = size ? size.height * scale : height - 12;
+	const shown = w * visibleX, shownHeight = h * visibleY;
+	const origin = trim ? [-w * trim[0], -h * trim[1]] : [0, 0];
+	const whole = {
+		position: "absolute",
+		left: origin[0],
+		top: origin[1],
+		width: w,
+		height: h
+	};
 	(0, react.useLayoutEffect)(() => {
-		if (page && width && h > 0) measure(number - 1, h + 12);
+		if (page && width && shownHeight > 0) measure(number - 1, shownHeight + 12);
 	}, [
 		page,
 		number,
 		width,
-		h,
+		shownHeight,
 		measure
 	]);
 	(0, react.useEffect)(() => {
@@ -10078,11 +10435,21 @@ function Page(args) {
 			signal,
 			priority: () => current.current.priority,
 			onPaint: () => current.current.props.onPaint?.(number),
-			onText: (shard) => surfaces.set(number, {
-				root: root.current,
-				shard,
-				rotation: angle
-			}),
+			onText: (shard) => {
+				surfaces.set(number, {
+					root: root.current,
+					shard,
+					rotation: angle
+				});
+				if (measured.current !== shard) {
+					measured.current = shard;
+					const text = textBounds(shard);
+					setLayout(text ? {
+						text,
+						...current.current.props.renderPage && { columns: pageLayout(shard).columns }
+					} : void 0);
+				}
+			},
 			onTextError: () => current.current.props.onTextError?.(number),
 			onEvict: () => {
 				evicted.current = true;
@@ -10140,26 +10507,47 @@ function Page(args) {
 		onPointerDown: () => args.pin(number - 1),
 		style: {
 			top,
-			width: w,
-			height: h,
-			left: Math.max(12, (width - w) / 2)
+			width: shown,
+			height: shownHeight,
+			left: Math.max(12, (width - shown) / 2)
 		},
 		children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				ref: root,
-				className: "cr-surface",
-				style: ratio === 1 ? void 0 : {
-					width: w / ratio,
-					height: h / ratio,
-					transformOrigin: "0 0",
-					transform: `scale(${ratio})`
-				}
+				className: "cr-clip",
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					style: whole,
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						ref: root,
+						className: "cr-surface",
+						style: ratio === 1 ? void 0 : {
+							width: w / ratio,
+							height: h / ratio,
+							transformOrigin: "0 0",
+							transform: `scale(${ratio})`
+						}
+					}), highlight.map((box, i) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						className: "cr-box",
+						style: boxStyle(rotateBox(box, angle))
+					}, i))]
+				})
 			}),
-			highlight.map((box, i) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				className: "cr-box",
-				style: boxStyle(rotateBox(box, angle))
-			}, i)),
-			props.region && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Region, { submit: region }),
+			page && props.renderPage?.({
+				number,
+				angle,
+				width: w,
+				height: h,
+				origin,
+				visible: shown,
+				visibleHeight: shownHeight,
+				...layout
+			}),
+			props.region && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: "cr-clip",
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					style: whole,
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Region, { submit: region })
+				})
+			}),
 			error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				role: "alert",
 				className: "cr-error",
@@ -10280,7 +10668,7 @@ function Pages({ open, props }) {
 				open,
 				highlight: highlight?.parts.flatMap((p) => p.kind === "page" && p.page === i + 1 ? p.boxes : []) ?? [],
 				priority: overview && i !== state.current ? 3 : i >= state.first && i <= state.last ? 0 : 2,
-				width: state.width,
+				width: Math.max(1, state.width - Math.max(0, props.gutter ?? 0)),
 				height: state.heights.height(i),
 				top: state.heights.top(i) + 12,
 				zoom,
@@ -10326,7 +10714,7 @@ function ActivePdf({ restore, ...props }) {
 			rendition: source.rendition,
 			read: (offset, length, signal) => latest.current.source.read(offset, length, signal)
 		};
-		require.async("./client.browser-pdf.js", { deps: ["./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js","./client.page.js"] }).then(async (runtime) => {
+		require.async("./client.browser-pdf.js", { deps: ["./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-follow-ups.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-version.js","./client.workspace-lecture-engine-src-code-types.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js","./client.page.js"] }).then(async (runtime) => {
 			const doc = await runtime.openBrowserPdf(pinned, signal, reject, assets);
 			if (doc.numPages !== edition.pageCount) throw new Error("PDF page count changed");
 			if (!signal.aborted) setOpen({
@@ -10671,6 +11059,7 @@ var page_module_css_default = {
 	"book": "Yh8U3W_book",
 	"bookOpen": "Yh8U3W_bookOpen",
 	"column": "Yh8U3W_column",
+	"contents": "Yh8U3W_contents",
 	"error": "Yh8U3W_error",
 	"excerpt": "Yh8U3W_excerpt",
 	"field": "Yh8U3W_field",
@@ -10730,6 +11119,9 @@ function NoteIcon() {
 }
 function QuoteIcon() {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M2 4h4.5v4.5c0 2.6-1.3 3.6-3.4 4.1M2 4v4.5h4M9.5 4H14v4.5c0 2.6-1.3 3.6-3.4 4.1M9.5 4v4.5h4" }) });
+}
+function CodeIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M5.5 4 1.8 8l3.7 4m5-8 3.7 4-3.7 4M9.2 2.8 6.8 13.2" }) });
 }
 const more = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", {
 	strokeWidth: "2.4",
@@ -10872,6 +11264,7 @@ function ReaderHeader(props) {
 					children: title
 				})
 			}),
+			props.paper,
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: page_module_css_default.tools,
 				children: [
@@ -10931,7 +11324,7 @@ function ReaderHeader(props) {
 		]
 	});
 }
-function SelectionActions({ portal, t, fresh, setFresh, working, pending, act, note, setNote }) {
+function SelectionActions({ portal, t, fresh, setFresh, working, pending, act, note, setNote, code }) {
 	const [editing, setEditing] = (0, react.useState)(false);
 	const target = t(fresh ? "fresh" : "current");
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -11000,6 +11393,18 @@ function SelectionActions({ portal, t, fresh, setFresh, working, pending, act, n
 							onClick: () => setEditing(!editing),
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(NoteIcon, {}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("note") })]
 						})
+					}),
+					code && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Tooltip, {
+						portal,
+						label: t("pickCode"),
+						side: "top",
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_buttons.Button, {
+							size: "sm",
+							"aria-label": t("pickCode"),
+							disabled: working || pending,
+							onClick: code,
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(CodeIcon, {}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("pickCode") })]
+						})
 					})
 				]
 			})
@@ -11026,7 +11431,7 @@ function SelectionActions({ portal, t, fresh, setFresh, working, pending, act, n
 		})]
 	})] });
 }
-function ReaderStatus({ t, error, retry, message }) {
+function ReaderStatus({ t, error, retry, message, reason }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: page_module_css_default.status,
 		role: error ? "alert" : "status",
@@ -11036,7 +11441,7 @@ function ReaderStatus({ t, error, retry, message }) {
 				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.BookIcon, {})
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: error ? t("errorTitle") : message ?? t("opening") }),
-			error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("failed") }),
+			error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: reason ?? t("failed") }),
 			retry && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				variant: "outline",
@@ -11049,6 +11454,16 @@ function ReaderStatus({ t, error, retry, message }) {
 
 //#endregion
 //#region src/client/reader/presentation.ts
+const PDF_LIMITS = [
+	"PDF_PAGE_LIMIT",
+	"PDF_ENCRYPTED",
+	"PDF_DAMAGED",
+	"PDF_COPY_RESTRICTED"
+];
+function pdfLimit(failure) {
+	const message = typeof failure === "string" ? failure : typeof failure === "object" && failure !== null && "message" in failure && typeof failure.message === "string" ? failure.message : "";
+	return PDF_LIMITS.find((code) => message.includes(code));
+}
 function snippetParts({ text, match, snippet }) {
 	const first = Math.max(0, match.start - snippet.start);
 	const last = Math.min(text.length, match.end - snippet.start);
@@ -11077,6 +11492,1426 @@ function lastRead(t, at, now) {
 	if (minutes < 60) return t("readMinutes", { n: minutes });
 	if (minutes < 1440) return t("readHours", { n: Math.floor(minutes / 60) });
 	return t("readDays", { n: Math.floor(minutes / 1440) });
+}
+
+//#endregion
+//#region src/client/reader/paper/layout.ts
+const TONES = {
+	method: "blue",
+	definition: "blue",
+	reason: "orange",
+	pitfall: "orange",
+	question: "orange",
+	detail: "green",
+	example: "green",
+	result: "magenta",
+	theorem: "magenta",
+	limit: "grey",
+	term: "grey"
+};
+const toneOf = (kind) => TONES[kind];
+const PART_TONES = [
+	"blue",
+	"orange",
+	"green",
+	"magenta"
+];
+const partTone = (part) => part === void 0 ? "grey" : PART_TONES[part % PART_TONES.length];
+function pairMarks(pair) {
+	const parts = pair.parts.flatMap((part, i) => part.boxes.length ? [{
+		boxes: [...part.boxes],
+		tone: partTone(i)
+	}] : []);
+	if (parts.length) return parts;
+	const boxes = pair.place?.anchor.parts.flatMap((part) => part.kind === "page" && part.page === pair.page ? part.boxes : []) ?? [];
+	return boxes.length ? [{
+		boxes,
+		tone: "grey"
+	}] : [];
+}
+function pairTop(pair) {
+	const box = pair.place?.anchor.parts.flatMap((part) => part.kind === "page" ? part.boxes : [])[0] ?? pair.parts.flatMap((part) => part.boxes)[0];
+	return box ? [box[1], box[0]] : [1, 1];
+}
+function pairOrder(pairs) {
+	return [...pairs].sort((a, b) => a.page - b.page || pairTop(a)[0] - pairTop(b)[0] || pairTop(a)[1] - pairTop(b)[1]);
+}
+function pairsByPage(pairs) {
+	const pages = /* @__PURE__ */ new Map();
+	for (const pair of pairOrder(pairs)) pages.set(pair.page, [...pages.get(pair.page) ?? [], pair]);
+	return pages;
+}
+function lineSpan(rows) {
+	const lines = rows.flatMap((row) => row.new ?? row.old ?? []);
+	if (!lines.length) return "";
+	const from = Math.min(...lines), to = Math.max(...lines);
+	return from === to ? `${from}` : `${from}-${to}`;
+}
+function notePage(note) {
+	const part = note.place.anchor.parts[0];
+	return part.kind === "page" ? part.page : 0;
+}
+function top(note) {
+	const box = note.place.anchor.parts.flatMap((part) => part.kind === "page" ? part.boxes : [])[0];
+	return box ? [box[1], box[0]] : [1, 1];
+}
+function byPage(notes) {
+	const pages = /* @__PURE__ */ new Map();
+	for (const note of notes) for (const page of new Set(note.place.anchor.parts.flatMap((part) => part.kind === "page" ? [part.page] : []))) {
+		const list = pages.get(page) ?? [];
+		list.push(note);
+		pages.set(page, list);
+	}
+	for (const list of pages.values()) list.sort((a, b) => notePage(a) - notePage(b) || top(a)[0] - top(b)[0] || top(a)[1] - top(b)[1]);
+	return pages;
+}
+function numbering(notes) {
+	return new Map(readingOrder(notes).map((note, i) => [note.id, i + 1]));
+}
+function readingOrder(notes) {
+	return [...notes].sort((a, b) => notePage(a) - notePage(b) || top(a)[0] - top(b)[0] || top(a)[1] - top(b)[1]);
+}
+function pageMarks(notes, page, numbers) {
+	return (notes ?? []).map((note) => ({
+		note,
+		number: numbers.get(note.id) ?? 0,
+		first: notePage(note) === page,
+		boxes: note.place.anchor.parts.flatMap((part) => part.kind === "page" && part.page === page ? part.boxes : [])
+	}));
+}
+function displayBoxes(boxes, angle, width, height) {
+	return boxes.map((box) => {
+		const [l, t, r, b] = rotateBox(box, angle);
+		return [
+			l * width,
+			t * height,
+			r * width,
+			b * height
+		];
+	});
+}
+function markPort(boxes) {
+	const last = boxes[boxes.length - 1];
+	return [last[2], (last[1] + last[3]) / 2];
+}
+function dotOffsets(ports, spacing, tolerance) {
+	return ports.map((port, i) => ports.slice(0, i).filter((other) => Math.abs(other[1] - port[1]) <= tolerance).length * spacing);
+}
+function columnEdge(port, columns, fallback, pageWidth) {
+	const [x, y] = port;
+	const own = columns.filter((c) => x >= c[0] - 2 && x <= c[2] + 2 && y >= c[1] - 2 && y <= c[3] + 2).sort((a, b) => a[2] - a[0] - (b[2] - b[0]))[0] ?? columns.filter((c) => y >= c[1] - 2 && y <= c[3] + 2 && c[0] <= x).sort((a, b) => b[0] - a[0])[0];
+	if (!own) return {
+		edge: fallback,
+		wire: true,
+		room: pageWidth - fallback
+	};
+	const next = columns.filter((c) => c !== own && c[0] >= own[2] - 2 && c[1] <= y + 2 && c[3] >= y - 2).sort((a, b) => a[0] - b[0])[0];
+	return {
+		edge: own[2],
+		wire: !next,
+		room: (next ? next[0] : pageWidth) - own[2]
+	};
+}
+function wire([x1, y1], [x2, y2], edge = x1) {
+	const start = Math.max(x1, Math.min(edge, x2));
+	const c = Math.max(8, (x2 - start) / 2);
+	const r = (n) => Math.round(n * 10) / 10;
+	return `M${r(x1)} ${r(y1)}${start > x1 ? `H${r(start)}` : ""}C${r(start + c)} ${r(y1)} ${r(x2 - c)} ${r(y2)} ${r(x2)} ${r(y2)}`;
+}
+function stack(slots, top, bottom, gap, counter) {
+	const order = [...slots].sort((a, b) => a.want - b.want || slots.indexOf(a) - slots.indexOf(b));
+	const kept = [...order];
+	const need = (list) => list.reduce((sum, slot) => sum + slot.height, 0) + gap * Math.max(0, list.length - 1);
+	let limit = bottom;
+	while (kept.length && need(kept) > limit - top) {
+		if (limit === bottom) {
+			limit = bottom - counter - gap;
+			continue;
+		}
+		let worst = -1;
+		for (let i = 0; i < kept.length; i++) if (kept[i].rank >= 0 && (worst < 0 || kept[i].rank >= kept[worst].rank)) worst = i;
+		if (worst < 0) break;
+		kept.splice(worst, 1);
+	}
+	const y = [];
+	kept.forEach((slot, i) => {
+		y.push(Math.max(slot.want, top, i ? y[i - 1] + kept[i - 1].height + gap : top));
+	});
+	for (let i = kept.length - 1; i >= 0; i--) {
+		const end = i === kept.length - 1 ? limit : y[i + 1] - gap;
+		y[i] = Math.max(top, Math.min(y[i], end - kept[i].height));
+	}
+	return {
+		placed: kept.map((slot, i) => ({
+			id: slot.id,
+			y: y[i]
+		})),
+		hidden: order.filter((slot) => !kept.includes(slot)).map((slot) => slot.id),
+		counter: limit
+	};
+}
+function outlineRows(outline) {
+	const depth = /* @__PURE__ */ new Map();
+	const rows = [];
+	for (const node of outline) {
+		const level = node.parent === void 0 ? 0 : (depth.get(node.parent) ?? 0) + 1;
+		depth.set(node.id, level);
+		if (typeof node.first === "number") rows.push({
+			id: node.id,
+			title: node.title,
+			depth: level,
+			first: node.first
+		});
+	}
+	return rows;
+}
+function rowAt(rows, page, maxDepth = Infinity) {
+	let found = -1;
+	for (let i = 0; i < rows.length; i++) {
+		const row = rows[i];
+		if (row.depth > maxDepth) continue;
+		if (row.first < page || row.first === page && found < 0) found = i;
+		else if (row.first > page) break;
+	}
+	return found;
+}
+function outlineDots(rows, notes) {
+	const dots = /* @__PURE__ */ new Map();
+	for (const note of [...notes].sort((a, b) => notePage(a) - notePage(b) || top(a)[0] - top(b)[0])) {
+		const row = rows[rowAt(rows, notePage(note))];
+		if (!row) continue;
+		const list = dots.get(row.id) ?? [];
+		list.push(toneOf(note.kind));
+		dots.set(row.id, list);
+	}
+	return dots;
+}
+function sectionPages(rows, index, pageCount) {
+	const row = rows[index];
+	const next = rows.slice(index + 1).find((other) => other.depth <= row.depth);
+	return [row.first, Math.min(pageCount, Math.max(row.first, next ? next.first : pageCount))];
+}
+function defaultRange(rows, page, pageCount) {
+	const index = rowAt(rows, page, 1);
+	if (index < 0) return {
+		kind: "page",
+		pages: [page, page]
+	};
+	return {
+		kind: "section",
+		pages: sectionPages(rows, index, pageCount),
+		row: rows[index]
+	};
+}
+function stepMark(notes, current, page, step) {
+	const order = readingOrder(notes);
+	const at = current === void 0 ? -1 : order.findIndex((note) => note.id === current);
+	if (at >= 0) return order[at + step];
+	return step > 0 ? order.find((note) => notePage(note) >= page) : order.findLast((note) => notePage(note) <= page);
+}
+function applyFrame(sets, frame) {
+	if (frame.type === "baseline") return frame.sets;
+	if (frame.type === "remove") return sets.filter((set) => set.topicId !== frame.topicId);
+	if (frame.type === "set") {
+		const old = sets.find((set) => set.topicId === frame.set.topicId);
+		const next = {
+			...frame.set,
+			notes: old?.notes ?? [],
+			pairs: old?.pairs ?? []
+		};
+		return old ? sets.map((set) => set === old ? next : set) : [...sets, next];
+	}
+	return sets.map((set) => {
+		if (set.topicId !== frame.topicId) return set;
+		if (frame.type === "notes") return {
+			...set,
+			notes: merge(set.notes, frame.notes)
+		};
+		return {
+			...set,
+			pairs: merge(set.pairs, frame.pairs)
+		};
+	});
+}
+function merge(old, added) {
+	const ids = new Set(added.map((item) => item.id));
+	return [...old.filter((item) => !ids.has(item.id)), ...added];
+}
+function newest(sets, kind, hidden) {
+	let best;
+	for (const set of sets) if (set.kind === kind && !hidden.has(set.topicId) && (!best || set.createdAt > best.createdAt)) best = set;
+	return best;
+}
+
+//#endregion
+//#region \0citeciter-css:src/client/reader/paper/paper.module.css.mjs
+var paper_module_css_default = {
+	"actions": "_2qbXIW_actions",
+	"badge": "_2qbXIW_badge",
+	"bar": "_2qbXIW_bar",
+	"body": "_2qbXIW_body",
+	"card": "_2qbXIW_card",
+	"chip": "_2qbXIW_chip",
+	"choice": "_2qbXIW_choice",
+	"code": "_2qbXIW_code",
+	"codeLines": "_2qbXIW_codeLines",
+	"codeRow": "_2qbXIW_codeRow",
+	"codeScroll": "_2qbXIW_codeScroll",
+	"contents": "_2qbXIW_contents",
+	"counter": "_2qbXIW_counter",
+	"dot": "_2qbXIW_dot",
+	"dots": "_2qbXIW_dots",
+	"empty": "_2qbXIW_empty",
+	"facts": "_2qbXIW_facts",
+	"file": "_2qbXIW_file",
+	"flag": "_2qbXIW_flag",
+	"folder": "_2qbXIW_folder",
+	"head": "_2qbXIW_head",
+	"headRow": "_2qbXIW_headRow",
+	"headText": "_2qbXIW_headText",
+	"hint": "_2qbXIW_hint",
+	"kind": "_2qbXIW_kind",
+	"layer": "_2qbXIW_layer",
+	"mark": "_2qbXIW_mark",
+	"meta": "_2qbXIW_meta",
+	"note": "_2qbXIW_note",
+	"number": "_2qbXIW_number",
+	"pairBody": "_2qbXIW_pairBody",
+	"panel": "_2qbXIW_panel",
+	"panelActions": "_2qbXIW_panelActions",
+	"pending": "_2qbXIW_pending",
+	"problem": "_2qbXIW_problem",
+	"progress": "_2qbXIW_progress",
+	"reader": "_2qbXIW_reader",
+	"row": "_2qbXIW_row",
+	"searched": "_2qbXIW_searched",
+	"segment": "_2qbXIW_segment",
+	"sheet": "_2qbXIW_sheet",
+	"sheetNav": "_2qbXIW_sheetNav",
+	"span": "_2qbXIW_span",
+	"status": "_2qbXIW_status",
+	"text": "_2qbXIW_text",
+	"title": "_2qbXIW_title",
+	"verdict": "_2qbXIW_verdict",
+	"wires": "_2qbXIW_wires"
+};
+
+//#endregion
+//#region src/client/reader/paper/bar.tsx
+const RUN_PAGES = 40;
+const FAILURES = {
+	"no-text": "start_noText",
+	"model-unavailable": "start_noModel",
+	"too-many": "runLimit",
+	failed: "start_failed"
+};
+const fits = (pages) => !!pages && pages[1] - pages[0] < 40;
+function roundTokens(n) {
+	if (n < 100) return n;
+	const step = 10 ** (Math.floor(Math.log10(n)) - 1);
+	return Math.round(n / step) * step;
+}
+function ranges(rows, page, pageCount) {
+	const section = defaultRange(rows, page, pageCount);
+	const index = rowAt(rows, page, 1);
+	return {
+		page: [page, page],
+		section: section.kind === "section" ? sectionPages(rows, index, pageCount) : void 0,
+		all: [1, pageCount],
+		title: section.row?.title
+	};
+}
+function PaperBar(props) {
+	const { t, set, hiddenSet, showing, setShowing } = props;
+	const id = (0, react.useId)();
+	const trigger = (0, react.useRef)(null);
+	const panel = (0, react.useRef)(null);
+	const [open, setOpen] = (0, react.useState)(false);
+	const [choice, setChoice] = (0, react.useState)("section");
+	const [estimate, setEstimate] = (0, react.useState)();
+	const [problem, setProblem] = (0, react.useState)();
+	const [confirm, setConfirm] = (0, react.useState)(false);
+	const [starting, setStarting] = (0, react.useState)(false);
+	const options = ranges(props.rows, props.page, props.pageCount);
+	const [from, setFrom] = (0, react.useState)(String(props.page));
+	const [to, setTo] = (0, react.useState)(String(Math.min(props.pageCount, props.page + 4)));
+	const custom = Number.isInteger(+from) && Number.isInteger(+to) && +from >= 1 && +to >= +from && +to <= props.pageCount ? [+from, +to] : void 0;
+	const choices = {
+		page: options.page,
+		section: options.section,
+		pages: custom,
+		all: options.all
+	};
+	const picked = choice === "section" && !fits(options.section) ? "page" : choice;
+	const pages = choices[picked] ?? options.page;
+	const allowed = fits(choices[picked]);
+	(0, react.useEffect)(() => {
+		if (!open || !allowed) return;
+		const controller = new AbortController();
+		setEstimate("busy");
+		props.estimate(pages, controller.signal).then((value) => {
+			if (!controller.signal.aborted) setEstimate(value);
+		}).catch((_unavailable) => {
+			if (!controller.signal.aborted) setEstimate("failed");
+		});
+		return () => controller.abort();
+	}, [
+		open,
+		pages[0],
+		pages[1],
+		allowed
+	]);
+	const writing = set?.state === "writing";
+	const total = set ? set.pages[1] - set.pages[0] + 1 : 0;
+	const done = set?.done.length ?? 0;
+	const range = (value) => value[0] === value[1] ? t("pageOne", { n: value[0] }) : t("pageRange", {
+		a: value[0],
+		b: value[1]
+	});
+	const model = estimate && typeof estimate === "object" ? estimate.model : void 0;
+	async function go() {
+		setStarting(true);
+		setProblem(void 0);
+		const result = await props.start(pages).catch((_failed) => "failed");
+		setStarting(false);
+		if (result === "started") {
+			panel.current?.hidePopover();
+			setShowing(true);
+		} else setProblem(result);
+	}
+	const shown = set ?? hiddenSet;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: paper_module_css_default.bar,
+		"data-citer-paper-bar": "",
+		children: [
+			shown && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: paper_module_css_default.segment,
+				role: "group",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					"aria-pressed": !showing || !set,
+					onClick: () => {
+						if (set) setShowing(false);
+					},
+					children: t("paperOriginal")
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					"aria-pressed": showing && !!set,
+					onClick: () => {
+						if (!set && hiddenSet) props.hide(hiddenSet.topicId, false);
+						setShowing(true);
+					},
+					children: t("paperMarks")
+				})]
+			}),
+			writing ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: paper_module_css_default.status,
+					role: "status",
+					children: t("running", {
+						done,
+						total
+					})
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("progress", {
+					className: paper_module_css_default.progress,
+					max: total,
+					value: done,
+					"aria-hidden": "true"
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+					size: "sm",
+					variant: "outline",
+					onClick: () => props.stop(set.topicId),
+					children: t("stop")
+				})
+			] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+				set && set.state !== "ready" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: paper_module_css_default.status,
+					role: "status",
+					children: t(set.state === "stopped" ? "stopped" : "runFailed", {
+						done,
+						total
+					})
+				}),
+				set?.state === "ready" && !set.notes.length && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: paper_module_css_default.status,
+					role: "status",
+					children: t("noMarks")
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+					ref: trigger,
+					size: "sm",
+					popoverTarget: id,
+					"aria-haspopup": "dialog",
+					"aria-expanded": open,
+					children: t("paperRun")
+				})
+			] }),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				ref: panel,
+				id,
+				role: "dialog",
+				"aria-label": t("runTitle"),
+				className: paper_module_css_default.panel,
+				popover: "auto",
+				onBeforeToggle: (event) => {
+					if (event.newState !== "open" || !trigger.current) return;
+					setFrom(String(props.page));
+					setTo(String(Math.min(props.pageCount, props.page + 4)));
+					const rect = trigger.current.getBoundingClientRect(), style = event.currentTarget.style;
+					style.right = `${Math.max(8, window.innerWidth - rect.right)}px`;
+					style.top = `${rect.bottom + 6}px`;
+				},
+				onToggle: (event) => {
+					setOpen(event.newState === "open");
+					if (event.newState !== "open") {
+						setConfirm(false);
+						setProblem(void 0);
+					}
+				},
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: t("runTitle") }),
+					[
+						"page",
+						"section",
+						"pages",
+						"all"
+					].map((key) => {
+						if (key === "section" && !options.section) return null;
+						if (key === "all" && !fits(options.all)) return null;
+						const label = t(key === "page" ? "runPage" : key === "section" ? "runSection" : key === "pages" ? "runPages" : "runAll");
+						return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+							className: paper_module_css_default.choice,
+							"data-disabled": key === "section" && !fits(options.section),
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+								type: "radio",
+								name: id,
+								checked: picked === key,
+								disabled: key === "section" && !fits(options.section),
+								onChange: () => setChoice(key)
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [label, key === "pages" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+								className: paper_module_css_default.span,
+								onClick: () => setChoice("pages"),
+								children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+										"aria-label": t("fromPage"),
+										inputMode: "numeric",
+										value: from,
+										onChange: (e) => setFrom(e.target.value.trim())
+									}),
+									"–",
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+										"aria-label": t("toPage"),
+										inputMode: "numeric",
+										value: to,
+										onChange: (e) => setTo(e.target.value.trim())
+									})
+								]
+							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("small", { children: [key === "section" && options.title ? `${options.title} · ` : "", range(choices[key])] })] })]
+						}, key);
+					}),
+					(!fits(options.all) || !allowed) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						className: paper_module_css_default.hint,
+						children: t("runLimit")
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+						className: paper_module_css_default.facts,
+						"aria-live": "polite",
+						children: estimate === "busy" || estimate === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("estimating") }) : estimate === "failed" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("start_failed") }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", { children: [
+								range(pages),
+								" · ",
+								t("tokens", { n: roundTokens(estimate.tokens).toLocaleString() })
+							] }),
+							estimate.pagesWithoutText > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: estimate.pagesWithoutText === 1 ? t("noTextPage") : t("noTextPages", { n: estimate.pagesWithoutText }) }),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: model ? t("modelName", { name: props.modelName(model) }) : t("noModel") })
+						] })
+					}),
+					problem && problem !== "started" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						className: paper_module_css_default.problem,
+						role: "alert",
+						children: t(FAILURES[problem])
+					}),
+					confirm && shown ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						className: paper_module_css_default.problem,
+						children: t("deleteConfirm")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: paper_module_css_default.panelActions,
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+								size: "sm",
+								onClick: () => setConfirm(false),
+								children: t("cancel")
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+								size: "sm",
+								variant: "danger",
+								onClick: () => {
+									props.remove(shown.topicId).finally(() => panel.current?.hidePopover());
+								},
+								children: t("remove")
+							})
+						]
+					})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: paper_module_css_default.panelActions,
+						children: [shown ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+							size: "sm",
+							onClick: () => {
+								props.hide(shown.topicId, !!set);
+								panel.current?.hidePopover();
+							},
+							children: t(set ? "hideSet" : "showSet")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+							size: "sm",
+							onClick: () => setConfirm(true),
+							children: t("deleteSet")
+						})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+							size: "sm",
+							variant: "primary",
+							disabled: starting || !model || writing || !allowed,
+							onClick: () => void go(),
+							children: t("start")
+						})]
+					})
+				]
+			})
+		]
+	});
+}
+
+//#endregion
+//#region src/client/reader/paper/contents.tsx
+const SHOWN_DOTS = 5;
+function Contents({ rows, dots, current, go, label }) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("nav", {
+		className: paper_module_css_default.contents,
+		"aria-label": label,
+		children: rows.map((row, i) => row.depth > 2 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+			type: "button",
+			className: paper_module_css_default.row,
+			"data-depth": row.depth,
+			"aria-current": i === current,
+			onClick: () => go(row),
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: row.title }), dots.has(row.id) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+				className: paper_module_css_default.dots,
+				"aria-hidden": "true",
+				children: [dots.get(row.id).slice(0, SHOWN_DOTS).map((tone, n) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("i", {
+					className: paper_module_css_default.dot,
+					"data-tone": tone
+				}, n)), dots.get(row.id).length > SHOWN_DOTS && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: ["+", dots.get(row.id).length - SHOWN_DOTS] })]
+			})]
+		}, row.id))
+	});
+}
+
+//#endregion
+//#region src/client/reader/paper/view.tsx
+const MID = 21;
+const ROW = 58;
+const GAP = 8;
+const COUNTER = 28;
+const SPACE = 24;
+const EDGE = 16;
+function reveal(from, id) {
+	const mark = from.closest("[data-paper-layer]")?.querySelector(`[data-mark="${CSS.escape(id)}"]`);
+	const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+	mark?.scrollIntoView({
+		block: "nearest",
+		inline: "nearest",
+		behavior: still ? "instant" : "smooth"
+	});
+}
+function markAt(target, x, y) {
+	const page = target instanceof Element ? target.closest("[data-page]") : null;
+	if (!page) return void 0;
+	for (const box of page.querySelectorAll("[data-paper-layer] [data-note]")) {
+		const r = box.getBoundingClientRect();
+		if (x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 2 && y <= r.bottom + 3) return box.dataset.note;
+	}
+}
+function CardBody({ note, context }) {
+	const { t, actions, kept, busy } = context;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: paper_module_css_default.body,
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: paper_module_css_default.text,
+				children: context.render(note.text)
+			}),
+			(note.verify || note.place.certainty === "estimated") && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				className: paper_module_css_default.flag,
+				children: [note.verify && t("verify"), note.place.certainty === "estimated" && t("estimated")].filter(Boolean).join(" · ")
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: paper_module_css_default.actions,
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+						size: "sm",
+						disabled: busy,
+						onClick: () => actions.ask(note),
+						children: t("askThis")
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+						size: "sm",
+						disabled: busy || kept.has(note.id),
+						onClick: () => actions.keep(note),
+						children: t(kept.has(note.id) ? "keptNote" : "keepNote")
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+						size: "sm",
+						disabled: busy,
+						onClick: () => actions.explain(note),
+						children: t("explainBoard")
+					})
+				]
+			})
+		]
+	});
+}
+function Card({ id, number, tone, title, label, y, left, width, open, hot, activate, size, extra, children, aria }) {
+	const root = (0, react.useRef)(null);
+	(0, react.useLayoutEffect)(() => {
+		const node = root.current;
+		const observer = new ResizeObserver(() => size(id, node.offsetHeight));
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [id, size]);
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("article", {
+		ref: root,
+		className: paper_module_css_default.card,
+		"data-card": id,
+		"data-tone": tone,
+		"data-open": open,
+		"data-hot": hot,
+		style: {
+			top: y,
+			left,
+			width
+		},
+		"aria-label": aria,
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: paper_module_css_default.headRow,
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+				type: "button",
+				className: paper_module_css_default.head,
+				"aria-expanded": open,
+				onClick: (e) => {
+					activate(id);
+					reveal(e.currentTarget, id);
+				},
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: paper_module_css_default.number,
+					children: number
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+					className: paper_module_css_default.headText,
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: paper_module_css_default.title,
+						children: title
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						className: paper_module_css_default.meta,
+						children: label
+					})]
+				})]
+			}), extra]
+		}), open && children]
+	});
+}
+function NoteCard({ note, number, context, ...place }) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Card, {
+		id: note.id,
+		number,
+		tone: toneOf(note.kind),
+		title: note.title,
+		...place,
+		activate: context.actions.activate,
+		label: context.t(`kind_${note.kind}`),
+		aria: context.t("markLabel", {
+			n: number,
+			title: note.title
+		}),
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CardBody, {
+			note,
+			context
+		})
+	});
+}
+function Sheet({ tone, title, label, children, number, t, step, close, closeLabel, away, back }) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		className: paper_module_css_default.sheet,
+		"data-tone": tone,
+		"aria-label": t("markLabel", {
+			n: number,
+			title
+		}),
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: paper_module_css_default.head,
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: paper_module_css_default.number,
+					children: number
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: paper_module_css_default.title,
+					children: title
+				}),
+				label,
+				away && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+					size: "sm",
+					variant: "outline",
+					onClick: back,
+					children: away
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+					className: paper_module_css_default.sheetNav,
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
+							label: t("previousMark"),
+							icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "m4 10 4-4 4 4" }) }),
+							onClick: () => step(-1)
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
+							label: t("nextMark"),
+							icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "m4 6 4 4 4-4" }) }),
+							onClick: () => step(1)
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
+							label: closeLabel,
+							icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M4 4l8 8m0-8-8 8" }) }),
+							onClick: close
+						})
+					]
+				})
+			]
+		}), children]
+	});
+}
+function Margin({ angle, width, height, origin, visible, onText, text, columns, items, active, hovered, gutter, pending, t, more, card }) {
+	(0, react.useEffect)(() => {
+		if (text) onText?.(text, width);
+	}, [
+		text,
+		width,
+		onText
+	]);
+	const right = visible === void 0 ? width : visible - (origin?.[0] ?? 0);
+	const ox = origin?.[0] ?? 0, oy = origin?.[1] ?? 0;
+	const [sizes, setSizes] = (0, react.useState)({});
+	const size = (0, react.useMemo)(() => (id, value) => setSizes((old) => old[id] === value ? old : {
+		...old,
+		[id]: value
+	}), []);
+	const compact = gutter <= 0;
+	const owned = items.filter((item) => item.owned);
+	const layout = compact ? void 0 : stack(owned.map((item) => ({
+		id: item.id,
+		want: item.port[1] - MID,
+		rank: item.id === active ? -1 : item.weight,
+		height: sizes[item.id] ?? (item.id === active ? 168 : ROW)
+	})), GAP, height - GAP, GAP, COUNTER);
+	const left = right + SPACE, cardWidth = Math.max(160, gutter - SPACE - EDGE);
+	const edge = Math.min(width - 4, 8 + (text ? rotateBox(text, angle)[2] * width : Math.max(width * .86, ...items.map((item) => item.port[0]))));
+	const blocks = (0, react.useMemo)(() => displayBoxes(columns ?? [], angle, width, height), [
+		columns,
+		angle,
+		width,
+		height
+	]);
+	const places = owned.map((item) => columnEdge(item.port, blocks, edge - 8, width));
+	const offsets = dotOffsets(owned.map((item, i) => [places[i].edge, item.port[1]]), compact ? 20 : 7, compact ? 12 : 4);
+	const badges = owned.flatMap((item, i) => compact || !places[i].wire ? [{
+		...item,
+		x: Math.min(width - 19, places[i].edge + Math.max(2, Math.min(places[i].room - 20, 6 + offsets[i])))
+	}] : []);
+	const state = (id) => id === active ? "active" : id === hovered ? "hot" : void 0;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: paper_module_css_default.layer,
+		"data-paper-layer": "",
+		"data-angle": angle,
+		children: [
+			pending && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: paper_module_css_default.pending,
+				"data-on-page": compact,
+				style: compact ? {
+					right: 8,
+					top: 8
+				} : {
+					left: left + ox + 12,
+					top: 12
+				},
+				role: "status",
+				children: t(pending === "waiting" ? "pageWaiting" : "pageSkipped")
+			}),
+			items.map((item) => item.marks.map((mark, m) => mark.boxes.map((box, i) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("i", {
+				className: paper_module_css_default.mark,
+				"data-note": item.id,
+				"data-mark": m === 0 && i === 0 ? item.id : void 0,
+				"data-tone": mark.tone,
+				"data-estimated": mark.estimated || void 0,
+				"data-state": state(item.id),
+				style: {
+					left: box[0] + ox,
+					top: box[1] + oy,
+					width: box[2] - box[0],
+					height: box[3] - box[1]
+				}
+			}, `${item.id}:${m}:${i}`)))),
+			badges.map(({ id, number, port, x, tone }) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				className: paper_module_css_default.badge,
+				"data-note": id,
+				"data-tone": tone,
+				"data-state": state(id),
+				style: {
+					left: x + ox,
+					top: port[1] - 9 + oy
+				},
+				children: number
+			}, id)),
+			layout && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
+					className: paper_module_css_default.wires,
+					width: right + gutter,
+					height,
+					style: {
+						left: ox,
+						top: oy
+					},
+					"aria-hidden": "true",
+					children: layout.placed.map(({ id, y }) => {
+						const index = owned.findIndex((item) => item.id === id), item = owned[index];
+						if (!places[index].wire) return null;
+						const from = [Math.max(places[index].edge + 8, item.port[0] + 6) + offsets[index], item.port[1]], to = [left, y + MID];
+						return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("g", {
+							"data-tone": item.tone,
+							"data-state": state(id),
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: wire(from, to) }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("circle", {
+									cx: from[0],
+									cy: from[1],
+									r: 3
+								}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("circle", {
+									cx: to[0],
+									cy: to[1],
+									r: 2.5
+								})
+							]
+						}, id);
+					})
+				}),
+				layout.placed.map(({ id, y }) => {
+					const item = owned.find((entry) => entry.id === id);
+					return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Fragment, { children: card(item, {
+						y: y + oy,
+						left: left + ox,
+						width: cardWidth,
+						open: id === active,
+						hot: id === hovered,
+						size
+					}) }, id);
+				}),
+				layout.hidden.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					className: paper_module_css_default.counter,
+					style: {
+						top: layout.counter + GAP + oy,
+						left: left + ox,
+						width: cardWidth
+					},
+					onClick: () => more(layout.hidden),
+					children: t("moreMarks", { n: layout.hidden.length })
+				})
+			] })
+		]
+	});
+}
+const PaperPage = (0, react.memo)(function PaperPage({ number, notes, numbers, context, visibleHeight: _shown, ...rest }) {
+	const { angle, width, height } = rest;
+	const items = (0, react.useMemo)(() => pageMarks(notes, number, numbers).filter((mark) => mark.boxes.length).map((mark) => {
+		const boxes = displayBoxes(mark.boxes, angle, width, height);
+		return {
+			id: mark.note.id,
+			number: mark.number,
+			weight: mark.note.weight,
+			tone: toneOf(mark.note.kind),
+			owned: mark.first,
+			port: markPort(boxes),
+			marks: [{
+				boxes,
+				tone: toneOf(mark.note.kind),
+				estimated: mark.note.place.certainty === "estimated"
+			}]
+		};
+	}), [
+		notes,
+		number,
+		numbers,
+		angle,
+		width,
+		height
+	]);
+	const byId = (0, react.useMemo)(() => new Map(notes?.map((note) => [note.id, note])), [notes]);
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Margin, {
+		...rest,
+		items,
+		t: context.t,
+		card: (item, place) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(NoteCard, {
+			note: byId.get(item.id),
+			number: item.number,
+			context,
+			...place
+		})
+	});
+});
+
+//#endregion
+//#region src/client/reader/paper/code-view.tsx
+const VERDICT_TONES = {
+	same: "green",
+	variant: "orange",
+	differs: "magenta",
+	missing: "grey",
+	extra: "grey"
+};
+function basename(path) {
+	return path.split(/[\\/]/u).at(-1) || path;
+}
+function CodeBlock({ block, t }) {
+	const marks = new Map(block.marks.map((mark) => [mark.line, mark]));
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+		className: require_buttons.classes(require_diff.editor_module_css_default.editor, paper_module_css_default.code),
+		role: "group",
+		"aria-label": block.path,
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: require_buttons.classes(require_diff.editor_module_css_default.scroll, paper_module_css_default.codeScroll),
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: paper_module_css_default.codeLines,
+				children: block.rows.map((row, i) => {
+					const line = row.new ?? row.old;
+					const mark = line === void 0 ? void 0 : marks.get(line);
+					return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						className: require_buttons.classes(require_diff.editor_module_css_default.row, paper_module_css_default.codeRow),
+						"data-line": line,
+						"data-kind": row.kind,
+						tabIndex: mark ? 0 : void 0,
+						"data-tone": mark ? partTone(mark.part) : void 0,
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+							className: require_diff.editor_module_css_default.source,
+							children: require_diff.lineSpans(row).map((span, n) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+								"data-token": span.token,
+								"data-changed": span.changed || void 0,
+								children: span.text
+							}, n))
+						}), mark && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: paper_module_css_default.chip,
+							children: mark.label || (mark.part === void 0 ? t("notInPaper") : "")
+						})]
+					}, i);
+				})
+			})
+		})
+	});
+}
+function PairBody({ pair, context }) {
+	const { t } = context;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: paper_module_css_default.pairBody,
+		children: [pair.code.map((block) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CodeBlock, {
+			block,
+			t
+		}, block.path)), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: paper_module_css_default.body,
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					className: paper_module_css_default.text,
+					children: context.render(pair.text)
+				}),
+				pair.verdict === "missing" && pair.searched?.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
+					className: paper_module_css_default.searched,
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("summary", { children: t("searched", { n: pair.searched.length }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", { children: pair.searched.map((path) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", {
+						title: path,
+						children: path
+					}, path)) })]
+				}) : null,
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: paper_module_css_default.note,
+					children: t("pairChecked")
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					className: paper_module_css_default.actions,
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+						size: "sm",
+						disabled: context.busy,
+						onClick: () => context.ask(pair),
+						children: t("askThis")
+					})
+				})
+			]
+		})]
+	});
+}
+function FileChip({ pair }) {
+	const block = pair.code[0];
+	if (!block) return null;
+	const span = lineSpan(block.rows);
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+		className: paper_module_css_default.file,
+		title: block.path,
+		children: [
+			basename(block.path),
+			span && `:${span}`,
+			pair.code.length > 1 && ` +${pair.code.length - 1}`
+		]
+	});
+}
+const CodePage = (0, react.memo)(function CodePage({ pairs, numbers, context, number: _page, visibleHeight: _shown, ...rest }) {
+	const { angle, width, height } = rest;
+	const items = (0, react.useMemo)(() => (pairs ?? []).flatMap((pair) => {
+		const marks = pairMarks(pair).map((mark) => ({
+			tone: mark.tone,
+			boxes: displayBoxes(mark.boxes, angle, width, height)
+		}));
+		const place = pair.place?.anchor.parts.flatMap((part) => part.kind === "page" && part.page === pair.page ? part.boxes : []);
+		const anchor = place?.length ? displayBoxes(place, angle, width, height) : marks.flatMap((mark) => mark.boxes);
+		if (!anchor.length) return [];
+		return [{
+			id: pair.id,
+			number: numbers.get(pair.id) ?? 0,
+			weight: pair.verdict === "same" ? 2 : 1,
+			tone: VERDICT_TONES[pair.verdict],
+			marks,
+			port: markPort(anchor),
+			owned: true
+		}];
+	}), [
+		pairs,
+		numbers,
+		angle,
+		width,
+		height
+	]);
+	const byId = (0, react.useMemo)(() => new Map(pairs?.map((pair) => [pair.id, pair])), [pairs]);
+	const { t } = context;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Margin, {
+		...rest,
+		items,
+		t,
+		card: (item, place) => {
+			const pair = byId.get(item.id);
+			const block = pair.code[0], first = block?.marks[0]?.line ?? block?.rows[0]?.new ?? 1;
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Card, {
+				id: pair.id,
+				number: item.number,
+				tone: item.tone,
+				title: pair.title,
+				...place,
+				activate: context.activate,
+				aria: t("markLabel", {
+					n: item.number,
+					title: pair.title
+				}),
+				label: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: paper_module_css_default.verdict,
+					"data-tone": VERDICT_TONES[pair.verdict],
+					children: t(`verdict_${pair.verdict}`)
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FileChip, { pair })] }),
+				extra: place.open && block ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+					size: "sm",
+					onClick: () => context.open(block.path, first),
+					children: t("openFile")
+				}) : void 0,
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PairBody, {
+					pair,
+					context
+				})
+			});
+		}
+	});
+});
+const verdictTone = (pair) => VERDICT_TONES[pair.verdict];
+function CodeEmpty({ t, panel, width }) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: paper_module_css_default.empty,
+		"data-compact": width === void 0,
+		style: width === void 0 ? void 0 : { width },
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: t("modeCode") }),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("codeEmpty") }),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+				size: "sm",
+				variant: "primary",
+				popoverTarget: panel,
+				"data-code-start": "",
+				children: t("codeStart")
+			})
+		]
+	});
+}
+
+//#endregion
+//#region src/client/reader/paper/code-start.tsx
+function CodeStart(props) {
+	const { t, picked, folders } = props;
+	const [open, setOpen] = (0, react.useState)(false);
+	const options = ranges(props.rows, props.page, props.pageCount);
+	const [choice, setChoice] = (0, react.useState)(picked.length ? "picked" : "section");
+	const [from, setFrom] = (0, react.useState)(String(props.page));
+	const [to, setTo] = (0, react.useState)(String(props.page));
+	const [folder, setFolder] = (0, react.useState)("");
+	const [estimate, setEstimate] = (0, react.useState)();
+	const [problem, setProblem] = (0, react.useState)();
+	const [starting, setStarting] = (0, react.useState)(false);
+	const custom = Number.isInteger(+from) && Number.isInteger(+to) && +from >= 1 && +to >= +from && +to <= props.pageCount ? [+from, +to] : void 0;
+	const picks = picked.length ? picked : void 0;
+	const pickPages = picks ? [Math.min(...picks.map((pick) => pick.page)), Math.max(...picks.map((pick) => pick.page))] : void 0;
+	const selected = choice === "picked" && !picks ? "section" : choice === "section" && !fits(options.section) ? "pages" : choice;
+	const pages = selected === "picked" ? pickPages : selected === "section" ? options.section : custom ?? options.page;
+	const allowed = selected === "picked" || (selected === "pages" ? !!custom && fits(custom) : fits(pages));
+	const request = {
+		pages,
+		...selected === "picked" && { selections: picks.map((pick) => pick.selectionId) },
+		...folder && { folder }
+	};
+	const key = JSON.stringify(request);
+	(0, react.useEffect)(() => {
+		if (!open || !allowed) return;
+		const controller = new AbortController();
+		setEstimate("busy");
+		props.estimate(request, controller.signal).then((value) => {
+			if (!controller.signal.aborted) setEstimate(value);
+		}).catch((_unavailable) => {
+			if (!controller.signal.aborted) setEstimate("failed");
+		});
+		return () => controller.abort();
+	}, [
+		open,
+		allowed,
+		key
+	]);
+	const model = estimate && typeof estimate === "object" ? estimate.model : void 0;
+	const range = (value) => value[0] === value[1] ? t("pageOne", { n: value[0] }) : t("pageRange", {
+		a: value[0],
+		b: value[1]
+	});
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		id: props.id,
+		role: "dialog",
+		"aria-label": t("codeTitle"),
+		className: paper_module_css_default.panel,
+		popover: "auto",
+		onBeforeToggle: (event) => {
+			if (event.newState !== "open") return;
+			const rect = props.anchor()?.getBoundingClientRect(), style = event.currentTarget.style;
+			if (rect) {
+				style.right = "auto";
+				style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 308))}px`;
+				style.top = `${rect.bottom + 6}px`;
+			}
+			if (picked.length) setChoice("picked");
+			setFrom(String(props.page));
+			setTo(String(props.page));
+		},
+		onToggle: (event) => {
+			setOpen(event.newState === "open");
+			if (event.newState !== "open") setProblem(void 0);
+		},
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: t("codeTitle") }),
+			picks && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+				className: paper_module_css_default.choice,
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+					type: "radio",
+					name: props.id,
+					checked: selected === "picked",
+					onChange: () => setChoice("picked")
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t("pickedCount", { n: picks.length }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("small", { children: picks.map((pick) => pick.label).join(" · ") })] })]
+			}),
+			options.section && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+				className: paper_module_css_default.choice,
+				"data-disabled": !fits(options.section),
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+					type: "radio",
+					name: props.id,
+					checked: selected === "section",
+					disabled: !fits(options.section),
+					onChange: () => setChoice("section")
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t("runSection"), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("small", { children: [options.title ? `${options.title} · ` : "", range(options.section)] })] })]
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+				className: paper_module_css_default.choice,
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+					type: "radio",
+					name: props.id,
+					checked: selected === "pages",
+					onChange: () => setChoice("pages")
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t("runPages"), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+					className: paper_module_css_default.span,
+					onClick: () => setChoice("pages"),
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+							"aria-label": t("fromPage"),
+							inputMode: "numeric",
+							value: from,
+							onChange: (e) => setFrom(e.target.value.trim())
+						}),
+						"–",
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+							"aria-label": t("toPage"),
+							inputMode: "numeric",
+							value: to,
+							onChange: (e) => setTo(e.target.value.trim())
+						})
+					]
+				})] })]
+			}),
+			!allowed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				className: paper_module_css_default.hint,
+				children: t("runLimit")
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+				className: paper_module_css_default.folder,
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("codeFolder") }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+					value: folder,
+					onChange: (e) => setFolder(e.target.value),
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+						value: "",
+						children: folders.root ?? t("workspace")
+					}), folders.folders.map((path) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+						value: path,
+						children: path
+					}, path))]
+				})]
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: paper_module_css_default.facts,
+				"aria-live": "polite",
+				children: [!allowed ? null : estimate === "busy" || estimate === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("estimating") }) : estimate === "failed" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("start_failed") }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", { children: [
+					selected === "picked" ? t("pickedCount", { n: picks.length }) : range(pages),
+					" · ",
+					t("tokens", { n: roundTokens(estimate.tokens).toLocaleString() })
+				] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: model ? t("modelName", { name: props.modelName(model) }) : t("noModel") })] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("codeReads") })]
+			}),
+			problem && problem !== "started" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				className: paper_module_css_default.problem,
+				role: "alert",
+				children: t(FAILURES[problem])
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: paper_module_css_default.panelActions,
+				children: [picks ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+					size: "sm",
+					onClick: props.clearPicked,
+					children: t("clearPicked")
+				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+					size: "sm",
+					variant: "primary",
+					disabled: starting || !model || !allowed,
+					onClick: () => {
+						setStarting(true);
+						setProblem(void 0);
+						props.start(request).catch((_failed) => "failed").then((result) => {
+							setStarting(false);
+							if (result === "started") {
+								props.clearPicked();
+								document.getElementById(props.id)?.hidePopover();
+							} else setProblem(result);
+						});
+					},
+					children: t("codeStart")
+				})]
+			})
+		]
+	});
+}
+
+//#endregion
+//#region src/client/reader/paper/use-paper.ts
+function usePaper(client, handle, sourceId, enabled) {
+	const [sets, setSets] = (0, react.useState)([]);
+	const [available, setAvailable] = (0, react.useState)(false);
+	const [hidden, setHidden] = (0, react.useState)(/* @__PURE__ */ new Set());
+	const [folders, setFolders] = (0, react.useState)({
+		root: null,
+		folders: []
+	});
+	(0, react.useEffect)(() => {
+		if (!enabled) return;
+		const controller = new AbortController(), { signal } = controller;
+		client.follow("paperFollow", {
+			handle,
+			sourceId
+		}, signal, (frame) => {
+			setAvailable(true);
+			setSets((old) => applyFrame(old, frame));
+		}).catch((_unavailable) => {
+			if (!signal.aborted) setAvailable(false);
+		});
+		client.paper("paperFolders", { sourceId }, signal).then((value) => {
+			if (!signal.aborted) setFolders(value);
+		}).catch((_noWorkspace) => void 0);
+		return () => controller.abort();
+	}, [
+		client,
+		handle,
+		sourceId,
+		enabled
+	]);
+	const current = newest(sets, "notes", hidden);
+	const hiddenSet = current ? void 0 : newest(sets, "notes", /* @__PURE__ */ new Set());
+	const notes = current?.notes;
+	const pages = (0, react.useMemo)(() => byPage(notes ?? []), [notes]);
+	const code = newest(sets, "code", hidden);
+	const pairs = code?.pairs;
+	return {
+		available,
+		current,
+		hiddenSet,
+		pages,
+		code,
+		pairPages: (0, react.useMemo)(() => pairsByPage(pairs ?? []), [pairs]),
+		folders,
+		estimate: (0, react.useCallback)(async (range, signal) => client.paper("paperEstimate", {
+			handle,
+			pages: range
+		}, signal), [client, handle]),
+		estimateCode: (0, react.useCallback)(async (request, signal) => client.paper("paperEstimate", {
+			handle,
+			kind: "code",
+			...request
+		}, signal), [client, handle]),
+		start: (0, react.useCallback)(async (range, language, opened = handle, code) => {
+			const result = await client.paper("paperStart", {
+				requestId: crypto.randomUUID(),
+				handle: opened,
+				sourceId,
+				kind: code ? "code" : "notes",
+				language,
+				...code,
+				pages: range
+			});
+			if (result.accepted) {
+				setHidden(/* @__PURE__ */ new Set());
+				return "started";
+			}
+			return result.reason;
+		}, [
+			client,
+			handle,
+			sourceId
+		]),
+		stop: (0, react.useCallback)((topicId) => {
+			client.paper("paperStop", { topicId }).catch((_ended) => void 0);
+		}, [client]),
+		hide: (0, react.useCallback)((topicId, value) => setHidden((old) => {
+			const next = new Set(old);
+			if (value) next.add(topicId);
+			else next.delete(topicId);
+			return next;
+		}), []),
+		remove: (0, react.useCallback)((topicId) => client.removeTopic(topicId), [client])
+	};
 }
 
 //#endregion
@@ -11144,7 +12979,7 @@ function Library({ client, sourceId, entry, t, portal }) {
 			if (!signal.aborted) entry.openDocument(sourceId, edition.documentId, edition.revision);
 		} catch (failure) {
 			if (uploadId) await client.call("importCancel", { uploadId }).catch((_disconnected) => void 0);
-			if (!signal.aborted) setFailed(true);
+			if (!signal.aborted) setFailed(pdfLimit(failure) ?? true);
 		} finally {
 			upload.current = void 0;
 			setProgress(void 0);
@@ -11202,7 +13037,7 @@ function Library({ client, sourceId, entry, t, portal }) {
 				failed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 					role: "alert",
 					className: page_module_css_default.error,
-					children: t("failedAction")
+					children: t(failed === true ? "failedAction" : failed)
 				}),
 				rows?.length ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
 					className: page_module_css_default.search,
@@ -11299,7 +13134,28 @@ function Library({ client, sourceId, entry, t, portal }) {
 	});
 }
 let cachedWorker;
+function codeSummary(pairs, t) {
+	const matched = pairs.filter((pair) => pair.verdict !== "missing" && pair.verdict !== "extra").length;
+	const extra = pairs.filter((pair) => pair.verdict === "extra" || pair.code.some((block) => block.marks.some((mark) => mark.part === void 0))).length;
+	return extra ? t("codeSummaryExtra", {
+		n: matched,
+		m: extra
+	}) : t("codeSummary", { n: matched });
+}
 const renderMath = (tex) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.FenceMathBlock, { code: tex });
+const NARROW = 760;
+const WIDE = 1200;
+const CONTENTS = 208;
+function useWidth() {
+	const [width, setWidth] = (0, react.useState)(0);
+	const observer = (0, react.useRef)(void 0);
+	return [width, (0, react.useCallback)((node) => {
+		observer.current?.disconnect();
+		if (!node) return;
+		observer.current = new ResizeObserver(([entry]) => setWidth(Math.round(entry.contentRect.width)));
+		observer.current.observe(node);
+	}, [])];
+}
 function Preview({ crop }) {
 	const [url, setUrl] = (0, react.useState)();
 	(0, react.useEffect)(() => {
@@ -11344,6 +13200,26 @@ function Reader(props) {
 	const nav = (0, react.useRef)(1), seq = (0, react.useRef)(0), last = (0, react.useRef)(info.place);
 	const history = (0, react.useRef)([]);
 	const [hasBack, setBack] = (0, react.useState)(false);
+	const [frameWidth, frameRef] = useWidth();
+	const paper = usePaper(client, handle, sourceId, fixed);
+	const [showing, setShowing] = (0, react.useState)(true);
+	const [active, setActive] = (0, react.useState)();
+	const [hovered, setHovered] = (0, react.useState)();
+	const [kept, setKept] = (0, react.useState)(/* @__PURE__ */ new Set());
+	const [contentsOpen, setContentsOpen] = (0, react.useState)(true);
+	const [mode, setMode] = (0, react.useState)("read");
+	const [trim, setTrim] = (0, react.useState)();
+	const onText = (0, react.useCallback)((text, width) => setTrim((old) => {
+		if (old !== void 0) return old;
+		const pad = 24 / width, left = Math.max(0, text[0] - pad), right = Math.min(1, text[2] + pad);
+		return right - left < .92 ? {
+			left,
+			right
+		} : null;
+	}), []);
+	const [picked, setPicked] = (0, react.useState)([]);
+	const codePanel = (0, react.useId)();
+	const viewer = (0, react.useRef)(null);
 	const field = (0, react.useRef)(null), searchField = (0, react.useRef)(null);
 	const search = (0, react.useRef)(void 0);
 	const current = (0, react.useRef)(void 0);
@@ -11530,6 +13406,307 @@ function Reader(props) {
 		setRail("find");
 		searchField.current?.focus();
 	};
+	const page = typeof visible === "number" ? visible : (flow?.index(visible) ?? 0) + 1;
+	const rows = (0, react.useMemo)(() => outlineRows(outline?.outline ?? []), [outline]);
+	const set = paper.current;
+	const wide = frameWidth >= WIDE, compact = frameWidth > 0 && frameWidth < NARROW;
+	const canCode = fixed && (!!paper.code || paper.folders.root !== null);
+	const coding = canCode && mode === "code";
+	const marking = fixed && showing && !!set && !coding;
+	const contents = fixed && wide && contentsOpen && !rail && rows.length > 0 && !coding;
+	const room = frameWidth - (contents ? CONTENTS : 0) - (rail ? Math.min(frameWidth * .34, 260) : 0);
+	const gutter = coding && compact ? 0 : coding ? Math.round(Math.min(680, Math.max(400, room * .46))) : marking && !compact ? wide ? 360 : Math.round(Math.min(360, Math.max(260, room * .3))) : 0;
+	const dots = (0, react.useMemo)(() => outlineDots(rows, set && showing ? set.notes : []), [
+		rows,
+		set,
+		showing
+	]);
+	const numbers = (0, react.useMemo)(() => numbering(set?.notes ?? []), [set?.notes]);
+	const pairNumbers = (0, react.useMemo)(() => new Map(pairOrder(paper.code?.pairs ?? []).map((pair, i) => [pair.id, i + 1])), [paper.code?.pairs]);
+	async function paperDraft(note, explain) {
+		const signal = current.current?.signal;
+		if (!signal || working || !set) return;
+		setWorking(true);
+		setError(void 0);
+		try {
+			const valid = await client.call("readerValidate", {
+				handle,
+				anchor: note.place.anchor
+			}, signal);
+			const where = selectionLabel(t, flow, note.place.anchor);
+			if (explain) await client.draft(sourceId, valid, "quote", fresh, signal, where, t("explainPrompt", { title: note.title }));
+			else await client.draft(sourceId, valid, "quote", { topicId: set.topicId }, signal, where);
+		} catch (failure) {
+			if (!signal.aborted) setError(t("issue"));
+		} finally {
+			setWorking(false);
+		}
+	}
+	async function keep(note) {
+		const signal = current.current?.signal;
+		if (!signal || working) return;
+		setWorking(true);
+		setError(void 0);
+		try {
+			const saved = info.transient ? await client.call("readerSave", { handle }, signal) : info;
+			const id = crypto.randomUUID();
+			const { notes } = await client.call("readerNote", {
+				handle,
+				id,
+				expectedRev: 0,
+				note: {
+					id,
+					anchor: anchor(saved.edition, note.place.anchor.parts),
+					kind: "note",
+					body: `${note.title}\n${note.text}`,
+					rev: 0,
+					updatedAt: Date.now()
+				}
+			}, signal);
+			update({
+				...saved,
+				notes
+			});
+			setKept((old) => new Set(old).add(note.id));
+		} catch (failure) {
+			if (!signal.aborted) setError(t("failedAction"));
+		} finally {
+			setWorking(false);
+		}
+	}
+	async function askPair(pair) {
+		const signal = current.current?.signal, code = paper.code;
+		if (!signal || working || !code || !pair.place) return;
+		setWorking(true);
+		setError(void 0);
+		try {
+			const valid = await client.call("readerValidate", {
+				handle,
+				anchor: pair.place.anchor
+			}, signal);
+			await client.draft(sourceId, valid, "quote", { topicId: code.topicId }, signal, selectionLabel(t, flow, pair.place.anchor));
+		} catch (failure) {
+			if (!signal.aborted) setError(t("issue"));
+		} finally {
+			setWorking(false);
+		}
+	}
+	async function pick() {
+		const signal = current.current?.signal;
+		if (!signal || working || !selection || picked.length >= 12) return;
+		setWorking(true);
+		setError(void 0);
+		try {
+			const saved = info.transient ? await client.call("readerSave", { handle }, signal) : info;
+			if (saved !== info) update(saved);
+			const png = preview ? await base64(preview.blob) : void 0;
+			const valid = await client.call("readerValidate", {
+				handle: saved.handle,
+				anchor: anchor(saved.edition, selection.parts),
+				png
+			}, signal);
+			const first = selection.parts[0];
+			setPicked((old) => [...old, {
+				selectionId: valid.selectionId,
+				label: selectedUnits,
+				page: first?.kind === "page" ? first.page : 1
+			}]);
+			setSelection(void 0);
+			setCrop(void 0);
+			setRegion(false);
+			setMode("code");
+			requestAnimationFrame(() => document.getElementById(codePanel)?.showPopover());
+		} catch (failure) {
+			if (!signal.aborted) setError(t("failedAction"));
+		} finally {
+			setWorking(false);
+		}
+	}
+	const latest = (0, react.useRef)({
+		paperDraft,
+		keep,
+		askPair
+	});
+	latest.current = {
+		paperDraft,
+		keep,
+		askPair
+	};
+	const labels = (0, react.useMemo)(() => ({
+		code: {
+			copyLabel: t("copy"),
+			copiedLabel: t("copied")
+		},
+		footnotes: t("footnotes")
+	}), [t]);
+	const context = (0, react.useMemo)(() => ({
+		t,
+		kept,
+		busy: working,
+		render: (text) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.MarkdownText, {
+			text,
+			labels,
+			variant: "compact"
+		}),
+		actions: {
+			activate: setActive,
+			ask: (note) => void latest.current.paperDraft(note, false),
+			keep: (note) => void latest.current.keep(note),
+			explain: (note) => void latest.current.paperDraft(note, true)
+		}
+	}), [
+		t,
+		kept,
+		working,
+		labels
+	]);
+	const codeContext = (0, react.useMemo)(() => ({
+		t,
+		busy: working,
+		activate: setActive,
+		render: (text) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.MarkdownText, {
+			text,
+			labels,
+			variant: "compact"
+		}),
+		open: (path, line) => props.openFile?.(sourceId, path, line),
+		ask: (pair) => void latest.current.askPair(pair)
+	}), [
+		t,
+		working,
+		labels,
+		props.openFile,
+		sourceId
+	]);
+	const more = (0, react.useCallback)((ids) => setActive(ids[0]), []);
+	const done = (0, react.useMemo)(() => new Set(set?.done), [set?.done]);
+	const renderPage = (0, react.useCallback)((layer) => {
+		if (coding) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CodePage, {
+			...layer,
+			pairs: paper.pairPages.get(layer.number),
+			numbers: pairNumbers,
+			onText,
+			active,
+			hovered,
+			gutter,
+			context: codeContext,
+			more
+		});
+		if (!marking || !set) return null;
+		const pending = layer.number < set.pages[0] || layer.number > set.pages[1] || done.has(layer.number) ? void 0 : set.state === "writing" ? "waiting" : "skipped";
+		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PaperPage, {
+			...layer,
+			notes: paper.pages.get(layer.number),
+			numbers,
+			onText,
+			pending,
+			active,
+			hovered,
+			gutter,
+			context,
+			more
+		});
+	}, [
+		onText,
+		coding,
+		marking,
+		set,
+		done,
+		paper.pages,
+		paper.pairPages,
+		numbers,
+		pairNumbers,
+		active,
+		hovered,
+		gutter,
+		context,
+		codeContext,
+		more
+	]);
+	const activeNote = active && !coding ? set?.notes.find((note) => note.id === active) : void 0;
+	const activePair = active && coding ? paper.code?.pairs.find((pair) => pair.id === active) : void 0;
+	(0, react.useLayoutEffect)(() => {
+		if (active && !activeNote && !activePair) setActive(void 0);
+	}, [
+		active,
+		activeNote,
+		activePair
+	]);
+	const [away, setAway] = (0, react.useState)(false);
+	const checkAway = (0, react.useCallback)(() => {
+		if (!compact || !active || !viewer.current) return;
+		const mark = viewer.current.querySelector(`[data-mark="${CSS.escape(active)}"]`);
+		const box = viewer.current.getBoundingClientRect(), r = mark?.getBoundingClientRect();
+		setAway(!r || r.bottom < box.top || r.top > box.bottom);
+	}, [compact, active]);
+	(0, react.useLayoutEffect)(checkAway, [checkAway]);
+	function step(direction) {
+		if (coding) {
+			const order = pairOrder(paper.code.pairs), at = order.findIndex((pair) => pair.id === active);
+			const pair = at >= 0 ? order[at + direction] : direction > 0 ? order.find((item) => item.page >= page) : order.findLast((item) => item.page <= page);
+			if (!pair) return;
+			setActive(pair.id);
+			const mark = viewer.current?.querySelector(`[data-mark="${CSS.escape(pair.id)}"]`);
+			if (mark) reveal(mark, pair.id);
+			else setTarget({
+				revision: ++nav.current,
+				unit: pair.page,
+				yFraction: 0
+			});
+			return;
+		}
+		const next = set && stepMark(set.notes, active, page, direction);
+		if (!next) return;
+		setActive(next.id);
+		const mark = viewer.current?.querySelector(`[data-mark="${CSS.escape(next.id)}"]`);
+		if (mark) {
+			reveal(mark, next.id);
+			return;
+		}
+		const part = next.place.anchor.parts[0];
+		if (part?.kind === "page") setTarget({
+			revision: ++nav.current,
+			unit: part.page,
+			yFraction: Math.max(0, (part.boxes[0]?.[1] ?? 0) - .15)
+		});
+	}
+	function keys(event) {
+		if (!(marking || coding) || event.ctrlKey || event.metaKey || event.altKey) return;
+		if (event.target.closest("input, textarea, select, [contenteditable=true], [role=dialog]")) return;
+		const key = event.key.toLowerCase();
+		if (key === "j" || key === "k") {
+			event.preventDefault();
+			step(key === "j" ? 1 : -1);
+		} else if (event.key === "Escape" && active) setActive(void 0);
+	}
+	function point(event) {
+		if (!(marking || coding) || event.pointerType === "touch") return;
+		const card = event.target.closest("[data-card]");
+		const id = card ? card.dataset.card : markAt(event.target, event.clientX, event.clientY);
+		if (id !== hovered) setHovered(id);
+	}
+	function click(event) {
+		if (!(marking || coding) || !window.getSelection()?.isCollapsed) return;
+		const id = markAt(event.target, event.clientX, event.clientY);
+		if (id) setActive(id);
+	}
+	const go = (unit) => {
+		remember();
+		setTarget({
+			revision: ++nav.current,
+			unit
+		});
+	};
+	const contentsList = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Contents, {
+		rows,
+		dots,
+		current: rowAt(rows, page, 2),
+		label: t("outline"),
+		go: (row) => {
+			go(row.first);
+			if (!wide) setRail(void 0);
+		}
+	});
 	const common = {
 		edition,
 		...target && { target },
@@ -11546,6 +13723,7 @@ function Reader(props) {
 		}
 	};
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		ref: frameRef,
 		className: page_module_css_default.frame,
 		"data-citer-reader": "",
 		children: [
@@ -11555,8 +13733,72 @@ function Reader(props) {
 				title: edition.title.split(/[\\/]/u).at(-1) || edition.title,
 				library: () => entry.openLibrary(sourceId),
 				fixed,
-				rail,
-				setRail,
+				rail: rail ?? (contents ? "outline" : void 0),
+				setRail: (value) => {
+					if (value === void 0 && contents) setContentsOpen(false);
+					else if (value === "outline" && wide && rows.length) {
+						setRail(void 0);
+						setContentsOpen(true);
+					} else setRail(value);
+				},
+				paper: fixed && paper.available && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [canCode && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: paper_module_css_default.segment,
+					role: "group",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+						type: "button",
+						"aria-pressed": !coding,
+						onClick: () => {
+							setMode("read");
+							setActive(void 0);
+						},
+						children: t("modeRead")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+						type: "button",
+						"aria-pressed": coding,
+						onClick: () => {
+							setMode("code");
+							setActive(void 0);
+						},
+						children: t("modeCode")
+					})]
+				}), coding ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: paper_module_css_default.bar,
+					children: [
+						paper.code && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: paper_module_css_default.status,
+							children: codeSummary(paper.code.pairs, t)
+						}),
+						picked.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: paper_module_css_default.status,
+							children: t("picked", { n: picked.length })
+						}),
+						(paper.code || picked.length > 0) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+							size: "sm",
+							popoverTarget: codePanel,
+							"data-code-start": "",
+							children: t("codeStart")
+						})
+					]
+				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PaperBar, {
+					t,
+					set,
+					hiddenSet: paper.hiddenSet,
+					showing,
+					setShowing,
+					page,
+					pageCount: edition.pageCount ?? 1,
+					rows,
+					estimate: paper.estimate,
+					stop: paper.stop,
+					start: async (pages) => {
+						const saved = info.transient ? await client.call("readerSave", { handle }) : info;
+						if (saved !== info) update(saved);
+						return paper.start(pages, t("language") === "en" ? "en" : "zh", saved.handle);
+					},
+					hide: paper.hide,
+					remove: paper.remove,
+					modelName: (model) => require_model$1.modelLabel(model, props.groups)
+				})] }),
 				region,
 				area: () => {
 					setRegion(!region);
@@ -11565,7 +13807,7 @@ function Reader(props) {
 				},
 				zoom,
 				setZoom,
-				page: typeof visible === "number" ? visible : (flow?.index(visible) ?? 0) + 1,
+				page,
 				total: edition.pageCount ?? flow?.length,
 				field,
 				jump,
@@ -11600,161 +13842,257 @@ function Reader(props) {
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: page_module_css_default.body,
-				children: [rail && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("aside", {
-					className: page_module_css_default.rail,
-					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: page_module_css_default.row,
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: t(rail) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
-								portal,
-								label: t("close"),
-								icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CloseIcon, {}),
-								onClick: () => setRail(void 0)
-							})]
-						}),
-						rail === "outline" && (outline?.outline.length ? outline.outline.map((row) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-							className: page_module_css_default.link,
-							"data-child": !!row.parent,
-							onClick: () => navigate(row.first),
-							children: row.title
-						}, row.id)) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							className: page_module_css_default.muted,
-							children: t(outline ? "noOutline" : "loading")
-						})),
-						rail === "find" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
+				children: [
+					contents && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("aside", {
+						className: page_module_css_default.contents,
+						children: contentsList
+					}),
+					rail && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("aside", {
+						className: page_module_css_default.rail,
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								className: page_module_css_default.row,
-								onSubmit: (e) => {
-									e.preventDefault();
-									find();
-								},
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-									autoFocus: true,
-									maxLength: 160,
-									ref: searchField,
-									className: page_module_css_default.field,
-									value: query,
-									placeholder: t("searchText"),
-									"aria-label": t("searchText"),
-									onChange: (e) => {
-										setQuery(e.target.value);
-										setResults(void 0);
-										search.current?.abort();
-									}
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: t(rail) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 									portal,
-									type: "submit",
-									icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.SearchIcon, {}),
-									label: t("find"),
-									disabled: !query.trim() || searching
+									label: t("close"),
+									icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CloseIcon, {}),
+									onClick: () => setRail(void 0)
 								})]
 							}),
-							searching && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-								className: page_module_css_default.muted,
-								role: "status",
-								children: t("loading")
-							}),
-							results && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-								results.coverage.pending > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
-									className: page_module_css_default.muted,
-									children: [
-										t("indexing"),
-										" ",
-										results.coverage.indexed,
-										"/",
-										results.coverage.total
-									]
-								}) : results.coverage.noText > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-									className: page_module_css_default.muted,
-									children: t(results.coverage.noText === 1 ? "oneScan" : "scan", { n: results.coverage.noText })
-								}),
-								!results.items.length && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-									className: page_module_css_default.muted,
-									children: t("none")
-								}),
-								results.items.map((hit) => {
-									const snippet = snippetParts(hit);
-									return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-										className: page_module_css_default.link,
-										onClick: () => hit.anchor ? show(hit.anchor) : navigate(hit.unit),
-										children: [
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: unitLabel(t, flow, hit.unit) }),
-											"…",
-											snippet.before,
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("mark", { children: snippet.match }),
-											snippet.after,
-											"…"
-										]
-									}, `${hit.unit}:${hit.match.start}`);
-								}),
-								results.next && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
-									size: "sm",
-									onClick: () => find(results.next),
-									children: t("next")
-								})
-							] })
-						] }),
-						rail === "notes" && (info.notes.length ? info.notes.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: page_module_css_default.row,
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+							rail === "outline" && (rows.length ? contentsList : outline?.outline.length ? outline.outline.map((row) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 								className: page_module_css_default.link,
-								onClick: () => show(item.anchor),
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: selectionLabel(t, flow, item.anchor) }), item.body || item.anchor.parts[0]?.quote?.exact || t("region")]
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
-								portal,
-								icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeleteIcon, {}),
-								label: t("remove"),
-								onClick: () => {
-									client.call("readerNote", {
-										handle,
-										id: item.id,
-										note: null,
-										expectedRev: item.rev
-									}).then((result) => update({
-										...info,
-										...result
-									})).catch((_failure) => setError(t("failedAction")));
-								}
-							})]
-						}, item.id)) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							className: page_module_css_default.muted,
-							children: t("noNotes")
-						}))
-					]
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: page_module_css_default.viewer,
-					children: [
-						fixed ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PdfViewer, {
-							...common,
-							source: {
-								length: edition.bytes,
-								rendition: edition.rendition,
-								read: bytes
-							},
-							assets,
-							zoom,
-							rotation,
-							region,
-							onPaint: () => setRendered(true),
-							onCrop: setCrop,
-							onRenderer,
-							onTextError: () => setError(t("noText"))
-						}) : flow ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FlowViewer, {
-							...common,
-							book: flow,
-							renderMath
-						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReaderStatus, { t }),
-						fixed && !rendered && !error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-							className: page_module_css_default.loading,
-							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReaderStatus, { t })
-						}),
-						region && !selection && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-							className: page_module_css_default.hint,
-							role: "status",
-							children: t("regionHint")
-						})
-					]
-				})]
+								"data-child": !!row.parent,
+								onClick: () => navigate(row.first),
+								children: row.title
+							}, row.id)) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								className: page_module_css_default.muted,
+								children: t(outline ? "noOutline" : "loading")
+							})),
+							rail === "find" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
+									className: page_module_css_default.row,
+									onSubmit: (e) => {
+										e.preventDefault();
+										find();
+									},
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+										autoFocus: true,
+										maxLength: 160,
+										ref: searchField,
+										className: page_module_css_default.field,
+										value: query,
+										placeholder: t("searchText"),
+										"aria-label": t("searchText"),
+										onChange: (e) => {
+											setQuery(e.target.value);
+											setResults(void 0);
+											search.current?.abort();
+										}
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
+										portal,
+										type: "submit",
+										icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.SearchIcon, {}),
+										label: t("find"),
+										disabled: !query.trim() || searching
+									})]
+								}),
+								searching && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+									className: page_module_css_default.muted,
+									role: "status",
+									children: t("loading")
+								}),
+								results && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+									results.coverage.pending > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+										className: page_module_css_default.muted,
+										children: [
+											t("indexing"),
+											" ",
+											results.coverage.indexed,
+											"/",
+											results.coverage.total
+										]
+									}) : results.coverage.noText > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+										className: page_module_css_default.muted,
+										children: t(results.coverage.noText === 1 ? "oneScan" : "scan", { n: results.coverage.noText })
+									}),
+									!results.items.length && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+										className: page_module_css_default.muted,
+										children: t("none")
+									}),
+									results.items.map((hit) => {
+										const snippet = snippetParts(hit);
+										return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+											className: page_module_css_default.link,
+											onClick: () => hit.anchor ? show(hit.anchor) : navigate(hit.unit),
+											children: [
+												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: unitLabel(t, flow, hit.unit) }),
+												"…",
+												snippet.before,
+												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("mark", { children: snippet.match }),
+												snippet.after,
+												"…"
+											]
+										}, `${hit.unit}:${hit.match.start}`);
+									}),
+									results.next && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+										size: "sm",
+										onClick: () => find(results.next),
+										children: t("next")
+									})
+								] })
+							] }),
+							rail === "notes" && (info.notes.length ? info.notes.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: page_module_css_default.row,
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+									className: page_module_css_default.link,
+									onClick: () => show(item.anchor),
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: selectionLabel(t, flow, item.anchor) }), item.body || item.anchor.parts[0]?.quote?.exact || t("region")]
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
+									portal,
+									icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeleteIcon, {}),
+									label: t("remove"),
+									onClick: () => {
+										client.call("readerNote", {
+											handle,
+											id: item.id,
+											note: null,
+											expectedRev: item.rev
+										}).then((result) => update({
+											...info,
+											...result
+										})).catch((_failure) => setError(t("failedAction")));
+									}
+								})]
+							}, item.id)) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								className: page_module_css_default.muted,
+								children: t("noNotes")
+							}))
+						]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						ref: viewer,
+						className: page_module_css_default.viewer,
+						"data-over": hovered !== void 0 && (marking || coding) ? "" : void 0,
+						onScrollCapture: checkAway,
+						onKeyDown: keys,
+						onPointerMove: point,
+						onPointerLeave: () => setHovered(void 0),
+						onClick: click,
+						children: [
+							fixed ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PdfViewer, {
+								...common,
+								source: {
+									length: edition.bytes,
+									rendition: edition.rendition,
+									read: bytes
+								},
+								assets,
+								zoom,
+								rotation,
+								region,
+								onPaint: () => setRendered(true),
+								onCrop: setCrop,
+								onRenderer,
+								onTextError: () => setError(t("noText")),
+								gutter,
+								renderPage,
+								...trim && (marking || coding) && zoom === "fit" && { trim }
+							}) : flow ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FlowViewer, {
+								...common,
+								book: flow,
+								renderMath
+							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReaderStatus, { t }),
+							fixed && !rendered && !error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+								className: page_module_css_default.loading,
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReaderStatus, { t })
+							}),
+							region && !selection && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+								className: page_module_css_default.hint,
+								role: "status",
+								children: t("regionHint")
+							}),
+							coding && !paper.code && rendered && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CodeEmpty, {
+								t,
+								panel: codePanel,
+								width: compact ? void 0 : gutter - 40
+							})
+						]
+					})
+				]
+			}),
+			coding && compact && activePair && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Sheet, {
+				tone: verdictTone(activePair),
+				title: activePair.title,
+				t,
+				closeLabel: t("close"),
+				step,
+				close: () => setActive(void 0),
+				label: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: paper_module_css_default.kind,
+					"data-tone": verdictTone(activePair),
+					children: t(`verdict_${activePair.verdict}`)
+				}),
+				number: pairNumbers.get(activePair.id) ?? 1,
+				away: away ? t("pageNumber", { n: activePair.page }) : void 0,
+				back: () => setTarget({
+					revision: ++nav.current,
+					unit: activePair.page,
+					yFraction: 0
+				}),
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PairBody, {
+					pair: activePair,
+					context: codeContext
+				})
+			}),
+			marking && compact && activeNote && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Sheet, {
+				tone: toneOf(activeNote.kind),
+				title: activeNote.title,
+				t,
+				closeLabel: t("close"),
+				step,
+				close: () => setActive(void 0),
+				label: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: paper_module_css_default.kind,
+					children: t(`kind_${activeNote.kind}`)
+				}),
+				number: numbers.get(activeNote.id) ?? 1,
+				away: away ? t("pageNumber", { n: notePage(activeNote) }) : void 0,
+				back: () => {
+					const mark = viewer.current?.querySelector(`[data-mark="${CSS.escape(activeNote.id)}"]`);
+					if (mark) reveal(mark, activeNote.id);
+					else setTarget({
+						revision: ++nav.current,
+						unit: notePage(activeNote),
+						yFraction: 0
+					});
+				},
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CardBody, {
+					note: activeNote,
+					context
+				})
+			}),
+			canCode && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CodeStart, {
+				t,
+				id: codePanel,
+				page,
+				pageCount: edition.pageCount ?? 1,
+				rows,
+				folders: paper.folders,
+				picked,
+				clearPicked: () => setPicked([]),
+				estimate: paper.estimateCode,
+				modelName: (model) => require_model$1.modelLabel(model, props.groups),
+				anchor: () => {
+					const invoker = document.activeElement?.closest("[data-code-start]");
+					if (invoker) return invoker;
+					const bar = viewer.current?.closest("[data-citer-reader]")?.querySelector("[data-citer-reader-bar]");
+					return bar?.querySelector("[data-code-start]") ?? bar ?? null;
+				},
+				start: async (request) => {
+					const saved = info.transient ? await client.call("readerSave", { handle }) : info;
+					if (saved !== info) update(saved);
+					return paper.start(request.pages, t("language") === "en" ? "en" : "zh", saved.handle, request);
+				}
 			}),
 			selection && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: page_module_css_default.selection,
@@ -11794,7 +14132,8 @@ function Reader(props) {
 						pending: regionSelected && !preview,
 						note,
 						setNote,
-						act
+						act,
+						code: canCode ? () => void pick() : void 0
 					})
 				]
 			})
@@ -11820,8 +14159,8 @@ function ReaderPage(props) {
 				props.title(value.edition.title.split(/[\\/]/u).at(-1) || value.edition.title);
 				setDocument(value);
 			}
-		}).catch((_failed) => {
-			if (!controller.signal.aborted) setFailed(true);
+		}).catch((failure) => {
+			if (!controller.signal.aborted) setFailed(pdfLimit(failure) ?? true);
 		});
 		return () => {
 			controller.abort();
@@ -11832,10 +14171,11 @@ function ReaderPage(props) {
 	if (failed) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReaderStatus, {
 		t,
 		error: true,
-		retry: () => {
+		reason: failed === true ? void 0 : t(failed),
+		retry: failed === true ? () => {
 			setFailed(false);
 			setRetry((v) => v + 1);
-		}
+		} : void 0
 	});
 	return document ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Reader, {
 		...props,
@@ -11848,7 +14188,6 @@ function ReaderPage(props) {
 exports.ByteWindows = ByteWindows;
 exports.CHUNK = CHUNK;
 exports.RenderCleanup = RenderCleanup;
-exports.__exportAll = __exportAll;
 exports.checkPdf = checkPdf;
 exports.checkPdfVersion = checkPdfVersion;
 exports.default = ReaderPage;
@@ -11864,6 +14203,7 @@ exports.projectPage = projectPage;
 exports.rasters = rasters;
 return module.exports; },
 meta: () => ({ stylesheets: {
-  "workspace/reader/src/reader.css": { text: (context) => `.cr-reader{box-sizing:border-box;overflow-anchor:none;overscroll-behavior:contain;width:100%;height:100%;min-height:0;color:var(--dsw-alias-label-primary,#242629);background:var(--dsw-alias-bg-base,#fff);font-family:var(--dsw-font-family,inherit);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px));--cr-focus:var(--dsw-alias-state-business-primary,#54617b);position:relative;overflow:auto}.cr-reader:focus-visible,.cr-region:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--cr-focus));outline-offset:-2px}.cr-track{position:relative}.cr-pdf{background:var(--dsw-specific-sidebar-fill,#efeff1)}.cr-page{color-scheme:light only;box-shadow:0 0 0 1px var(--dsw-alias-border-l2,#0002);background:#fff;position:absolute}.cr-surface,.cr-region,.cr-text{position:absolute;inset:0;overflow:clip}.cr-surface>canvas{width:100%;height:100%;display:block}.cr-text{--scale-round-x:1px;--scale-round-y:1px;--min-font-size:1;transform-origin:0 0;text-align:initial;letter-spacing:normal;word-spacing:normal;text-size-adjust:none;forced-color-adjust:none;caret-color:canvastext;line-height:1}.cr-text[data-main-rotation="90"]{transform:rotate(90deg)translateY(-100%)}.cr-text[data-main-rotation="180"]{transform:rotate(180deg)translate(-100%,-100%)}.cr-text[data-main-rotation="270"]{transform:rotate(270deg)translate(-100%)}.cr-text :is(span,br){color:#0000;white-space:pre;cursor:text;transform-origin:0 0;user-select:text;font-size:calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height,0px));transform:rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(calc(1 / var(--min-font-size)));position:absolute}.cr-text span::selection{color:#0000;background:color-mix(in srgb, var(--cr-focus) 30%, transparent)}.cr-text br::selection{background:0 0}.cr-region{cursor:crosshair;touch-action:none;user-select:none}.cr-box,.cr-flow mark{color:inherit;background:color-mix(in srgb, var(--cr-focus) 22%, transparent)}.cr-box{pointer-events:none;outline:1px solid var(--cr-focus);position:absolute}.cr-error{color:var(--dsw-alias-state-error-primary,#842928);background:var(--dsw-alias-bg-layer-1,white);position:relative}.cr-block,.cr-line{box-sizing:border-box;overflow-wrap:anywhere;position:absolute;left:0;right:0}.cr-block{max-width:78ch;margin:auto;padding:6px 16px;overflow-x:auto}.cr-block>:first-child{margin-top:0}.cr-block>:last-child{margin-bottom:0}.cr-block :is(h1,h2,h3,h4){line-height:1.3}.cr-block table{border-collapse:collapse}.cr-block td{border:1px solid var(--dsw-alias-border-l2,#8886);padding:4px 8px}.cr-block blockquote{border-inline-start:2px solid var(--dsw-alias-border-l2,#8886);margin-inline:0;padding-inline-start:12px}.cr-line,.cr-block code{font-family:var(--ds-font-family-code,monospace);white-space:pre-wrap}.cr-line{min-height:1lh;padding:0 12px 0 8ch}.cr-line:before{content:attr(data-line);text-align:right;user-select:none;width:6ch;color:var(--dsw-alias-label-secondary,#777);position:absolute;left:0}.cr-warning{color:var(--dsw-alias-label-secondary,#777);font-size:var(--dsh-content-font-size-secondary,13px);display:block}` },
-  "src/client/reader/page.module.css": { text: (context) => `.Yh8U3W_frame,.Yh8U3W_library,.Yh8U3W_status,.Yh8U3W_menu{box-sizing:border-box;min-width:0;min-height:0;color:var(--dsw-alias-label-primary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(22px + var(--dsh-content-font-delta,0px))}.Yh8U3W_frame,.Yh8U3W_library{background:var(--dsw-alias-bg-base);width:100%;height:100%;container:Yh8U3W_reader/inline-size}.Yh8U3W_frame{flex-direction:column;display:flex;overflow:hidden}.Yh8U3W_header,.Yh8U3W_tools,.Yh8U3W_zoom,.Yh8U3W_row,.Yh8U3W_selectionBar,.Yh8U3W_actions,.Yh8U3W_note,.Yh8U3W_quote,.Yh8U3W_book,.Yh8U3W_bookOpen,.Yh8U3W_search,.Yh8U3W_libraryBar,.Yh8U3W_error,.Yh8U3W_upload{align-items:center;gap:4px;min-width:0;display:flex}.Yh8U3W_header{white-space:nowrap;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:none;padding:6px 12px}.Yh8U3W_title,.Yh8U3W_libraryBar>strong,.Yh8U3W_bookOpen strong,.Yh8U3W_row>strong{font-size:14px;font-weight:500;line-height:20px}.Yh8U3W_title{text-overflow:ellipsis;flex:1;padding:4px;overflow:hidden}.Yh8U3W_tools{flex:none;margin-left:auto}.Yh8U3W_header svg,.Yh8U3W_actions svg,.Yh8U3W_library svg,.Yh8U3W_menu svg,.Yh8U3W_target svg{flex:none}.Yh8U3W_tools button[aria-pressed=true],.Yh8U3W_actions button[aria-expanded=true],.Yh8U3W_more[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}.Yh8U3W_header button.Yh8U3W_more{width:28px;padding:0}.Yh8U3W_header button.Yh8U3W_area{gap:5px;padding:0 7px;font-weight:400;display:inline-flex}.Yh8U3W_jump{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);align-items:center;gap:5px;margin-inline:6px;display:flex}.Yh8U3W_jump input,.Yh8U3W_field,.Yh8U3W_search{font:inherit;color:inherit;box-sizing:border-box;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);min-width:0;max-width:100%;height:28px;padding:2px 8px}.Yh8U3W_jump input{text-align:center;width:6ch;color:var(--dsw-alias-label-primary);padding-inline:2px}.Yh8U3W_jump input::placeholder{color:inherit;opacity:1}.Yh8U3W_field:focus-visible,.Yh8U3W_jump input:focus-visible,.Yh8U3W_search:focus-within,.Yh8U3W_link:focus-visible,.Yh8U3W_bookOpen:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}.Yh8U3W_menu{--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-2);min-width:174px;max-height:min(76vh,390px);box-shadow:var(--dsw-elevation-prominent);border:0;margin:0;padding:5px;position:fixed;inset:auto;overflow:auto}.Yh8U3W_menu button,.Yh8U3W_link,.Yh8U3W_bookOpen{color:inherit;text-align:left;font:inherit;cursor:pointer;border-radius:var(--dsw-radius-sm);overflow-wrap:anywhere;background:0 0;border:none;width:100%;padding:7px 8px}.Yh8U3W_menu button{align-items:center;gap:10px;padding:6px 9px;display:flex}.Yh8U3W_menuLabel{flex:1}.Yh8U3W_menu button:is(:focus-visible,:hover),.Yh8U3W_link:hover,.Yh8U3W_book:hover{background:var(--dsw-alias-interactive-bg-hover)}.Yh8U3W_menu button.Yh8U3W_hiddenRail,.Yh8U3W_menu button.Yh8U3W_hiddenZoom{display:none}@container Yh8U3W_reader (width<=619px){.Yh8U3W_header button.Yh8U3W_area{width:28px;padding:0}.Yh8U3W_area>span{display:none}}@container Yh8U3W_reader (width<=519px){.Yh8U3W_zoom{display:none}.Yh8U3W_menu button.Yh8U3W_hiddenZoom{display:flex}}@container Yh8U3W_reader (width<=429px){.Yh8U3W_header{gap:2px;padding-inline:8px}.Yh8U3W_header button.Yh8U3W_railAction{display:none}.Yh8U3W_menu button.Yh8U3W_hiddenRail{display:flex}.Yh8U3W_jump{margin-inline:2px}.Yh8U3W_tools{gap:2px}}.Yh8U3W_library{overflow:auto}.Yh8U3W_column{max-width:720px;margin:0 auto;padding:12px 16px}.Yh8U3W_libraryBar{gap:8px;margin-bottom:12px}.Yh8U3W_libraryBar>strong,.Yh8U3W_row>strong,.Yh8U3W_book>span{flex:1;min-width:0}.Yh8U3W_search{width:100%;height:32px;color:var(--dsw-alias-label-secondary);gap:8px;margin-bottom:12px}.Yh8U3W_search input{min-width:0;color:var(--dsw-alias-label-primary);font:inherit;background:0 0;border:none;outline:none;flex:1;padding:0}.Yh8U3W_book{border-radius:var(--dsw-radius-sm);margin-inline:-6px;padding-right:4px}.Yh8U3W_bookOpen{flex:1;gap:12px;padding:8px}.Yh8U3W_bookOpen>span{flex:1;min-width:0}.Yh8U3W_bookOpen>svg{color:var(--dsw-alias-label-secondary);width:18px;height:18px}.Yh8U3W_bookOpen strong,.Yh8U3W_bookOpen small{text-overflow:ellipsis;white-space:nowrap;display:block;overflow:hidden}.Yh8U3W_bookOpen progress,.Yh8U3W_upload progress{width:100%;height:3px;accent-color:var(--dsw-alias-state-business-primary);display:block}.Yh8U3W_upload{gap:12px;padding:4px 0 12px}.Yh8U3W_upload progress{flex:1;min-width:0}.Yh8U3W_status{text-align:center;flex-direction:column;justify-content:center;align-items:center;gap:8px;width:100%;height:100%;padding:24px;display:flex}.Yh8U3W_status strong{font-size:var(--dsh-content-font-size,14px);font-weight:500;line-height:22px}.Yh8U3W_status p{max-width:40ch;color:var(--dsw-alias-label-secondary);text-wrap:balance;margin:0 0 4px}.Yh8U3W_library .Yh8U3W_status{height:auto;padding-block:clamp(32px,18vh,180px)}.Yh8U3W_symbol{border-radius:var(--dsw-radius-md);width:42px;height:42px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-interactive-bg-hover);place-items:center;margin-bottom:4px;display:grid}.Yh8U3W_symbol svg{width:22px;height:22px}.Yh8U3W_muted,.Yh8U3W_frame small,.Yh8U3W_library small{font-size:var(--dsh-content-font-size-secondary,13px);color:var(--dsw-alias-label-secondary);line-height:20px}.Yh8U3W_muted{margin:8px 0}.Yh8U3W_column>.Yh8U3W_muted:last-child{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);margin-top:12px;padding-top:12px}.Yh8U3W_row{padding:6px 8px}.Yh8U3W_body{flex:1;min-height:0;display:flex;position:relative}.Yh8U3W_viewer{flex:1;min-width:0;min-height:0;position:relative}.Yh8U3W_loading{background:var(--dsw-alias-bg-base);position:absolute;inset:0}.Yh8U3W_hint{white-space:nowrap;pointer-events:none;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-soft);padding:5px 12px;position:absolute;bottom:12px;left:50%;transform:translate(-50%)}.Yh8U3W_rail{border-right:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);width:min(34%,260px);padding:4px 8px;overflow:auto}.Yh8U3W_rail .Yh8U3W_muted{padding-inline:8px}.Yh8U3W_rail .Yh8U3W_link{max-height:9em;display:block;overflow:hidden}.Yh8U3W_link>strong{margin-bottom:2px;font-weight:500;display:block}.Yh8U3W_link mark{color:inherit;border-radius:var(--dsw-radius-xs);background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);font-weight:500}.Yh8U3W_row>.Yh8U3W_link{flex:1}.Yh8U3W_link[data-child=true]{padding-inline-start:22px}@container Yh8U3W_reader (width<=660px){.Yh8U3W_rail{z-index:2;width:min(80%,300px);box-shadow:var(--dsw-elevation-panel);position:absolute;inset:0 auto 0 0}}.Yh8U3W_selection{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:none;max-height:38%;padding:6px 14px 10px;overflow:auto}.Yh8U3W_quote{gap:8px}.Yh8U3W_preview{object-fit:contain;max-width:min(35%,220px);max-height:78px}.Yh8U3W_excerpt{overflow-wrap:anywhere;white-space:pre-wrap;min-width:0;max-height:4.8em;font-size:var(--dsh-content-font-size,14px);flex:1;overflow:auto}.Yh8U3W_selection>small{overflow-wrap:anywhere;font-size:12px;line-height:18px;display:block}.Yh8U3W_selectionBar{white-space:nowrap;gap:8px;margin-top:6px}.Yh8U3W_selectionBar button.Yh8U3W_target{background:var(--dsw-alias-interactive-bg-hover);align-items:center;gap:4px;min-width:0;max-width:45%;padding-inline:8px;font-weight:400;display:inline-flex}.Yh8U3W_target>span{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}.Yh8U3W_actions{margin-left:auto}.Yh8U3W_actions button{gap:5px;font-weight:400}.Yh8U3W_note{margin-top:8px}.Yh8U3W_note input{flex:1}.Yh8U3W_error{color:var(--dsw-alias-state-error-primary);justify-content:space-between;padding:4px 12px}@container Yh8U3W_reader (width<=579px){.Yh8U3W_selection{padding-inline:10px}.Yh8U3W_selectionBar{gap:5px}.Yh8U3W_actions{flex:none;gap:1px}.Yh8U3W_actions button{width:28px;padding:0}.Yh8U3W_actions button>span{display:none}}` },
+  "workspace/reader/src/reader.css": { text: (context) => `.cr-reader{box-sizing:border-box;overflow-anchor:none;overscroll-behavior:contain;width:100%;height:100%;min-height:0;color:var(--dsw-alias-label-primary,#242629);background:var(--dsw-alias-bg-base,#fff);font-family:var(--dsw-font-family,inherit);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px));--cr-focus:var(--dsw-alias-state-business-primary,#54617b);position:relative;overflow:auto}.cr-reader:focus-visible,.cr-region:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--cr-focus));outline-offset:-2px}.cr-track{position:relative}.cr-pdf{background:var(--dsw-specific-sidebar-fill,#efeff1)}.cr-page{color-scheme:light only;box-shadow:0 0 0 1px var(--dsw-alias-border-l2,#0002);background:#fff;position:absolute}.cr-clip,.cr-surface,.cr-region,.cr-text{position:absolute;inset:0;overflow:clip}.cr-surface>canvas{width:100%;height:100%;display:block}.cr-text{--scale-round-x:1px;--scale-round-y:1px;--min-font-size:1;transform-origin:0 0;text-align:initial;letter-spacing:normal;word-spacing:normal;text-size-adjust:none;forced-color-adjust:none;caret-color:canvastext;line-height:1}.cr-text[data-main-rotation="90"]{transform:rotate(90deg)translateY(-100%)}.cr-text[data-main-rotation="180"]{transform:rotate(180deg)translate(-100%,-100%)}.cr-text[data-main-rotation="270"]{transform:rotate(270deg)translate(-100%)}.cr-text :is(span,br){color:#0000;white-space:pre;cursor:text;transform-origin:0 0;user-select:text;font-size:calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height,0px));transform:rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(calc(1 / var(--min-font-size)));position:absolute}.cr-text span::selection{color:#0000;background:color-mix(in srgb, var(--cr-focus) 30%, transparent)}.cr-text br::selection{background:0 0}.cr-region{cursor:crosshair;touch-action:none;user-select:none}.cr-box,.cr-flow mark{color:inherit;background:color-mix(in srgb, var(--cr-focus) 22%, transparent)}.cr-box{pointer-events:none;outline:1px solid var(--cr-focus);position:absolute}.cr-error{color:var(--dsw-alias-state-error-primary,#842928);background:var(--dsw-alias-bg-layer-1,white);position:relative}.cr-block,.cr-line{box-sizing:border-box;overflow-wrap:anywhere;position:absolute;left:0;right:0}.cr-block{max-width:78ch;margin:auto;padding:6px 16px;overflow-x:auto}.cr-block>:first-child{margin-top:0}.cr-block>:last-child{margin-bottom:0}.cr-block :is(h1,h2,h3,h4){line-height:1.3}.cr-block table{border-collapse:collapse}.cr-block td{border:1px solid var(--dsw-alias-border-l2,#8886);padding:4px 8px}.cr-block blockquote{border-inline-start:2px solid var(--dsw-alias-border-l2,#8886);margin-inline:0;padding-inline-start:12px}.cr-line,.cr-block code{font-family:var(--ds-font-family-code,monospace);white-space:pre-wrap}.cr-line{min-height:1lh;padding:0 12px 0 8ch}.cr-line:before{content:attr(data-line);text-align:right;user-select:none;width:6ch;color:var(--dsw-alias-label-secondary,#777);position:absolute;left:0}.cr-warning{color:var(--dsw-alias-label-secondary,#777);font-size:var(--dsh-content-font-size-secondary,13px);display:block}` },
+  "src/client/reader/page.module.css": { text: (context) => `.Yh8U3W_frame,.Yh8U3W_library,.Yh8U3W_status,.Yh8U3W_menu{box-sizing:border-box;min-width:0;min-height:0;color:var(--dsw-alias-label-primary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(22px + var(--dsh-content-font-delta,0px))}.Yh8U3W_frame,.Yh8U3W_library{background:var(--dsw-alias-bg-base);width:100%;height:100%;container:Yh8U3W_reader/inline-size}.Yh8U3W_frame{flex-direction:column;display:flex;overflow:hidden}.Yh8U3W_header,.Yh8U3W_tools,.Yh8U3W_zoom,.Yh8U3W_row,.Yh8U3W_selectionBar,.Yh8U3W_actions,.Yh8U3W_note,.Yh8U3W_quote,.Yh8U3W_book,.Yh8U3W_bookOpen,.Yh8U3W_search,.Yh8U3W_libraryBar,.Yh8U3W_error,.Yh8U3W_upload{align-items:center;gap:4px;min-width:0;display:flex}.Yh8U3W_header{white-space:nowrap;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:none;padding:6px 12px}.Yh8U3W_title,.Yh8U3W_libraryBar>strong,.Yh8U3W_bookOpen strong,.Yh8U3W_row>strong{font-size:14px;font-weight:500;line-height:20px}.Yh8U3W_title{text-overflow:ellipsis;flex:1;padding:4px;overflow:hidden}.Yh8U3W_tools{flex:none;margin-left:auto}.Yh8U3W_header svg,.Yh8U3W_actions svg,.Yh8U3W_library svg,.Yh8U3W_menu svg,.Yh8U3W_target svg{flex:none}.Yh8U3W_tools button[aria-pressed=true],.Yh8U3W_actions button[aria-expanded=true],.Yh8U3W_more[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}.Yh8U3W_header button.Yh8U3W_more{width:28px;padding:0}.Yh8U3W_header button.Yh8U3W_area{gap:5px;padding:0 7px;font-weight:400;display:inline-flex}.Yh8U3W_jump{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);align-items:center;gap:5px;margin-inline:6px;display:flex}.Yh8U3W_jump input,.Yh8U3W_field,.Yh8U3W_search{font:inherit;color:inherit;box-sizing:border-box;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);min-width:0;max-width:100%;height:28px;padding:2px 8px}.Yh8U3W_jump input{text-align:center;width:6ch;color:var(--dsw-alias-label-primary);padding-inline:2px}.Yh8U3W_jump input::placeholder{color:inherit;opacity:1}.Yh8U3W_field:focus-visible,.Yh8U3W_jump input:focus-visible,.Yh8U3W_search:focus-within,.Yh8U3W_link:focus-visible,.Yh8U3W_bookOpen:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}.Yh8U3W_menu{--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-2);min-width:174px;max-height:min(76vh,390px);box-shadow:var(--dsw-elevation-prominent);border:0;margin:0;padding:5px;position:fixed;inset:auto;overflow:auto}.Yh8U3W_menu button,.Yh8U3W_link,.Yh8U3W_bookOpen{color:inherit;text-align:left;font:inherit;cursor:pointer;border-radius:var(--dsw-radius-sm);overflow-wrap:anywhere;background:0 0;border:none;width:100%;padding:7px 8px}.Yh8U3W_menu button{align-items:center;gap:10px;padding:6px 9px;display:flex}.Yh8U3W_menuLabel{flex:1}.Yh8U3W_menu button:is(:focus-visible,:hover),.Yh8U3W_link:hover,.Yh8U3W_book:hover{background:var(--dsw-alias-interactive-bg-hover)}.Yh8U3W_menu button.Yh8U3W_hiddenRail,.Yh8U3W_menu button.Yh8U3W_hiddenZoom{display:none}@container Yh8U3W_reader (width<=619px){.Yh8U3W_header button.Yh8U3W_area{width:28px;padding:0}.Yh8U3W_area>span{display:none}}@container Yh8U3W_reader (width<=519px){.Yh8U3W_zoom{display:none}.Yh8U3W_menu button.Yh8U3W_hiddenZoom{display:flex}}@container Yh8U3W_reader (width<=429px){.Yh8U3W_header{gap:2px;padding-inline:8px}.Yh8U3W_header button.Yh8U3W_railAction{display:none}.Yh8U3W_menu button.Yh8U3W_hiddenRail{display:flex}.Yh8U3W_jump{margin-inline:2px}.Yh8U3W_tools{gap:2px}}.Yh8U3W_library{overflow:auto}.Yh8U3W_column{max-width:720px;margin:0 auto;padding:12px 16px}.Yh8U3W_libraryBar{gap:8px;margin-bottom:12px}.Yh8U3W_libraryBar>strong,.Yh8U3W_row>strong,.Yh8U3W_book>span{flex:1;min-width:0}.Yh8U3W_search{width:100%;height:32px;color:var(--dsw-alias-label-secondary);gap:8px;margin-bottom:12px}.Yh8U3W_search input{min-width:0;color:var(--dsw-alias-label-primary);font:inherit;background:0 0;border:none;outline:none;flex:1;padding:0}.Yh8U3W_book{border-radius:var(--dsw-radius-sm);margin-inline:-6px;padding-right:4px}.Yh8U3W_bookOpen{flex:1;gap:12px;padding:8px}.Yh8U3W_bookOpen>span{flex:1;min-width:0}.Yh8U3W_bookOpen>svg{color:var(--dsw-alias-label-secondary);width:18px;height:18px}.Yh8U3W_bookOpen strong,.Yh8U3W_bookOpen small{text-overflow:ellipsis;white-space:nowrap;display:block;overflow:hidden}.Yh8U3W_bookOpen progress,.Yh8U3W_upload progress{width:100%;height:3px;accent-color:var(--dsw-alias-state-business-primary);display:block}.Yh8U3W_upload{gap:12px;padding:4px 0 12px}.Yh8U3W_upload progress{flex:1;min-width:0}.Yh8U3W_status{text-align:center;flex-direction:column;justify-content:center;align-items:center;gap:8px;width:100%;height:100%;padding:24px;display:flex}.Yh8U3W_status strong{font-size:var(--dsh-content-font-size,14px);font-weight:500;line-height:22px}.Yh8U3W_status p{max-width:40ch;color:var(--dsw-alias-label-secondary);text-wrap:balance;margin:0 0 4px}.Yh8U3W_library .Yh8U3W_status{height:auto;padding-block:clamp(32px,18vh,180px)}.Yh8U3W_symbol{border-radius:var(--dsw-radius-md);width:42px;height:42px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-interactive-bg-hover);place-items:center;margin-bottom:4px;display:grid}.Yh8U3W_symbol svg{width:22px;height:22px}.Yh8U3W_muted,.Yh8U3W_frame small,.Yh8U3W_library small{font-size:var(--dsh-content-font-size-secondary,13px);color:var(--dsw-alias-label-secondary);line-height:20px}.Yh8U3W_muted{margin:8px 0}.Yh8U3W_column>.Yh8U3W_muted:last-child{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);margin-top:12px;padding-top:12px}.Yh8U3W_row{padding:6px 8px}.Yh8U3W_body{flex:1;min-height:0;display:flex;position:relative}.Yh8U3W_viewer{flex:1;min-width:0;min-height:0;position:relative}.Yh8U3W_loading{background:var(--dsw-alias-bg-base);position:absolute;inset:0}.Yh8U3W_hint{white-space:nowrap;pointer-events:none;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-soft);padding:5px 12px;position:absolute;bottom:12px;left:50%;transform:translate(-50%)}.Yh8U3W_rail{border-right:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);width:min(34%,260px);padding:4px 8px;overflow:auto}.Yh8U3W_contents{border-right:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);flex:none;width:208px;min-height:0;display:flex}.Yh8U3W_contents>nav{flex:1}.Yh8U3W_viewer[data-over] .cr-text span{cursor:pointer}.Yh8U3W_rail .Yh8U3W_muted{padding-inline:8px}.Yh8U3W_rail .Yh8U3W_link{max-height:9em;display:block;overflow:hidden}.Yh8U3W_link>strong{margin-bottom:2px;font-weight:500;display:block}.Yh8U3W_link mark{color:inherit;border-radius:var(--dsw-radius-xs);background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);font-weight:500}.Yh8U3W_row>.Yh8U3W_link{flex:1}.Yh8U3W_link[data-child=true]{padding-inline-start:22px}@container Yh8U3W_reader (width<=660px){.Yh8U3W_rail{z-index:2;width:min(80%,300px);box-shadow:var(--dsw-elevation-panel);position:absolute;inset:0 auto 0 0}}.Yh8U3W_selection{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:none;max-height:38%;padding:6px 14px 10px;overflow:auto}.Yh8U3W_quote{gap:8px}.Yh8U3W_preview{object-fit:contain;max-width:min(35%,220px);max-height:78px}.Yh8U3W_excerpt{overflow-wrap:anywhere;white-space:pre-wrap;min-width:0;max-height:4.8em;font-size:var(--dsh-content-font-size,14px);flex:1;overflow:auto}.Yh8U3W_selection>small{overflow-wrap:anywhere;font-size:12px;line-height:18px;display:block}.Yh8U3W_selectionBar{white-space:nowrap;gap:8px;margin-top:6px}.Yh8U3W_selectionBar button.Yh8U3W_target{background:var(--dsw-alias-interactive-bg-hover);align-items:center;gap:4px;min-width:0;max-width:45%;padding-inline:8px;font-weight:400;display:inline-flex}.Yh8U3W_target>span{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}.Yh8U3W_actions{margin-left:auto}.Yh8U3W_actions button{gap:5px;font-weight:400}.Yh8U3W_note{margin-top:8px}.Yh8U3W_note input{flex:1}.Yh8U3W_error{color:var(--dsw-alias-state-error-primary);justify-content:space-between;padding:4px 12px}@container Yh8U3W_reader (width<=579px){.Yh8U3W_selection{padding-inline:10px}.Yh8U3W_selectionBar{gap:5px}.Yh8U3W_actions{flex:none;gap:1px}.Yh8U3W_actions button{width:28px;padding:0}.Yh8U3W_actions button>span{display:none}}` },
+  "src/client/reader/paper/paper.module.css": { text: (context) => `._2qbXIW_layer,._2qbXIW_card,._2qbXIW_badge,._2qbXIW_contents,._2qbXIW_sheet,._2qbXIW_dot,._2qbXIW_panel{--t-blue:#2f6bd8;--t-orange:#d4761c;--t-green:#1f8f57;--t-magenta:#bf3389;--t-grey:#7d838c}[data-tone=blue]{--tone:var(--t-blue)}[data-tone=orange]{--tone:var(--t-orange)}[data-tone=green]{--tone:var(--t-green)}[data-tone=magenta]{--tone:var(--t-magenta)}[data-tone=grey]{--tone:var(--t-grey)}._2qbXIW_card,._2qbXIW_sheet,._2qbXIW_dot,._2qbXIW_panel,._2qbXIW_kind,._2qbXIW_codeRow{--ink:var(--tone)}body[data-ds-dark-theme] :is(._2qbXIW_card,._2qbXIW_sheet,._2qbXIW_dot,._2qbXIW_panel,._2qbXIW_kind,._2qbXIW_codeRow){--ink:color-mix(in srgb, var(--tone) 62%, white)}._2qbXIW_layer{pointer-events:none;position:absolute;inset:0}._2qbXIW_mark{mix-blend-mode:multiply;background:color-mix(in srgb, var(--tone) 20%, white);box-shadow:inset 0 -2px 0 var(--tone);border-radius:2px;display:block;position:absolute}._2qbXIW_mark[data-state=hot]{background:color-mix(in srgb, var(--tone) 28%, white)}._2qbXIW_mark[data-state=active]{background:color-mix(in srgb, var(--tone) 34%, white)}._2qbXIW_mark[data-estimated=true]{box-shadow:none;outline:1.5px dashed var(--tone);outline-offset:1px;background:color-mix(in srgb, var(--tone) 7%, white)}._2qbXIW_badge{corner-shape:round;pointer-events:auto;cursor:pointer;width:18px;height:18px;font:600 11px/18px var(--dsw-font-family);color:#fff;background:var(--tone);font-variant-numeric:tabular-nums;border-radius:50%;place-items:center;display:grid;position:absolute;box-shadow:0 0 0 2px #fff}._2qbXIW_badge[data-state=active]{box-shadow:0 0 0 2px white, 0 0 0 4px color-mix(in srgb, var(--tone) 35%, white)}._2qbXIW_wires{pointer-events:none;position:absolute;top:0;left:0;overflow:visible}._2qbXIW_wires g{color:var(--tone);opacity:.5}._2qbXIW_wires g[data-state]{opacity:1}._2qbXIW_wires path{fill:none;stroke:currentColor;stroke-width:1.25px}._2qbXIW_wires g[data-state=active] path{stroke-width:2px}._2qbXIW_wires circle{fill:currentColor}._2qbXIW_card{box-sizing:border-box;pointer-events:auto;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-soft,0 1px 3px #0002);transition:top var(--ds-transition-duration,.2s) var(--ds-ease-in-out,ease);position:absolute;overflow:hidden}._2qbXIW_card[data-hot=true],._2qbXIW_card[data-open=true]{box-shadow:var(--dsw-elevation-soft,0 1px 3px #0002), 0 0 0 1.5px color-mix(in srgb, var(--tone) 55%, transparent)}._2qbXIW_head{box-sizing:border-box;min-width:0;min-height:40px;color:inherit;font:inherit;text-align:left;cursor:pointer;background:0 0;border:0;flex:1;align-items:flex-start;gap:10px;padding:10px 10px 8px 12px;display:flex}._2qbXIW_headRow{align-items:flex-start;padding-right:6px;display:flex}._2qbXIW_headRow>button:not(._2qbXIW_head){flex:none;margin-top:7px;font-weight:400}._2qbXIW_headText{flex-direction:column;flex:1;gap:1px;min-width:0;display:flex}._2qbXIW_headText>._2qbXIW_title{white-space:normal;-webkit-line-clamp:2;line-clamp:2;overflow-wrap:anywhere;-webkit-box-orient:vertical;line-height:20px;display:-webkit-box}._2qbXIW_card[data-open=true] ._2qbXIW_headText>._2qbXIW_title{-webkit-line-clamp:unset;line-clamp:none}._2qbXIW_meta{min-width:0;color:var(--ink);align-items:baseline;gap:8px;font-size:12px;line-height:18px;display:flex}._2qbXIW_meta>._2qbXIW_file{margin-left:0}._2qbXIW_verdict{color:var(--ink);flex:none}._2qbXIW_file{text-overflow:ellipsis;white-space:nowrap;min-width:0;font:12px/18px var(--ds-font-family-code,Consolas, monospace);color:var(--dsw-alias-label-secondary);flex:0 auto;overflow:hidden}._2qbXIW_code._2qbXIW_code{border-block:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:0;height:auto;display:block}._2qbXIW_codeScroll{max-height:320px;padding:6px 0}._2qbXIW_codeLines{width:max-content;min-width:100%}._2qbXIW_codeRow._2qbXIW_codeRow{padding-right:8px;display:flex}._2qbXIW_codeRow>:first-child{flex:none}._2qbXIW_codeRow[data-tone]{background:color-mix(in srgb, var(--tone) 14%, var(--paper,white));box-shadow:inset 3px 0 0 var(--tone)}._2qbXIW_codeRow:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}._2qbXIW_chip{corner-shape:round;height:18px;font:11px/18px var(--dsw-font-family);color:var(--ink);background:color-mix(in srgb, var(--tone) 20%, var(--paper,white));transition:opacity var(--ds-transition-duration-fast,.1s);border-radius:9px;flex:none;align-self:center;margin-left:auto;padding-inline:7px;position:sticky;right:8px}._2qbXIW_codeRow:is(:hover,:focus-visible)>._2qbXIW_chip{opacity:0}._2qbXIW_searched{color:var(--dsw-alias-label-secondary);margin:6px 0 0;font-size:12px;line-height:18px}._2qbXIW_searched summary{cursor:pointer}._2qbXIW_searched ul{font-family:var(--ds-font-family-code,Consolas, monospace);overflow-wrap:anywhere;margin:4px 0 0;padding-left:18px}._2qbXIW_empty{box-sizing:border-box;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);box-shadow:var(--dsw-elevation-soft,0 1px 3px #0002);padding:14px 16px;font-size:13px;line-height:20px;position:absolute;top:16px;right:16px}._2qbXIW_empty[data-compact=true]{inset:auto 12px 12px}._2qbXIW_empty strong{font-size:14px;font-weight:600;display:block}._2qbXIW_empty p{color:var(--dsw-alias-label-secondary);margin:4px 0 10px}._2qbXIW_folder{align-items:center;gap:8px;margin:8px 0 0;font-size:13px;display:flex}._2qbXIW_folder select{min-width:0;height:28px;font:inherit;font-family:var(--ds-font-family-code,Consolas, monospace);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border-radius:var(--dsw-radius-sm);border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:1;font-size:12px}@media (prefers-reduced-motion:reduce){._2qbXIW_chip{transition:none}}._2qbXIW_pairBody>._2qbXIW_body{padding-top:8px}._2qbXIW_note{color:var(--dsw-alias-label-secondary);margin:6px 0 0;font-size:12px;line-height:18px}._2qbXIW_head:focus-visible,._2qbXIW_row:focus-visible,._2qbXIW_counter:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}._2qbXIW_number{corner-shape:round;color:#fff;background:var(--tone);font-variant-numeric:tabular-nums;border-radius:50%;flex:none;place-items:center;width:20px;height:20px;font-size:12px;font-weight:600;line-height:1;display:grid}._2qbXIW_title{text-overflow:ellipsis;white-space:nowrap;min-width:0;font-weight:600;font-size:var(--dsh-content-font-size,14px);flex:1;overflow:hidden}._2qbXIW_kind{border-radius:var(--dsw-radius-xs);color:var(--ink);background:color-mix(in srgb, var(--tone) 12%, transparent);flex:none;padding:0 7px;font-size:12px;line-height:22px}._2qbXIW_body{padding:0 14px 8px 42px}._2qbXIW_text{font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px));overflow-wrap:anywhere}._2qbXIW_text>:first-child{margin-top:0}._2qbXIW_text>:last-child{margin-bottom:0}._2qbXIW_flag{color:var(--dsw-alias-label-secondary);margin:6px 0 0;font-size:12px;line-height:18px}._2qbXIW_flag:before{content:"";vertical-align:1px;corner-shape:round;background:var(--dsw-alias-state-warn-primary,#b7791f);border-radius:50%;width:6px;height:6px;margin-right:6px;display:inline-block}._2qbXIW_actions{flex-wrap:wrap;gap:2px;margin:6px 0 0 -8px;display:flex}._2qbXIW_actions button{color:var(--dsw-alias-label-primary);font-weight:400}._2qbXIW_counter{pointer-events:auto;text-align:left;cursor:pointer;border-radius:var(--dsw-radius-sm);height:28px;font:inherit;color:var(--dsw-alias-label-secondary);background:0 0;border:0;padding:0 12px;font-size:13px;position:absolute}._2qbXIW_counter:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}._2qbXIW_pending{white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;position:absolute}._2qbXIW_pending[data-on-page=true]{border-radius:var(--dsw-radius-xs);color:#5c6168;background:#ffffffe6;padding:2px 8px}._2qbXIW_contents{box-sizing:border-box;padding:10px 8px;overflow:auto}._2qbXIW_row{box-sizing:border-box;border-radius:var(--dsw-radius-sm);width:100%;min-height:32px;color:var(--dsw-alias-label-secondary);font:inherit;text-align:left;cursor:pointer;background:0 0;border:0;align-items:center;gap:8px;padding:5px 8px;font-size:13px;line-height:18px;display:flex}._2qbXIW_row[data-depth="0"]{color:var(--dsw-alias-label-primary)}._2qbXIW_row[data-depth="1"]{padding-left:20px}._2qbXIW_row[data-depth="2"]{padding-left:32px}._2qbXIW_row:hover{background:var(--dsw-alias-interactive-bg-hover)}._2qbXIW_row[aria-current=true]{background:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover));color:var(--dsw-alias-label-primary);font-weight:500}._2qbXIW_row>span:first-child{overflow-wrap:anywhere;flex:1;min-width:0}._2qbXIW_dots{color:var(--dsw-alias-label-secondary);flex:none;align-items:center;gap:3px;font-size:11px;display:flex}._2qbXIW_dot{corner-shape:round;background:var(--ink);border-radius:50%;width:6px;height:6px}._2qbXIW_bar{align-items:center;gap:6px;min-width:0;display:flex}._2qbXIW_segment{border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-interactive-bg-hover);padding:2px;display:inline-flex}._2qbXIW_segment:has(+._2qbXIW_bar){margin-right:12px}._2qbXIW_segment button{height:24px;color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer;white-space:nowrap;background:0 0;border:0;border-radius:6px;padding:0 10px;font-size:13px}._2qbXIW_segment button[aria-pressed=true]{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-soft,0 1px 2px #0002);font-weight:500}body[data-ds-dark-theme] ._2qbXIW_segment button[aria-pressed=true]{background:color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent)}._2qbXIW_status{color:var(--dsw-alias-label-secondary);white-space:nowrap;font-variant-numeric:tabular-nums;text-overflow:ellipsis;font-size:12px;overflow:hidden}._2qbXIW_progress{width:48px;height:3px;accent-color:var(--dsw-alias-state-business-primary)}._2qbXIW_panel{box-sizing:border-box;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-2);width:300px;max-width:calc(100vw - 16px);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-prominent);border:0;margin:0;padding:12px;font-size:13px;line-height:20px;position:fixed;inset:auto}._2qbXIW_panel>strong{margin:0 0 8px;font-size:14px;font-weight:600;display:block}._2qbXIW_choice{border-radius:var(--dsw-radius-sm);cursor:pointer;align-items:flex-start;gap:8px;margin:0 -4px;padding:6px 8px;display:flex}._2qbXIW_choice:hover{background:var(--dsw-alias-interactive-bg-hover)}._2qbXIW_choice input{accent-color:var(--dsw-alias-state-business-primary);margin:3px 0 0}._2qbXIW_choice small{color:var(--dsw-alias-label-secondary);font-size:12px;display:block}._2qbXIW_choice[data-disabled=true]{opacity:.5;cursor:default}._2qbXIW_span{color:var(--dsw-alias-label-secondary);align-items:center;gap:4px;margin-top:2px;display:flex}._2qbXIW_span input{box-sizing:border-box;text-align:center;width:6ch;height:24px;font:inherit;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border-radius:var(--dsw-radius-xs);border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);font-variant-numeric:tabular-nums;padding:0 4px;font-size:12px}._2qbXIW_hint{color:var(--dsw-alias-label-secondary);margin:4px 0 0;font-size:12px}@container _2qbXIW_reader (width<=619px){._2qbXIW_status,._2qbXIW_progress{display:none}}._2qbXIW_facts{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);margin:8px 0 10px;padding:8px 0 0;font-size:12px;line-height:18px}._2qbXIW_facts p{margin:0}._2qbXIW_panelActions{justify-content:flex-end;align-items:center;gap:6px;display:flex}._2qbXIW_panelActions>:first-child{margin-right:auto}._2qbXIW_problem{color:var(--dsw-alias-state-error-primary);margin:0 0 8px;font-size:12px}._2qbXIW_sheet{background:var(--dsw-alias-bg-layer-1);border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:none;max-height:46%;overflow:auto;box-shadow:0 -6px 20px #0000000f}._2qbXIW_sheet ._2qbXIW_head{background:inherit;height:44px;position:sticky;top:0}._2qbXIW_sheetNav{flex:none;gap:2px;display:flex}._2qbXIW_sheet ._2qbXIW_body{padding-bottom:12px;padding-left:42px}@media (prefers-reduced-motion:reduce){._2qbXIW_card{transition:none}}` },
 } }) });

@@ -32,7 +32,7 @@ function argsSummary(argsRaw) {
 		};
 	}
 	const args = record(parsed);
-	const title = record(args?.["scene"])?.["title"];
+	const title = record(args?.["scene"] ?? args?.["part"])?.["title"];
 	const beats = args?.["beats"];
 	return {
 		scene: typeof title === "string" ? title.slice(0, 120) : "",
@@ -62,7 +62,7 @@ function lectureCardModel(result, argsRaw) {
 		};
 	}
 	const accepted = typeof meta?.["accepted"] === "number" ? meta["accepted"] : args.total;
-	const total = Math.max(args.total, accepted);
+	const total = Math.max(typeof meta?.["total"] === "number" ? meta["total"] : args.total, accepted);
 	return {
 		state: accepted < total ? "partial" : "ok",
 		scene,

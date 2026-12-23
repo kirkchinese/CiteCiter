@@ -77,7 +77,7 @@ function LectureCard(props) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		ref: root,
 		className: card_module_css_default.card,
-		"data-tool": "board_lecture",
+		"data-tool": props.tool,
 		"data-state": model.state,
 		children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {

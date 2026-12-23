@@ -3,7 +3,7 @@ var module = { exports: {} }; var exports = module.exports;
 let zod = require("zod");
 
 //#region ../reader/src/model.ts
-const MAX_PAGES = 2e3;
+const MAX_PAGES = 5e3;
 const MAX_PDF_BYTES = 134217728;
 const MAX_FLOW_BYTES = 16777216;
 const MAX_TEXT = 262144;
@@ -12,7 +12,8 @@ const MAX_BOXES = 128;
 const MAX_QUOTE = 32e3;
 const PDFJS_VERSION = "6.3.289";
 const PDF_ASSET_VERSION = "cmaps-fonts-wasm-f12ee329a6bace00";
-const PDF_PROJECTION = `pdfjs-${PDFJS_VERSION}/${PDF_ASSET_VERSION}/packed-strict-no-system-fonts/raw-eol-v1/fold-v1`;
+const PRIOR_PDF_PROJECTION = `pdfjs-${PDFJS_VERSION}/${PDF_ASSET_VERSION}/packed-strict-no-system-fonts/raw-eol-v1/fold-v1`;
+const PDF_PROJECTION = `${PRIOR_PDF_PROJECTION}/signs-scan-v1`;
 const offset = zod.z.int().nonnegative();
 const id = zod.z.string().min(1).max(160);
 const digest = zod.z.string().regex(/^[a-f0-9]{64}$/u);
@@ -138,9 +139,12 @@ const PageShardSchema = zod.z.strictObject({
 			"rtl",
 			"ttb"
 		]),
-		eol: zod.z.boolean()
+		eol: zod.z.boolean(),
+		advances: zod.z.array(fraction).max(MAX_TEXT).optional(),
+		unreliable: zod.z.literal(true).optional(),
+		original: zod.z.string().length(1).optional()
 	})).max(MAX_RUNS)
-}).refine((s) => s.runs.every((r, i) => r.start < r.end && r.end <= s.text.length && (!r.eol || s.text[r.end] === "\n") && (i === 0 || r.start >= s.runs[i - 1].end && r.item > s.runs[i - 1].item)));
+}).refine((s) => s.runs.every((r, i) => r.start < r.end && r.end <= s.text.length && (!r.eol || s.text[r.end] === "\n") && (!r.advances || r.advances.length === r.end - r.start - 1 && r.advances.every((x, i, a) => !i || x >= a[i - 1])) && (i === 0 || r.start >= s.runs[i - 1].end && r.item > s.runs[i - 1].item)));
 const FlowShardSchema = zod.z.strictObject({
 	unit: id,
 	line: zod.z.int().positive(),
@@ -288,6 +292,12 @@ Object.defineProperty(exports, 'PDF_PROJECTION', {
   enumerable: true,
   get: function () {
     return PDF_PROJECTION;
+  }
+});
+Object.defineProperty(exports, 'PRIOR_PDF_PROJECTION', {
+  enumerable: true,
+  get: function () {
+    return PRIOR_PDF_PROJECTION;
   }
 });
 Object.defineProperty(exports, 'PageShardSchema', {

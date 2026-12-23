@@ -18,6 +18,10 @@ function makeClient(ctx, host) {
 		const invoke = service[method];
 		return value(invoke.call(service, input, signal));
 	}
+	function paper(method, input, signal) {
+		const invoke = service[method];
+		return value(invoke.call(service, input, signal));
+	}
 	async function follow(method, input, signal, frame) {
 		signal.throwIfAborted();
 		const stream = ctx.remote.$stream({
@@ -42,10 +46,10 @@ function makeClient(ctx, host) {
 			await stream.dispose();
 		}
 	}
-	async function draft(sourceId, validated, intent, fresh, signal, location) {
+	async function draft(sourceId, validated, intent, target, signal, location, prompt) {
 		const prepared = await value(service.prepare({
 			sourceId,
-			target: fresh ? "new" : "active",
+			target: target === true ? "new" : target === false ? "active" : target,
 			title: validated.title,
 			evidence: {
 				kind: "document",
@@ -59,6 +63,7 @@ function makeClient(ctx, host) {
 			sourceId,
 			topicId: prepared.topicId,
 			quote,
+			prompt,
 			summary: {
 				title: validated.title,
 				label: `${validated.title} · ${location}`,
@@ -66,10 +71,18 @@ function makeClient(ctx, host) {
 			}
 		})).ok) throw new Error("Draft unavailable");
 	}
+	async function removeTopic(topicId, signal) {
+		if (!(await value(service.delete({
+			topicId,
+			confirm: topicId
+		}, signal))).deleted) throw new Error("Topic not deleted");
+	}
 	return {
 		call,
+		paper,
 		follow,
-		draft
+		draft,
+		removeTopic
 	};
 }
 
@@ -146,7 +159,94 @@ const en = {
 	noText: "No usable text layer. Select an area instead.",
 	unavailable: "Source unavailable",
 	issue: "Could not insert a draft. Check the Topic before trying again.",
-	close: "Close"
+	close: "Close",
+	PDF_PAGE_LIMIT: "This PDF has more than 5,000 pages, which Citer cannot open.",
+	PDF_ENCRYPTED: "This PDF is password-protected. Remove the password and import it again.",
+	PDF_DAMAGED: "This PDF is damaged and cannot be read.",
+	PDF_COPY_RESTRICTED: "This PDF does not allow copying its text, so Citer cannot read it.",
+	paperRun: "Key points",
+	paperOriginal: "Page",
+	paperMarks: "Marks",
+	kind_question: "Question",
+	kind_method: "Method",
+	kind_reason: "Reason",
+	kind_detail: "Detail",
+	kind_result: "Result",
+	kind_limit: "Limit",
+	kind_definition: "Definition",
+	kind_theorem: "Theorem",
+	kind_example: "Example",
+	kind_pitfall: "Pitfall",
+	kind_term: "Term",
+	verify: "Check the numbers against the page",
+	estimated: "Place estimated from the page image",
+	askThis: "Ask about this",
+	keepNote: "Save to my notes",
+	keptNote: "In your notes",
+	explainBoard: "Explain on the board",
+	explainPrompt: "Explain this on the board: {title}",
+	moreMarks: "{n} more",
+	markLabel: "Mark {n}: {title}",
+	runTitle: "Mark what matters",
+	runPage: "This page",
+	runSection: "This section",
+	runAll: "Whole document",
+	pageRange: "pages {a}–{b}",
+	pageOne: "page {n}",
+	tokens: "about {n} tokens",
+	estimating: "Estimating…",
+	noTextPages: "{n} pages have no text",
+	noTextPage: "1 page has no text",
+	modelName: "Model: {name}",
+	noModel: "No model is available right now.",
+	start: "Start",
+	running: "Read {done} of {total} pages",
+	stop: "Stop",
+	stopped: "Stopped after {done} of {total} pages",
+	runFailed: "Stopped by an error after {done} of {total} pages",
+	noMarks: "Nothing to mark on these pages.",
+	hideSet: "Hide marks",
+	showSet: "Show marks",
+	deleteSet: "Delete marks…",
+	deleteConfirm: "Delete these marks? The conversation that made them is deleted too.",
+	start_noText: "These pages have no text to read.",
+	start_noModel: "The current model is unavailable.",
+	start_failed: "Could not start. Try again.",
+	previousMark: "Previous mark (K)",
+	nextMark: "Next mark (J)",
+	copy: "Copy",
+	copied: "Copied",
+	footnotes: "Footnotes",
+	runPages: "Pages",
+	fromPage: "From page",
+	toPage: "To page",
+	runLimit: "At most 40 pages per run.",
+	language: "en",
+	pageWaiting: "Not read yet",
+	pageSkipped: "This page was not read",
+	modeRead: "Read",
+	modeCode: "Compare code",
+	openFile: "Open",
+	notInPaper: "Not in the paper",
+	verdict_same: "Same",
+	verdict_variant: "Written differently",
+	verdict_differs: "Differs",
+	verdict_missing: "Not found",
+	verdict_extra: "Not in the paper",
+	pairChecked: "Places and line numbers are checked; whether they match is the model’s judgement.",
+	searched: "{n} files searched",
+	codeSummary: "{n} matched",
+	codeSummaryExtra: "{n} matched · {m} not in the paper",
+	codeTitle: "Compare with code",
+	codeStart: "Start comparing",
+	codeFolder: "Folder",
+	workspace: "Working folder",
+	codeReads: "The model may read the code in the workspace, without changing it.",
+	pickedCount: "{n} picked passages",
+	clearPicked: "Clear picked",
+	pickCode: "Compare code",
+	picked: "{n} picked",
+	codeEmpty: "Find the code that implements a passage, line by line, and say where it differs from the paper."
 };
 const zh = {
 	library: "文库",
@@ -219,7 +319,94 @@ const zh = {
 	noText: "没有可用文字，请尝试框选。",
 	unavailable: "原文不可用",
 	issue: "草稿未能插入，请先核对 Topic 再重试。",
-	close: "关闭"
+	close: "关闭",
+	PDF_PAGE_LIMIT: "这份 PDF 超过 5,000 页，Citer 无法打开。",
+	PDF_ENCRYPTED: "这份 PDF 有密码保护。去掉密码后再导入。",
+	PDF_DAMAGED: "这份 PDF 已损坏，无法读取。",
+	PDF_COPY_RESTRICTED: "这份 PDF 不允许复制文字，Citer 无法读取。",
+	paperRun: "看重点",
+	paperOriginal: "原文",
+	paperMarks: "重点",
+	kind_question: "问题",
+	kind_method: "方法",
+	kind_reason: "原因",
+	kind_detail: "细节",
+	kind_result: "结果",
+	kind_limit: "局限",
+	kind_definition: "定义",
+	kind_theorem: "定理",
+	kind_example: "例子",
+	kind_pitfall: "易错",
+	kind_term: "术语",
+	verify: "数字请对照原文",
+	estimated: "位置是按页面图片估计的",
+	askThis: "问这个",
+	keepNote: "收进我的笔记",
+	keptNote: "已在笔记里",
+	explainBoard: "用黑板讲",
+	explainPrompt: "请用黑板讲讲这一段：{title}",
+	moreMarks: "还有 {n} 处",
+	markLabel: "第 {n} 处：{title}",
+	runTitle: "标出重点",
+	runPage: "这一页",
+	runSection: "这一节",
+	runAll: "整篇",
+	pageRange: "第 {a}–{b} 页",
+	pageOne: "第 {n} 页",
+	tokens: "约 {n} tokens",
+	estimating: "正在估计…",
+	noTextPages: "{n} 页没有文字",
+	noTextPage: "1 页没有文字",
+	modelName: "模型：{name}",
+	noModel: "当前没有可用的模型。",
+	start: "开始",
+	running: "已读 {done}/{total} 页",
+	stop: "停止",
+	stopped: "已停止，读了 {done}/{total} 页",
+	runFailed: "出错停下了，读了 {done}/{total} 页",
+	noMarks: "这些页没有需要标出的地方。",
+	hideSet: "隐藏标记",
+	showSet: "显示标记",
+	deleteSet: "删除标记…",
+	deleteConfirm: "删除这组标记？生成它们的对话也会一起删除。",
+	start_noText: "这些页没有文字，无法阅读。",
+	start_noModel: "当前模型不可用。",
+	start_failed: "没能开始，请重试。",
+	previousMark: "上一处（K）",
+	nextMark: "下一处（J）",
+	copy: "复制",
+	copied: "已复制",
+	footnotes: "脚注",
+	runPages: "指定页",
+	fromPage: "起始页",
+	toPage: "结束页",
+	runLimit: "一次最多 40 页。",
+	language: "zh",
+	pageWaiting: "还没读到这一页",
+	pageSkipped: "这一页没有读",
+	modeRead: "阅读",
+	modeCode: "对照代码",
+	openFile: "打开",
+	notInPaper: "论文没写",
+	verdict_same: "一致",
+	verdict_variant: "写法不同",
+	verdict_differs: "不一致",
+	verdict_missing: "没找到",
+	verdict_extra: "论文没写",
+	pairChecked: "位置和行号已核对，是否一致由模型判断。",
+	searched: "查过 {n} 个文件",
+	codeSummary: "{n} 处对应",
+	codeSummaryExtra: "{n} 处对应 · {m} 处论文没写",
+	codeTitle: "对照代码",
+	codeStart: "开始对照",
+	codeFolder: "文件夹",
+	workspace: "工作目录",
+	codeReads: "模型可以只读查看工作区里的代码。",
+	pickedCount: "已选 {n} 处",
+	clearPicked: "清除所选",
+	pickCode: "对照代码",
+	picked: "已选 {n} 处",
+	codeEmpty: "找出实现这段文字的代码，逐行对上，并指出和论文不一样的地方。"
 };
 const dictionaries = {
 	en,
@@ -229,11 +416,13 @@ const dictionaries = {
 //#endregion
 //#region src/client/reader/surface.tsx
 const prefix = `dsh-resource://${require_addresses.RESOURCE_PROTOCOL}/doc/`;
-const Page = (0, react.lazy)(() => require.async("./client.page.js", { deps: ["./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"] }).then((n) => n.page_exports));
-function ReaderTab({ useTabInfo, useDocumentPortal, sessionId, client, entry, route, destination, forget, setTitle, t }) {
+const Page = (0, react.lazy)(() => require.async("./client.page.js", { deps: ["./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-follow-ups.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-version.js","./client.workspace-lecture-engine-src-code-types.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"] }).then((n) => n.page_exports));
+function ReaderTab({ useTabInfo, useDocumentPortal, sessionId, client, entry, route, destination, forget, setTitle, modelGroups, openFile, t }) {
 	const { tab } = useTabInfo();
 	const portal = useDocumentPortal();
 	const address = tab.contentId;
+	const models = (0, react.useMemo)(() => modelGroups(sessionId), [modelGroups, sessionId]);
+	const groups = (0, react.useSyncExternalStore)(models.subscribe, models.getSnapshot)?.groups;
 	(0, react.useEffect)(() => {
 		const close = () => forget(address);
 		tab.signal.addEventListener("abort", close, { once: true });
@@ -261,7 +450,9 @@ function ReaderTab({ useTabInfo, useDocumentPortal, sessionId, client, entry, ro
 			title: (name) => setTitle(address, name),
 			destination: destination(address),
 			revision: tab.navigation.revision,
-			t
+			t,
+			groups,
+			openFile
 		}, address)
 	});
 }

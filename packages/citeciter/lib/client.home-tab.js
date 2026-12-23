@@ -1,10 +1,10 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.home-tab.js", deps: ["./client.shared-teacher.js","./client.client-drafts.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-profile-index.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.home-tab.js", deps: ["./client.shared-teacher.js","./client.client-drafts.js","./client.client-locale-loader.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_addresses = require('./client.shared-teacher.js');
 const require_drafts = require('./client.client-drafts.js');
+const require_profile = require('./client.client-locale-loader.js');
 const require_icons = require('./client.client-ui-icons.js');
 const require_buttons = require('./client.client-ui-buttons.module.css.js');
-const require_profile = require('./client.client-profile-index.js');
 const require_controls = require('./client.client-ui-controls.module.css.js');
 const require_icons$1 = require('./client.client-topic-icons.js');
 let react = require("react");
@@ -444,7 +444,15 @@ function Starters({ view }) {
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("topic.source", { title: view.source }) }),
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 					className: topic_module_css_default.suggestions,
-					children: view.hasAnswer ? starters.map(([key, Icon]) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+					children: view.row?.code ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+						type: "button",
+						onClick: () => view.starter(t("changes.draft")),
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.BoardIcon, {}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("changes.explain") }),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.InsertIcon, {})
+						]
+					}) : view.hasAnswer ? starters.map(([key, Icon]) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 						type: "button",
 						onClick: () => {
 							view.starter(t(`topic.prompt.${key}`));
@@ -549,7 +557,6 @@ function TopicPanel(props) {
 	const { sessionId, topicId, SessionProvider, TopicNotice, t, children, profile } = props;
 	const resource = props.useResource(require_addresses.topicAddress(topicId));
 	const source = props.useSessions((state) => state.byId[sessionId]?.title)?.trim() || t("topic.main");
-	const nodes = props.useChat((snapshot) => snapshot.nodes);
 	const hasAnswer = props.useChat((snapshot) => snapshot.navigation.items().some((turn) => turn.response.trim() !== ""));
 	const catalog = props.useTopics((snapshot) => snapshot);
 	const followUps = props.useFollowUps((enabled) => enabled);
@@ -608,7 +615,7 @@ function TopicPanel(props) {
 			props.openBoard(topicId, anchor);
 		},
 		jump: quote?.messageId === void 0 && quote?.seq === void 0 ? void 0 : () => {
-			props.jump(sessionId, quote, nodes);
+			props.jump(sessionId, quote);
 		},
 		menu: props.renderFactorySlot("contextMenu.button", {
 			target: {

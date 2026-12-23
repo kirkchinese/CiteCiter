@@ -1,6 +1,7 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shared-teacher.js", deps: ["./client.shared-ids.js","./client.workspace-reader-src-search.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shared-teacher.js", deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-search.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_ids = require('./client.shared-ids.js');
+const require_code = require('./client.shared-code.js');
 const require_reader = require('./client.workspace-reader-src-search.js');
 let zod = require("zod");
 
@@ -80,6 +81,7 @@ const topicSummarySchema = zod.z.object({
 	running: zod.z.boolean(),
 	attention: zod.z.boolean(),
 	modelSelectionRequired: zod.z.boolean().optional(),
+	code: require_code.codeOriginSchema.optional(),
 	document: zod.z.object({
 		documentId: zod.z.string().min(1).max(200),
 		title: titleSchema

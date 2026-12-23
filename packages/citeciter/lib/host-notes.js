@@ -13,8 +13,197 @@ const SERVICE = "citeciter";
 const sessionIdSchema = z.string().min(1).max(200).regex(/^[^/\\\u0000-\u001f]+$/u);
 
 //#endregion
+//#region .build/host/shared/code.js
+/**
+* Code lecture contracts: the changes one turn of the source conversation made, the click that explains them, and the
+* material a lecture shows. The material is Citer's own frozen copy, because DSH forgets a comparison when the source
+* conversation is closed or the Host restarts.
+*/
+const count$2 = z.int().nonnegative();
+const line = z.int().positive();
+const path$1 = z.string().min(1).max(4096);
+const fileKey = z.string().regex(/^f\d{1,4}$/u);
+const hunkId = z.string().regex(/^h\d{1,4}$/u);
+/** Why a file has no code in the material; only its name and counts are known, also to the model. */
+const omitted = z.enum([
+	"binary",
+	"oversized",
+	"protected",
+	"generated",
+	"unselected",
+	"limit",
+	"unavailable"
+]);
+/** What to explain: a turn by its latest `workspace/changes` event, or, for turns DSH has forgotten, the repository. */
+const requested = z.discriminatedUnion("kind", [
+	z.strictObject({
+		kind: z.literal("turn"),
+		seq: count$2
+	}),
+	z.strictObject({ kind: z.literal("uncommitted") }),
+	z.strictObject({ kind: z.literal("commit") })
+]);
+/** The same, as found. */
+const origin = z.discriminatedUnion("kind", [
+	z.strictObject({
+		kind: z.literal("turn"),
+		turn: line,
+		seq: count$2,
+		/** DSH had forgotten the comparison; rebuilt from the edit calls in the log, so changes by commands are missing. */
+		rebuilt: z.literal(true).optional()
+	}),
+	z.strictObject({ kind: z.literal("uncommitted") }),
+	z.strictObject({
+		kind: z.literal("commit"),
+		commit: z.string().max(64),
+		subject: z.string().max(300)
+	})
+]);
+const changesInput = z.strictObject({
+	sourceId: sessionIdSchema,
+	origin: requested
+});
+const changedFile = z.strictObject({
+	/** Position in the DSH summary, the identity `explainChanges` takes. */
+	index: count$2,
+	path: path$1,
+	added: count$2,
+	deleted: count$2,
+	/** Set when the file is sent by name only, or is left out unless the user ticks it (`generated`). */
+	omitted: omitted.optional()
+});
+const changes = z.discriminatedUnion("state", [z.strictObject({
+	state: z.literal("ready"),
+	origin,
+	model: z.strictObject({
+		provider: z.string(),
+		model: z.string()
+	}).optional(),
+	files: z.array(changedFile).max(500),
+	/** Includes files beyond the list. */
+	total: count$2,
+	added: count$2,
+	deleted: count$2
+}), z.strictObject({ state: z.literal("gone") })]);
+const explainResult = z.discriminatedUnion("accepted", [z.strictObject({
+	accepted: z.literal(true),
+	topicId: sessionIdSchema
+}), z.strictObject({
+	accepted: z.literal(false),
+	/** The Topic that was prepared, when there is one: the user can send from there. */
+	topicId: sessionIdSchema.optional(),
+	reason: z.enum([
+		"gone",
+		"changed",
+		"nothing",
+		"model-unavailable",
+		"failed"
+	]),
+	omitted: omitted.optional()
+})]);
+/** First line and number of lines on each side. */
+const hunk = z.strictObject({
+	id: hunkId,
+	old: z.tuple([count$2, count$2]),
+	new: z.tuple([count$2, count$2])
+});
+const codeFile = z.strictObject({
+	key: fileKey,
+	path: path$1,
+	/** `unchanged`: loaded for a lecture that talks about code outside the change. */
+	status: z.enum([
+		"added",
+		"modified",
+		"deleted",
+		"renamed",
+		"unchanged"
+	]),
+	/** Former path only when a recorded move or a Git comparison proves the rename. */
+	from: path$1.optional(),
+	added: count$2,
+	deleted: count$2,
+	lang: z.string().max(40),
+	/** `full`: the whole file. `hunks`: only the changed places, because the file has changed again since. */
+	body: z.enum([
+		"full",
+		"hunks",
+		"none"
+	]),
+	omitted: omitted.optional(),
+	hunks: z.array(hunk).max(2e3)
+});
+const material = z.strictObject({
+	id: z.uuid(),
+	origin,
+	/** Grows only when a lecture loads a file outside the change. */
+	files: z.array(codeFile).max(600),
+	total: count$2,
+	added: count$2,
+	deleted: count$2
+});
+/** `CodeLine` of the lecture engine. */
+const codeRow = z.strictObject({
+	kind: z.enum([
+		"context",
+		"add",
+		"remove"
+	]),
+	old: line.optional(),
+	new: line.optional(),
+	text: z.string().max(2e4),
+	tokens: z.array(count$2).max(8192).optional(),
+	marks: z.array(z.tuple([count$2, count$2])).max(64).optional()
+});
+const fileBody = z.strictObject({
+	file: fileKey,
+	rows: z.array(codeRow).max(4e4)
+});
+const CODE_SCHEMAS = {
+	CodeChangesInput: changesInput,
+	CodeChanges: changes,
+	CodeExplainInput: changesInput.extend({
+		/** One per click. A repeated request returns the Topic of the first one and never sends again. */
+		requestId: z.uuid(),
+		/** Localized Topic title supplied by the entry that initiated the lecture. */
+		title: z.string().trim().min(1).max(200).optional(),
+		/** Indexes of the listed files; omitted: everything the picker preselects. */
+		files: z.array(count$2).min(1).max(500).optional(),
+		/** Rebuilt lists may assign different indexes. Reopen the picker if its source has changed. */
+		rebuilt: z.boolean().optional()
+	}),
+	CodeExplainResult: explainResult,
+	CodeFileInput: z.strictObject({
+		topicId: sessionIdSchema,
+		file: fileKey
+	}),
+	CodeFileBody: fileBody
+};
+const CODE_METHODS = {
+	codeChanges: {
+		mode: "unary",
+		input: "CodeChangesInput",
+		result: "CodeChanges"
+	},
+	explainChanges: {
+		mode: "unary",
+		input: "CodeExplainInput",
+		result: "CodeExplainResult"
+	},
+	codeFile: {
+		mode: "unary",
+		input: "CodeFileInput",
+		result: "CodeFileBody"
+	}
+};
+/** Travels in the `lecture` stream, so the second screen receives it the same way. */
+const codeMaterialSchema = material;
+const codeOriginSchema = origin;
+/** Name of the tool that teaches with real code. */
+const CODE_TOOL = "code_lecture";
+
+//#endregion
 //#region ../reader/src/model.ts
-const MAX_PAGES = 2e3;
+const MAX_PAGES = 5e3;
 const MAX_PDF_BYTES = 134217728;
 const MAX_FLOW_BYTES = 16777216;
 const MAX_TEXT = 262144;
@@ -24,10 +213,11 @@ const MAX_QUOTE = 32e3;
 const PDFJS_VERSION = "6.3.289";
 /** Pinned digest prefix of the sorted offline binary tree; the packaging test verifies it. */
 const PDF_ASSET_VERSION = "cmaps-fonts-wasm-f12ee329a6bace00";
-const PDF_PROJECTION = `pdfjs-${PDFJS_VERSION}/${PDF_ASSET_VERSION}/packed-strict-no-system-fonts/raw-eol-v1/fold-v1`;
+const PRIOR_PDF_PROJECTION = `pdfjs-${PDFJS_VERSION}/${PDF_ASSET_VERSION}/packed-strict-no-system-fonts/raw-eol-v1/fold-v1`;
+const PDF_PROJECTION = `${PRIOR_PDF_PROJECTION}/signs-scan-v1`;
 const FLOW_PROJECTION = "utf16-bom-stripped/gfm-math-v1/fold-v1";
 const offset$2 = z.int().nonnegative();
-const id$2 = z.string().min(1).max(160);
+const id$3 = z.string().min(1).max(160);
 const digest$1 = z.string().regex(/^[a-f0-9]{64}$/u);
 const fraction = z.number().min(0).max(1);
 const rotation = z.literal([
@@ -36,8 +226,8 @@ const rotation = z.literal([
 	180,
 	270
 ]);
-const page = z.int().min(1).max(MAX_PAGES);
-const UnitSchema = z.union([page, id$2]);
+const page$1 = z.int().min(1).max(MAX_PAGES);
+const UnitSchema = z.union([page$1, id$3]);
 const RevSchema = z.strictObject({
 	documentId: z.uuid(),
 	revision: digest$1,
@@ -57,8 +247,8 @@ const EditionSchema = RevSchema.extend({
 	bytes: z.int().positive().max(MAX_PDF_BYTES),
 	importedAt: offset$2,
 	layout: z.enum(["fixed", "flow"]),
-	pageCount: page.optional(),
-	projectionId: id$2,
+	pageCount: page$1.optional(),
+	projectionId: id$3,
 	outlineState: z.enum([
 		"pending",
 		"embedded",
@@ -97,7 +287,7 @@ const QuoteSchema = z.strictObject({
 }).refine((q) => q.end - q.start === q.exact.length);
 const FixedSchema = z.strictObject({
 	kind: z.literal("page"),
-	page,
+	page: page$1,
 	label: z.string().max(128).optional(),
 	boxes: z.array(BoxSchema).max(128),
 	quote: QuoteSchema.optional(),
@@ -105,14 +295,14 @@ const FixedSchema = z.strictObject({
 }).refine((p) => p.quote ? p.boxes.length > 0 : p.items === void 0 && p.boxes.length <= 1);
 const FlowSchema = z.strictObject({
 	kind: z.literal("flow"),
-	unit: id$2,
+	unit: id$3,
 	quote: QuoteSchema,
 	source: SourceSpanSchema.optional(),
 	cfi: z.string().max(512).optional(),
 	line: z.int().positive().optional()
 });
 const AnchorSchema = RevSchema.extend({
-	projectionId: id$2,
+	projectionId: id$3,
 	parts: z.array(z.discriminatedUnion("kind", [FixedSchema, FlowSchema])).min(1).max(32)
 }).refine(({ parts }) => {
 	let boxes = 0, chars = 0;
@@ -135,7 +325,7 @@ const QualitySchema = z.enum([
 	"failed"
 ]);
 const PageShardSchema = z.strictObject({
-	page,
+	page: page$1,
 	view: PdfViewSchema,
 	userUnit: z.number().positive().max(75e3),
 	rotate: rotation,
@@ -151,31 +341,35 @@ const PageShardSchema = z.strictObject({
 			"rtl",
 			"ttb"
 		]),
-		eol: z.boolean()
+		eol: z.boolean(),
+		/** Normalized interior UTF-16 boundaries, only requested when locating passages. */
+		advances: z.array(fraction).max(MAX_TEXT).optional(),
+		unreliable: z.literal(true).optional(),
+		original: z.string().length(1).optional()
 	})).max(MAX_RUNS)
-}).refine((s) => s.runs.every((r, i) => r.start < r.end && r.end <= s.text.length && (!r.eol || s.text[r.end] === "\n") && (i === 0 || r.start >= s.runs[i - 1].end && r.item > s.runs[i - 1].item)));
+}).refine((s) => s.runs.every((r, i) => r.start < r.end && r.end <= s.text.length && (!r.eol || s.text[r.end] === "\n") && (!r.advances || r.advances.length === r.end - r.start - 1 && r.advances.every((x, i, a) => !i || x >= a[i - 1])) && (i === 0 || r.start >= s.runs[i - 1].end && r.item > s.runs[i - 1].item)));
 const FlowShardSchema = z.strictObject({
-	unit: id$2,
+	unit: id$3,
 	line: z.int().positive(),
 	absoluteStart: offset$2,
 	text: z.string().max(16384),
 	textHash: digest$1
 });
 const OutlineNodeSchema = z.strictObject({
-	id: id$2,
-	parent: id$2.optional(),
+	id: id$3,
+	parent: id$3.optional(),
 	title: z.string().min(1).max(512),
 	first: UnitSchema,
 	last: UnitSchema.optional(),
 	inferred: z.boolean()
 }).refine((n) => n.last === void 0 || typeof n.first === typeof n.last && (typeof n.first !== "number" || typeof n.last === "number" && n.first <= n.last));
 const PdfInfoSchema = z.strictObject({
-	pageCount: page,
+	pageCount: page$1,
 	labels: z.array(z.string().max(128)).max(MAX_PAGES).nullable(),
 	outline: z.array(OutlineNodeSchema).max(4096)
 }).refine((info) => !info.labels || info.labels.length === info.pageCount);
 const AnnotationSchema = z.strictObject({
-	id: id$2,
+	id: id$3,
 	anchor: AnchorSchema,
 	kind: z.enum([
 		"highlight",
@@ -203,8 +397,8 @@ const AffineSchema = z.tuple([
 	z.number()
 ]);
 const LoggedImageSchema = z.strictObject({
-	assetId: id$2,
-	attachmentId: id$2,
+	assetId: id$3,
+	attachmentId: id$3,
 	width: z.int().positive().max(1600),
 	height: z.int().positive().max(1600),
 	mediaType: z.enum([
@@ -216,7 +410,7 @@ const LoggedImageSchema = z.strictObject({
 	toPage: AffineSchema
 }).refine((i) => i.width * i.height <= 2e6);
 const EvidenceSchema = z.strictObject({
-	citationId: id$2,
+	citationId: id$3,
 	anchor: AnchorSchema,
 	title: z.string().min(1).max(512),
 	excerpt: z.string().max(MAX_QUOTE).optional(),
@@ -264,22 +458,22 @@ const LexiconSchema = z.strictObject({
 /** Reader-only Remote contracts. No library bytes or quoted text are broadcast as catalog events. */
 const UPLOAD_CHUNK = 262144;
 const BYTE_WINDOW = 1048576;
-const id$1 = z.uuid();
+const id$2 = z.uuid();
 const digest = z.string().regex(/^[a-f0-9]{64}$/u);
 const offset = z.int().nonnegative();
-const title = z.string().trim().min(1).max(200);
+const title$1 = z.string().trim().min(1).max(200);
 const base64 = z.string().max(4 * Math.ceil(2097152 / 3)).base64();
 const format = z.enum([
 	"pdf",
 	"markdown",
 	"text"
 ]);
-const handle = z.strictObject({ handle: id$1 });
+const handle = z.strictObject({ handle: id$2 });
 const document = z.strictObject({
-	documentId: id$1,
+	documentId: id$2,
 	revision: digest
 });
-const upload = z.strictObject({ uploadId: id$1 });
+const upload = z.strictObject({ uploadId: id$2 });
 const span = z.strictObject({
 	start: offset,
 	end: offset
@@ -299,7 +493,7 @@ const row = z.strictObject({
 	readAt: offset.optional()
 });
 const entry$2 = row.extend({
-	handle: id$1,
+	handle: id$2,
 	transient: z.boolean(),
 	place: ReadingPlaceSchema.optional(),
 	notes: z.array(AnnotationSchema)
@@ -315,12 +509,12 @@ const hit = z.strictObject({
 const citationId = z.string().regex(/^C[a-zA-Z0-9_-]{1,64}$/u);
 const readerCitationSchema = z.strictObject({
 	citationId,
-	title,
+	title: title$1,
 	anchor: AnchorSchema
 });
 const documentEvidenceSchema = z.strictObject({
 	kind: z.literal("document"),
-	selectionId: id$1,
+	selectionId: id$2,
 	intent: z.enum(["ask", "quote"])
 });
 const READER_SCHEMAS = {
@@ -340,10 +534,10 @@ const READER_SCHEMAS = {
 		document.extend({ type: z.literal("remove") })
 	]),
 	ReaderBegin: z.strictObject({
-		name: title,
+		name: title$1,
 		size: z.int().positive().max(MAX_PDF_BYTES),
 		format,
-		requestId: id$1
+		requestId: id$2
 	}),
 	ReaderUpload: upload,
 	ReaderUploadState: upload.extend({
@@ -360,7 +554,7 @@ const READER_SCHEMAS = {
 		path: z.string().min(1).max(32768)
 	})]),
 	ReaderEntry: entry$2,
-	ReaderDelete: document.extend({ confirm: id$1 }),
+	ReaderDelete: document.extend({ confirm: id$2 }),
 	ReaderBytes: handle.extend({
 		offset,
 		length: z.int().positive().max(BYTE_WINDOW)
@@ -399,14 +593,14 @@ const READER_SCHEMAS = {
 		png: base64.optional()
 	}),
 	ReaderValidated: z.strictObject({
-		selectionId: id$1,
+		selectionId: id$2,
 		anchor: AnchorSchema,
-		title,
+		title: title$1,
 		excerpt: z.string().max(32e3)
 	}),
 	ReaderNote: handle.extend({
 		expectedRev: offset,
-		id: id$1,
+		id: id$2,
 		note: AnnotationSchema.nullable()
 	}),
 	ReaderNotes: z.strictObject({ notes: z.array(AnnotationSchema) }),
@@ -419,15 +613,19 @@ const READER_SCHEMAS = {
 		z.strictObject({ type: z.literal("ready") }),
 		z.strictObject({
 			type: z.literal("crop"),
-			jobId: id$1,
+			jobId: id$2,
 			page: z.int().positive(),
 			box: BoxSchema,
-			detail: z.enum(["overview", "detail"])
+			detail: z.enum([
+				"overview",
+				"detail",
+				"paper"
+			])
 		}),
 		z.strictObject({ type: z.literal("deleted") })
 	]),
 	ReaderCrop: handle.extend({
-		jobId: id$1,
+		jobId: id$2,
 		png: base64.nullable()
 	})
 };
@@ -542,9 +740,9 @@ function readerFormat(name) {
 //#region .build/host/shared/teacher.js
 /** Local evidence, not a model verdict. The excerpt is the exact quote offered to the Topic composer. */
 const MARKER_LIMIT = 6;
-const id = z.string().regex(/^[a-f0-9]{16}$/u);
+const id$1 = z.string().regex(/^[a-f0-9]{16}$/u);
 const marker = z.strictObject({
-	id,
+	id: id$1,
 	reason: z.enum([
 		"recovered",
 		"revised",
@@ -557,7 +755,7 @@ const marker = z.strictObject({
 });
 const teacherEvidenceSchema = z.strictObject({
 	kind: z.literal("teacher"),
-	markerId: id
+	markerId: id$1
 });
 const TEACHER_SCHEMAS = {
 	TeacherInput: z.strictObject({ sourceId: sessionIdSchema }),
@@ -572,7 +770,7 @@ const TEACHER_SCHEMAS = {
 		}),
 		z.strictObject({
 			type: z.literal("remove"),
-			id
+			id: id$1
 		})
 	])
 };
@@ -628,6 +826,7 @@ const topicSummarySchema = z.object({
 	attention: z.boolean(),
 	/** The Topic's model is unavailable; the user must pick one before sending. */
 	modelSelectionRequired: z.boolean().optional(),
+	code: codeOriginSchema.optional(),
 	document: z.object({
 		documentId: z.string().min(1).max(200),
 		title: titleSchema
@@ -799,6 +998,9 @@ const screenState = z.enum([
 	"expired"
 ]);
 const screenOptions = z.strictObject({
+	codeView: z.enum(["board", "editor"]).optional(),
+	dark: z.boolean().optional(),
+	title: z.string().max(200).optional(),
 	language: z.enum(["zh", "en"]),
 	captions: z.boolean(),
 	speed: z.number().min(.5).max(2),
@@ -820,10 +1022,20 @@ const screenOptions = z.strictObject({
 		]).optional()
 	}).optional()
 });
+/** The plan is visible before the first beat, but never becomes a committed scene by itself. */
+const overviewPreview = z.strictObject({
+	callId,
+	title: z.string().min(1).max(120),
+	before: z.string().min(1).max(300),
+	after: z.string().min(1).max(300),
+	plan: z.array(z.string().min(1).max(120)).min(1).max(50)
+});
 /** `lecture` frames: one baseline per stream generation, then deltas. */
 const lectureFrame = z.discriminatedUnion("type", [
 	z.strictObject({
 		type: z.literal("baseline"),
+		material: codeMaterialSchema.optional(),
+		preview: overviewPreview.optional(),
 		calls: z.array(feedCall).max(2e3),
 		legacy: z.array(legacyCall).max(2e3),
 		live: z.array(liveBeat).max(24),
@@ -835,6 +1047,14 @@ const lectureFrame = z.discriminatedUnion("type", [
 	z.strictObject({
 		type: z.literal("screen"),
 		screen: screenState
+	}),
+	z.strictObject({
+		type: z.literal("material"),
+		material: codeMaterialSchema
+	}),
+	z.strictObject({
+		type: z.literal("preview"),
+		preview: overviewPreview
 	}),
 	z.strictObject({
 		type: z.literal("speaker"),
@@ -977,7 +1197,7 @@ const LEGACY_BOARD_TOOLS = [
 
 //#endregion
 //#region .build/host/shared/migration.js
-const count = z.int().nonnegative();
+const count$1 = z.int().nonnegative();
 const kind = z.enum([
 	"document",
 	"topic",
@@ -993,8 +1213,8 @@ const frame = z.discriminatedUnion("type", [
 	z.strictObject({ type: z.literal("discovering") }),
 	z.strictObject({
 		type: z.literal("item"),
-		index: count,
-		total: count,
+		index: count$1,
+		total: count$1,
 		kind,
 		id: z.string().max(240),
 		status: z.enum([
@@ -1003,15 +1223,15 @@ const frame = z.discriminatedUnion("type", [
 			"already",
 			"quarantined"
 		]),
-		events: count.optional(),
+		events: count$1.optional(),
 		warning: migrationWarningSchema.optional()
 	}),
 	z.strictObject({
 		type: z.literal("done"),
-		pending: count,
-		copied: count,
-		already: count,
-		quarantined: count
+		pending: count$1,
+		copied: count$1,
+		already: count$1,
+		quarantined: count$1
 	})
 ]);
 const migrationDetailsSchema = z.strictObject({
@@ -1077,6 +1297,244 @@ const MIGRATION_METHODS = {
 };
 
 //#endregion
+//#region .build/host/shared/paper.js
+/**
+* Paper view contracts: what a model marked in a document, and which code implements a passage. A set of marks belongs
+* to one Topic and one edition of a document. The model names lines and quotes; the Host turns them into anchors.
+*/
+const count = z.int().nonnegative();
+const page = z.int().positive();
+const id = z.string().min(1).max(64);
+const title = z.string().trim().min(1).max(80);
+const text$1 = z.string().trim().max(1200);
+/** What a mark is about. The first six suit papers, the others textbooks. */
+const NOTE_KINDS = [
+	"question",
+	"method",
+	"reason",
+	"detail",
+	"result",
+	"limit",
+	"definition",
+	"theorem",
+	"example",
+	"pitfall",
+	"term"
+];
+const place = z.strictObject({
+	anchor: AnchorSchema,
+	/**
+	* `text`: located in the text layer, to the character. `snapped`: a box fitted to printed lines. `estimated`: where
+	* the model saw it; the view says so.
+	*/
+	certainty: z.enum([
+		"text",
+		"snapped",
+		"estimated"
+	])
+});
+const note = z.strictObject({
+	id,
+	kind: z.enum(NOTE_KINDS),
+	title,
+	text: text$1,
+	/** 1 is what the page is about; the view may hide 3 on a crowded page. */
+	weight: z.union([
+		z.literal(1),
+		z.literal(2),
+		z.literal(3)
+	]),
+	place,
+	/**
+	* The note states numbers or signs that the text layer cannot confirm, for example because a font maps a minus to a
+	* digit. The view asks the reader to compare with the page.
+	*/
+	verify: z.boolean().optional()
+});
+/** One part of a formula or sentence, colored the same on the page and in the code. */
+const part = z.strictObject({
+	label: z.string().trim().min(1).max(40),
+	/** Empty when the place of the part is not certain; then only the code shows it. */
+	boxes: z.array(BoxSchema).max(8)
+});
+const codeBlock = z.strictObject({
+	path: z.string().min(1).max(4096),
+	lang: z.string().max(40),
+	/** Real lines from the workspace, read by the Host. */
+	rows: z.array(codeRow).min(1).max(120),
+	/** `part` is an index into `parts`; without it the line has something the paper does not mention. */
+	marks: z.array(z.strictObject({
+		line: page,
+		part: count.optional(),
+		label: z.string().max(40)
+	})).max(60)
+});
+const pair = z.strictObject({
+	id,
+	title,
+	text: text$1,
+	/**
+	* `same`, `variant` (another way to the same effect), `differs`, `missing` (not found in the code), `extra` (in the
+	* code, not in the paper). The verdict is the model's; only places and lines are checked.
+	*/
+	verdict: z.enum([
+		"same",
+		"variant",
+		"differs",
+		"missing",
+		"extra"
+	]),
+	place: place.optional(),
+	page,
+	parts: z.array(part).max(8),
+	code: z.array(codeBlock).max(4),
+	/** For `missing`: files that were searched. */
+	searched: z.array(z.string().max(4096)).max(40).optional()
+});
+const set = z.strictObject({
+	topicId: sessionIdSchema,
+	kind: z.enum(["notes", "code"]),
+	documentId: z.uuid(),
+	revision: z.string().regex(/^[a-f0-9]{64}$/u),
+	createdAt: count,
+	/** Pages the user asked for, and pages the model has finished. */
+	pages: z.tuple([page, page]),
+	/** For picked passages only: the span above is display metadata, not the grant. */
+	selectedPages: z.array(page).min(1).max(40).optional(),
+	done: z.array(page).max(5e3),
+	state: z.enum([
+		"writing",
+		"ready",
+		"stopped",
+		"failed"
+	]),
+	notes: z.array(note).max(2e3),
+	pairs: z.array(pair).max(400)
+});
+const paperSetSchema = set;
+/** On the catalog record of a paper Topic: what the user started and the edition and pages its tools may read. */
+const paperRecordSchema = z.strictObject({
+	requestId: z.uuid(),
+	kind: set.shape.kind,
+	documentId: set.shape.documentId,
+	revision: set.shape.revision,
+	pages: set.shape.pages,
+	selectedPages: set.shape.selectedPages
+});
+const PAPER_SCHEMAS = {
+	/** `handle` is an open document of the reader. */
+	PaperFollow: z.strictObject({
+		handle: z.uuid(),
+		sourceId: sessionIdSchema
+	}),
+	PaperFrame: z.discriminatedUnion("type", [
+		z.strictObject({
+			type: z.literal("baseline"),
+			sets: z.array(set).max(50)
+		}),
+		z.strictObject({
+			type: z.literal("set"),
+			set: set.omit({
+				notes: true,
+				pairs: true
+			})
+		}),
+		z.strictObject({
+			type: z.literal("notes"),
+			topicId: sessionIdSchema,
+			notes: z.array(note).max(24)
+		}),
+		z.strictObject({
+			type: z.literal("pairs"),
+			topicId: sessionIdSchema,
+			pairs: z.array(pair).max(12)
+		}),
+		z.strictObject({
+			type: z.literal("remove"),
+			topicId: sessionIdSchema
+		})
+	]),
+	/** The click is the explicit send. A repeated `requestId` returns the first Topic and never sends again. */
+	PaperStart: z.strictObject({
+		requestId: z.uuid(),
+		language: z.enum(["zh", "en"]).optional(),
+		handle: z.uuid(),
+		sourceId: sessionIdSchema,
+		kind: z.enum(["notes", "code"]),
+		pages: z.tuple([page, page]),
+		/** For `code`: passages the user picked, by validated selection; none: the model chooses. */
+		selections: z.array(z.uuid()).max(12).optional(),
+		/** For `code`: folder inside the workspace of the source conversation. */
+		folder: z.string().max(4096).optional()
+	}),
+	PaperStarted: z.discriminatedUnion("accepted", [z.strictObject({
+		accepted: z.literal(true),
+		topicId: sessionIdSchema
+	}), z.strictObject({
+		accepted: z.literal(false),
+		topicId: sessionIdSchema.optional(),
+		reason: z.enum([
+			"no-text",
+			"model-unavailable",
+			"failed",
+			"too-many"
+		])
+	})]),
+	PaperFolders: z.strictObject({ sourceId: sessionIdSchema }),
+	PaperFolderList: z.strictObject({
+		root: z.string().nullable(),
+		folders: z.array(z.string().max(4096)).max(300)
+	}),
+	PaperEstimate: z.strictObject({
+		handle: z.uuid(),
+		pages: z.tuple([page, page]),
+		kind: set.shape.kind.optional(),
+		selections: z.array(z.uuid()).max(12).optional(),
+		folder: z.string().max(4096).optional()
+	}),
+	/** Tokens as DSH counts them, input and output, rounded; an estimate and labelled as one. */
+	PaperEstimated: z.strictObject({
+		tokens: count,
+		pagesWithoutText: count,
+		/** The model a start would use now, named on the panel; absent when none is available. */
+		model: z.strictObject({
+			provider: z.string(),
+			model: z.string()
+		}).optional()
+	}),
+	PaperStop: z.strictObject({ topicId: sessionIdSchema }),
+	/** `false` when no run was going on. The set keeps its marks and becomes `stopped`. */
+	PaperStopped: z.strictObject({ stopped: z.boolean() })
+};
+const PAPER_METHODS = {
+	paperFollow: {
+		mode: "stream",
+		input: "PaperFollow",
+		result: "PaperFrame"
+	},
+	paperStart: {
+		mode: "unary",
+		input: "PaperStart",
+		result: "PaperStarted"
+	},
+	paperFolders: {
+		mode: "unary",
+		input: "PaperFolders",
+		result: "PaperFolderList"
+	},
+	paperEstimate: {
+		mode: "unary",
+		input: "PaperEstimate",
+		result: "PaperEstimated"
+	},
+	paperStop: {
+		mode: "unary",
+		input: "PaperStop",
+		result: "PaperStopped"
+	}
+};
+
+//#endregion
 //#region .build/host/shared/profile.js
 /** A profile name is a Markdown stem, not a path. User saves carry a revision to protect concurrent Topic edits. */
 const PROFILE_BYTES = 4096;
@@ -1097,6 +1555,8 @@ const path = z.string().max(1024);
 const PROFILE_SCHEMAS = {
 	ProfileEmpty: z.strictObject({}),
 	ProfileList: z.strictObject({ files: z.array(entry) }),
+	ProfileSource: z.strictObject({ sourceId: sessionIdSchema }),
+	ProfileMemory: z.strictObject({ available: z.boolean() }),
 	ProfileVaults: z.strictObject({ vaults: z.array(path) }),
 	ProfileVault: z.strictObject({ folder: path }),
 	ProfileFile: file,
@@ -1124,6 +1584,11 @@ const PROFILE_METHODS = {
 		input: "ProfileEmpty",
 		result: "ProfileList"
 	},
+	profileMemory: {
+		mode: "unary",
+		input: "ProfileSource",
+		result: "ProfileMemory"
+	},
 	profileVaults: {
 		mode: "unary",
 		input: "ProfileEmpty",
@@ -1150,21 +1615,6 @@ const PROFILE_METHODS = {
 		result: "ProfileAck"
 	}
 };
-/** Recognize Citer lines only; keep any user-written Markdown around them intact when editing. */
-function pointsOf(text) {
-	const points = [];
-	const lines = text.split("\n");
-	for (let line = 0; line < lines.length; line++) {
-		const match = /^- \[([a-f0-9]{8}|[a-f0-9]{16})\] (?:(knows|unsure|prefers): )?(.+)$/u.exec(lines[line].trimEnd());
-		if (match) points.push({
-			id: match[1],
-			state: match[2] ?? "answers",
-			text: match[3],
-			line
-		});
-	}
-	return points;
-}
 const FOCUS = [
 	"engineering",
 	"learning",
@@ -1180,25 +1630,85 @@ function readProfile(text) {
 		background: body.slice(header.length).trim()
 	};
 }
-function markdown(name, type, body, focus, id) {
-	const description = {
-		profile: "Learner background and subjects",
-		subject: "Learning notes",
-		answers: "Pending board answers"
-	}[type];
-	return [
-		"---",
-		`name: ${JSON.stringify(name)}`,
-		`description: ${description}`,
-		"metadata:",
-		`  type: ${type}`,
-		...id ? [`  id: ${id}`] : [],
-		...focus ? [`  focus: ${focus}`] : [],
-		"---",
-		"",
-		body.trim()
-	].join("\n").trimEnd() + "\n";
-}
 
 //#endregion
-export { PACKAGE as $, topicResultSchema as A, readerFolder as B, deliverResultSchema as C, titleSourceSchema as D, renameInputSchema as E, READER_METHODS as F, BoxSchema as G, QuerySchema as H, READER_SCHEMAS as I, MAX_FLOW_BYTES as J, EditionSchema as K, UPLOAD_CHUNK as L, topicsInputSchema as M, TEACHER_METHODS as N, topicFacts as O, TEACHER_SCHEMAS as P, ReadingPlaceSchema as Q, documentEvidenceSchema as R, deliverInputSchema as S, prepareResultSchema as T, AnchorSchema as U, readerFormat as V, AnnotationSchema as W, OutlineNodeSchema as X, MAX_PDF_BYTES as Y, PDF_PROJECTION as Z, LEGACY_BOARD_TOOLS as _, markdown as a, deleteInputSchema as b, readProfile as c, migrationDetailsSchema as d, SERVICE as et, migrationIssueSchema as f, BOARD_TOOLS as g, BOARD_SCHEMAS as h, SUBJECT_BYTES as i, topicsFrameSchema as j, topicInputSchema as k, MIGRATION_METHODS as l, BOARD_METHODS as m, PROFILE_METHODS as n, pointsOf as o, migrationWarningSchema as p, FLOW_PROJECTION as q, PROFILE_SCHEMAS as r, profileName as s, PROFILE_BYTES as t, sessionIdSchema as tt, MIGRATION_SCHEMAS as u, archiveInputSchema as v, prepareInputSchema as w, deleteResultSchema as x, attachFrameSchema as y, readerCitationSchema as z };
+//#region .build/host/shared/notes.js
+/** The browser supplies board images, never paths, file names or note text. */
+const PICTURE_BYTES = 2097152;
+const PICTURE_COUNT = 40;
+const NOTE_BYTES = 2097152;
+const TOTAL_BYTES = 41943040;
+/** Windows interprets device names even with an extension or a space before it. */
+function reservedName(name) {
+	return /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/iu.test(name);
+}
+/** One visible relative folder, not a hidden Obsidian configuration path or a Windows short-name alias. */
+function validNotesFolder(value) {
+	return value.length <= 200 && value.split(/[\\/]/u).every((part) => !!part && part === part.trim() && !/^[.]|[.]$|[:*?"<>|\p{Cc}]|~\d+(?:\.|$)/u.test(part) && !reservedName(part));
+}
+const saveId = z.uuid();
+const scene = z.string().min(1).max(80);
+const refused = z.strictObject({ refused: z.enum([
+	"disabled",
+	"vault",
+	"folder",
+	"full",
+	"empty",
+	"expired",
+	"failed"
+]) });
+const begin = z.strictObject({
+	topicId: sessionIdSchema,
+	language: z.enum(["zh", "en"]),
+	/** Date.getTimezoneOffset() at the click, even when the Host is in another time zone. */
+	offset: z.int().min(-840).max(840)
+});
+const started = z.strictObject({
+	saveId,
+	scenes: z.array(z.strictObject({
+		key: scene,
+		title: z.string().max(512)
+	})).max(40),
+	earlier: z.iso.date().optional()
+});
+const picture = z.strictObject({
+	saveId,
+	scene,
+	png: z.string().min(1).max(4 * Math.ceil(PICTURE_BYTES / 3)).base64()
+});
+const finish = z.strictObject({
+	saveId,
+	cancel: z.boolean().optional()
+});
+const saved = z.strictObject({
+	path: z.string().min(1).max(2048),
+	omitted: z.boolean()
+});
+const NOTES_SCHEMAS = {
+	NotesBegin: begin,
+	NotesStarted: z.union([started, refused]),
+	NotesPicture: picture,
+	NotesReceived: z.union([z.strictObject({}), refused]),
+	NotesFinish: finish,
+	NotesSaved: z.union([saved, refused])
+};
+const NOTES_METHODS = {
+	notesBegin: {
+		mode: "unary",
+		input: "NotesBegin",
+		result: "NotesStarted"
+	},
+	notesPicture: {
+		mode: "unary",
+		input: "NotesPicture",
+		result: "NotesReceived"
+	},
+	notesFinish: {
+		mode: "unary",
+		input: "NotesFinish",
+		result: "NotesSaved"
+	}
+};
+
+//#endregion
+export { QuerySchema as $, attachFrameSchema as A, topicInputSchema as B, migrationWarningSchema as C, LEGACY_BOARD_TOOLS as D, BOARD_TOOLS as E, prepareInputSchema as F, TEACHER_SCHEMAS as G, topicsFrameSchema as H, prepareResultSchema as I, UPLOAD_CHUNK as J, READER_METHODS as K, renameInputSchema as L, deleteResultSchema as M, deliverInputSchema as N, overviewPreview as O, deliverResultSchema as P, readerFormat as Q, titleSourceSchema as R, migrationIssueSchema as S, BOARD_SCHEMAS as T, topicsInputSchema as U, topicResultSchema as V, TEACHER_METHODS as W, readerCitationSchema as X, documentEvidenceSchema as Y, readerFolder as Z, paperRecordSchema as _, PACKAGE as _t, TOTAL_BYTES as a, MAX_FLOW_BYTES as at, MIGRATION_SCHEMAS as b, PROFILE_BYTES as c, OutlineNodeSchema as ct, SUBJECT_BYTES as d, ReadingPlaceSchema as dt, AnchorSchema as et, profileName as f, CODE_METHODS as ft, PAPER_SCHEMAS as g, codeOriginSchema as gt, PAPER_METHODS as h, codeMaterialSchema as ht, PICTURE_BYTES as i, FLOW_PROJECTION as it, deleteInputSchema as j, archiveInputSchema as k, PROFILE_METHODS as l, PDF_PROJECTION as lt, NOTE_KINDS as m, CODE_TOOL as mt, NOTES_SCHEMAS as n, BoxSchema as nt, reservedName as o, MAX_PAGES as ot, readProfile as p, CODE_SCHEMAS as pt, READER_SCHEMAS as q, NOTE_BYTES as r, EditionSchema as rt, validNotesFolder as s, MAX_PDF_BYTES as st, NOTES_METHODS as t, AnnotationSchema as tt, PROFILE_SCHEMAS as u, PRIOR_PDF_PROJECTION as ut, paperSetSchema as v, SERVICE as vt, BOARD_METHODS as w, migrationDetailsSchema as x, MIGRATION_METHODS as y, sessionIdSchema as yt, topicFacts as z };

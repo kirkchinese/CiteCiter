@@ -1,6 +1,6 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.render-canvas.js", deps: ["./client.board-page.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.render-canvas.js", deps: ["./client.workspace-lecture-engine-src-version.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-const require_board_page = require('./client.board-page.js');
+const require_src = require('./client.workspace-lecture-engine-src-version.js');
 
 //#region ../lecture-engine/src/render-svg/index.ts
 const FONT_FAMILIES = {
@@ -251,7 +251,7 @@ var CanvasRenderer = class {
 	constructor(canvas, options = {}) {
 		this.#canvas = canvas;
 		this.#ctx = ctx2d(canvas);
-		this.#theme = options.theme ?? require_board_page.CHALK_THEME;
+		this.#theme = options.theme ?? require_src.CHALK_THEME;
 		this.#options = options;
 	}
 	get width() {
@@ -298,7 +298,7 @@ var CanvasRenderer = class {
 		const size = 128;
 		const c = makeCanvas(size, size);
 		const g = ctx2d(c);
-		const rand = require_board_page.seeded(24301);
+		const rand = require_src.seeded(24301);
 		const image = g.createImageData(size, size);
 		for (let i = 0; i < 16384; i += 1) {
 			const r = rand();
@@ -347,11 +347,11 @@ var CanvasRenderer = class {
 		ctx.textAlign = "center";
 		ctx.textBaseline = "alphabetic";
 		ctx.font = fontFor(run, run.size);
-		const jitter = require_board_page.seeded(op.seed);
+		const jitter = require_src.seeded(op.seed);
 		for (let i = 0; i < count; i += 1) {
 			const g = run.glyphs[i];
 			if (g.d === void 0 && g.ch.trim() === "") continue;
-			const color = require_board_page.inkCss(this.#theme, g.color ?? run.color);
+			const color = require_src.inkCss(this.#theme, g.color ?? run.color);
 			ctx.fillStyle = color;
 			const clip = i === full && partial > .001;
 			if (clip) {
@@ -385,12 +385,12 @@ var CanvasRenderer = class {
 	#drawStroke(ctx, op, view) {
 		if (op.prefix <= 5e-4) return;
 		const path = this.#path(op.d);
-		const color = require_board_page.inkCss(this.#theme, op.color);
+		const color = require_src.inkCss(this.#theme, op.color);
 		ctx.save();
 		ctx.globalAlpha *= op.alpha;
 		if (op.fill !== void 0 && op.prefix >= .999) {
 			ctx.globalAlpha *= op.fillAlpha ?? .22;
-			ctx.fillStyle = require_board_page.inkCss(this.#theme, op.fill);
+			ctx.fillStyle = require_src.inkCss(this.#theme, op.fill);
 			ctx.fill(path);
 			ctx.globalAlpha /= op.fillAlpha ?? .22;
 		}
@@ -413,7 +413,7 @@ var CanvasRenderer = class {
 		ctx.lineWidth = op.width;
 		ctx.stroke(path);
 		if (this.#theme.grain > 0 && op.alpha >= .99) {
-			const rand = require_board_page.seeded(op.seed);
+			const rand = require_src.seeded(op.seed);
 			ctx.globalAlpha *= .35;
 			ctx.lineWidth = op.width * .55;
 			ctx.translate((rand() - .5) * 1.6 / view, (rand() - .5) * 1.6 / view);
@@ -432,7 +432,7 @@ var CanvasRenderer = class {
 			case "fill":
 				ctx.save();
 				ctx.globalAlpha *= op.alpha;
-				ctx.fillStyle = require_board_page.inkCss(this.#theme, op.color);
+				ctx.fillStyle = require_src.inkCss(this.#theme, op.color);
 				ctx.fill(this.#path(op.d));
 				ctx.restore();
 				return;
@@ -442,7 +442,7 @@ var CanvasRenderer = class {
 				ctx.save();
 				ctx.globalAlpha *= op.alpha;
 				if (bitmap === null) {
-					ctx.strokeStyle = require_board_page.inkCss(this.#theme, "dim");
+					ctx.strokeStyle = require_src.inkCss(this.#theme, "dim");
 					ctx.setLineDash([8, 8]);
 					ctx.lineWidth = 2;
 					ctx.strokeRect(x, y, w, h);
@@ -459,11 +459,11 @@ var CanvasRenderer = class {
 				const [x, y, w, h] = op.rect;
 				ctx.save();
 				ctx.globalAlpha *= op.alpha;
-				ctx.strokeStyle = require_board_page.inkCss(this.#theme, "dim");
+				ctx.strokeStyle = require_src.inkCss(this.#theme, "dim");
 				ctx.setLineDash([10, 8]);
 				ctx.lineWidth = 2;
 				ctx.strokeRect(x, y, w, h);
-				ctx.fillStyle = require_board_page.inkCss(this.#theme, "dim");
+				ctx.fillStyle = require_src.inkCss(this.#theme, "dim");
 				ctx.font = `24px ${FONT_FAMILIES.print}`;
 				ctx.textAlign = "center";
 				ctx.fillText(op.label, x + w / 2, y + h / 2);
@@ -545,8 +545,11 @@ var CanvasRenderer = class {
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
 		ctx.globalCompositeOperation = "source-over";
 		ctx.globalAlpha = 1;
-		ctx.fillStyle = this.#theme.background;
-		ctx.fillRect(0, 0, this.#canvas.width, this.#canvas.height);
+		if (this.#options.transparent) ctx.clearRect(0, 0, this.#canvas.width, this.#canvas.height);
+		else {
+			ctx.fillStyle = this.#theme.background;
+			ctx.fillRect(0, 0, this.#canvas.width, this.#canvas.height);
+		}
 		ctx.drawImage(grained, 0, 0);
 		if (active.length > 0) {
 			const layer = this.#layer("active");

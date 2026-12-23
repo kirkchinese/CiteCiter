@@ -1,6 +1,6 @@
 # CiteCiter
 
-[中文](README.zh.md) · [User guide](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.2/docs/guide.en.md) · [Changelog](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.2/CHANGELOG.md)
+[中文](README.zh.md) · [User guide](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.3/docs/guide.en.md) · [Changelog](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.3/CHANGELOG.md)
 
 Citer is a [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) plugin. Say autosave replaced your latest draft with an older one. To find out why:
 
@@ -10,7 +10,7 @@ Citer is a [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (
 4. Check a reference by selecting a passage in the Reader.
 5. Put the conclusion back in your main draft.
 
-![Ask Citer appears beside the selected explanation of an autosave race](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.2/assets/docs/select.en.webp)
+![Ask Citer appears beside the selected explanation of an autosave race](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.3/assets/docs/select.en.webp)
 
 ## Install
 
@@ -28,37 +28,49 @@ Restart and refresh the page when DSH prompts you. **First time? Choose a model 
 
 ## Open Citer
 
-In an existing conversation, choose **Citer** in the header to see its Topics. For a whole reply, choose **Explain in Citer** below it. File previews offer **Read with Citer**. The [guide](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.2/docs/guide.en.md) also lists keyboard shortcuts.
+In an existing conversation, choose **Citer** in the header to see its Topics. For a whole reply, choose **Explain in Citer** below it. File previews offer **Read with Citer**. The [guide](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.3/docs/guide.en.md) also lists keyboard shortcuts.
 
 ## Ask in a Topic
 
 Create and switch Topics in one Citer tab. Click the title to search titles and quotes. To compare two Topics side by side, choose **Open in new tab** from the Topic menu.
 
-New Topics start read-only. Starters such as **Explain the latest answer** only fill the draft. The model runs when you submit a message or use an action set to **Send**. **Send to main conversation** inserts a quote with its Topic title and time.
+New Topics start read-only. Starters such as **Explain the latest answer** only fill a draft. Send your question yourself or use an action set to **Send**. **Send to main conversation** inserts a quote with its Topic title and time.
 
-Turn on [suggested follow-ups](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.2/docs/guide.en.md#use-suggested-follow-ups) for ideas about what to ask next. They're off by default.
+Turn on [suggested follow-ups](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.3/docs/guide.en.md#use-suggested-follow-ups) for ideas about what to ask next. They're off by default.
 
-![A sidebar Topic explains how to reproduce out-of-order requests with two promises](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.2/assets/docs/topic.en.webp)
+![A sidebar Topic explains how to reproduce out-of-order requests with two promises](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.3/assets/docs/topic.en.webp)
 
 ## Choose a teaching style
 
-On first use, choose **Engineering** for the conclusion first or **Learning** for a walkthrough from scratch. You can also skip. Change this under **Settings → Citer → Teaching**. Open **My profile** in the Topic menu to edit the subject notes shared across Topics.
+Choose **Engineering** for the conclusion first or **Learning** to start from scratch. You can skip this choice or change it under **Settings → Citer → Teaching**. Edit learning notes shared across Topics in **My profile**.
 
-You can [connect an Obsidian vault](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.2/docs/guide.en.md#connect-an-obsidian-vault). Access is read-only. Your model provider receives the vault path and any excerpts the model reads.
+[Connect an Obsidian vault](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.3/docs/guide.en.md#connect-an-obsidian-vault) for read-only lookup. The provider receives the path and excerpts read. Enable **Save to Obsidian** separately to save lectures and board images without tokens.
 
 ## Follow a Blackboard lecture
 
 Try “Draw both requests on the Blackboard and show which one wrote first.” Make the window taller and select a step in the outline. Question cards advance when you answer or the countdown ends.
 
-Use the speaker button for narration, billed per character. Reopen a closed board from the Topic header. With DSH on this computer, you can [watch on a second screen](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.2/docs/guide.en.md#watch-the-blackboard-on-a-second-screen).
+Use the speaker button for narration, billed per character. Reopen a closed board from the Topic header. With DSH on this computer, you can [watch on a second screen](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.3/docs/guide.en.md#watch-the-blackboard-on-a-second-screen).
 
-![Two Blackboard timelines show how the older request overwrites the newer draft](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.2/assets/docs/board.en.webp)
+![Two Blackboard timelines show how the older request overwrites the newer draft](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.3/assets/docs/board.en.webp)
+
+## Explain a code change
+
+Choose **Explain these changes** below the edited files. Small changes start immediately, so choose **Select files** first to check the model and scope. The new Topic's model receives selected changes and conversation excerpts, not protected file contents.
+
+Follow real code on the board or in the Editor. **Why this change?** links to the original message, and **Affected code** shows callers to check.
+
+<!-- screenshot: assets/docs/change-board.en.webp -->
 
 ## Check a source in the Reader
 
 Import a PDF, Markdown document or text file from Citer's **Library**. Select text or a PDF area. **Quote** shares just the selection; **Ask Citer** also grants access to the selected pages or blocks. Citation buttons below a reply take you back to the source.
 
-![The Reader shows the scope of Ask and Quote for a selected sentence about an oscillator](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.2/assets/docs/reader.en.webp)
+![The Reader shows the scope of Ask and Quote for a selected sentence about an oscillator](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.3/assets/docs/reader.en.webp)
+
+In a PDF, choose **Key points** to see methods, results and limits beside the page. **Compare code** connects formulas to implementation lines. Both show the scope, model and estimated tokens before you start.
+
+<!-- screenshot: assets/docs/paper-marks.en.webp -->
 
 ## Review with Teacher mode
 
@@ -72,13 +84,13 @@ If you have earlier data, choose **Start conversion** in the Topic list to copy 
 
 Citer stores Topic logs, citations, your profile and the Library under `$DSH_HOME/citeciter/v1/` on the DSH host. Topics stay out of the usual session list. The host can still see loaded Topics, for example in `@` suggestions.
 
-By default, the model provider receives a list of changed files. For sensitive repositories, [turn off codebase change reports](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.2/docs/guide.en.md#control-codebase-change-reports) first.
+By default, the model provider receives a list of changed files. For sensitive repositories, [turn off codebase change reports](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.3/docs/guide.en.md#control-codebase-change-reports) first.
 
-Review [data and permissions](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.2/docs/guide.en.md#understand-data-and-permissions) before sending.
+Review [data and permissions](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.3/docs/guide.en.md#understand-data-and-permissions) before sending.
 
 ## Limits
 
-Use area selection on scans without a text layer. Images require a model that accepts them. Blackboard self-checks cover layout and timing, not the accuracy of a derivation.
+For scans, select an area and use a model that accepts images. Check PDF numbers and signs against the page. Changes rebuilt from chat after a restart omit shell edits. Citer checks code lines and quotes, but the model's explanations can be wrong.
 
 ## Feedback
 

@@ -22,6 +22,8 @@ const path = zod.z.string().max(1024);
 const PROFILE_SCHEMAS = {
 	ProfileEmpty: zod.z.strictObject({}),
 	ProfileList: zod.z.strictObject({ files: zod.z.array(entry) }),
+	ProfileSource: zod.z.strictObject({ sourceId: require_ids.sessionIdSchema }),
+	ProfileMemory: zod.z.strictObject({ available: zod.z.boolean() }),
 	ProfileVaults: zod.z.strictObject({ vaults: zod.z.array(path) }),
 	ProfileVault: zod.z.strictObject({ folder: path }),
 	ProfileFile: file,
@@ -49,6 +51,11 @@ const PROFILE_METHODS = {
 		input: "ProfileEmpty",
 		result: "ProfileList"
 	},
+	profileMemory: {
+		mode: "unary",
+		input: "ProfileSource",
+		result: "ProfileMemory"
+	},
 	profileVaults: {
 		mode: "unary",
 		input: "ProfileEmpty",
@@ -75,31 +82,6 @@ const PROFILE_METHODS = {
 		result: "ProfileAck"
 	}
 };
-const POINT_STATES = [
-	"knows",
-	"unsure",
-	"prefers"
-];
-function pointsOf(text) {
-	const points = [];
-	const lines = text.split("\n");
-	for (let line = 0; line < lines.length; line++) {
-		const match = /^- \[([a-f0-9]{8}|[a-f0-9]{16})\] (?:(knows|unsure|prefers): )?(.+)$/u.exec(lines[line].trimEnd());
-		if (match) points.push({
-			id: match[1],
-			state: match[2] ?? "answers",
-			text: match[3],
-			line
-		});
-	}
-	return points;
-}
-function editPoint(body, point, change) {
-	const lines = body.split("\n");
-	if (change === null) lines.splice(point.line, 1);
-	else lines[point.line] = `- [${point.id}] ${change.state === "answers" ? "" : `${change.state}: `}${change.text.trim().replace(/[\r\n]+/gu, " ")}`;
-	return lines.join("\n");
-}
 const FOCUS = [
 	"engineering",
 	"learning",
@@ -114,37 +96,12 @@ function readProfile(text) {
 		background: body.slice(header.length).trim()
 	};
 }
-function markdown(name, type, body, focus, id) {
-	const description = {
-		profile: "Learner background and subjects",
-		subject: "Learning notes",
-		answers: "Pending board answers"
-	}[type];
-	return [
-		"---",
-		`name: ${JSON.stringify(name)}`,
-		`description: ${description}`,
-		"metadata:",
-		`  type: ${type}`,
-		...id ? [`  id: ${id}`] : [],
-		...focus ? [`  focus: ${focus}`] : [],
-		"---",
-		"",
-		body.trim()
-	].join("\n").trimEnd() + "\n";
-}
 
 //#endregion
 Object.defineProperty(exports, 'FOCUS', {
   enumerable: true,
   get: function () {
     return FOCUS;
-  }
-});
-Object.defineProperty(exports, 'POINT_STATES', {
-  enumerable: true,
-  get: function () {
-    return POINT_STATES;
   }
 });
 Object.defineProperty(exports, 'PROFILE_BYTES', {
@@ -169,24 +126,6 @@ Object.defineProperty(exports, 'SUBJECT_BYTES', {
   enumerable: true,
   get: function () {
     return SUBJECT_BYTES;
-  }
-});
-Object.defineProperty(exports, 'editPoint', {
-  enumerable: true,
-  get: function () {
-    return editPoint;
-  }
-});
-Object.defineProperty(exports, 'markdown', {
-  enumerable: true,
-  get: function () {
-    return markdown;
-  }
-});
-Object.defineProperty(exports, 'pointsOf', {
-  enumerable: true,
-  get: function () {
-    return pointsOf;
   }
 });
 Object.defineProperty(exports, 'readProfile', {

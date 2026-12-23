@@ -33,6 +33,12 @@ function withoutFollowUps(text) {
 
 //#endregion
 //#region src/client/model.ts
+function modelLabel(model, groups) {
+	const group = groups?.find((entry) => entry.id === model.provider);
+	const name = group?.models.find((entry) => entry.id === model.model)?.name;
+	if (!name || !group) return `${model.provider}/${model.model}`;
+	return groups?.some((entry) => entry.id !== model.provider && entry.models.some((other) => other.name === name || other.id === model.model)) ? `${name} (${group.name || group.id})` : name;
+}
 const PRESET_ID = /^[a-z][a-z0-9-]{0,63}$/u;
 const MAX_PRESETS = 12;
 function readPreset(value) {
@@ -120,28 +126,6 @@ function askRoute(session, fresh) {
 }
 
 //#endregion
-//#region src/client/entries.ts
-const ENTRY_KEYS = [
-	"selection",
-	"reply",
-	"header",
-	"panel",
-	"file"
-];
-function entryEnabled(value, key) {
-	return typeof value !== "object" || value === null || value[key] !== false;
-}
-function readEntries(value) {
-	return Object.fromEntries(ENTRY_KEYS.map((key) => [key, entryEnabled(value, key)]));
-}
-
-//#endregion
-Object.defineProperty(exports, 'ENTRY_KEYS', {
-  enumerable: true,
-  get: function () {
-    return ENTRY_KEYS;
-  }
-});
 Object.defineProperty(exports, 'FOLLOW_UPS', {
   enumerable: true,
   get: function () {
@@ -160,12 +144,6 @@ Object.defineProperty(exports, 'attributedQuote', {
     return attributedQuote;
   }
 });
-Object.defineProperty(exports, 'entryEnabled', {
-  enumerable: true,
-  get: function () {
-    return entryEnabled;
-  }
-});
 Object.defineProperty(exports, 'isTopicSession', {
   enumerable: true,
   get: function () {
@@ -178,10 +156,10 @@ Object.defineProperty(exports, 'messageAt', {
     return messageAt;
   }
 });
-Object.defineProperty(exports, 'readEntries', {
+Object.defineProperty(exports, 'modelLabel', {
   enumerable: true,
   get: function () {
-    return readEntries;
+    return modelLabel;
   }
 });
 Object.defineProperty(exports, 'readPresets', {

@@ -15,6 +15,71 @@ var views_module_css_default = {
 };
 
 //#endregion
+//#region src/client/migration/locale.ts
+const migrationEn = {
+	"migration.offer": "Copy earlier Topics, boards and documents.",
+	"migration.title": "Earlier Citer data",
+	"migration.dismiss": "Dismiss. Conversion stays available in Citer settings.",
+	"migration.dismissFailed": "Could not dismiss the notice. Try again.",
+	"migration.reportFailed": "Could not load the conversion report.",
+	"migration.complete": "Conversion complete",
+	"migration.unconverted": "Items not converted: {count}",
+	"migration.hint": "Original files stay unchanged. Retrying skips items already copied.",
+	"migration.retryIssues": "Retry conversion",
+	"migration.again": "Check and convert",
+	"migration.invalidTopic": "Invalid Topic metadata, owner or session layout",
+	"migration.invalidDocument": "Invalid document metadata or content size",
+	"migration.invalidReport": "Unreadable migration report",
+	"migration.start": "Start conversion",
+	"migration.search": "Looking for earlier Citer data…",
+	"migration.progress": "Converting {index} of {total}",
+	"migration.stop": "Stop",
+	"migration.retry": "Continue conversion",
+	"migration.paused": "Conversion stopped. You can continue.",
+	"migration.done": "Copied {copied} · Already copied {already} · Needs attention {skipped}",
+	"migration.warning.draft": "Topic copied. The earlier draft, its references or its files could not be fully restored.",
+	"migration.warning.citation": "Topic copied. The selected passage could not be located in the document.",
+	"migration.warning.document": "Topic copied. The linked document was unavailable.",
+	"migration.failed": "Conversion stopped. Check the data folder and try again.",
+	"migration.draft": "Restore draft text",
+	"migration.draftFailed": "Could not restore the draft. Check the composer.",
+	"migration.open": "Open earlier citation"
+};
+const migrationZh = {
+	"migration.offer": "复制旧版 Topic、黑板和文档",
+	"migration.title": "旧版 Citer 数据",
+	"migration.dismiss": "关闭提示，仍可在 Citer 设置中转换",
+	"migration.dismissFailed": "未能关闭提示，请重试。",
+	"migration.reportFailed": "未能读取转换记录。",
+	"migration.complete": "转换完成",
+	"migration.unconverted": "有 {count} 项未能转换",
+	"migration.hint": "原文件不会改动。重试会跳过已转换的项目。",
+	"migration.retryIssues": "重试转换",
+	"migration.again": "检查并转换",
+	"migration.invalidTopic": "Topic 元数据、所属会话或会话目录结构无效",
+	"migration.invalidDocument": "文档元数据或内容大小无效",
+	"migration.invalidReport": "无法读取转换记录",
+	"migration.start": "开始转换",
+	"migration.search": "正在查找旧版 Citer 数据…",
+	"migration.progress": "正在转换 {index} / {total}",
+	"migration.stop": "停止",
+	"migration.retry": "继续转换",
+	"migration.paused": "转换已停止，可继续。",
+	"migration.done": "已转换 {copied} 项 · 此前已转换 {already} 项 · 需检查 {skipped} 项",
+	"migration.warning.draft": "Topic 已转换，旧草稿、引用或附件未能完整恢复。",
+	"migration.warning.citation": "Topic 已转换，未能在文档中定位原引用。",
+	"migration.warning.document": "Topic 已转换，原先关联的文档不可用。",
+	"migration.failed": "转换中断。请检查数据目录后重试。",
+	"migration.draft": "恢复草稿文本",
+	"migration.draftFailed": "未能恢复草稿，请检查输入框。",
+	"migration.open": "打开旧版引用"
+};
+const dictionaries = {
+	en: migrationEn,
+	zh: migrationZh
+};
+
+//#endregion
 //#region src/client/migration/views.tsx
 function useProgress(run, t) {
 	const state = (0, react.useSyncExternalStore)(run.subscribe, run.snapshot);
@@ -286,6 +351,7 @@ function Notice({ topicId, sourceId, details, open, draft, t }) {
 exports.Card = Card;
 exports.Notice = Notice;
 exports.Report = Report;
+exports.dictionaries = dictionaries;
 return module.exports; },
 meta: () => ({ stylesheets: {
   "src/client/migration/views.module.css": { text: (context) => `.pJLqxG_row,.pJLqxG_banner{color:var(--dsw-alias-label-secondary);flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;font-size:13px;line-height:20px;display:flex}.pJLqxG_row>span{flex:180px}.pJLqxG_banner{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);flex-wrap:nowrap;gap:6px;min-width:0;padding:6px 4px 6px 10px}.pJLqxG_banner>span{overflow-wrap:anywhere;flex:1;min-width:0}.pJLqxG_banner>button{flex:none}.pJLqxG_path,.pJLqxG_reason{overflow-wrap:anywhere;user-select:text}.pJLqxG_reason{font-size:13px;line-height:20px}` },

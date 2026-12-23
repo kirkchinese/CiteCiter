@@ -1,4 +1,4 @@
-import { T as transformPath, _ as parsePath, b as pathToD, c as IDENTITY, g as multiply, l as apply, n as advance, o as cssToToken, v as parseTransform, w as scale, y as pathBounds } from "./host-metrics.js";
+import { C as scale, S as pathToD, _ as apply, b as parseTransform, g as IDENTITY, h as cssToToken, m as advance, v as multiply, w as transformPath, x as pathBounds, y as parsePath } from "./host-src.js";
 
 //#region node_modules/@mathjax/src/mjs/components/version.js
 const VERSION = "4.1.3";

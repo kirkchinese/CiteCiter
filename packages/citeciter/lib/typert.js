@@ -1,4 +1,4 @@
-import { $ as PACKAGE, A as topicResultSchema, C as deliverResultSchema, E as renameInputSchema, F as READER_METHODS, I as READER_SCHEMAS, M as topicsInputSchema, N as TEACHER_METHODS, P as TEACHER_SCHEMAS, S as deliverInputSchema, T as prepareResultSchema, b as deleteInputSchema, et as SERVICE, h as BOARD_SCHEMAS, j as topicsFrameSchema, k as topicInputSchema, l as MIGRATION_METHODS, m as BOARD_METHODS, n as PROFILE_METHODS, r as PROFILE_SCHEMAS, u as MIGRATION_SCHEMAS, v as archiveInputSchema, w as prepareInputSchema, x as deleteResultSchema, y as attachFrameSchema } from "./host-profile.js";
+import { A as attachFrameSchema, B as topicInputSchema, F as prepareInputSchema, G as TEACHER_SCHEMAS, H as topicsFrameSchema, I as prepareResultSchema, K as READER_METHODS, L as renameInputSchema, M as deleteResultSchema, N as deliverInputSchema, P as deliverResultSchema, T as BOARD_SCHEMAS, U as topicsInputSchema, V as topicResultSchema, W as TEACHER_METHODS, _t as PACKAGE, b as MIGRATION_SCHEMAS, ft as CODE_METHODS, g as PAPER_SCHEMAS, h as PAPER_METHODS, j as deleteInputSchema, k as archiveInputSchema, l as PROFILE_METHODS, n as NOTES_SCHEMAS, pt as CODE_SCHEMAS, q as READER_SCHEMAS, t as NOTES_METHODS, u as PROFILE_SCHEMAS, vt as SERVICE, w as BOARD_METHODS, y as MIGRATION_METHODS } from "./host-notes.js";
 
 //#region .build/host/shared/typert.js
 /** Wire schemas of the Topic core. */
@@ -62,7 +62,10 @@ const SCHEMAS = {
 	...BOARD_SCHEMAS,
 	...TEACHER_SCHEMAS,
 	...MIGRATION_SCHEMAS,
-	...PROFILE_SCHEMAS
+	...PROFILE_SCHEMAS,
+	...CODE_SCHEMAS,
+	...PAPER_SCHEMAS,
+	...NOTES_SCHEMAS
 };
 /**
 * The `citeciter` namespace. The Host class composed in `../host/remote.ts` decorates exactly these methods. A name
@@ -75,7 +78,10 @@ const METHODS = {
 	...BOARD_METHODS,
 	...TEACHER_METHODS,
 	...MIGRATION_METHODS,
-	...PROFILE_METHODS
+	...PROFILE_METHODS,
+	...CODE_METHODS,
+	...PAPER_METHODS,
+	...NOTES_METHODS
 };
 /**
 * Members of `RemoteNamespaceService` and its Cordis `Service` base in `@deepseek-ai/dsh-api-gateway` 0.3.0-rc.4
@@ -119,7 +125,10 @@ assertDisjoint("schema", [
 	BOARD_SCHEMAS,
 	TEACHER_SCHEMAS,
 	MIGRATION_SCHEMAS,
-	PROFILE_SCHEMAS
+	PROFILE_SCHEMAS,
+	CODE_SCHEMAS,
+	PAPER_SCHEMAS,
+	NOTES_SCHEMAS
 ]);
 assertDisjoint("method", [
 	TOPIC_METHODS,
@@ -127,7 +136,10 @@ assertDisjoint("method", [
 	BOARD_METHODS,
 	TEACHER_METHODS,
 	MIGRATION_METHODS,
-	PROFILE_METHODS
+	PROFILE_METHODS,
+	CODE_METHODS,
+	PAPER_METHODS,
+	NOTES_METHODS
 ]);
 for (const name of Object.keys(METHODS)) if (RESERVED_METHOD_NAMES.includes(name)) throw new Error(`citeciter: method "${name}" collides with the Remote namespace service`);
 /**

@@ -383,6 +383,9 @@ var WordsWithSpaceDiff = class extends Diff {
 	}
 };
 const wordsWithSpaceDiff = new WordsWithSpaceDiff();
+function diffWordsWithSpace(oldStr, newStr, options) {
+	return wordsWithSpaceDiff.diff(oldStr, newStr, options);
+}
 
 //#endregion
 //#region node_modules/diff/libesm/diff/line.js
@@ -733,4 +736,4 @@ function splitLines(text) {
 }
 
 //#endregion
-export { formatPatch, structuredPatch };
+export { diffWordsWithSpace, formatPatch, structuredPatch };
