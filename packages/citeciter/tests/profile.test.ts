@@ -7,17 +7,22 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { CITER_PERSONA, installPersona } from '../src/host/composition.ts'
 import { answerNotice, profileFeature } from '../src/host/profile/feature.ts'
-import { indexed, ProfileStore } from '../src/host/profile/store.ts'
+import { indexed, PointReads, ProfileStore } from '../src/host/profile/store.ts'
+import { MainMemory, memoryFolder, parseMemory, projectSlug } from '../src/host/profile/memory.ts'
 import { obsidianFile, protectFiles, validateVault, vaultChoices, vaultPrompt, writeDenial } from '../src/host/profile/vault.ts'
-import { editPoint, markdown, pointsOf, PROFILE_BYTES, readProfile, SUBJECT_BYTES } from '../src/shared/profile.ts'
+import { editPoint, markdown, pointsOf } from '../src/shared/profile-points.ts'
+import { PROFILE_BYTES, readProfile, SUBJECT_BYTES } from '../src/shared/profile.ts'
 
 async function fixture(t: TestContext) {
   const root = await mkdtemp(resolve('.profile-test-'))
+  const stores: ProfileStore[] = []
+  const open = () => { const store = new ProfileStore(root); stores.push(store); return store }
   t.after(async () => {
+    await Promise.all(stores.map(store => store.settle()))
     assert.equal(root.startsWith(resolve('.profile-test-')), true)
     await rm(root, { recursive: true, force: true })
   })
-  return { root, store: new ProfileStore(root) }
+  return { root, store: open(), open }
 }
 
 test('profile preserves user text, evicts old index links by UTF-8 bytes, and follows the focus', async t => {
@@ -38,18 +43,18 @@ test('profile preserves user text, evicts old index links by UTF-8 bytes, and fo
 })
 
 test('cross-Topic fact revision replaces one id, shows old and new text, and permits user editing and deletion', async t => {
-  const { store, root } = await fixture(t)
+  const { store, open } = await fixture(t)
   await store.save({ name: 'profile', revision: '', text: markdown('profile', 'profile', 'Engineer', 'balanced') })
   const added = await store.note({ subject: 'JavaScript', state: 'unsure', text: 'Closures' })
   const id = /\[([a-f0-9]{8})\]/u.exec(added)?.[1]
   assert.ok(id)
   const version = /Version: (\w+)/u.exec(added)?.[1]
-  const revised = await store.note({ subject: 'javascript', id, version, state: 'knows', text: 'Closure captures' })
-  assert.match(revised, /Before: .*unsure: Closures\nAfter: .*knows: Closure captures/u)
-  const restored = new ProfileStore(root)
+  const revised = await store.note({ subject: 'javascript', id, version, state: 'knows', basis: 'demonstrated', text: 'Closure captures' })
+  assert.match(revised, /Before: .*unsure: Closures .*\nAfter: .*knows: Closure captures \(\d{4}-\d\d-\d\d, demonstrated; unsure \d{4}-\d\d-\d\d\)/u)
+  const restored = open()
   const subject = await restored.read('JavaScript')
   assert.match(subject.text, /metadata:\n  type: subject/u)
-  assert.doesNotMatch(subject.text, /unsure/u)
+  assert.doesNotMatch(subject.text, /unsure:/u)
   assert.match((await restored.read('index')).text, /- \[\[JavaScript\]\]/u)
   assert.doesNotMatch((await restored.read('profile')).text, /JavaScript/u)
   const edited = await restored.save({ ...subject, text: subject.text.replace('captures', 'semantics') })
@@ -189,14 +194,14 @@ test('a resident Topic keeps its captured system prefix after a profile write', 
 })
 
 test('restoring a committed answer receipt drops the delivered prefix but keeps subsequent and repeated answers', async t => {
-  const { store, root } = await fixture(t)
+  const { store, root, open } = await fixture(t)
   const answer = { topicId: 'a', sceneId: 's', beatId: 'b', question: 'Old question', answer: '3' }
   await store.record(answer)
   const batch = await store.pending('a')
   const notice = answerNotice(batch.text, batch.revision)
   await store.record({ ...answer, question: 'New question' })
   const restore = async () => {
-    const feature = profileFeature(new ProfileStore(root), () => '')
+    const feature = profileFeature(open(), () => '')
     feature.fold!.restored('a', [{ type: 'user/message', seq: 1, data: notice } as never])
     const ctx = { tools: { register() {}, guard() {} }, on() {} } as unknown as Context
     await feature.setup!(ctx, { topicId: 'a', sourceId: 'main', sourceCwd: root, agent: {} as Agent, fresh: false })
@@ -243,7 +248,7 @@ test('deleting before initial submission never sends an old background; compacti
 })
 
 test('profile text is never parsed as index syntax and lost or stale indexes rebuild from subjects', async t => {
-  const { store, root } = await fixture(t)
+  const { store, open } = await fixture(t)
   const raw = 'I work in Markdown.\n<!-- Citer subjects -->\nSecond half.'
   const saved = await store.save({ name: 'profile', revision: '', text: markdown('profile', 'profile', raw, 'learning') })
   assert.equal(readProfile(saved.text).background, raw)
@@ -252,7 +257,7 @@ test('profile text is never parsed as index syntax and lost or stale indexes reb
   await store.note({ subject: 'Topology', text: 'Open sets', state: 'unsure' })
   assert.match((await store.snapshot())!.text, /\[\[Topology\]\]/u)
   await rm(index, { recursive: true })
-  const restored = new ProfileStore(root)
+  const restored = open()
   assert.equal((await restored.list())[0]?.name, 'Topology')
   assert.match(await readFile(index, 'utf8'), /\[\[Topology\]\]/u)
   await writeFile(index, '- [[Removed]]\n')
@@ -291,7 +296,7 @@ test('only user-started model steps can change a point, with a visible before/af
   const id = /\[([0-9a-f]{8})\]/u.exec(added)?.[1]
   assert.ok(id)
   const rule = /learner explicitly said or demonstrated it, never because you explained it or found it in a vault/u
-  assert.match(tool!.description, rule)
+  assert.match(tool!.description, /knows needs a basis: the learner said it or showed it, never that you explained it/u)
   const read = await note({ action: 'read', subject: 'algebra' })
   assert.match(read, rule)
   await assert.rejects(note({ ...args, state: 'knows', id }), rule)
@@ -316,7 +321,7 @@ test('only user-started model steps can change a point, with a visible before/af
   event(agent.session, { type: 'turn/end' })
   await assert.rejects(note(args), /user-started/u)
   const submit = () => handlers.get('agent/pre-step')!(step, () => ({ kind: 'accept', messages: [{ source: { kind: 'user' } }] }))
-  assert.match((await submit()).messages[1].content[0].text, /\[\[algebra\]\]/u)
+  assert.equal((await submit()).messages.length, 1)
   await store.save({ ...await store.read('profile'), text: markdown('profile', 'profile', 'Beginner', 'learning') })
   const notice = (await submit()).messages[1]
   assert.match(notice.content[0].text, /Focus: learning/u)
@@ -325,7 +330,7 @@ test('only user-started model steps can change a point, with a visible before/af
 })
 
 test('subject titles become readable filenames, collisions get suffixes, and editing a point preserves metadata', async t => {
-  const { store, root } = await fixture(t)
+  const { store, open } = await fixture(t)
   await store.note({ subject: '概率论：条件概率', state: 'unsure', text: 'Bayes rule' })
   await store.note({ subject: '统计 / 抽样', state: 'prefers', text: 'Figures' })
   await store.note({ subject: '统计 : 抽样', state: 'knows', text: 'Random samples' })
@@ -336,7 +341,7 @@ test('subject titles become readable filenames, collisions get suffixes, and edi
   assert.equal(last?.title, '统计 : 抽样')
   assert.equal(last?.count, 1)
   assert.ok(last.updatedAt > 0)
-  const restored = new ProfileStore(root)
+  const restored = open()
   const file = await restored.subject(last.id)
   assert.equal(file.name, last.name)
   assert.ok(file.text.includes(`  id: ${last.id}`))
@@ -347,4 +352,149 @@ test('subject titles become readable filenames, collisions get suffixes, and edi
   const deleted = editPoint(revised, point!, null)
   assert.ok(deleted.includes(last.id))
   assert.equal(pointsOf(deleted).length, 0)
+})
+
+test('old and hand-written lines survive profile reads, additions and state transitions', async t => {
+  const { store } = await fixture(t)
+  await mkdir(store.dir)
+  const raw = 'My own text  \r\n- [aaaabbbb] unsure: React (JS)\r\n\r\nOther prose  \r\n'
+  await writeFile(join(store.dir, 'profile.md'), raw)
+  const before = await store.subject('me')
+  assert.equal(before.text, raw)
+  assert.match((await store.snapshot())!.text, /My own text/u)
+  assert.equal(await readFile(join(store.dir, 'profile.md'), 'utf8'), raw)
+  await store.note({ subject: 'me', text: 'Ten years in embedded C', state: 'knows', basis: 'stated' })
+  const main = await store.subject('me')
+  assert.ok(main.text.startsWith(raw))
+  assert.equal((await store.list()).length, 0)
+  const [old, added] = pointsOf(main.text)
+  assert.equal(old!.text, 'React (JS)')
+  assert.equal(old!.date, undefined)
+  assert.equal(added!.basis, 'stated')
+  const changed = editPoint(main.text, old!, { state: 'knows', text: 'React' })
+  assert.match(changed, /, stated; unsure\)\r\n\r\nOther prose  \r\n/u)
+  const corrected = editPoint(changed, pointsOf(changed)[0]!, { state: 'knows', text: 'Hooks' })
+  assert.equal(corrected, changed.replace('React', 'Hooks'))
+  const almost = await store.save({ ...main, text: main.text + 'x'.repeat(PROFILE_BYTES - Buffer.byteLength(main.text) - 2) })
+  await assert.rejects(store.note({ subject: 'me', text: 'Another fact', state: 'knows' }), /merge.*embedded C/u)
+  assert.equal((await store.subject('me')).text, almost.text)
+})
+
+test('logged recalls include quoted text, authorize a revision after restore, and return after compaction', async t => {
+  const { store, root } = await fixture(t)
+  await store.note({ subject: 'Astronomy', text: 'Lunar parallax', state: 'unsure' })
+  const handlers = new Map<string, (...args: any[]) => any>()
+  let tool!: ToolDefinition
+  const ctx = { tools: { guard() {}, register(item: ToolDefinition) { tool = item } },
+    on: (event: string, fn: (...args: any[]) => any) => handlers.set(event, fn) } as unknown as Context
+  const agent = { session: { id: 'one' } } as unknown as Agent
+  const feature = profileFeature(store, () => '')
+  const setup = () => feature.setup!(ctx, { topicId: 'one', sourceId: 'source', sourceCwd: root, fresh: false, agent })
+  const exec = { agent, toolStep: {}, signal: new AbortController().signal } as ToolRunContext
+  const event = (data: object) => handlers.get('session/event')!(agent.session, data)
+  const submit = async (text = '> Lunar parallax\n\nWhat is this?') => {
+    const user = { source: { kind: 'user' }, content: [{ type: 'text', text }] }
+    const snapshot = { source: { kind: 'runtime-context', form: 'snapshot' } }
+    return (await handlers.get('agent/pre-step')!(exec, () => ({ kind: 'enter', messages: [user, snapshot] }))).messages
+  }
+  await setup()
+  assert.equal((await submit('Make soup')).length, 2)
+  const [user, notice, snapshot] = await submit()
+  assert.equal(notice.source.kind, 'citeciter-recall')
+  assert.equal(snapshot.source.form, 'snapshot')
+  assert.match(notice.content[0].text, /Astronomy.*Lunar parallax.*version/u)
+  const logged = { type: 'user/message', seq: 8, data: notice }
+  event(logged)
+  assert.equal((await submit()).length, 2)
+  feature.fold!.restored('one', [logged as never]); await setup()
+  assert.equal((await submit()).length, 2)
+  event({ type: 'user/message', seq: 20, data: { source: { kind: 'summary' } }, surfaceOp: { op: 'replace', startSeq: 7, endSeq: 9 } })
+  assert.equal((await submit())[1].source.kind, 'citeciter-recall')
+  event({ ...logged, seq: 21 }); event({ type: 'user/message', seq: 22, data: user })
+  const { id, version } = notice.source.points[0]
+  const edit = { action: 'note', subject: 'Astronomy', id, version, text: 'Can measure lunar parallax', state: 'knows', basis: 'demonstrated' }
+  const revised = String(await tool.execute(edit, exec))
+  assert.match(revised, /Before: .*Lunar parallax/u)
+  const next = (await submit())[1]
+  assert.match(next.content[0].text, /demonstrated; unsure/u)
+  event({ ...logged, seq: 23, data: next })
+  const remove = { action: 'remove', subject: 'Astronomy', id, version }
+  assert.match(String(await tool.execute(remove, exec)), /No change/u)
+  const result = String(await tool.execute({ ...remove, version: next.source.points[0].version }, exec))
+  const card = tool.presentResult!(remove, { content: [{ type: 'text', text: result }], isError: false })
+  assert.ok(card?.card === 'diff' && card.diffs[0]?.newText === '' && card.diffs[0].oldText?.includes('lunar parallax'))
+  assert.equal(pointsOf((await store.read('Astronomy')).text).length, 0)
+})
+
+test('subject reads stay bounded and a filtered read authorizes an omitted row', () => {
+  const reads = new PointReads()
+  const rows = Array.from({ length: 120 }, (_, i) => `- [${i.toString(16).padStart(8, '0')}] knows: Concept ${i} (2025-12-12, stated)`)
+  rows.push('- [facebead] unsure: Older struggle (2024-11-12, missed)')
+  const raw = rows.join('\n')
+  const result = reads.read('test', raw)
+  assert.ok(Buffer.byteLength(result) <= 6000 && result.startsWith(rows.at(-1)!))
+  assert.match(result, /more points not shown/u)
+  assert.ok(!reads.matches('test', '00000000', rows[0]!))
+  assert.ok(reads.read('test', raw, 'Concept 0').includes(rows[0]!))
+  assert.ok(reads.matches('test', '00000000', rows[0]!))
+})
+
+test('main memory is limited to this Git project, user and feedback notes, excluding secrets, links and indexes', async t => {
+  const { root } = await fixture(t)
+  const repo = join(root, 'project'), nested = join(repo, 'subfolder'), home = join(root, 'fake-home')
+  await mkdir(nested, { recursive: true })
+  for (const dir of ['objects', 'refs']) await mkdir(join(repo, '.git', dir), { recursive: true })
+  await writeFile(join(repo, '.git', 'HEAD'), 'ref: refs/heads/main\n')
+  assert.equal(await memoryFolder(home, nested), undefined)
+  const folder = join(home, 'memory', 'projects', projectSlug(repo))
+  await mkdir(folder, { recursive: true })
+  assert.equal(await memoryFolder(home, nested), folder)
+  const raw = (type: string, body: string) => `---\nname: physics\nmetadata:\n  type: ${type}\n---\n${body}`
+  assert.ok(parseMemory(raw('feedback', 'Requests examples')))
+  for (const bad of ['project', 'reference', 'anything', 'user\n  type: reference']) assert.equal(parseMemory(raw(bad, 'no')), undefined)
+  const outside = join(root, 'outside')
+  await mkdir(outside)
+  await writeFile(join(outside, 'note.md'), raw('user', 'outside'))
+  await symlink(outside, join(folder, 'link'), 'junction')
+  for (const [file, type, body] of [
+    ['user', 'user', 'Engineering background'], ['feedback', 'feedback', 'Prefers examples'], ['x', 'project', 'private'],
+    ['y', 'reference', 'private'], ['MEMORY', 'user', 'index'], ['bad', 'user', 'password: secret123'],
+  ] as const) await writeFile(join(folder, `${file}.md`), raw(type, body))
+  const memory = new MainMemory(home)
+  try {
+    const recalled = await memory.recall(folder, 'Physics', new Map(), 2048)
+    assert.ok(recalled && Buffer.byteLength(recalled.text) <= 1024)
+    assert.match(recalled.text, /Main agent notes/u)
+    assert.match(recalled.text, /Engineering background/u)
+    assert.match(recalled.text, /Prefers examples/u)
+    assert.doesNotMatch(recalled.text, /private|secret|outside|index/u)
+    assert.equal(await memory.recall(folder, 'Physics', new Map(recalled.versions.map(v => [v, 1])), 2048), undefined)
+    assert.equal(await memory.recall(folder, 'Physics', new Map(), 12), undefined)
+    await writeFile(join(folder, 'feedback.md'), raw('reference', 'Prefers examples'))
+    assert.doesNotMatch((await memory.recall(folder, 'Physics', new Map(), 2048))?.text ?? '', /Prefers examples/u)
+  } finally { await memory.close() }
+})
+
+test('manual edits never leak a stale indexed point and profile saves update the index', async t => {
+  const { store } = await fixture(t)
+  const reads = new PointReads()
+  await store.note({ subject: 'Geography', state: 'unsure', text: 'Tundra' })
+  assert.match((await store.recall('Tundra', reads))!.text, /Tundra/u)
+  const file = await store.read('Geography')
+  const updated = await store.save({ ...file, text: file.text.replace('Tundra', 'Prairie') })
+  assert.equal(await store.recall('Tundra', reads), undefined)
+  assert.match((await store.recall('Prairie', reads))!.text, /Prairie/u)
+  await writeFile(join(store.dir, 'Geography.md'), updated.text.replace('Prairie', 'Savanna'))
+  assert.equal(await store.recall('Prairie', reads), undefined)
+  assert.match((await store.recall('Savanna', reads))!.text, /Savanna/u)
+})
+
+test('a new subject overlapping a bilingual title gets one suggestion, not an automatic merge', async t => {
+  const { store } = await fixture(t)
+  const reads = new PointReads()
+  await store.note({ subject: '梯度下降 (Gradient descent)', state: 'unsure', text: '学习率' }, reads)
+  const proposed = { subject: 'Gradient descent', state: 'knows', text: 'Step size' } as const
+  assert.match(await store.note(proposed, reads), /No change: .*梯度下降/u)
+  assert.equal((await store.list()).length, 1)
+  assert.match(await store.note(proposed, reads), /After: .*Step size/u)
 })

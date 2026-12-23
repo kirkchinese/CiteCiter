@@ -1,20 +1,59 @@
 /** Shared Markdown files. User edits, tool updates and answer receipts share one serial writer. */
 import { randomUUID } from 'node:crypto'
+import { watch, type FSWatcher } from 'node:fs'
 import { lstat, mkdir, readFile, readdir, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { markdown, pointsOf, PROFILE_BYTES, profileName, readProfile, SUBJECT_BYTES,
-  type PointState, type ProfileAnswer, type ProfileBody, type ProfileEntry, type ProfileSave } from '../../shared/profile.ts'
+import { markdown, pointLine, pointsOf, type PointBasis, type PointState } from '../../shared/profile-points.ts'
+import { PROFILE_BYTES, profileName, readProfile, SUBJECT_BYTES,
+  type ProfileAnswer, type ProfileBody, type ProfileEntry, type ProfileSave } from '../../shared/profile.ts'
 import { writeFileAtomic } from '../catalog.ts'
 import { spanHash } from '../evidence.ts'
+import { sensitive } from '../sensitive.ts'
+import { tokenize } from './bm25.ts'
+import { RecallIndex, type Receipt } from './recall.ts'
 
-export interface Point { subject: string; state: PointState; text: string; id?: string | undefined; version?: string | undefined }
+export { sensitive } from '../sensitive.ts'
+
+export interface Point {
+  subject: string; state: PointState; text: string; basis?: PointBasis | undefined
+  id?: string | undefined; version?: string | undefined
+}
+interface Removal { subject: string; id: string; version: string; remove: true }
 
 /** Per-Topic optimistic concurrency tokens. An unrelated addition cannot authorize revising an unseen line. */
 export class PointReads {
   readonly #lines = new Map<string, string>()
+  readonly #visible = new Map<string, { seq: number; version: string }>()
+  readonly #suggested = new Set<string>()
+
+  /** A shared word (including a translation in a title) suggests reuse, never a silent merge. */
+  similar(title: string, files: Iterable<ProfileEntry>): string | undefined {
+    if (this.#suggested.has(title)) return
+    const terms = new Set(tokenize(title))
+    for (const file of files) {
+      if (file.kind !== 'subject' || sensitive(file.title)) continue
+      if (tokenize(file.title).some(term => terms.has(term))) {
+        this.#suggested.add(title)
+        return file.title
+      }
+    }
+    return undefined
+  }
+
+  admit({ name, id, version }: Receipt, seq: number): void {
+    this.#visible.set(`${name}:${id}`, { seq, version })
+  }
+
+  compact(start: number, end: number): void {
+    for (const [key, { seq }] of this.#visible) if (seq >= start && seq <= end) this.#visible.delete(key)
+  }
+
+  visible({ name, id, version }: Receipt): boolean {
+    return this.#visible.get(`${name}:${id}`)?.version === version
+  }
 
   remember(name: string, text: string): string {
-    return text.split('\n').map(row => {
+    return text.split(/\r?\n/u).map(row => {
       const id = /^- \[([0-9a-f]{8})\] /u.exec(row)?.[1]
       if (!id) return row
       const key = `${name}:${id}`
@@ -26,33 +65,34 @@ export class PointReads {
     }).join('\n')
   }
 
+  /** Only returned rows authorize a revision. Keep small files verbatim; prioritize struggles on overflow. */
+  read(name: string, text: string, filter?: string): string {
+    const rows = text.split(/\r?\n/u)
+    const points = pointsOf(text).filter(point => point.state !== 'answers')
+    const term = filter?.trim().toLowerCase()
+    // A version suffix costs 28 bytes, plus a newline. Leave room for the truncated-result hint.
+    if (!term && Buffer.byteLength(text) + 29 * points.length <= 5900) return this.remember(name, text)
+    const selected: string[] = []
+    let bytes = 0
+    const candidates = points.filter(point => !term || rows[point.line]!.toLowerCase().includes(term))
+    candidates.sort((a, b) => Number(b.state === 'unsure') - Number(a.state === 'unsure')
+      || (b.date ?? '').localeCompare(a.date ?? '') || b.line - a.line)
+    for (const point of candidates) {
+      const row = rows[point.line]!
+      const size = Buffer.byteLength(row) + 29
+      if (bytes + size > 5900) continue
+      selected.push(row)
+      bytes += size
+    }
+    const hidden = points.length - selected.length
+    const result = this.remember(name, selected.join('\n'))
+    return hidden ? `${result}\n${hidden} more points not shown. Read again with text to filter by keyword or id.` : result
+  }
+
   matches(name: string, id: string, row: string): boolean {
-    return this.#lines.get(`${name}:${id}`) === spanHash(row)
+    const version = spanHash(row)
+    return this.#lines.get(`${name}:${id}`) === version || this.visible({ name, id, version })
   }
-}
-
-// Match keys, not the word "token" in prose. Handle quoted mapping keys, XML attributes, type annotations and
-// common compound names without trying to parse potentially malformed or executable configuration files.
-const secretKey = /(?:password|passwd|pwd|passphrase|secret|token|api[_ -]?key|private[_ -]?key|connection[_ -]?string|credentials?|密码|口令|密钥|令牌|凭据|连接字符串)["'`]?\s*(?:\??:\s*(?:string|str|String|bytes)\s*)?(?:=(?!=|>)|:|：)\s*/giu
-const codeFile = /\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|swift|cpp|c|h|cs|rb|php|scala)$/iu
-
-/** Reject credential-shaped data on either side of a patch. A nonliteral code reference is not a credential. */
-export function sensitive(text: string, path = ''): boolean {
-  if (/(?:-----BEGIN [^\n]*PRIVATE KEY|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[a-z0-9_-]{12,}|\bbearer\s+\S{8,}|:\/\/[^\s/:]+:[^\s/]+@)/iu.test(text)) return true
-  if (/<(?:password|passwd|pwd|passphrase|secret|client[_-]?secret|(?:access[_-]?|refresh[_-]?)?token|api[_-]?key|private[_-]?key|connection[_-]?string|credentials?)\b[^>]*>\s*[^\s<]|\b(?:name|key)\s*=\s*["'][^"'\n]*(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|private[_-]?key|connection[_-]?string|credentials?)["'][^>\n]*\bvalue\s*=/iu.test(text)) return true
-  for (const match of text.matchAll(secretKey)) {
-    const start = match.index + match[0].length
-    const value = text.slice(start, start + 256)
-    if (!value || /^[,;)}\]]/u.test(value)) continue
-    const prefix = text.slice(Math.max(0, match.index - 48), match.index)
-    if (/\btype\s+[\w$]*$/u.test(prefix) && value.startsWith('{')) continue
-    if (/^["'`\d]|^\[\s*["'`]|^\{\s*["'`]/u.test(value)) return true
-    if (/^(?:string|str|boolean|number|object|any|unknown|undefined|null|void|never|Token|[A-Z][\w]*Token)(?:\s*[|;,)}=\[\]]|\s*$)/u.test(value)) continue
-    if ((codeFile.test(path) || /(?:const|let|var|readonly|private|public)\s+[\w$]*$/u.test(prefix))
-      && /^(?:await\s+)?[a-z_$][\w$]*(?:\.|\?\.|\(|\s*[,;)}]|\s*$)/iu.test(value)) continue
-    return true
-  }
-  return false
 }
 
 function checked(text: string, limit: number): string {
@@ -113,11 +153,14 @@ export class ProfileStore {
   readonly dir: string
   #pending: Promise<void> = Promise.resolve()
   #entries: Map<string, ProfileEntry> | undefined
+  #recall = new RecallIndex()
+  #watcher: FSWatcher | undefined
+  readonly #dirty = new Set<string>()
 
   constructor(root: string) { this.dir = join(root, 'profile') }
 
   /** Wait for writes on shutdown. A failed write never poisons the next request. */
-  settle(): Promise<void> { return this.#pending }
+  async settle(): Promise<void> { await this.#pending; this.#watcher?.close() }
 
   #serial<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.#pending.then(operation)
@@ -130,9 +173,30 @@ export class ProfileStore {
     if (!(await lstat(this.dir)).isDirectory()) throw new Error('Unsafe profile directory')
   }
 
+  #observe() {
+    if (this.#watcher) return
+    this.#entries = undefined
+    // Changes made in the editor/tool update the index synchronously. External changes are read only on demand.
+    const watcher = watch(this.dir, { persistent: false }, (_event, filename) => {
+      if (!filename) { this.#entries = undefined; return }
+      const name = filename.slice(0, -3)
+      if (filename.endsWith('.md') && isSubject(name) && profileName.safeParse(name).success && normalize(name) === name) this.#dirty.add(name)
+    })
+    watcher.on('error', () => { watcher.close(); this.#watcher = undefined; this.#entries = undefined })
+    this.#watcher = watcher
+  }
+
+  #replace(entry: ProfileEntry, body: string) {
+    if (!this.#watcher || entry.kind !== 'subject') return
+    const safe = !sensitive(entry.name) && !sensitive(entry.title) && !sensitive(body)
+    this.#recall.replace(entry.name, entry.title, safe ? body : '')
+  }
+
   async #files(): Promise<Map<string, ProfileEntry>> {
     if (!this.#entries) {
       await this.#directory()
+      this.#dirty.clear()
+      this.#recall = new RecallIndex()
       const rows: ProfileEntry[] = []
       for (const item of await readdir(this.dir, { withFileTypes: true })) {
         if (!item.isFile() || !item.name.endsWith('.md')) continue
@@ -140,11 +204,49 @@ export class ProfileStore {
         if (/^(?:profile|index)$/iu.test(name) || !profileName.safeParse(name).success || normalize(name) !== name) continue
         const info = await lstat(join(this.dir, item.name))
         if (info.size > SUBJECT_BYTES || info.nlink !== 1) continue
-        rows.push(describe(name, (await this.#read(name)).text, info.mtimeMs))
+        const { text } = await this.#read(name)
+        const entry = describe(name, text, info.mtimeMs)
+        this.#replace(entry, text)
+        rows.push(entry)
       }
       this.#entries = new Map(rows.sort((a, b) => a.updatedAt - b.updatedAt).map(item => [item.name, item]))
     }
-    return this.#entries
+    const files = this.#entries
+    for (const name of [...this.#dirty]) {
+      this.#dirty.delete(name)
+      try {
+        const { text, revision } = await this.#read(name)
+        if (revision) {
+          const entry = describe(name, text, (await lstat(join(this.dir, `${name}.md`))).mtimeMs)
+          this.#replace(entry, text)
+          files.set(name, entry)
+          continue
+        }
+      } catch (_unsafeOrRemoved) { /* A stale point is never a fallback for an unreadable file. */ }
+      files.delete(name)
+      this.#recall.replace(name, '', '')
+    }
+    return files
+  }
+
+  recall(query: string, reads: PointReads) {
+    return this.#serial(async () => {
+      if (!query.trim()) return
+      if (!this.#watcher) { await this.#directory(); this.#observe() }
+      await this.#files()
+      const result = this.#recall.select(query, item => reads.visible(item))
+      if (!result) return
+      // Editor changes are immediate, but a manual file edit can beat the filesystem notification.
+      for (const name of new Set(result.points.map(item => item.name))) {
+        const file = await this.#read(name)
+        const versions = new Set(file.text.split(/\r?\n/u).map(spanHash))
+        if (sensitive(file.text) || result.points.some(p => p.name === name && !versions.has(p.version))) {
+          this.#dirty.add(name)
+          return
+        }
+      }
+      return result
+    })
   }
 
   async #read(name: string): Promise<ProfileBody> {
@@ -167,12 +269,17 @@ export class ProfileStore {
     if (text === null) {
       await unlink(file).catch((error: unknown) => { if (!missing(error)) throw error })
       names.delete(name)
+      this.#recall.replace(name, '', '')
       return { name, text: '', revision: '' }
     }
-    const body = checked(`${text.trimEnd()}\n`, name === 'profile' ? PROFILE_BYTES : SUBJECT_BYTES)
+    const body = checked(text.endsWith('\n') ? text : `${text}\n`, name === 'profile' ? PROFILE_BYTES : SUBJECT_BYTES)
     await writeFileAtomic(file, body)
     names.delete(name)
-    if (name !== 'profile') names.set(name, describe(name, body, Date.now()))
+    if (name !== 'profile') {
+      const entry = describe(name, body, Date.now())
+      this.#replace(entry, body)
+      names.set(name, entry)
+    }
     return { name, text: body, revision: spanHash(body) }
   }
 
@@ -212,13 +319,14 @@ export class ProfileStore {
       const main = await this.#read('profile')
       if (previous === main.revision) return
       const { focus, background } = readProfile(checked(main.text, PROFILE_BYTES))
-      const subjects = await this.#index()
-      if (!focus && !background && !subjects.length) {
+      if (!focus && !background) {
         if (previous === undefined) return
         return { version: main.revision, text: 'Profile cleared. No current background or preferences.' }
       }
       const data = `Focus: ${focus ?? 'balanced'}\n${background ? `${background}\n` : ''}`
-      const text = indexed(data, subjects)
+      const subjects = await this.#index()
+      const header = `${data}Subjects on file:\n`
+      const text = subjects.length && Buffer.byteLength(header) <= PROFILE_BYTES ? indexed(header, subjects) : data
       return { version: main.revision, text }
     })
   }
@@ -226,7 +334,7 @@ export class ProfileStore {
   /** Tool reads accept a display title, index link or stable subject id, never pending answers. */
   subject(title: string): Promise<ProfileBody> {
     return this.#serial(async () => {
-      if (title === 'profile') return this.#read(title)
+      if (title === 'profile' || title === 'me') return this.#read('profile')
       const files = await this.#files()
       const name = files.get(title)?.kind === 'subject' ? title : subjectStem(title.normalize('NFC').trim(), files)
       return this.#read(name)
@@ -243,28 +351,49 @@ export class ProfileStore {
     })
   }
 
-  /** Models can only add or revise one typed point. The visible tool result carries both versions. */
-  note(input: Point, reads?: PointReads): Promise<string> {
+  /** Models can only add, revise or remove one typed point. The visible tool result carries both versions. */
+  note(input: Point | Removal, reads?: PointReads): Promise<string> {
     return this.#serial(async () => {
       const title = input.subject.normalize('NFC').trim()
-      const name = subjectStem(title, await this.#files())
-      const fact = input.text.trim()
-      if (!isSubject(name) || sensitive(name) || !fact || fact.length > 240 || /[\r\n\u0000]|```/u.test(fact)) throw new Error('Use a subject name and one short paraphrase')
+      const name = title === 'me' ? 'profile' : subjectStem(title, await this.#files())
+      if (sensitive(name)) throw new Error('Use a subject name without credentials')
       const file = await this.#read(name)
-      const rows = (file.text || markdown(title, 'subject', '', undefined, randomUUID())).trimEnd().split('\n')
+      if (sensitive(file.text)) throw new Error('Remove credentials before editing this file')
+      if (!input.id && !file.revision && name !== 'profile' && reads) {
+        const similar = reads.similar(title, (await this.#files()).values())
+        if (similar) return `No change: consider the existing subject ${JSON.stringify(similar)}. Use that title if it fits. Repeat this new title only for a distinct subject.`
+      }
+      const body = file.text || (name === 'profile' ? markdown('profile', 'profile', '') : markdown(title, 'subject', '', undefined, randomUUID()))
+      const rows = body.split('\n')
       const id = input.id ?? randomUUID().slice(0, 8)
       if (!/^[0-9a-f]{8}$/u.test(id)) throw new Error('Use an existing point id or omit it')
-      const at = rows.findIndex(row => row.startsWith(`- [${id}] `))
-      if (input.id && at < 0) return 'No change: this point was deleted or is missing. Do not recreate it.'
-      const next = `- [${id}] ${input.state}: ${fact}`
-      const prior = rows[at]
-      if (prior && sensitive(prior)) throw new Error('Remove credentials before editing this file')
+      const points = pointsOf(body).filter(point => point.state !== 'answers')
+      const point = points.find(p => p.id === id)
+      if (input.id && !point) return 'No change: this point was deleted or is missing. Do not recreate it.'
+      const prior = point && rows[point.line]!.replace(/\r$/u, '')
       if (prior && (input.version !== spanHash(prior) || (reads && !reads.matches(name, id, prior)))) {
         return `No change: the learner's latest edit takes precedence. Read the subject again before revising it.\nCurrent: ${prior} (version: ${spanHash(prior)})`
       }
-      if (prior) rows[at] = next
-      else rows.push(next)
-      await this.#subject(name, rows.join('\n'))
+      if ('remove' in input) {
+        if (!point || !prior) throw new Error('Choose an existing point')
+        rows.splice(point.line, 1)
+        if (name === 'profile') await this.#write(name, rows.join('\n'))
+        else await this.#subject(name, rows.join('\n'))
+        return `${name}.md\nBefore: ${prior}`
+      }
+      const fact = input.text.trim()
+      if (sensitive(fact) || !fact || fact.length > 240 || /[\r\n\u0000]|```/u.test(fact)) throw new Error('Use one short paraphrase without credentials')
+      const next = pointLine(id, input.state, fact, input.basis ?? 'stated', point)
+      const newline = body.includes('\r\n') ? '\r\n' : '\n'
+      if (point) rows[point.line] = next + (rows[point.line]!.endsWith('\r') ? '\r' : '')
+      const updated = point ? rows.join('\n') : `${body}${body.endsWith('\n') ? '' : newline}${next}${newline}`
+      if (name === 'profile') {
+        if (Buffer.byteLength(updated) > PROFILE_BYTES) {
+          const candidates = points.filter(p => p.state === input.state).slice(0, 4).map(p => `[${p.id}] ${p.text.slice(0, 48)}`)
+          throw new Error(`me is full (4096 bytes). Read me and merge related points instead of adding. ${candidates.join('; ')}`)
+        }
+        await this.#write(name, updated)
+      } else await this.#subject(name, updated)
       reads?.remember(name, next)
       return `${name}.md\n${prior ? `Before: ${prior}\n` : ''}After: ${next}\nVersion: ${spanHash(next)}`
     })

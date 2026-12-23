@@ -75,11 +75,17 @@ function contains(root: string, file: string): boolean {
   return !isAbsolute(offset) && offset !== '..' && !offset.startsWith(`..${sep}`)
 }
 
+/** A protected folder by its configured path and its real place: it may have been moved behind a link. */
+export function rootForms(root: string): string[] {
+  const path = resolve(root)
+  return [path, canonical(path)]
+}
+
 const denial = 'The Obsidian vault is read-only. Change learning points only through citer_profile.'
 const uncertain = `Cannot verify this write. Give a plain absolute path. ${denial}`
 
 /** Reject special Windows namespaces, ADS, short names and ambiguous trailing characters before any I/O. */
-function ambiguous(path: string): boolean {
+export function ambiguous(path: string): boolean {
   if (!path || /[\u0000-\u001f]/u.test(path)) return true
   if (process.platform !== 'win32') return false
   const relativePart = path.replace(/^[a-z]:[\\/]/iu, '')
@@ -99,7 +105,7 @@ const writes = new Set(['write', 'edit', 'apply_patch'])
 export async function writeDenial(name: string, args: unknown, roots: readonly string[], targetOf: (path: string) => Promise<string>): Promise<string | undefined> {
   if (!writes.has(name)) return
   try {
-    const protectedRoots = roots.filter(Boolean).flatMap(root => [resolve(root), canonical(resolve(root))])
+    const protectedRoots = roots.filter(Boolean).flatMap(rootForms)
     for (const path of targets(name, args)) {
       if (ambiguous(path)) return uncertain
       const target = await targetOf(path)

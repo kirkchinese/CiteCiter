@@ -18,6 +18,8 @@ const path = z.string().max(1024)
 export const PROFILE_SCHEMAS = {
   ProfileEmpty: z.strictObject({}),
   ProfileList: z.strictObject({ files: z.array(entry) }),
+  ProfileSource: z.strictObject({ sourceId: sessionIdSchema }),
+  ProfileMemory: z.strictObject({ available: z.boolean() }),
   ProfileVaults: z.strictObject({ vaults: z.array(path) }),
   ProfileVault: z.strictObject({ folder: path }),
   ProfileFile: file,
@@ -32,6 +34,7 @@ export const PROFILE_SCHEMAS = {
 
 export const PROFILE_METHODS = {
   profileList: { mode: 'unary', input: 'ProfileEmpty', result: 'ProfileList' },
+  profileMemory: { mode: 'unary', input: 'ProfileSource', result: 'ProfileMemory' },
   profileVaults: { mode: 'unary', input: 'ProfileEmpty', result: 'ProfileVaults' },
   profileValidateVault: { mode: 'unary', input: 'ProfileVault', result: 'ProfileAck' },
   profileRead: { mode: 'unary', input: 'ProfileFile', result: 'ProfileBody' },
@@ -44,28 +47,6 @@ export type ProfileBody = z.infer<typeof PROFILE_SCHEMAS.ProfileBody>
 export type ProfileSave = z.infer<typeof PROFILE_SCHEMAS.ProfileSave>
 export type ProfileList = z.infer<typeof PROFILE_SCHEMAS.ProfileList>
 export type ProfileEntry = z.infer<typeof entry>
-export const POINT_STATES = ['knows', 'unsure', 'prefers'] as const
-export type PointState = (typeof POINT_STATES)[number]
-export interface ProfilePoint { id: string; state: PointState | 'answers'; text: string; line: number }
-
-/** Recognize Citer lines only; keep any user-written Markdown around them intact when editing. */
-export function pointsOf(text: string): ProfilePoint[] {
-  const points: ProfilePoint[] = []
-  const lines = text.split('\n')
-  for (let line = 0; line < lines.length; line++) {
-    const match = /^- \[([a-f0-9]{8}|[a-f0-9]{16})\] (?:(knows|unsure|prefers): )?(.+)$/u.exec(lines[line]!.trimEnd())
-    if (match) points.push({ id: match[1]!, state: (match[2] ?? 'answers') as ProfilePoint['state'], text: match[3]!, line })
-  }
-  return points
-}
-
-export function editPoint(body: string, point: ProfilePoint, change: Pick<ProfilePoint, 'text' | 'state'> | null): string {
-  const lines = body.split('\n')
-  if (change === null) lines.splice(point.line, 1)
-  else lines[point.line] = `- [${point.id}] ${change.state === 'answers' ? '' : `${change.state}: `}${change.text.trim().replace(/[\r\n]+/gu, ' ')}`
-  return lines.join('\n')
-}
-
 export const FOCUS = ['engineering', 'learning', 'balanced'] as const
 export type Focus = (typeof FOCUS)[number]
 
@@ -75,10 +56,4 @@ export function readProfile(text: string): { focus: Focus | undefined; backgroun
   const header = /^---\n[\s\S]*?\n---(?:\n|$)/u.exec(body)?.[0] ?? ''
   const value = /^  focus: (\w+)$/mu.exec(header)?.[1]
   return { focus: FOCUS.find(entry => entry === value), background: body.slice(header.length).trim() }
-}
-
-export function markdown(name: string, type: 'subject' | 'profile' | 'answers', body: string, focus?: Focus, id?: string): string {
-  const description = { profile: 'Learner background and subjects', subject: 'Learning notes', answers: 'Pending board answers' }[type]
-  return ['---', `name: ${JSON.stringify(name)}`, `description: ${description}`, 'metadata:', `  type: ${type}`,
-    ...(id ? [`  id: ${id}`] : []), ...(focus ? [`  focus: ${focus}`] : []), '---', '', body.trim()].join('\n').trimEnd() + '\n'
 }

@@ -1,13 +1,17 @@
-/** Loaded only for first use, an explicit profile request, or the Citer settings page. */
+/** The profile editor loads only for first use, an explicit profile request, or Citer settings. */
 import { useEffect, useId, useState, useSyncExternalStore } from 'react'
-import { editPoint, FOCUS, markdown, POINT_STATES, pointsOf, PROFILE_BYTES, readProfile, SUBJECT_BYTES,
-  type Focus, type ProfileBody, type ProfileEntry, type ProfilePoint } from '../../shared/profile.ts'
+import { editPoint, POINT_STATES, pointsOf, type ProfilePoint } from '../../shared/profile-points.ts'
+import { FOCUS, PROFILE_BYTES, readProfile, SUBJECT_BYTES, type Focus, type ProfileBody, type ProfileEntry } from '../../shared/profile.ts'
 import { Button, Segmented, Switch, TextArea, TextInput } from '../ui/controls.tsx'
-import type { ProfileProps } from './index.tsx'
-import { styleChange } from './preferences.ts'
+import type { ProfileProps as SharedProps } from './index.tsx'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { backgroundChange, personalNotes, styleChange } from './preferences.ts'
 import css from './profile.module.css'
 
-type Props = ProfileProps & { main: ProfileBody; first: boolean; settings: boolean; keep(on: boolean): void }
+export { dictionaries } from './locale.ts'
+
+type ProfileProps = Omit<SharedProps, 't'> & { t: TranslateNS<'citeciterProfile' | 'citeciter'> }
+export type Props = ProfileProps & { main: ProfileBody; first: boolean; settings: boolean; keep(on: boolean): void }
 
 /** Display a short formula as text with a real subscript, never as editable markup or raw dollar delimiters. */
 function answerText(text: string) {
@@ -28,7 +32,7 @@ function FirstUse({ profile, main, t, keep }: Props) {
     if (busy) return
     setStatus('busy')
     try {
-      if (saveText) await profile.save({ ...main, text: markdown('profile', 'profile', background, current ?? 'balanced') })
+      if (saveText) await profile.save({ ...main, text: backgroundChange(main, background, current ?? 'balanced') })
       else await profile.save(styleChange(main, focus ?? current ?? 'balanced'))
       if (!focus || saveText) keep(false)
       setStatus('idle')
@@ -73,7 +77,24 @@ function Teaching(props: Props) {
 
 function ProfileUpdates({ profile, t }: ProfileProps) {
   const on = useSyncExternalStore(profile.updates.subscribe, profile.updates.getSnapshot)
+  const memory = useSyncExternalStore(profile.memory.subscribe, profile.memory.getSnapshot)
+  const [available, found] = useState<boolean>()
+  const [offer, suggest] = useState(false)
   const [error, failed] = useState(false)
+  useEffect(() => {
+    let active = true
+    void profile.memoryAvailable().then(ok => {
+      if (!active) return
+      found(ok)
+      if (ok && !profile.memory.getSnapshot()) {
+        try {
+          const key = 'citeciter:memory-offered'
+          if (!window.localStorage.getItem(key)) { window.localStorage.setItem(key, '1'); suggest(true) }
+        } catch (_storageBlocked) { /* The switch and disclosure are always present. */ }
+      }
+    }, () => { if (active) failed(true) })
+    return () => { active = false }
+  }, [profile])
   return <>
     <div className={css.heading}>
       <span>{t('settings.profileUpdates')}</span>
@@ -82,8 +103,34 @@ function ProfileUpdates({ profile, t }: ProfileProps) {
       }} />
     </div>
     <p className={css.hint}>{t('settings.profileUpdatesHint')}</p>
+    <div className={css.heading}>
+      <span>{t('profile.memory')}</span>
+      <Switch disabled={!available} checked={memory} label={t('profile.memory')} onChange={value => {
+        suggest(false)
+        void profile.setMemory(value).then(ok => failed(!ok), () => failed(true))
+      }} />
+    </div>
+    {available === false ? <p className={css.hint}>{t('profile.noMemory')}</p>
+      : <p className={css.hint}>{offer && t('profile.memoryFound')}{t('profile.memoryHint')}</p>}
     {error && <p className={css.error} role="alert">{t('profile.error')}</p>}
   </>
+}
+
+function Tidy({ profile, t }: ProfileProps) {
+  const [status, set] = useState<'idle' | 'busy' | 'draft' | 'error'>('idle')
+  const tidy = async () => {
+    set('busy')
+    try {
+      if (!await profile.tidy(t('profile.tidy'), t('profile.tidyPrompt'))) { set('error'); return }
+      set('draft')
+      profile.close()
+    } catch (_draftUnavailable) { set('error') }
+  }
+  return <div className={css.heading}>
+    <Button size="sm" disabled={status === 'busy'} onClick={() => { void tidy() }}>{t('profile.tidy')}</Button>
+    {status === 'error' ? <span role="alert" className={css.error}>{t('profile.tidyError')}</span>
+      : <span role="status" className={css.hint}>{t(status === 'draft' ? 'profile.tidyReady' : 'profile.tidyHint')}</span>}
+  </div>
 }
 
 function ProfileEditor(props: Props) {
@@ -129,6 +176,11 @@ function ProfileEditor(props: Props) {
           <p className={css.hint}>{t('profile.about')}</p>
           {!settings && <Preferences {...props} saved={saved === main.revision} changed={changed} />}
           <ProfileUpdates profile={profile} t={t} />
+          {(main.revision || rows.length > 0) && <Tidy profile={profile} t={t} />}
+          {personalNotes(main.text).points && <>
+            <strong className={css.title}>{t('profile.me')}</strong>
+            <Points key={main.revision} profile={profile} t={t} file={main} changed={changed} />
+          </>}
           {(['subject', 'answers'] as const).map(kind => {
             const entries = rows.filter(row => row.kind === kind)
             return entries.length > 0 && <div className={css.group} key={kind}>
@@ -143,6 +195,7 @@ function ProfileEditor(props: Props) {
             </div>
           })}
           {settings && <Vault profile={profile} t={t} />}
+          {settings && props.notes}
         </>}
       </div>
     </section>
@@ -153,13 +206,14 @@ function Preferences({ profile, t, main: file, changed, saved, teaching }: Props
   const initial = readProfile(file.text)
   const focus = initial.focus ?? 'balanced'
   const [draft, change] = useState<string>()
-  const content = draft ?? initial.background
+  const { prose } = personalNotes(file.text)
+  const content = draft ?? prose
   const [confirm, ask] = useState(false)
   const [status, setStatus] = useState<'idle' | 'busy' | 'error'>('idle')
-  const body = markdown('profile', 'profile', content, focus)
+  const body = backgroundChange(file, content, focus)
   const count = new TextEncoder().encode(body).length
   const busy = status === 'busy'
-  const unchanged = content === initial.background
+  const unchanged = content === prose
   const edit = (text: string) => { change(text); ask(false) }
   const save = async (text: string | null, styleOnly = false) => {
     if (busy) return
@@ -203,7 +257,18 @@ function Points({ profile, t, file, changed }: ProfileProps & { file: ProfileBod
   const [editing, edit] = useState<ProfilePoint>()
   const [remove, confirm] = useState<string>()
   const [status, setStatus] = useState<'idle' | 'busy' | 'error'>('idle')
-  const points = pointsOf(file.text)
+  const [query, search] = useState('')
+  const personal = file.name === 'profile'
+  const all = pointsOf(file.text).filter(point => !personal || point.state !== 'answers')
+  const term = query.trim().toLocaleLowerCase()
+  const points = term ? all.filter(p => `${p.text} ${t(`profile.${p.state}`)}`.toLocaleLowerCase().includes(term)) : all
+  const details = (point: ProfilePoint) => {
+    const date = point.date && new Date(`${point.date}T12:00:00`)
+    const stamp = date && Number.isFinite(date.getTime()) && date.toLocaleDateString(t('profile.locale'), {
+      month: 'short', day: 'numeric', ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+    })
+    return [point.basis && t(`profile.${point.basis}`), stamp].filter(Boolean).join(' · ')
+  }
   const busy = status === 'busy'
   const bytes = new TextEncoder().encode(file.text).length
   const save = async (text: string | null) => {
@@ -221,16 +286,18 @@ function Points({ profile, t, file, changed }: ProfileProps & { file: ProfileBod
     return <>
       <Button size="sm" disabled={busy} onClick={() => confirm(undefined)}>{t('profile.cancel')}</Button>
       <Button size="sm" disabled={busy} variant="danger" onClick={() => {
-        void save(point && (point.state !== 'answers' || points.length > 1) ? editPoint(file.text, point, null) : null)
+        void save(point && (point.state !== 'answers' || all.length > 1) ? editPoint(file.text, point, null) : null)
       }}>{t('profile.confirm')}</Button>
     </>
   }
   return <>
-    {!points.length && <p className={css.hint}>{t('profile.empty')}</p>}
-    {[...POINT_STATES, 'answers' as const].map(state => {
+    {all.length > 20 && <TextInput type="search" value={query} placeholder={t('profile.filter')} aria-label={t('profile.filter')}
+      onChange={e => { search(e.target.value); confirm(undefined) }} disabled={busy || !!editing} />}
+    {!points.length && <p className={css.hint}>{t(term ? 'profile.noMatch' : 'profile.empty')}</p>}
+    {(['unsure', 'knows', 'prefers', 'answers'] as const).map(state => {
       const group = points.filter(point => point.state === state)
       return group.length > 0 && <div className={css.group} key={state}>
-        <span className={css.hint}>{t(`profile.${state}`)}</span>
+        <strong className={css.groupTitle}>{t(`profile.${state}`)} · {group.length}</strong>
         {group.map(point => <div className={css.point} key={point.id}>
           {editing?.id === point.id ? <>
             {editing.state !== 'answers' && <Segmented label={t('profile.notes')} value={editing.state} disabled={busy}
@@ -241,10 +308,15 @@ function Points({ profile, t, file, changed }: ProfileProps & { file: ProfileBod
               <Button size="sm" variant="primary" disabled={busy || !editing.text.trim()} onClick={() => { void save(editPoint(file.text, point, editing)) }}>{t('profile.save')}</Button>
             </div>
           </> : <>
-            <span>{point.state === 'answers' ? answerText(point.text) : point.text}</span>
-            <div className={css.actions}>
-              {remove !== point.id && <Button size="sm" disabled={busy} onClick={() => { confirm(undefined); edit(point) }}>{t('profile.edit')}</Button>}
-              {deletion(point)}
+            <div className={css.pointRow}>
+              <div className={css.fact}>
+                <span>{point.state === 'answers' ? answerText(point.text) : point.text}</span>
+                {(point.date || point.basis) && <span className={css.hint}>{details(point)}</span>}
+              </div>
+              <div className={css.actions}>
+                {remove !== point.id && <Button size="sm" disabled={busy} onClick={() => { confirm(undefined); edit(point) }}>{t('profile.edit')}</Button>}
+                {deletion(point)}
+              </div>
             </div>
           </>}
         </div>)}
@@ -253,7 +325,7 @@ function Points({ profile, t, file, changed }: ProfileProps & { file: ProfileBod
     {bytes > SUBJECT_BYTES * 0.85 && <p className={css.hint}>{t('profile.nearLimit', { used: bytes, limit: SUBJECT_BYTES })}</p>}
     {status === 'error' && <p role="alert" className={css.error}>{t('profile.error')}</p>}
     <p className={css.hint}>{t('profile.retained')}</p>
-    <div className={css.actions}>{deletion()}</div>
+    {!personal && <div className={css.actions}>{deletion()}</div>}
   </>
 }
 

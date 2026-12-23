@@ -1,5 +1,24 @@
-export const profileEn = {
-  'profile.title': 'My profile',
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
+
+const profileEn = {
+  'profile.locale': 'en',
+  'profile.me': 'About me',
+  'profile.memory': 'Also use the main agent’s memory',
+  'profile.noMemory': 'No main agent memory found for this project.',
+  'profile.memoryFound': 'Found the main agent’s memory for this project. Want to use it? ',
+  'profile.memoryHint': 'When on, matching user and feedback notes from each project go to its Topic model. This uses extra tokens. Citer cannot edit them.',
+  'profile.tidy': 'Review profile',
+  'profile.tidyPrompt': 'Review my learner profile. Suggest merging duplicates and flag contradictions. List the proposed changes first and wait for my confirmation before editing.',
+  'profile.tidyHint': 'Opens a draft in a new Topic. You decide when to send.',
+  'profile.tidyReady': 'Draft ready in Citer. Review it before sending.',
+  'profile.tidyError': 'Could not create the draft. Open a conversation and try again.',
+  'profile.filter': 'Filter by point or state',
+  'profile.noMatch': 'No matching points.',
+  'profile.stated': 'You said so',
+  'profile.demonstrated': 'You applied it',
+  'profile.answered': 'Answered right',
+  'profile.missed': 'Answered wrong',
+  'profile.explained': 'You explained it',
   'profile.first': 'How would you like Citer to explain things?',
   'profile.focus': 'Teaching style',
   'profile.engineering': 'Engineering',
@@ -33,20 +52,35 @@ export const profileEn = {
   'profile.confirm': 'Confirm deletion',
   'profile.retained': 'Deleting does not remove information already sent in a Topic.',
   'profile.cancel': 'Cancel',
-  'profile.reset': 'Delete profile and focus',
+  'profile.reset': 'Delete background, style and personal points',
   'profile.error': 'Could not save. Check the size and remove any secrets. Reopen to load newer edits.',
-  'profile.loadError': 'Could not open your profile.',
-  'profile.retry': 'Retry',
   'profile.vault': 'Obsidian vault',
-  'profile.vaultHint': 'Optional and read-only. The model can search these notes. Excerpts it reads are sent to your model provider.',
+  'profile.vaultHint': 'Optional. The model can search your notes but cannot edit them. Excerpts it reads are sent to your model provider.',
   'profile.path': 'Absolute vault folder path',
   'profile.detected': 'Choose a detected vault',
   'profile.disconnect': 'Disconnect',
   'profile.vaultError': 'Enter an absolute folder path and try saving again.',
 }
 
-export const profileZh: Record<keyof typeof profileEn, string> = {
-  'profile.title': '我的档案',
+const profileZh: Record<keyof typeof profileEn, string> = {
+  'profile.locale': 'zh-CN',
+  'profile.me': '关于我',
+  'profile.memory': '也参考主 Agent 的记忆',
+  'profile.noMemory': '这个项目没有找到主 Agent 的记忆。',
+  'profile.memoryFound': '找到了主 Agent 的记忆，要一起参考吗？',
+  'profile.memoryHint': '开启后，每个项目中与问题相关的用户背景和反馈会发给该项目的 Topic 模型，额外消耗 token。Citer 只读，不修改。',
+  'profile.tidy': '整理档案',
+  'profile.tidyPrompt': '请整理我的学习档案：合并重复的，指出互相矛盾的。改之前先列出来给我看，等我确认。',
+  'profile.tidyHint': '在新 Topic 中起草，由你发送。',
+  'profile.tidyReady': '草稿已放进 Citer，请检查后再发送。',
+  'profile.tidyError': '无法创建草稿。请先打开一个对话，再试一次。',
+  'profile.filter': '筛选知识点或状态',
+  'profile.noMatch': '没有匹配的知识点。',
+  'profile.stated': '你说过',
+  'profile.demonstrated': '你用对过',
+  'profile.answered': '答对',
+  'profile.missed': '答错',
+  'profile.explained': '你讲清楚过',
   'profile.first': '你希望 Citer 怎么讲？',
   'profile.focus': '讲解方式',
   'profile.engineering': '工程',
@@ -80,14 +114,18 @@ export const profileZh: Record<keyof typeof profileEn, string> = {
   'profile.confirm': '确认删除',
   'profile.retained': '删除不会清除已发送到 Topic 的历史内容。',
   'profile.cancel': '取消',
-  'profile.reset': '删除背景和讲解方式',
+  'profile.reset': '删除背景、讲解方式和个人知识点',
   'profile.error': '保存失败。请检查大小和敏感信息；如有其他修改，请重新打开。',
-  'profile.loadError': '无法打开档案。',
-  'profile.retry': '重试',
   'profile.vault': 'Obsidian 笔记库',
-  'profile.vaultHint': '选填，只读。模型可以搜索这个笔记库，读到的摘录会发送给模型提供商。',
+  'profile.vaultHint': '选填。模型能搜索笔记，但不能修改。读到的摘录会发送给模型提供商。',
   'profile.path': '笔记库文件夹的绝对路径',
   'profile.detected': '选择本机检测到的笔记库',
   'profile.disconnect': '断开连接',
   'profile.vaultError': '请输入文件夹的绝对路径后重新保存。',
+}
+
+export const dictionaries = { en: profileEn, zh: profileZh }
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface LocaleNamespaceMap { citeciterProfile: keyof typeof profileEn }
 }

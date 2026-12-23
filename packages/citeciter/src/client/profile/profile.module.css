@@ -135,6 +135,29 @@
 
 .group > .point:first-of-type { border-top: none; padding-top: 0; }
 
+.groupTitle {
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+
+.pointRow {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 4px 0;
+}
+
+.fact {
+  flex: 1 1 190px;
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.pointRow > .actions { margin-inline-start: auto; }
+
 .subject {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
