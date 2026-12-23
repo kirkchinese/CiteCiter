@@ -6,6 +6,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { parseTopicAddress } from '../shared/addresses.ts'
 import type { HomeTabProps } from './home/home-tab.tsx'
 import type { TopicConversationProps, TopicTabProps } from './topic/topic-tab.tsx'
+import type { FenceProps } from './topic/follow-ups.tsx'
 import type { TopicFeed } from './topic-feed.ts'
 import { CiterIcon } from './ui/icons.tsx'
 
@@ -44,6 +45,11 @@ export function TopicTab(props: TopicTabProps) {
 /** Only the loaded bodies can render this child, so there is no second suspension or composer remount. */
 export function TopicConversation(props: TopicConversationProps) {
   return ready === undefined ? loading : <ready.TopicConversation {...props} />
+}
+
+/** A Topic cannot render until this chunk is loaded. Never claim another conversation's code block. */
+export function FollowUps(props: FenceProps) {
+  return ready === undefined ? <>{props.children}</> : <ready.FollowUps {...props} />
 }
 
 export function HomeTitle() {

@@ -32,6 +32,7 @@ export function Activity({ row, t }: { row: TopicSummary; t: FilterProps['t'] })
     <RunState row={row} t={t} />
     <span>{t(age.key, { count: age.count })}</span>
     {row.turns !== undefined && row.turns > 0 && <span>{turnsLabel(row.turns, t)}</span>}
+    {row.tokens !== undefined && <span>{t('topic.usage', { count: row.tokens.toLocaleString() })}</span>}
     {row.modelSelectionRequired && <span className={css.attention}>{t('home.chooseModel')}</span>}
   </span>
 }

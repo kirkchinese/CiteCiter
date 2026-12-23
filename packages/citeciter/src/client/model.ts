@@ -1,5 +1,6 @@
 /** Pure client logic: settings and preset parsing, reply text lookup, Topic list presentation. No DOM, no Cordis. */
 import type { TopicSummary } from '../shared/protocol.ts'
+import { withoutFollowUps } from './follow-ups.ts'
 
 /** How a selection preset delivers: `draft` fills the Topic composer, `send` runs the model at once (product rule 1). */
 export type PresetDelivery = 'draft' | 'send'
@@ -12,52 +13,8 @@ export interface CiterPreset {
   readonly delivery: PresetDelivery
 }
 
-/** Citer's Host settings as the settings page edits them. Field names are the Host Config fields. */
-export interface CiterSettings {
-  /** Model of new Topics; empty means the model selected in the source composer. */
-  readonly topicModel: string
-  readonly topicPermission: 'read-only' | 'inherit'
-  /** Selection presets; `undefined` until the user saves a list, which leaves the localized defaults in force. */
-  readonly presets: readonly CiterPreset[] | undefined
-  readonly boardAutoOpen: boolean
-  readonly boardCaptions: boolean
-  readonly boardVoice: boolean
-  readonly boardCheckTimeout: 0 | 15 | 30 | 60
-  readonly boardSpeed: number
-  readonly boardMotion: 'full' | 'reduced'
-  readonly teacherMarkers: boolean
-  readonly residencyGraceMs: number
-}
-
-/** Values in force when the Host stores nothing. */
-export const DEFAULT_SETTINGS: CiterSettings = Object.freeze({
-  topicModel: '',
-  topicPermission: 'read-only',
-  presets: undefined,
-  boardAutoOpen: true,
-  boardCaptions: true,
-  boardVoice: false,
-  boardCheckTimeout: 30,
-  boardSpeed: 1,
-  boardMotion: 'full',
-  teacherMarkers: false,
-  residencyGraceMs: 0,
-})
-
-/** Playback speeds the settings page offers. */
-export const BOARD_SPEEDS: readonly number[] = [0.75, 1, 1.25, 1.5]
-
 const PRESET_ID = /^[a-z][a-z0-9-]{0,63}$/u
 const MAX_PRESETS = 12
-
-function field<T>(source: Record<string, unknown>, key: string, accept: (value: unknown) => value is T, fallback: T): T {
-  const value = source[key]
-  return accept(value) ? value : fallback
-}
-
-const isString = (value: unknown): value is string => typeof value === 'string'
-const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean'
-const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
 /**
  * Read one preset, field by field.
@@ -95,51 +52,13 @@ export function readPresets(value: unknown): readonly CiterPreset[] | undefined 
   return presets.length === 0 ? undefined : presets
 }
 
-/**
- * Read the Host settings section field by field; anything missing or malformed takes its default.
- * @param value - the settings form value.
- * @returns complete settings.
- */
-export function readSettings(value: unknown): CiterSettings {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return DEFAULT_SETTINGS
-  const source = value as Record<string, unknown>
-  const speed = field(source, 'boardSpeed', isFiniteNumber, DEFAULT_SETTINGS.boardSpeed)
-  const grace = field(source, 'residencyGraceMs', isFiniteNumber, DEFAULT_SETTINGS.residencyGraceMs)
-  return {
-    topicModel: field(source, 'topicModel', isString, DEFAULT_SETTINGS.topicModel).trim(),
-    topicPermission: source.topicPermission === 'inherit' ? 'inherit' : 'read-only',
-    presets: readPresets(source.presets),
-    boardAutoOpen: field(source, 'boardAutoOpen', isBoolean, DEFAULT_SETTINGS.boardAutoOpen),
-    boardCaptions: field(source, 'boardCaptions', isBoolean, DEFAULT_SETTINGS.boardCaptions),
-    boardVoice: field(source, 'boardVoice', isBoolean, DEFAULT_SETTINGS.boardVoice),
-    boardCheckTimeout: source.boardCheckTimeout === 0 || source.boardCheckTimeout === 15 || source.boardCheckTimeout === 60
-      ? source.boardCheckTimeout : DEFAULT_SETTINGS.boardCheckTimeout,
-    boardSpeed: speed >= 0.5 && speed <= 2 ? speed : DEFAULT_SETTINGS.boardSpeed,
-    boardMotion: source.boardMotion === 'reduced' ? 'reduced' : 'full',
-    teacherMarkers: field(source, 'teacherMarkers', isBoolean, DEFAULT_SETTINGS.teacherMarkers),
-    residencyGraceMs: grace >= 0 ? Math.round(grace) : DEFAULT_SETTINGS.residencyGraceMs,
-  }
-}
-
-/**
- * A fresh preset id that no listed preset uses.
- * @param presets - current list.
- * @returns `action-<n>`.
- */
-export function nextPresetId(presets: readonly CiterPreset[]): string {
-  const used = new Set(presets.map(preset => preset.id))
-  let index = presets.length + 1
-  while (used.has(`action-${String(index)}`)) index += 1
-  return `action-${String(index)}`
-}
-
 type TextBlock = { readonly kind: string; readonly text?: unknown }
 
 function textOf(blocks: unknown): string | undefined {
   if (!Array.isArray(blocks)) return undefined
-  const text = (blocks as readonly TextBlock[])
+  const text = withoutFollowUps((blocks as readonly TextBlock[])
     .flatMap(block => block.kind === 'text' && typeof block.text === 'string' ? [block.text] : [])
-    .join('')
+    .join(''))
   return text.trim() === '' ? undefined : text
 }
 

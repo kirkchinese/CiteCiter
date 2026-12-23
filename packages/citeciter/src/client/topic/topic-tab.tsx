@@ -1,5 +1,5 @@
 /** The workspace and standalone tab share one native Conversation with a session-scoped child slot per owner. */
-import { createContext, useContext, useLayoutEffect, useRef, type ComponentType } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentType } from 'react'
 import type { ConversationViewsProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -15,6 +15,7 @@ import type { ProfileClient } from '../profile/index.tsx'
 import { WorkspaceFocus } from '../home/focus.tsx'
 import type {} from '../resources.ts'
 import { TopicBar, Starters, type TopicView } from './topic-bar.tsx'
+import { TopicContext as View } from './follow-ups.tsx'
 import { Button } from '../ui/controls.tsx'
 import { totalTokens } from './presentation.ts'
 import css from './topic.module.css'
@@ -27,13 +28,15 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 }
 
 export interface TopicTabInjected {
-  readonly hooks: { readonly topics: TopicFeed }
+  readonly hooks: { readonly topics: TopicFeed; readonly followUps: ObservableSnapshot<boolean>; readonly contextView: ObservableSnapshot<boolean> }
+  readonly contextTopics: Set<string>
   readonly TopicNotice?: ComponentType<{ readonly sourceId: string; readonly topicId: string }> | undefined
   readonly profile: ProfileClient
   readonly drafts: DraftIndex
   observeDraft(topicId: string, marker: DraftMarker | undefined, edited: boolean): void
   readonly jump: SourceLinks['jump']
   openTopic(topicId: string): void
+  openLibrary(): void
   openBoard(topicId: string, anchor?: BoardAnchor): void
   starter(topicId: string, prompt: string): void
   newTopic(): void
@@ -43,7 +46,6 @@ export interface TopicTabInjected {
 type PanelProps = PropsRuntime<'sidebar.right.pane.tab'> & InjectFace<TopicTabInjected> & PropsLocale<'citeciter'> & PropsRenderFactories
 export type TopicTabProps = PanelProps & PropsRenderSlots<'citeciter.topic.conversation'>
 
-const View = createContext<TopicView | null>(null)
 const Blank = createContext(false)
 
 /** Resource-backed tabs remain available for side-by-side reading and restored layouts. */
@@ -66,8 +68,20 @@ export function TopicPanel(props: PanelProps & Pick<TopicTabProps, 'SessionProvi
   const resource = props.useResource<'citeciter'>(topicAddress(topicId))
   const source = props.useSessions(state => state.byId[sessionId]?.title)?.trim() || t('topic.main')
   const nodes = props.useChat(snapshot => snapshot.nodes)
+  const hasAnswer = props.useChat(snapshot => snapshot.navigation.items().some(turn => turn.response.trim() !== ''))
   const catalog = props.useTopics(snapshot => snapshot)
+  const followUps = props.useFollowUps(enabled => enabled)
+  const available = props.useContextView(enabled => enabled)
+  const { contextTopics } = props
+  const [requested, setRequested] = useState(() => contextTopics.has(topicId))
   const row = catalog.topics.topics.find(topic => topic.topicId === topicId)
+  const canShow = available && (row?.turns ?? 0) > 0
+  const context = requested && canShow
+  const toggleContext = canShow ? () => {
+    if (context) contextTopics.delete(topicId)
+    else contextTopics.add(topicId)
+    setRequested(!context)
+  } : undefined
   const sessionTitle = props.useSessions(state => state.byId[topicId as SessionId]?.title)
   const title = row?.title.trim() || sessionTitle?.trim() || t('topic.untitled')
   const { tab } = props.useTabInfo()
@@ -83,13 +97,15 @@ export function TopicPanel(props: PanelProps & Pick<TopicTabProps, 'SessionProvi
   }
   const quote = row?.quote
   const view: TopicView = {
-    source, title, topicId, row, catalog, t, portal, drafts: props.drafts, visible: tab.visible, openTopic: props.openTopic, back: props.back,
+    source, title, topicId, row, catalog, t, portal, followUps, context, toggleContext, hasAnswer, openLibrary: props.openLibrary,
+    drafts: props.drafts, visible: tab.visible, openTopic: props.openTopic, back: props.back,
     observeDraft: props.observeDraft,
     newTopic: props.newTopic, starter: prompt => { props.starter(topicId, prompt) },
     board: anchor => { props.openBoard(topicId, anchor) },
     jump: quote?.messageId === undefined && quote?.seq === undefined ? undefined : () => { void props.jump(sessionId, quote, nodes) },
     menu: props.renderFactorySlot('contextMenu.button', {
-      target: { kind: 'citeciterTopic', value: { topicId, sourceId: sessionId, title, archived: row?.archived ?? false, surface: props.separate ? 'separate' : 'workspace' } },
+      target: { kind: 'citeciterTopic', value: { topicId, sourceId: sessionId, title, archived: row?.archived ?? false,
+        surface: props.separate ? 'separate' : 'workspace', context, toggleContext } },
       label: t('home.more', { title }), size: 'row',
     }),
     notices: <div className={css.notices}>
@@ -112,7 +128,7 @@ function TopicViews(props: ConversationViewsProps) {
   const blank = useContext(Blank)
   return <>
     {blank && view !== null && <Starters view={view} />}
-    {props.renderSlot('conversation.session', { view: 'chat' })}
+    {props.renderSlot('conversation.session', { view: !blank && view?.visible && view.context ? 'context' : 'chat' })}
   </>
 }
 

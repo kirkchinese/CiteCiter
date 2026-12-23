@@ -45,7 +45,7 @@ export function Card({ t, client, sourceId }: Props & { sourceId: string }) {
     const request = new AbortController()
     void client.status(request.signal).then(reply => {
       if (!request.signal.aborted && reply.ok) {
-        show(!reply.value.complete && !reply.value.dismissed)
+        show(!reply.value.complete && !reply.value.dismissed && !reply.value.empty)
         pause(!!reply.value.interrupted)
       }
     }).catch((_disconnected: unknown) => undefined)
@@ -82,7 +82,7 @@ function reason(issue: MigrationIssue, t: T) {
 export function Report({ t, client }: Props) {
   const state = useProgress(client.run, t)
   const lifetime = useRef<AbortController | undefined>(undefined)
-  const [report, set] = useState<{ issues: MigrationIssue[]; complete: boolean; interrupted: boolean }>()
+  const [report, set] = useState<{ issues: MigrationIssue[]; complete: boolean; interrupted: boolean; empty: boolean }>()
   const [failed, fail] = useState(false)
   useEffect(() => {
     lifetime.current = new AbortController()
@@ -93,7 +93,10 @@ export function Report({ t, client }: Props) {
       const { signal } = controller
       void Promise.all([client.status(signal), client.issues(signal)]).then(([status, result]) => {
         if (signal.aborted) return
-        if (result.ok && status.ok) { set({ ...result.value, complete: status.value.complete, interrupted: !!status.value.interrupted }); fail(false) }
+        if (result.ok && status.ok) {
+          set({ ...result.value, complete: status.value.complete, interrupted: !!status.value.interrupted, empty: !!status.value.empty })
+          fail(false)
+        }
         else fail(true)
       }).catch((_disconnected: unknown) => { if (!signal.aborted) fail(true) })
     }
@@ -109,6 +112,11 @@ export function Report({ t, client }: Props) {
   }
   const label = report?.interrupted ? t('migration.paused') : unresolved ? t('migration.unconverted', { count: unresolved })
     : t(report?.complete ? 'migration.complete' : 'migration.offer')
+  const quiet = !failed && !state && (!report || report.empty)
+  if (quiet) return <div className={settings.row} data-citeciter-migration-settings="">
+    <h3 className={settings.groupTitle}>{t('migration.title')}</h3>
+    <Button variant="outline" size="sm" onClick={click} disabled={!report}>{t('migration.again')}</Button>
+  </div>
   return <div className={settings.group} data-citeciter-migration-settings="">
     <h3 className={settings.groupTitle}>{t('migration.title')}</h3>
     <div className={settings.card}>

@@ -12,6 +12,7 @@ import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepse
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { parseTopicAddress, TOPIC_TAB_KIND } from '../shared/addresses.ts'
 import type { CiterController } from './controller.ts'
+import { entryEnabled } from './entries.ts'
 import type { AskMenuRequest } from './entry/actions.tsx'
 import type { RenameRequest } from './home/home-tab.tsx'
 import type { ReaderEntry } from './reader/index.tsx'
@@ -27,6 +28,8 @@ export interface TopicMenuTarget {
   readonly archived: boolean
   /** Where the menu opened: home rows rename inline, tabs rename in a dialog. */
   readonly surface: 'home' | 'tab' | 'workspace' | 'separate'
+  readonly context?: boolean
+  readonly toggleContext?: (() => void) | undefined
 }
 
 declare module '@deepseek-ai/dsh-client-ui-context-menu/client' {
@@ -70,6 +73,7 @@ export function registerMenus(ctx: Context, deps: {
   readonly stores: MenuStores
   readonly feeds: TopicFeeds
   readonly reader: ReaderEntry
+  readonly entries: ObservableSnapshot<unknown>
   readonly openProfile: () => void
   /** Open a Topic's board beside the Topic (the board module's entry). */
   readonly openBoard: (sourceId: string, topicId: string) => void
@@ -95,6 +99,7 @@ export function registerMenus(ctx: Context, deps: {
       { id: 'citeciter.separate', label: t('menu.separate'), run: () => { controller.openSeparate(topic.sourceId, topic.topicId) } },
     ],
     ...topic.surface === 'workspace' || topic.surface === 'separate' ? [
+      ...topic.toggleContext ? [{ id: 'citeciter.context', label: t(topic.context ? 'topic.chat' : 'topic.context'), run: topic.toggleContext }] : [],
       { id: 'citeciter.library', label: t('home.library'), separatorBefore: true, run: () => { reader.openLibrary(topic.sourceId) } },
       { id: 'citeciter.profile', label: t('profile.title'), run: deps.openProfile },
     ] : [],
@@ -106,7 +111,8 @@ export function registerMenus(ctx: Context, deps: {
 
   ctx.effect(() => ctx.contextMenus.register({
     id: 'citeciter.ask', target: 'citeciterAsk', order: 0,
-    resolve: (request) => [
+    observe: () => [deps.entries],
+    resolve: (request) => !entryEnabled(deps.entries.getSnapshot(), 'selection') ? [] : [
       ...controller.presets().map((preset): MenuAction => ({
         id: `citeciter.preset.${preset.id}`, label: preset.label,
         run: () => {
@@ -147,14 +153,17 @@ export function registerMenus(ctx: Context, deps: {
 
   ctx.effect(() => ctx.contextMenus.register({
     id: 'citeciter.read', target: 'file', order: 60,
-    resolve: ({ sessionId, path }) => reader.canRead(path)
+    observe: () => [deps.entries],
+    resolve: ({ sessionId, path }) => entryEnabled(deps.entries.getSnapshot(), 'file') && reader.canRead(path)
       ? [{ id: 'citeciter.read', label: t('reader.open'), run: () => { reader.openWorkspace(sessionId, path) } }]
       : [],
   }), 'citeciter: file menu')
 
   ctx.effect(() => ctx.contextMenus.register({
     id: 'citeciter.header', target: 'sessionHeader', order: 60,
-    resolve: ({ sessionId }) => [{ id: 'citeciter.open', label: t('shortcut.open'), run: () => { controller.openHome(sessionId) } }],
+    observe: () => [deps.entries],
+    resolve: ({ sessionId }) => !entryEnabled(deps.entries.getSnapshot(), 'header') ? []
+      : [{ id: 'citeciter.open', label: t('shortcut.open'), run: () => { controller.openHome(sessionId) } }],
   }), 'citeciter: header menu')
 }
 

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import type { TopicSummary } from '../../shared/protocol.ts'
 import type { HomeTabProps } from './home-tab.tsx'
-import { matchingTopics } from '../topic/presentation.ts'
+import { catalogTokens, matchingTopics } from '../topic/presentation.ts'
 import { WorkspaceFocus } from './focus.tsx'
 import { TopicFilter, Activity, type FilterProps } from '../topic/filter.tsx'
 import { Button, IconButton, TextInput, type Portal } from '../ui/controls.tsx'
@@ -88,6 +88,7 @@ export default function HomePage(props: HomePageProps) {
   const markers = useSyncExternalStore(props.drafts.state.subscribe, props.drafts.state.getSnapshot)
   const { tab } = props.useTabInfo()
   const topics = matchingTopics(snapshot.topics.topics, archived, query)
+  const usage = catalogTokens(snapshot.topics.topics)
   const portal = props.useDocumentPortal()
   const content = () => {
     if (snapshot.failure !== undefined) return <p className={css.status} role="alert">{t('home.failed', { message: snapshot.failure })}</p>
@@ -114,6 +115,7 @@ export default function HomePage(props: HomePageProps) {
         <Button size="sm" icon={<BookIcon />} onClick={props.openLibrary}>{t('home.library')}</Button>
         <Button size="sm" variant="primary" icon={<PlusIcon />} onClick={props.newTopic}>{t('home.new')}</Button>
       </header>
+      {usage && <div className={css.usage}>{t(usage.partial ? 'home.knownTokens' : 'home.totalTokens', { count: usage.total.toLocaleString() })}</div>}
       <WorkspaceFocus profile={profile} t={t} visible={tab.visible} landing="list" />
       {HomeCard !== undefined && <HomeCard sourceId={props.sessionId} />}
       <TopicFilter {...props} />

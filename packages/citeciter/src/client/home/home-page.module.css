@@ -35,6 +35,14 @@
   line-height: 28px;
 }
 
+.usage {
+  margin-top: -8px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
 .status {
   margin: 0;
   color: var(--dsw-alias-label-tertiary);

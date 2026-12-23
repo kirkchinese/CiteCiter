@@ -1,5 +1,6 @@
 /** Presentation logic shared only by the lazy workspace's list, caption and switcher. */
 import type { TopicSummary } from '../../shared/protocol.ts'
+import { tokenTotal } from '../../shared/usage.ts'
 
 /** A coarse age for list rows, as a dictionary key and its count. */
 export interface RelativeAge {
@@ -36,12 +37,18 @@ export function matchingTopics(rows: readonly TopicSummary[], archived: boolean,
 
 /** dsh-token-meter's optional `tokenUsage` projection has four disjoint provider-reported buckets. */
 export function totalTokens(usage: unknown): number {
-  if (typeof usage !== 'object' || usage === null) return 0
+  return tokenTotal(usage) ?? 0
+}
+
+/** Sum all known catalog facts for this source, including archived Topics, independently of the list filter. */
+export function catalogTokens(rows: readonly TopicSummary[]): { total: number; partial: boolean } | undefined {
   let total = 0
-  for (const key of ['uncachedInputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens']) {
-    const count = (usage as Record<string, unknown>)[key]
-    if (typeof count !== 'number' || !Number.isFinite(count) || count < 0) return 0
-    total += count
+  let known = false
+  let partial = false
+  for (const row of rows) {
+    if (row.deletionPending) continue
+    if (row.tokens === undefined) partial = true
+    else { total += row.tokens; known = true }
   }
-  return total
+  return known ? { total, partial } : undefined
 }

@@ -95,7 +95,7 @@ test('workspace pins only the current Topic, releases on Back and ignores a stal
 })
 
 function host(loading = false, rows: TopicSummary[] = [], drafts = createDraftIndex(), live = '',
-  deletion: () => object = () => ({ deleted: true })) {
+  deletion: () => object = () => ({ deleted: true }), target: 'new' | 'recent' = 'recent') {
   let tabs: { sessionId: string; id: string; kind: string }[] = []
   let onTabs = (): void => {}
   let dispose = (): void => {}
@@ -103,6 +103,7 @@ function host(loading = false, rows: TopicSummary[] = [], drafts = createDraftIn
   const prompts: string[] = []
   const quotes: string[] = []
   const attempts: PrepareInput[] = []
+  const destinations: string[] = []
   let deliveries = 0
   let dedicated = 0
   let subscribers = 0
@@ -128,8 +129,8 @@ function host(loading = false, rows: TopicSummary[] = [], drafts = createDraftIn
     },
     contextMenus: { notify: () => {} },
     conversation: { input: {
-      for: () => ({ state: { getSnapshot: () => ({ draft: live, attachmentIds: [], occurrences: [], phase: 'plain' }) },
-        focus: () => {}, insertQuote: (text: string) => { quotes.push(text); return true } }),
+      for: ({ id }: { id: string }) => ({ state: { getSnapshot: () => ({ draft: live, attachmentIds: [], occurrences: [], phase: 'plain' }) },
+        focus: () => {}, insertQuote: (text: string) => { quotes.push(text); destinations.push(id); return true } }),
       requestDraftInitialization: (_session: unknown, input: { prompt: string; whenDraftExists: string }) => {
         assert.equal(input.whenDraftExists, 'append')
         prompts.push(input.prompt)
@@ -139,14 +140,15 @@ function host(loading = false, rows: TopicSummary[] = [], drafts = createDraftIn
     remote: { citeciter: {
       prepare: (input: PrepareInput) => {
         attempts.push(input)
-        const topicId = typeof input.target === 'object' ? input.target.topicId : `topic-${++next}`
+        const topicId = typeof input.target === 'object' ? input.target.topicId : input.target === 'active' && next > 0
+          ? `topic-${next}` : `topic-${++next}`
         return Promise.resolve({ ok: true, value: { topicId } })
       },
       delete: () => {
         assert.equal(pins.at(-1)?.aborted, true, 'the native provider must not outlive eviction')
         return Promise.resolve({ ok: true, value: deletion() })
       },
-      deliver: () => { deliveries++; return Promise.resolve({ ok: true, value: { accepted: true } }) },
+      deliver: ({ topicId }: { topicId: string }) => { deliveries++; destinations.push(topicId); return Promise.resolve({ ok: true, value: { accepted: true } }) },
     } },
   } as unknown as Context
   const catalog: TopicFeeds = {
@@ -156,9 +158,9 @@ function host(loading = false, rows: TopicSummary[] = [], drafts = createDraftIn
     }),
     dispose: () => Promise.resolve(),
   }
-  const controller = createController(ctx, key => String(key), {}, catalog, drafts)
+  const controller = createController(ctx, key => String(key), { askTarget: { get: () => target, getSnapshot: () => target, subscribe: () => () => {} } }, catalog, drafts)
   return {
-    controller, pins, prompts, quotes, attempts,
+    controller, pins, prompts, quotes, attempts, destinations,
     counts: () => ({ tabs: tabs.map(tab => tab.kind), dedicated, deliveries, subscribers }),
     close: () => { tabs = []; onTabs() }, dispose: () => { dispose() },
   }
@@ -171,7 +173,7 @@ test('a stale empty flag from another window cannot append to a live nonempty in
   const b = createDraftIndex(io)
   const { controller, attempts } = host(false, rows, b, 'keep my draft')
   a.note(emptyRow.topicId, null)
-  await controller.ask({ origin: { sessionId: 'main', topic: false, parentId: undefined }, text: 'quote', fresh: true })
+  await controller.openActive('main', true)
   assert.equal(attempts[0]?.target, 'new')
   assert.equal(controller.workspace.get('main').getSnapshot(), 'topic-1')
   assert.equal(b.state.getSnapshot().get(emptyRow.topicId), 'keep my draft')
@@ -182,7 +184,7 @@ test('a stale empty flag from another window cannot append to a live nonempty in
   assert.equal(b.state.getSnapshot().get(emptyRow.topicId), undefined)
 })
 
-test('explicit New and Ask in new Topic reuse only a confirmed empty row of this source, preserving evidence', async () => {
+test('only manual New can nominate a confirmed empty row; Ask in new Topic always requests a fresh id', async () => {
   const row: TopicSummary = { topicId: 'session-blank', sourceId: 'main', title: '', titleSource: 'excerpt',
     running: false, attention: false, archived: false, createdAt: 11, updatedAt: 11, turns: 0 }
   const { controller, attempts } = host(false, [row])
@@ -193,8 +195,32 @@ test('explicit New and Ask in new Topic reuse only a confirmed empty row of this
   await controller.ask({ origin, text: 'proof', messageId: 'msg', fresh: true })
   controller.drafts.note(row.topicId, 'proof')
   await controller.openActive('main', true)
-  assert.deepEqual(attempts.map(input => input.target), ['new', { topicId: row.topicId }, { topicId: row.topicId }, 'new'])
+  assert.deepEqual(attempts.map(input => input.target), ['new', 'new', 'new', 'new'])
+  assert.deepEqual(attempts.map(input => input.blankCandidate), [undefined, row.topicId, undefined, undefined])
   assert.deepEqual(attempts[2]?.evidence, { kind: 'chat', text: 'proof', messageId: 'msg' })
+})
+
+for (const target of ['new', 'recent'] as const) for (const blank of [true, false]) {
+  test(`rapid ${target} Ask actions preserve both excerpts in order (existing blank: ${blank})`, async () => {
+    const { controller, quotes, destinations, attempts } = host(false, blank ? [emptyRow] : [], undefined, '', undefined, target)
+    if (blank) controller.drafts.note(emptyRow.topicId, null)
+    const origin = { sessionId: 'main', topic: false, parentId: undefined }
+    await Promise.all(['First', 'Second'].map(text => controller.ask({ origin, text })))
+    assert.deepEqual(quotes, ['First', 'Second'])
+    assert.deepEqual(destinations, ['topic-1', target === 'new' ? 'topic-2' : 'topic-1'])
+    assert.ok(attempts.every(input => !input.blankCandidate))
+    assert.equal(controller.workspace.get('main').getSnapshot(), destinations.at(-1))
+  })
+}
+
+test('a direct-send preset never inherits a reused blank under the new-Topic policy', async () => {
+  const { controller, destinations, attempts } = host(false, [emptyRow], undefined, '', undefined, 'new')
+  controller.drafts.note(emptyRow.topicId, null)
+  const origin = { sessionId: 'main', topic: false, parentId: undefined }
+  const preset = { id: 'explain', label: 'Explain', prompt: 'Explain', delivery: 'send' as const }
+  await Promise.all(['One', 'Two'].map(text => controller.ask({ origin, text, preset })))
+  assert.ok(attempts.every(input => input.target === 'new' && !input.blankCandidate))
+  assert.deepEqual(destinations, ['topic-1', 'topic-2'])
 })
 
 test('New Topic, starters, Explain, and Ask share one workspace without delivering any prompt', async () => {
@@ -210,9 +236,22 @@ test('New Topic, starters, Explain, and Ask share one workspace without deliveri
   assert.match(quotes[0]!, /^Citer · Vectors · \d{4}-\d\d-\d\d \d\d:\d\d\nAnswer$/u)
   assert.deepEqual(quotes.slice(1), ['Selected text', 'Reply'])
   assert.deepEqual(counts(), { tabs: ['citeciter'], dedicated: 0, deliveries: 0, subscribers: 0 })
-  assert.deepEqual(pins.map(pin => pin.aborted), [true, true, false])
+  assert.deepEqual(pins.map(pin => pin.aborted), [false])
   close()
   assert.ok(pins.every(pin => pin.aborted))
+})
+
+test('only generated suggestions are stripped; a reader receipt with a literal protocol example stays exact', async () => {
+  const { controller, quotes, attempts } = host()
+  const text = 'Opening.\n```citer-next\nWhat is a queue?\nHow do I drain it?\n```\nClosing.'
+  const quote = `[cite:C0123456789abcdef] doc="D01234567" · L1 · protocol.md\n${text}`
+  await controller.draft({ sourceId: 'main', topicId: 'topic-1', quote, summary: { title: 'protocol.md', body: quote, label: 'L1' } })
+  await controller.ask({ origin: { sessionId: 'topic-1', parentId: 'main', topic: true }, text })
+  await controller.sendBack('topic-1', text)
+  assert.equal(quotes[0], quote)
+  assert.equal(quotes[1], 'Opening.\nClosing.')
+  assert.deepEqual(attempts[0]?.evidence, { kind: 'chat', text: quotes[1] })
+  assert.doesNotMatch(quotes[2]!, /queue|citer-next/u)
 })
 
 test('only an explicit send preset delivers; only the separate-tab action opens a resource tab', async () => {

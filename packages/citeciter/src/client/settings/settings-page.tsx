@@ -3,7 +3,9 @@
  * at once; text fields write when they lose focus. Values are read field by field with defaults.
  */
 import { useEffect, useId, useState, type ReactNode } from 'react'
-import { BOARD_SPEEDS, nextPresetId, readSettings, type CiterPreset, type PresetDelivery } from '../model.ts'
+import type { CiterPreset, PresetDelivery } from '../model.ts'
+import { BOARD_SPEEDS, modelGroups, nextPresetId, readSettings, retentionMs } from './values.ts'
+import { ENTRY_KEYS } from '../entries.ts'
 import { Button, IconButton, Segmented, Switch, TextArea, TextInput } from '../ui/controls.tsx'
 import { PlusIcon } from '../ui/icons.tsx'
 import { ProfileSettings } from '../profile/index.tsx'
@@ -11,9 +13,35 @@ import type { SettingsSectionProps } from './settings-section.tsx'
 import css from './settings.module.css'
 
 /** What the section entry hands the page. */
-export type SettingsPageProps = Pick<SettingsSectionProps, 'useSettings' | 'write' | 'defaultPresets' | 't' | 'MigrationSettings' | 'profile'>
+export type SettingsPageProps = Pick<SettingsSectionProps, 'useSettings' | 'write' | 'writeEntry' | 'editPresets' | 'defaultPresets' | 't' | 'MigrationSettings' | 'profile' | 'catalog'>
 
 type T = SettingsPageProps['t']
+
+const PANES = ['teaching', 'topics', 'board', 'entries', 'profile', 'more'] as const
+
+function ModelPicker({ value, t, catalog, disabled, select }: Pick<SettingsPageProps, 'catalog' | 't'> & {
+  value: string; disabled: boolean; select(value: string): void
+}) {
+  const [models, setModels] = useState<ReturnType<typeof modelGroups> | null>()
+  const [retry, load] = useState(0)
+  useEffect(() => {
+    let active = true
+    void catalog().then(result => { if (active) setModels(modelGroups(result)) }, () => { if (active) setModels(null) })
+    return () => { active = false }
+  }, [catalog, retry])
+  const missing = !!value && !models?.some(group => group.options.some(option => option.value === value))
+  return <Row label={t('settings.model')} hint={t(models === null ? 'settings.noCatalog' : missing && models ? 'settings.missingModel' : 'settings.modelHint')}>
+    <select className={css.picker} aria-label={t('settings.model')} disabled={disabled || models === undefined} value={value}
+      onChange={e => select(e.target.value)}>
+      <option value="">{t('settings.inheritModel')}</option>
+      {missing && <option value={value} disabled>{value}</option>}
+      {models?.map(group => <optgroup key={group.name} label={group.name}>
+        {group.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </optgroup>)}
+    </select>
+    {models === null && <Button size="sm" onClick={() => load(n => n + 1)}>{t('home.retry')}</Button>}
+  </Row>
+}
 
 function Row({ label, hint, children, id }: { readonly label: string; readonly hint?: string | undefined; readonly children: ReactNode; readonly id?: string | undefined }) {
   return (
@@ -27,52 +55,61 @@ function Row({ label, hint, children, id }: { readonly label: string; readonly h
   )
 }
 
-function Group({ title, children }: { readonly title: string; readonly children: ReactNode }) {
+function Group({ title, children }: { readonly title?: string; readonly children: ReactNode }) {
   return (
     <div className={css.group}>
-      <h3 className={css.groupTitle}>{title}</h3>
+      {title && <h3 className={css.groupTitle}>{title}</h3>}
       <div className={css.card}>{children}</div>
     </div>
   )
 }
 
 /** A text field that keeps its draft while focused and writes on blur. */
-function BlurField({ value, label, placeholder, disabled, commit, multiline = false, className }: {
+function BlurField({ value, label, placeholder, disabled, commit, multiline = false, className, invalid }: {
   readonly value: string
   readonly label: string
   readonly placeholder?: string | undefined
   readonly disabled: boolean
-  readonly commit: (next: string) => void
+  readonly commit: (next: string) => Promise<boolean> | undefined
+  readonly invalid: string
   readonly multiline?: boolean
   readonly className?: string | undefined
 }) {
   const [draft, setDraft] = useState(value)
+  const [error, setError] = useState(false)
   useEffect(() => { setDraft(value) }, [value])
   const blur = (): void => {
-    if (draft !== value) commit(draft)
+    if (draft === value) return
+    const pending = commit(draft)
+    setError(pending === undefined)
+    if (!pending) setDraft(value)
+    else void pending.then(ok => { if (!ok) setDraft(current => current === draft ? value : current) })
   }
-  return multiline
+  return <>{multiline
     ? <TextArea className={className} aria-label={label} placeholder={placeholder} value={draft} disabled={disabled} rows={2}
         onChange={(event) => { setDraft(event.target.value) }} onBlur={blur} />
     : <TextInput className={className} aria-label={label} placeholder={placeholder} value={draft} disabled={disabled}
-        onChange={(event) => { setDraft(event.target.value) }} onBlur={blur} />
+        onChange={(event) => { setDraft(event.target.value) }} onBlur={blur} />}
+    {error && <span className={css.invalid} role="alert">{invalid}</span>}
+  </>
 }
 
 function PresetEditor({ presets, disabled, save, t }: {
   readonly presets: readonly CiterPreset[]
   readonly disabled: boolean
-  readonly save: (next: readonly CiterPreset[]) => void
+  readonly save: SettingsPageProps['editPresets']
   readonly t: T
 }) {
-  const change = (index: number, patch: Partial<CiterPreset>): void => {
-    save(presets.map((preset, at) => at === index ? { ...preset, ...patch } : preset))
+  const change = (index: number, patch: Partial<CiterPreset>) => {
+    const id = presets[index]?.id
+    return save(current => current.map(preset => preset.id === id ? { ...preset, ...patch } : preset))
   }
   return (
     <>
       {presets.map((preset, index) => (
         <div key={preset.id} className={css.preset}>
           <BlurField value={preset.label} label={t('settings.presetLabel')} disabled={disabled}
-            commit={(label) => { if (label.trim() !== '') change(index, { label: label.trim() }) }} />
+            invalid={t('settings.invalidName')} commit={label => label.trim() && label.trim().length <= 40 ? change(index, { label: label.trim() }) : undefined} />
           <Segmented<PresetDelivery>
             label={t('settings.presetDelivery', { label: preset.label })}
             value={preset.delivery}
@@ -84,14 +121,15 @@ function PresetEditor({ presets, disabled, save, t }: {
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" aria-hidden="true">
               <path d="M3.5 4.5h9M6.5 4.5V3h3v1.5M5 4.5l.6 8.5h4.8l.6-8.5" />
             </svg>
-          )} onClick={() => { save(presets.filter((_, at) => at !== index)) }} />
+          )} onClick={() => { void save(current => current.length > 1 ? current.filter(row => row.id !== preset.id) : current) }} />
           <BlurField className={css.presetPrompt} multiline value={preset.prompt} label={t('settings.presetPrompt')}
-            placeholder={t('settings.presetPrompt')} disabled={disabled} commit={(prompt) => { change(index, { prompt }) }} />
+            placeholder={t('settings.presetPrompt')} disabled={disabled} invalid={t('settings.invalidPrompt')}
+            commit={prompt => prompt.length <= 2000 ? change(index, { prompt }) : undefined} />
         </div>
       ))}
       <div className={css.presetFooter}>
         <Button size="sm" variant="outline" icon={<PlusIcon />} disabled={disabled || presets.length >= 12} onClick={() => {
-          save([...presets, { id: nextPresetId(presets), label: t('settings.presetNew'), prompt: '', delivery: 'draft' }])
+          void save(current => current.length >= 12 ? current : [...current, { id: nextPresetId(current), label: t('settings.presetNew'), prompt: '', delivery: 'draft' }])
         }}>
           {t('settings.presetAdd')}
         </Button>
@@ -105,45 +143,95 @@ function PresetEditor({ presets, disabled, save, t }: {
  * @param props - the settings form hook, the write verb, default presets and the translator.
  * @returns the page.
  */
-export default function SettingsPage({ useSettings, write, defaultPresets, t, MigrationSettings, profile }: SettingsPageProps) {
+export default function SettingsPage({ useSettings, write, writeEntry, editPresets, defaultPresets, t, MigrationSettings, profile, catalog }: SettingsPageProps) {
+  const [pane, setPane] = useState<typeof PANES[number]>('teaching')
   const status = useSettings(form => form.status)
   const writable = useSettings(form => form.writable)
   const value = useSettings(form => form.value)
   const [error, setError] = useState<string | undefined>(undefined)
-  const hintIds = { readOnly: useId(), voice: useId(), teacher: useId() }
+  const hintIds = { readOnly: useId(), voice: useId(), teacher: useId(), followUps: useId() }
   if (status === 'loading') return <p className={css.status}>{t('settings.loading')}</p>
   if (status === 'unavailable') return <p className={css.status}>{t('settings.unavailable')}</p>
   const settings = readSettings(value)
   const disabled = !writable
-  const set = (field: string, next: unknown): void => {
+  const set = (field: string, next: unknown): Promise<boolean> => {
     setError(undefined)
-    write(field, next).then(
-      (accepted) => { if (!accepted) setError(t('settings.saveFailed', { message: field })) },
-      (failure: unknown) => { setError(t('settings.saveFailed', { message: failure instanceof Error ? failure.message : String(failure) })) },
+    return write(field, next).then(
+      (accepted) => { if (!accepted) setError(t('settings.saveFailed', { message: field })); return accepted },
+      (failure: unknown) => { setError(t('settings.saveFailed', { message: failure instanceof Error ? failure.message : String(failure) })); return false },
     )
   }
   return (
     <section className={css.section} data-citeciter-settings="">
       <h2 className={css.title}>{t('settings.title')}</h2>
+      <Segmented className={css.nav} label={t('settings.title')} value={pane} onChange={setPane}
+        options={PANES.map(key => ({ value: key, label: t(`settings.${key}`) }))} />
       {disabled && <p className={css.status}>{t('settings.readOnlyDocument')}</p>}
-      <Group title={t('settings.topics')}>
-        <Row label={t('settings.model')} hint={t('settings.modelHint')}>
-          <BlurField className={css.field} value={settings.topicModel} label={t('settings.model')} disabled={disabled}
-            commit={(model) => { set('topicModel', model.trim()) }} />
+      {pane === 'teaching' && <ProfileSettings profile={profile} t={t} teaching={<div className={css.lesson}>
+        <Row label={t('settings.questions')}>
+          <Segmented label={t('settings.questions')} disabled={disabled} value={settings.questions}
+            options={(['focus', 'often', 'few', 'none'] as const).map(mode => ({ value: mode, label: t(`settings.${mode}`) }))}
+            onChange={mode => { set('questions', mode) }} />
+        </Row>
+        <Row label={t('settings.lectureLength')} hint={t('settings.lengthHint')}>
+          <Segmented label={t('settings.lectureLength')} disabled={disabled} value={settings.lectureLength}
+            options={(['short', 'normal', 'long'] as const).map(mode => ({ value: mode, label: t(`settings.${mode}`) }))}
+            onChange={mode => { set('lectureLength', mode) }} />
+        </Row>
+      </div>} />}
+      {pane === 'topics' && <Group>
+        <ModelPicker value={settings.topicModel} t={t} catalog={catalog} disabled={disabled} select={value => set('topicModel', value)} />
+        <Row label={t('settings.askTarget')} hint={t('settings.targetHint')}>
+          <Segmented label={t('settings.askTarget')} disabled={disabled} value={settings.askTarget}
+            options={(['recent', 'new'] as const).map(mode => ({ value: mode, label: t(`settings.${mode}`) }))}
+            onChange={mode => { set('askTarget', mode) }} />
         </Row>
         <Row label={t('settings.readOnly')} hint={t('settings.readOnlyHint')} id={hintIds.readOnly}>
           <Switch label={t('settings.readOnly')} describedBy={hintIds.readOnly} disabled={disabled}
             checked={settings.topicPermission === 'read-only'}
             onChange={(on) => { set('topicPermission', on ? 'read-only' : 'inherit') }} />
         </Row>
+        <Row label={t('settings.followUps')} hint={t('settings.followUpsHint')} id={hintIds.followUps}>
+          <Switch label={t('settings.followUps')} describedBy={hintIds.followUps} disabled={disabled}
+            checked={settings.followUps} onChange={on => { set('followUps', on) }} />
+        </Row>
+        <Row label={t('settings.workspaceChanges')} hint={t('settings.workspaceChangesHint')}>
+          <Segmented label={t('settings.workspaceChanges')} disabled={disabled} value={settings.workspaceChanges}
+            options={(['off', 'files', 'diffs'] as const).map(mode => ({ value: mode, label: t(`settings.${mode}`) }))}
+            onChange={mode => { set('workspaceChanges', mode) }} />
+        </Row>
+      </Group>}
+      {pane === 'profile' && <ProfileSettings profile={profile} t={t} />}
+      {pane === 'entries' && <>
+      <Group title={t('settings.entryTitle')}>
+        {ENTRY_KEYS.map(key => <Row key={key} label={t(`settings.${key}`)}>
+          <Switch label={t(`settings.${key}`)} disabled={disabled} checked={settings.entries[key]}
+            onChange={enabled => {
+              setError(undefined)
+              void writeEntry(key, enabled).catch(() => false).then(ok => { if (!ok) setError(t('settings.saveFailed', { message: t(`settings.${key}`) })) })
+            }} />
+        </Row>)}
       </Group>
-      <ProfileSettings profile={profile} t={t} />
-      <Group title={t('settings.presets')}>
+      <details className={css.disclosure}>
+        <summary>{t('settings.presets')}</summary>
+        <div className={css.card}>
         <p className={`${css.hint} ${css.cardNote}`}>{t('settings.presetsHint')}</p>
         <PresetEditor presets={settings.presets ?? defaultPresets()} disabled={disabled} t={t}
-          save={(next) => { set('presets', next) }} />
-      </Group>
-      <Group title={t('settings.board')}>
+          save={async change => {
+            const ok = await editPresets(change).catch(() => false)
+            setError(ok ? undefined : t('settings.saveFailed', { message: t('settings.presets') }))
+            return ok
+          }} />
+        </div>
+      </details>
+      <p className={css.status}>{t('settings.shortcutHint')}</p>
+      </>}
+      {pane === 'board' && <Group>
+        <Row label={t('settings.placement')} hint={t('settings.placementHint')}>
+          <Segmented label={t('settings.placement')} disabled={disabled} value={settings.boardPlacement}
+            options={(['auto', 'float'] as const).map(mode => ({ value: mode, label: t(`settings.${mode}`) }))}
+            onChange={mode => { set('boardPlacement', mode) }} />
+        </Row>
         <Row label={t('settings.autoOpen')}>
           <Switch label={t('settings.autoOpen')} disabled={disabled} checked={settings.boardAutoOpen} onChange={(on) => { set('boardAutoOpen', on) }} />
         </Row>
@@ -154,17 +242,14 @@ export default function SettingsPage({ useSettings, write, defaultPresets, t, Mi
           <Switch label={t('settings.voice')} describedBy={hintIds.voice} disabled={disabled} checked={settings.boardVoice} onChange={(on) => { set('boardVoice', on) }} />
         </Row>
         <Row label={t('settings.speed')}>
-          <Segmented
-            label={t('settings.speed')}
-            disabled={disabled}
-            value={String(settings.boardSpeed)}
-            options={BOARD_SPEEDS.map(speed => ({ value: String(speed), label: `${String(speed)}×` }))}
-            onChange={(speed) => { set('boardSpeed', Number(speed)) }}
-          />
+          <select className={css.picker} aria-label={t('settings.speed')} disabled={disabled} value={settings.boardSpeed}
+            onChange={event => { void set('boardSpeed', Number(event.target.value)) }}>
+            {BOARD_SPEEDS.map(rate => <option key={rate} value={rate}>{rate}×</option>)}
+          </select>
         </Row>
         <Row label={t('settings.timeout')}>
           <Segmented label={t('settings.timeout')} disabled={disabled} value={String(settings.boardCheckTimeout)}
-            options={[15, 30, 60, 0].map(count => ({ value: String(count), label: count === 0 ? t('settings.off') : t('settings.seconds', { count }) }))}
+            options={[15, 30, 60, 0].map(count => ({ value: String(count), label: count === 0 ? t('settings.wait') : t('settings.seconds', { count }) }))}
             onChange={seconds => { set('boardCheckTimeout', Number(seconds)) }} />
         </Row>
         <Row label={t('settings.motion')}>
@@ -176,7 +261,8 @@ export default function SettingsPage({ useSettings, write, defaultPresets, t, Mi
             onChange={(motion) => { set('boardMotion', motion) }}
           />
         </Row>
-      </Group>
+      </Group>}
+      {pane === 'more' && <>
       <Group title={t('settings.teacher')}>
         <Row label={t('settings.teacherMarkers')} hint={t('settings.teacherHint')} id={hintIds.teacher}>
           <Switch label={t('settings.teacherMarkers')} describedBy={hintIds.teacher} disabled={disabled} checked={settings.teacherMarkers}
@@ -184,15 +270,17 @@ export default function SettingsPage({ useSettings, write, defaultPresets, t, Mi
         </Row>
       </Group>
       <Group title={t('settings.advanced')}>
-        <Row label={t('settings.grace')}>
-          <BlurField className={css.field} value={String(Math.round(settings.residencyGraceMs / 1000))} label={t('settings.grace')} disabled={disabled}
+        <Row label={t('settings.grace')} hint={t('settings.graceHint')}>
+          <BlurField className={css.field} value={String(settings.residencyGraceMs / 1000)} label={t('settings.grace')} disabled={disabled}
+            invalid={t('settings.invalidSeconds')}
             commit={(seconds) => {
-              const parsed = Number(seconds)
-              if (Number.isFinite(parsed) && parsed >= 0) set('residencyGraceMs', Math.round(parsed * 1000))
+              const ms = retentionMs(seconds)
+              return ms === undefined ? undefined : set('residencyGraceMs', ms)
             }} />
         </Row>
       </Group>
       <MigrationSettings />
+      </>}
       {error !== undefined && <p className={`${css.status} ${css.error}`} role="alert">{error}</p>}
     </section>
   )

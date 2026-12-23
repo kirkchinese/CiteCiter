@@ -11,6 +11,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { TOPIC_TAB_KIND, topicAddress } from '../shared/addresses.ts'
 import type { PrepareResult, TopicSummary } from '../shared/protocol.ts'
 import type { TopicDraftRequest, TopicDraftResult } from './host-seams.ts'
+import { withoutFollowUps } from './follow-ups.ts'
 import { createDraftIndex, draftMarker, reusableTopic, type DraftIndex, type DraftMarker } from './drafts.ts'
 import { askRoute, attributedQuote, readPresets, type CiterPreset } from './model.ts'
 import { createWorkspaces } from './workspace.ts'
@@ -122,6 +123,13 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
   const failed = (error: unknown): void => { notify(t('notice.actionFailed', { message: failureText(error) })) }
 
   const workspace = createWorkspaces(ctx)
+  // Serialise the entire handoff per source. In particular the next pin must not abort a pending insert.
+  const handoffs = new Map<string, Promise<void>>()
+  const enqueue = (sourceId: string, action: () => Promise<void>): Promise<void> => {
+    const pending = (handoffs.get(sourceId) ?? Promise.resolve()).then(action).catch(failed)
+    handoffs.set(sourceId, pending)
+    return pending.finally(() => { if (handoffs.get(sourceId) === pending) handoffs.delete(sourceId) })
+  }
   const rowOf = (sourceId: string, topicId: string): TopicSummary | undefined =>
     catalog.get(sourceId).getSnapshot().topics.topics.find(row => row.topicId === topicId)
   const observeDraft: CiterController['observeDraft'] = (sourceId, topicId, marker, edited) => {
@@ -150,13 +158,16 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
   }
 
   const draft: CiterController['draft'] = async (request) => {
-    const quoted = request.quote.trim() !== ''
+    // Feature-owned drafts, especially reader receipts, must remain byte-for-byte identical. Generated answer
+    // fences are removed at the Ask, Explain and Send-back boundaries before reaching this generic insertion.
+    const quote = request.quote
+    const quoted = quote.trim() !== ''
     const prompt = request.prompt?.trim() ?? ''
     if (!quoted && prompt === '') return { ok: false, reason: 'refused' }
     const binding = await bindTopic(request.sourceId, request.topicId)
     if (binding === undefined) return { ok: false, reason: 'unavailable' }
     const input = ctx.conversation.input.for(binding.ctx)
-    if (quoted && !input.insertQuote(request.quote, request.summary)) return { ok: false, reason: 'refused' }
+    if (quoted && !input.insertQuote(quote, request.summary)) return { ok: false, reason: 'refused' }
     if (request.references !== undefined && request.references.length > 0) {
       input.addReferences(request.references.map(({ appearance, ...rest }) => appearance === undefined ? rest : { ...rest, appearance }))
     }
@@ -168,9 +179,9 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
 
   const prepare = async (input: Parameters<Context['remote']['citeciter']['prepare']>[0]): Promise<PrepareResult | undefined> => {
     try {
-      const reuse = input.target === 'new'
+      const reuse = input.target === 'new' && input.evidence === undefined
         ? reusableTopic(catalog.get(input.sourceId).getSnapshot().topics.topics, drafts.state.getSnapshot()) : undefined
-      let target = input.target
+      let blankCandidate: string | undefined
       if (reuse !== undefined) {
         // Shared hints cannot authorize a write. Check the actual, retained native editor before using the row.
         const binding = await bindTopic(input.sourceId, reuse)
@@ -178,9 +189,9 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
         const marker = draftMarker(ctx.conversation.input.for(binding.ctx).state.getSnapshot())
         const row = rowOf(input.sourceId, reuse)
         if (marker !== null) observeDraft(input.sourceId, reuse, marker)
-        else if (row && reusableTopic([row], drafts.state.getSnapshot()) === reuse) target = { topicId: reuse }
+        else if (row && reusableTopic([row], drafts.state.getSnapshot()) === reuse) blankCandidate = reuse
       }
-      const result = await ctx.remote.citeciter.prepare({ ...input, target })
+      const result = await ctx.remote.citeciter.prepare(blankCandidate ? { ...input, blankCandidate } : input)
       if (result.ok) return result.value
       notify(t('notice.prepareFailed', { message: result.error.message }))
     } catch (error: unknown) {
@@ -225,15 +236,18 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
     },
     draft,
     async ask(request) {
-      const route = askRoute(request.origin, request.fresh === true)
+      const text = withoutFollowUps(request.text)
+      if (!text.trim()) return notify(t('notice.noReply'))
+      const route = askRoute(request.origin, request.fresh === true || (!request.origin.topic && config.askTarget?.get() === 'new'))
       if (route === undefined) {
         notify(t('notice.noSource'))
         return
       }
+      return enqueue(route.sourceId, async () => {
       const prepared = await prepare({
         sourceId: route.sourceId,
         target: route.target,
-        evidence: { kind: 'chat', text: request.text, ...request.messageId === undefined ? {} : { messageId: request.messageId } },
+        evidence: { kind: 'chat', text, ...request.messageId === undefined ? {} : { messageId: request.messageId } },
       })
       if (prepared === undefined) return
       const { topicId } = prepared
@@ -241,7 +255,7 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
       if (preset?.delivery === 'send') {
         workspace.show(route.sourceId, topicId)
         try {
-          const result = await ctx.remote.citeciter.deliver({ topicId, preset: preset.id, text: request.text })
+          const result = await ctx.remote.citeciter.deliver({ topicId, preset: preset.id, text })
           if (!result.ok) failed(result.error)
           else if (!result.value.accepted) notify(t('notice.deliverRefused'))
         } catch (error: unknown) {
@@ -250,17 +264,22 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
         return
       }
       // The Host may return the quote it resolved in the source; the chat quote stays the exact selection otherwise.
-      const outcome = await draft({ sourceId: route.sourceId, topicId, quote: prepared.draft?.quote ?? request.text, prompt: preset?.prompt })
+      const outcome = await draft({ sourceId: route.sourceId, topicId, quote: prepared.draft?.quote ?? text, prompt: preset?.prompt })
       if (!outcome.ok) notify(t(outcome.reason === 'refused' ? 'notice.refused' : 'notice.unavailable'))
+      })
     },
     async openActive(sourceId, fresh) {
-      const prepared = await prepare({ sourceId, target: fresh ? 'new' : 'active' })
+      return enqueue(sourceId, async () => {
+      const prepared = await prepare({ sourceId, target: fresh || config.askTarget?.get() === 'new' ? 'new' : 'active' })
       if (prepared === undefined) return
       const binding = await bindTopic(sourceId, prepared.topicId)
       if (binding === undefined) notify(t('notice.unavailable'))
       else ctx.conversation.input.for(binding.ctx).focus()
+      })
     },
     async sendBack(topicId, text) {
+      const clean = withoutFollowUps(text)
+      if (!clean.trim()) return notify(t('notice.noReply'))
       const session = ctx.sessions.list.getSnapshot().byId[topicId as SessionId]
       const sourceId = session?.parentId
       if (sourceId === undefined) {
@@ -276,7 +295,7 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
       const input = ctx.conversation.input.for(binding.ctx)
       const row = rowOf(sourceId, topicId)
       const title = row?.title.trim() || session?.title?.trim() || t('topic.untitled')
-      const ok = input.insertQuote(attributedQuote(title, text, new Date()))
+      const ok = input.insertQuote(attributedQuote(title, clean, new Date()))
       if (held !== undefined) {
         if (ok) releaseWhenShared(ctx, held)
         else held.release()

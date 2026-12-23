@@ -49,6 +49,7 @@
 }
 
 .switcher,
+.usage,
 .match,
 .suggestions button,
 button.source {
@@ -97,6 +98,7 @@ button.source {
 }
 
 .caption { margin: 2px 4px 2px 38px; }
+.usage { color: var(--dsw-alias-label-secondary); text-decoration: underline; text-underline-offset: 2px; }
 .activity { flex-wrap: wrap; }
 .caption > * + *::before,
 .activity > * + *::before {

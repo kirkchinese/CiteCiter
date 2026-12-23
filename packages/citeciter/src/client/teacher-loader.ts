@@ -1,5 +1,4 @@
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import { readSettings } from './model.ts'
 
 /** Only the first opt-in fetches the teacher chunk. Its own dock watches subsequent on/off changes. */
 export function onTeacherEnabled<T>(settings: ObservableSnapshot<{ status: string; value?: unknown }>, fallback: () => boolean,
@@ -8,7 +7,7 @@ export function onTeacherEnabled<T>(settings: ObservableSnapshot<{ status: strin
   let disposed = false
   const enabled = (): boolean => {
     const form = settings.getSnapshot()
-    return form.status === 'ready' ? readSettings(form.value).teacherMarkers : fallback()
+    return form.status === 'ready' ? (form.value as { teacherMarkers?: unknown } | null)?.teacherMarkers === true : fallback()
   }
   const check = (): void => {
     if (disposed || loading || !enabled()) return

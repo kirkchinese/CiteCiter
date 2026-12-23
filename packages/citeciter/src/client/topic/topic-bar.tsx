@@ -8,13 +8,18 @@ import type { TopicListSnapshot } from '../topic-feed.ts'
 import mascot from '../../../assets/citeciter-mascot.png'
 import { elapsedTime, matchingTopics, relativeAge } from './presentation.ts'
 import { Button, IconButton, Tooltip, type Portal } from '../ui/controls.tsx'
-import { BoardIcon, ChevronDownIcon, ExplainIcon, PlusIcon } from '../ui/icons.tsx'
+import { BoardIcon, BookIcon, ChevronDownIcon, ExplainIcon, PlusIcon } from '../ui/icons.tsx'
 import { BackIcon, CheckIcon, InsertIcon, QuizIcon, SearchIcon } from './icons.tsx'
 import { Activity, RunState, TopicFilter, turnsLabel } from './filter.tsx'
 import css from './topic.module.css'
 
 /** Snapshot and source-scoped callbacks carried across the Topic's SessionProvider. */
 export interface TopicView {
+  readonly hasAnswer: boolean
+  openLibrary(): void
+  readonly followUps: boolean
+  readonly context: boolean
+  readonly toggleContext: (() => void) | undefined
   readonly title: string
   readonly topicId: string
   readonly source: string
@@ -102,7 +107,9 @@ function Facts({ view, tokens, blank }: { view: TopicView; tokens: number; blank
     {turns > 0 && <><span className={css.turns}>{turnsLabel(turns, t)}</span>
       <span className={css.duration}>{t('topic.duration', { time: elapsedTime(row.createdAt, row.updatedAt) })}</span></>}
     <RunState row={row} t={t} />
-    {tokens > 0 && <span className={css.tokens}>{t('topic.usage', { count: tokens.toLocaleString() })}</span>}
+    {tokens > 0 && (view.toggleContext && !blank
+      ? <button type="button" className={css.usage} onClick={view.toggleContext} title={t(view.context ? 'topic.chat' : 'topic.context')}>{t('topic.usage', { count: tokens.toLocaleString() })}</button>
+      : <span className={css.tokens}>{t('topic.usage', { count: tokens.toLocaleString() })}</span>)}
     {jump !== undefined ? <button type="button" className={css.source} onClick={jump}><span>{origin}</span> ↗</button>
       : !blank && <span className={css.source}>{origin}</span>}
   </div>
@@ -114,7 +121,8 @@ export function TopicBar({ view, tokens, blank }: { view: TopicView; tokens: num
   const hasBoard = (row?.lecture?.beats ?? 0) > 0
   return <header ref={bar} className={css.header} data-citeciter-bar="">
     <div className={css.bar}>
-      <IconButton icon={<BackIcon />} portal={portal} label={t('topic.back')} onClick={view.back} />
+      {view.context ? <Button size="sm" icon={<BackIcon />} onClick={view.toggleContext}>{t('topic.chat')}</Button>
+        : <IconButton icon={<BackIcon />} portal={portal} label={t('topic.back')} onClick={view.back} />}
       <Switcher view={view} />
       <div className={css.actions}>
         {hasBoard && <Tooltip portal={portal} label={t('menu.board')}>
@@ -140,9 +148,13 @@ export function Starters({ view }: { view: TopicView }) {
       <h3>{t('topic.purpose')}</h3>
       <p>{t('topic.source', { title: view.source })}</p>
       <div className={css.suggestions}>
-        {starters.map(([key, Icon]) => <button type="button" key={key} onClick={() => { view.starter(t(`topic.prompt.${key}`)) }}>
+        {view.hasAnswer ? starters.map(([key, Icon]) => <button type="button" key={key} onClick={() => { view.starter(t(`topic.prompt.${key}`)) }}>
           <Icon /><span>{t(`topic.starter.${key}`)}</span><InsertIcon />
-        </button>)}
+        </button>) : <>
+          <button type="button" onClick={() => view.starter(t('starter.projectDraft'))}><ExplainIcon /><span>{t('starter.project')}</span><InsertIcon /></button>
+          <button type="button" onClick={() => view.starter(t('starter.conceptDraft'))}><BoardIcon /><span>{t('starter.concept')}</span><InsertIcon /></button>
+          <button type="button" onClick={view.openLibrary}><BookIcon /><span>{t('starter.library')}</span></button>
+        </>}
       </div>
     </div>
   </div>

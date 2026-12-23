@@ -5,6 +5,8 @@
  */
 import { useId, useMemo, useRef, type MouseEvent, type ReactNode } from 'react'
 import type { SourceLinks } from './source-links.ts'
+import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import { entryEnabled } from '../entries.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -14,7 +16,7 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-cli
 import type { AskOrigin, AskRequest } from '../controller.ts'
 import { isTopicSession, replyText, type CiterPreset } from '../model.ts'
 import { preloadWorkspace } from '../tabs.tsx'
-import { IconButton } from '../ui/controls.tsx'
+import { IconButton } from '../ui/buttons.tsx'
 import { BookIcon, ChevronDownIcon, CiterIcon, ExplainIcon, SendBackIcon } from '../ui/icons.tsx'
 import css from './actions.module.css'
 
@@ -31,6 +33,7 @@ export interface AskMenuRequest {
 
 /** Verbs injected into the selection and reply entries. */
 export interface EntryInjected {
+  readonly hooks: { entries: ObservableSnapshot<unknown> }
   readonly registerAnchor: SourceLinks['register']
   ask(request: AskRequest): void
   openAskMenu(request: AskMenuRequest, point: { readonly x: number; readonly y: number }, opener: string): void
@@ -71,7 +74,8 @@ export function AskAction(props: AskActionProps) {
   const { readText, clearSelection, dismiss, ask, openAskMenu, t } = props
   const facts = useSessionFacts(props)
   const opener = useId()
-  if (!facts.visible) return null
+  const enabled = props.useEntries(value => entryEnabled(value, 'selection'))
+  if (!facts.visible || !enabled) return null
   const read = (): string | undefined => {
     const text = readText()
     if (text === null || text.trim() === '') {
@@ -181,6 +185,7 @@ export function ReplyAction(props: ReplyActionProps) {
   // The node store is a stable live reader: selecting it never re-renders, and the click reads the reply.
   const nodes = useChat(snapshot => snapshot.nodes)
   const portal = useDocumentPortal()
+  const enabled = props.useEntries(value => entryEnabled(value, 'reply'))
   if (!facts.visible) return null
   const text = (): string | undefined => {
     const found = replyText(nodes.values(), messageId)
@@ -197,17 +202,18 @@ export function ReplyAction(props: ReplyActionProps) {
   }
   return (
     <SourceAnchor sessionId={props.sessionId} messageId={messageId} registerAnchor={props.registerAnchor} t={t}>
-      <IconButton look="message" label={t('explain.action')} icon={<ExplainIcon />} portal={portal} tooltipSide="top"
+      {enabled && <IconButton look="message" label={t('explain.action')} icon={<ExplainIcon />} portal={portal} tooltipSide="top"
         onPointerEnter={preloadWorkspace} onFocus={preloadWorkspace} onClick={() => {
         const found = text()
         if (found !== undefined) ask({ origin: facts.origin, text: found, messageId, preset: explainPreset() })
-      }} />
+      }} />}
     </SourceAnchor>
   )
 }
 
 /** Verb of the header button. */
 export interface HeaderInjected {
+  readonly hooks: EntryInjected['hooks']
   openHome(sourceId: string): void
 }
 
@@ -219,17 +225,19 @@ export type HeaderButtonProps = PropsRuntime<'conversation.session.header.utilit
  * @param props - Session hooks and the injected verb.
  * @returns a toolbar icon button, hidden in subagent Sessions and Topics.
  */
-export function HeaderButton({ sessionId, useSession, useSessions, useDocumentPortal, openHome, t }: HeaderButtonProps) {
+export function HeaderButton({ sessionId, useSession, useSessions, useEntries, useDocumentPortal, openHome, t }: HeaderButtonProps) {
   const subagent = useSession(session => session.subagent !== null)
   const topic = useSessions(state => isTopicSession(state.byId[sessionId]))
   const portal = useDocumentPortal()
-  if (subagent || topic) return null
+  const enabled = useEntries(value => entryEnabled(value, 'header'))
+  if (subagent || topic || !enabled) return null
   return <IconButton label={t('header.open')} icon={<CiterIcon />} portal={portal} onPointerEnter={preloadWorkspace}
     onFocus={preloadWorkspace} onClick={() => { openHome(sessionId) }} />
 }
 
 /** Verbs of the document preview action. */
 export interface DocumentActionInjected {
+  readonly hooks: EntryInjected['hooks']
   canRead(path: string): boolean
   openWorkspace(sourceId: string, path: string): void
 }
@@ -242,8 +250,9 @@ export type ReadActionProps = PropsRuntime<'sidebar.right.tab.document.actions'>
  * @param props - the previewed file's path and the injected reader verbs.
  * @returns a toolbar icon button, or nothing.
  */
-export function ReadAction({ absolutePath, sessionId, useDocumentPortal, canRead, openWorkspace, t }: ReadActionProps) {
+export function ReadAction({ absolutePath, sessionId, useDocumentPortal, useEntries, canRead, openWorkspace, t }: ReadActionProps) {
   const portal = useDocumentPortal()
-  if (!canRead(absolutePath)) return null
+  const enabled = useEntries(value => entryEnabled(value, 'file'))
+  if (!enabled || !canRead(absolutePath)) return null
   return <IconButton label={t('reader.open')} icon={<BookIcon />} portal={portal} onClick={() => { openWorkspace(sessionId, absolutePath) }} />
 }

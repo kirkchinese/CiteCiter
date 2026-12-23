@@ -8,7 +8,7 @@ import type { TeacherFrame, TeacherMarker } from '../../shared/teacher.ts'
 import type { SyncedFields } from '../controller.ts'
 import type { CiterClientHost } from '../host-seams.ts'
 import { teacherEn, teacherZh } from './locale.ts'
-import { readSettings } from '../model.ts'
+import { readSettings } from '../settings/values.ts'
 import { Button, Dialog } from '../ui/controls.tsx'
 import css from './teacher.module.css'
 

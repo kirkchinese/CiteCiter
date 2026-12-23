@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  askRoute, DEFAULT_SETTINGS, isTopicSession, nextPresetId, readPreset, readPresets, readSettings, replyText,
+  askRoute, isTopicSession, readPreset, readPresets, replyText,
   attributedQuote, messageAt, topicStatus,
 } from '../src/client/model.ts'
+import { DEFAULT_SETTINGS, nextPresetId, readSettings } from '../src/client/settings/values.ts'
 import { elapsedTime, matchingTopics, relativeAge, totalTokens } from '../src/client/topic/presentation.ts'
 import type { TopicSummary } from '../src/shared/protocol.ts'
 

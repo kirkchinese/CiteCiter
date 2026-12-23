@@ -9,6 +9,7 @@ import type { workspaceStore } from '../tabs.tsx'
 import HomePage from './home-page.tsx'
 
 export { TopicTab, TopicConversation } from '../topic/topic-tab.tsx'
+export { FollowUps } from '../topic/follow-ups.tsx'
 export { TopicDialogBody } from './topic-dialog.tsx'
 
 /** A request, from a row menu, to rename one Topic inline; `seq` repeats a request for the same Topic. */
@@ -23,7 +24,6 @@ export interface HomeTabInjected extends TopicTabInjected {
     readonly selection: ObservableSnapshot<string | undefined>
     readonly renameRequest: ObservableSnapshot<RenameRequest | null>
   }
-  openLibrary(): void
   retryDeletion(topicId: string): Promise<boolean>
   restoreTopic(topicId: string): void
   rename(topicId: string, title: string): Promise<boolean>
