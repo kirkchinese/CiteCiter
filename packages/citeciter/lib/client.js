@@ -1624,6 +1624,13 @@ function Tooltip({ label, portal: Portal, side = "bottom", children }) {
 		setPlace(void 0);
 	};
 	(0, react.useEffect)(() => cancel, []);
+	const keepInside = (bubble) => {
+		if (bubble === null) return;
+		bubble.style.marginLeft = "";
+		const rect = bubble.getBoundingClientRect();
+		const shift = Math.min(0, window.innerWidth - 8 - rect.right) || Math.max(0, 8 - rect.left);
+		if (shift !== 0) bubble.style.marginLeft = `${shift}px`;
+	};
 	const own = children.props;
 	const anchorRef = (element) => {
 		anchor.current = element;
@@ -1659,6 +1666,7 @@ function Tooltip({ label, portal: Portal, side = "bottom", children }) {
 		}
 	});
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [anchorElement, place !== void 0 && label !== "" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Portal, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+		ref: keepInside,
 		id,
 		role: "tooltip",
 		className: buttons_module_css_default.tooltip,
@@ -4858,6 +4866,10 @@ const set = zod.z.strictObject({
 		"stopped",
 		"failed"
 	]),
+	reason: zod.z.enum(["budget", "files"]).optional(),
+	limit: count$1.optional(),
+	folder: zod.z.string().max(4096).optional(),
+	searched: zod.z.array(zod.z.string().max(4096)).max(40).optional(),
 	notes: zod.z.array(note).max(2e3),
 	pairs: zod.z.array(pair).max(400)
 });
@@ -4867,7 +4879,10 @@ const paperRecordSchema = zod.z.strictObject({
 	documentId: set.shape.documentId,
 	revision: set.shape.revision,
 	pages: set.shape.pages,
-	selectedPages: set.shape.selectedPages
+	selectedPages: set.shape.selectedPages,
+	estimatedTokens: count$1.optional(),
+	limit: count$1.optional(),
+	folder: set.shape.folder
 });
 const PAPER_SCHEMAS = {
 	PaperFollow: zod.z.strictObject({
@@ -4921,7 +4936,8 @@ const PAPER_SCHEMAS = {
 			"no-text",
 			"model-unavailable",
 			"failed",
-			"too-many"
+			"too-many",
+			"workspace-unavailable"
 		])
 	})]),
 	PaperFolders: zod.z.strictObject({ sourceId: require_ids.sessionIdSchema }),
@@ -4938,6 +4954,7 @@ const PAPER_SCHEMAS = {
 	}),
 	PaperEstimated: zod.z.strictObject({
 		tokens: count$1,
+		limit: count$1,
 		pagesWithoutText: count$1,
 		model: zod.z.strictObject({
 			provider: zod.z.string(),

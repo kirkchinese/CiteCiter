@@ -22860,7 +22860,13 @@ var NoteSaves = class {
 				...last?.destination === receipt && { earlier: last.date }
 			};
 		} catch (error) {
-			return request.aborted ? expired : refusal(error);
+			if (request.aborted) return expired;
+			const result = refusal(error);
+			if (result.refused === "failed") {
+				const cause = error instanceof Error && ["Unknown Topic", "Topic is no longer resident"].includes(error.message) ? error.message : error instanceof Error ? error.constructor.name : "unknown error";
+				this.#options.warn(`Could not prepare note for ${topicId}: ${cause}`);
+			}
+			return result;
 		} finally {
 			if (!pending.ready) cancel.abort();
 		}
@@ -23027,9 +23033,9 @@ function withNotes(Base) {
 						try {
 							const topic = this.topicHost.topic(topicId);
 							const lecture = this.board.lecture(topicId);
-							if (!topic || !lecture) throw new Error("Unknown Topic");
+							if (!topic || !lecture && !this.topicHost.paperTopic(topicId)) throw new Error("Unknown Topic");
 							const source = this.ctx.sessions.get(SessionId(topic.sourceId));
-							const { scenes } = await lecture.committedState();
+							const scenes = lecture ? (await lecture.committedState()).scenes : [];
 							const material = topic.code ? await this.topicHost.codeMaterial(topicId) : void 0;
 							const pending = scenes.length ? (await this.profiles.pending(topicId)).text : "";
 							const conversation = await fold.read(topicId, scenes, pending, language, (id) => this.readerEvidence.answer(topicId, id), signal);
@@ -23090,6 +23096,7 @@ function withNotes(Base) {
 //#endregion
 //#region .build/host/host/paper/notes.js
 const MAX_RUN_PAGES = 40;
+const usageLimit = (estimate) => Math.max(6e4, 3 * estimate);
 const pageNumber = z.int().positive();
 const passage = z.strictObject({
 	lines: z.array(pageNumber).min(1).max(32),
@@ -23145,7 +23152,7 @@ function pageBody(page) {
 }
 /** Token estimate includes all prior messages on each new model step, including cached input.
 * Three read calls per batch, then note calls pipelined with the next reads, then a closing sentence. */
-function estimateTokens(pages, visual) {
+function estimateTokens(pages, visual, code) {
 	if (!pages.length) return 0;
 	let history = 2650, total = 0, previous = 0, dense = 0, fragmented = 0;
 	for (let i = 0; i < pages.length; i += 3) {
@@ -23165,7 +23172,8 @@ function estimateTokens(pages, visual) {
 	}
 	const final = history + previous * 455;
 	const retry = Math.min(1, 4 / pages.length) + (visual ? 2.5 : 5) * dense / pages.length + (!visual && fragmented > pages.length / 2 ? 1 : 0);
-	const accumulated = total + history + previous * 400 + final * (1 + retry) + 50;
+	const overhead = code ? 26e3 + 4200 * Math.max(pages.length, code.selections) : final * retry;
+	const accumulated = total + history + previous * 400 + final + overhead + 50;
 	const longText = !visual && pages.length > 5 ? Math.min(.25, (pages.length - 5) * .025) : 0;
 	return Math.ceil(accumulated * (1 + longText) / 100) * 100;
 }
@@ -24694,7 +24702,8 @@ async function readerImage(ctx, topic, views, book, requested, box, detail, ledg
 	ledger.pixels -= width * height;
 	return { attachment };
 }
-function install(ctx, topic, views, evidence) {
+const marking = "Unavailable while marking or comparing a paper. Use only paper_page for the document; it already includes the page image when available. Do not retry.";
+function install(ctx, topic, views, evidence, run) {
 	const cursors = /* @__PURE__ */ new Map();
 	const { topicId } = topic;
 	async function image(book, receipt, ledger, input, links, signal) {
@@ -24879,7 +24888,7 @@ function install(ctx, topic, views, evidence) {
 		const declaration = declarations[name];
 		ctx.tools.register(defineTool({
 			name,
-			description: declaration.description,
+			description: run ? `${marking} For later questions: ${declaration.description}` : declaration.description,
 			host: "independent",
 			parameters: {
 				doc: {
@@ -24894,6 +24903,10 @@ function install(ctx, topic, views, evidence) {
 				const ledger = evidence.ledger(topicId);
 				if (!ledger?.active || exec.agent?.session.id !== topicId) return JSON.stringify({
 					text: "{\"error\":\"DENIED\"}",
+					links: []
+				});
+				if (run?.active) return JSON.stringify({
+					text: marking,
 					links: []
 				});
 				const { doc, ...input } = args;
@@ -24911,14 +24924,14 @@ function install(ctx, topic, views, evidence) {
 	}
 }
 /** Only this Topic's agent receives the tools and the submission-bound evidence fold. */
-function readerFeature(views, evidence) {
+function readerFeature(views, evidence, paperRun) {
 	return {
 		name: "reader",
 		tools: names,
 		prompt: instructions,
 		evidence: evidence.provider,
 		fold: evidence.fold,
-		setup: (ctx, topic) => install(ctx, topic, views, evidence)
+		setup: (ctx, topic) => install(ctx, topic, views, evidence, paperRun?.(topic.topicId))
 	};
 }
 
@@ -24945,6 +24958,8 @@ function blank(topicId, paper) {
 		documentId: paper.documentId,
 		revision: paper.revision,
 		createdAt: Date.now(),
+		...paper.limit && { limit: paper.limit },
+		...paper.folder && { folder: paper.folder },
 		pages: paper.pages,
 		...paper.selectedPages && { selectedPages: paper.selectedPages },
 		done: [],
@@ -24986,7 +25001,7 @@ var PaperSets = class {
 		});
 	}
 	/** Only successfully committed tool results enter a set. Replaying a log is idempotent by page. */
-	apply(topicId, updates, state) {
+	apply(topicId, updates, state, reason, searched) {
 		return this.#serial.run(async () => {
 			const record = this.#host.paperTopic(topicId);
 			if (!record) return;
@@ -25013,7 +25028,12 @@ var PaperSets = class {
 				});
 			}
 			const prior = set.state;
-			if (state && set.state === "writing") set.state = state === "ready" && set.done.length !== pageNumbers(record).length ? "failed" : state;
+			if (state && set.state === "writing") {
+				const empty = record.kind === "code" && !set.pairs.length;
+				set.state = state === "ready" && !empty && set.done.length !== pageNumbers(record).length ? "failed" : state;
+				if (reason) set.reason = reason;
+				if (empty && state === "ready" && searched) set.searched = await searched().catch((_unavailable) => []);
+			}
 			if (completed === set.done.length && prior === set.state) return;
 			set.done.sort((a, b) => a - b);
 			if (!this.#host.paperTopic(topicId)) return;
@@ -25956,7 +25976,10 @@ const options = z.strictObject({
 	folder: path.optional(),
 	selections: z.array(AnchorSchema).max(12)
 });
-const label = z.string().trim().min(1).max(40);
+function shortLabel(text) {
+	return text.length <= 40 ? text : text.slice(0, boundary(text, 39) ? 39 : 38) + "…";
+}
+const label = z.string().trim().min(1).transform(shortLabel);
 const specimen = z.strictObject({
 	path,
 	from: pageNumber,
@@ -26059,9 +26082,9 @@ var FileEvidence = class {
 		return [...result];
 	}
 };
-async function block(root, input, partCount, signal, highlight) {
+async function block(root, input, index, signal, highlight) {
 	const { path, from, to, marks } = input;
-	if (from > to || to - from >= 120 || marks.some((m) => m.line < from || m.line > to || m.part !== void 0 && m.part >= partCount)) throw new Error("Invalid file range or line mark");
+	if (from > to || to - from >= 120 || marks.some((m) => m.line < from || m.line > to)) throw new Error("Invalid file range or line mark");
 	const { text } = await localText(root, path, signal);
 	if (text === void 0) throw new Error("File unavailable or protected");
 	const lines = splitLines(text);
@@ -26079,7 +26102,48 @@ async function block(root, input, partCount, signal, highlight) {
 		path,
 		lang,
 		rows,
-		marks
+		marks: marks.map(({ line, label, part }) => {
+			const number = part === void 0 ? void 0 : index.get(part);
+			return {
+				line,
+				label,
+				...number !== void 0 && { part: number }
+			};
+		})
+	};
+}
+/** Sub-phrases are optional decoration. Only locations inside the already verified quote
+* can be colored. An unresolved phrase never invalidates the actual passage or code. */
+function locateParts(edition, page, rows, p, place) {
+	const parts = [], index = /* @__PURE__ */ new Map();
+	if (!place || place.certainty !== "text") return {
+		parts,
+		index
+	};
+	for (const [i, part] of p.parts.entries()) try {
+		const found = locatePassage(edition, page, rows, part.lines, part.quote);
+		const boxes = found.anchor.parts.flatMap((a) => a.kind === "page" ? a.boxes : []);
+		if (found.estimated || !boxes.length || boxes.length > 8 || !found.anchor.parts.every((a) => a.quote && place.anchor.parts.some((b) => b.kind === "page" && b.page === page.page && b.quote && b.quote.start <= a.quote.start && b.quote.end >= a.quote.end))) continue;
+		index.set(i, parts.length);
+		parts.push({
+			label: part.label,
+			boxes
+		});
+	} catch (_unmatchedPhrase) {}
+	const used = p.code.flatMap((b) => b.marks.flatMap((m) => m.part === void 0 ? [] : [m.part]));
+	if (!parts.length && (p.parts.length || used.length && used.every((i) => i === 0))) {
+		const boxes = place.anchor.parts.flatMap((a) => a.kind === "page" && a.page === page.page && a.quote ? a.boxes : []);
+		if (boxes.length && boxes.length <= 8) {
+			parts.push({
+				label: shortLabel(p.title),
+				boxes
+			});
+			for (const i of used) if (i < Math.max(1, p.parts.length)) index.set(i, 0);
+		}
+	}
+	return {
+		parts,
+		index
 	};
 }
 async function checkPairs(root, context, files, edition, page, rows, raw, signal, highlight, adjacent) {
@@ -26088,9 +26152,10 @@ async function checkPairs(root, context, files, edition, page, rows, raw, signal
 	for (const [index, item] of raw.entries()) {
 		const parsed = pair.safeParse(item);
 		if (!parsed.success) {
+			const pathError = parsed.error.issues.every((issue) => issue.path[0] === "code" && issue.path[2] === "path");
 			refused.push({
 				index,
-				reason: "Invalid pair fields"
+				reason: pathError ? "File unavailable or protected" : "Invalid pair fields"
 			});
 			continue;
 		}
@@ -26115,17 +26180,9 @@ async function checkPairs(root, context, files, edition, page, rows, raw, signal
 				searched ??= await files.verified(root, signal);
 				if (!searched.length || p.code.length) throw new Error("Read or search files before reporting missing");
 			} else if (!p.code.length) throw new Error("Name a real file and its lines");
-			const parts = p.parts.map((part) => {
-				const found = locatePassage(edition, page, rows, part.lines, part.quote);
-				const boxes = found.anchor.parts.flatMap((a) => a.kind === "page" ? a.boxes : []);
-				const covered = found.anchor.parts.every((a) => a.quote && place?.anchor.parts.some((b) => b.quote && b.quote.start <= a.quote.start && b.quote.end >= a.quote.end));
-				return {
-					label: part.label,
-					boxes: covered && !found.estimated && boxes.length <= 8 ? boxes : []
-				};
-			});
+			const { parts, index: partIndex } = locateParts(edition, page, rows, p, place);
 			const code = [];
-			for (const spec of p.code) code.push(await block(root, spec, parts.length, signal, highlight));
+			for (const spec of p.code) code.push(await block(root, spec, partIndex, signal, highlight));
 			const value = paperSetSchema.shape.pairs.element.parse({
 				id: randomUUID(),
 				page: page.page,
@@ -26170,6 +26227,11 @@ const PAPER_PROMPT = [
 	"Take numbers, signs, exponents and fractions from the picture when available. Letter and number mappings may be wrong. Write about the paper, never about lines, pictures or how you read them. Do not tell the reader to check numbers; the card does that.",
 	"Only retry a page when retryRead is true. After any accepted note that page is complete, even if a sibling was refused. When all pages are done, reply with one sentence. Answer later questions normally, using the prior evidence."
 ].join("\n");
+const rejected = z.strictObject({
+	kind: z.literal("paper-files"),
+	page: pageNumber,
+	lastAttempt: z.boolean()
+});
 const output = {
 	schema: { type: "string" },
 	render(_args, value) {
@@ -26205,6 +26267,11 @@ var PaperRun = class {
 	#done = /* @__PURE__ */ new Set();
 	#files = new FileEvidence();
 	#code;
+	#cwd;
+	#usage = 0;
+	#reason;
+	#fileFailures = /* @__PURE__ */ new Set();
+	#hasPairs = false;
 	#stop = new AbortController();
 	#notice = false;
 	#active = false;
@@ -26216,6 +26283,12 @@ var PaperRun = class {
 	get active() {
 		return this.#active && !this.#finished && !this.#stop.signal.aborted;
 	}
+	get reason() {
+		return this.#reason;
+	}
+	async searched() {
+		return this.#cwd ? this.#files.verified(this.#cwd, AbortSignal.timeout(2e3)) : [];
+	}
 	stop() {
 		this.#stop.abort();
 		this.#active = false;
@@ -26223,28 +26296,57 @@ var PaperRun = class {
 	}
 	/** Only logged notices authorize reads. Only logged successful calls change the persisted view. */
 	fold(event) {
-		if (this.record.kind === "code" && !this.#finished) this.#files.fold(event);
-		if (event.type === "turn/start" && !this.#finished) this.#active = true;
+		if (this.#finished) return;
+		if (this.record.kind === "code") this.#files.fold(event);
+		if (event.type === "turn/start") this.#active = true;
 		if (event.type === "user/message" && event.data.source.kind === "citeciter-paper" && event.data.source.requestId === this.record.requestId) this.#notice = true;
+		if (event.type === "assistant/message" && this.active && this.#notice && this.record.limit !== void 0) {
+			const tokens = event.data.usage?.totalTokens;
+			if (tokens !== void 0 && Number.isSafeInteger(tokens) && tokens > 0) this.#usage += tokens;
+			if (this.#usage > this.record.limit) {
+				this.#reason = "budget";
+				this.stop();
+				return "stopped";
+			}
+		}
 		if (event.type === "tool/call" && (event.data.name === "paper_note" || event.data.name === "paper_code")) this.#calls.add(event.data.callId);
 		if (event.type === "tool/result" && this.#calls.delete(event.data.message.toolCallId) && !event.data.message.isError) {
+			const failure = rejected.safeParse(event.data.meta);
+			if (failure.success && this.record.kind === "code" && within$1(this.record, failure.data.page)) {
+				const repeated = this.#fileFailures.has(failure.data.page);
+				this.#fileFailures.add(failure.data.page);
+				if (repeated || failure.data.lastAttempt && !this.#hasPairs) {
+					this.#reason = "files";
+					this.stop();
+					return "failed";
+				}
+				return;
+			}
 			const parsed = delta.safeParse(event.data.meta);
 			if (parsed.success && within$1(this.record, parsed.data.page) && !this.#done.has(parsed.data.page)) {
 				this.#done.add(parsed.data.page);
+				if (parsed.data.pairs.length) this.#hasPairs = true;
 				return parsed.data;
 			}
 		}
-		if (event.type === "turn/end" && this.#notice && !this.#finished) {
+		if (event.type === "turn/end" && this.#notice) {
 			this.stop();
 			this.#calls.clear();
 			const reason = event.data.reason.kind;
+			if (reason === "completed" && this.#fileFailures.size && !this.#hasPairs) {
+				this.#reason = "files";
+				return "failed";
+			}
 			return reason === "aborted" || reason === "interrupted" ? "stopped" : reason === "completed" ? "ready" : "failed";
 		}
 	}
 	install(ctx, topic, code) {
 		const { requestId, pages: [first, last] } = this.record;
 		const grant = this.record.selectedPages?.join(", ") ?? `${first} through ${last} inclusive`;
-		if (code) this.#code = code;
+		if (code) {
+			this.#code = code;
+			this.#cwd = topic.sourceCwd;
+		}
 		ctx.on("agent/pre-step", async ({ signal }, next) => {
 			const decision = await next();
 			if (this.#notice || signal.aborted || decision.kind === "reject" || !decision.messages.some((m) => m.source.kind === "user")) return decision;
@@ -26385,7 +26487,17 @@ var PaperRun = class {
 				retryRead: previous.retry,
 				...accepted && refused.length && { status: "Page complete. Do not retry refused notes." }
 			};
-			if (!accepted && refused.length) return JSON.stringify({ body });
+			if (!accepted && refused.length) {
+				const files = action === "code" && refused.every((item) => item.reason === "File unavailable or protected");
+				return JSON.stringify({
+					body,
+					...files && { update: {
+						kind: "paper-files",
+						page,
+						lastAttempt: !previous.retry
+					} }
+				});
+			}
 			return JSON.stringify({
 				body,
 				update: {
@@ -26419,8 +26531,12 @@ var PaperService = class {
 		this.#views = views;
 		this.#sets = new PaperSets(host);
 	}
-	#commit(topicId, updates, state) {
-		this.#sets.apply(topicId, updates, state).catch((error) => {
+	/** Keep this live: a resident paper Topic can receive ordinary questions after its first turn. */
+	readerRun(topicId) {
+		return this.#runs.get(topicId);
+	}
+	#commit(topicId, updates, state, run) {
+		this.#sets.apply(topicId, updates, state, run?.reason, run && (() => run.searched())).catch((error) => {
 			this.#ctx.logger.warn("Cannot update paper marks for %s: %s", topicId, error);
 		});
 	}
@@ -26446,12 +26562,17 @@ var PaperService = class {
 					if (typeof value === "string") state = value;
 					else if (value) updates.push(value);
 				}
-				if (updates.length || state) this.#commit(id, updates, state);
+				if (updates.length || state) this.#commit(id, updates, state, run);
 			},
 			appended: (id, event) => {
-				const value = this.#runs.get(id)?.fold(event);
-				if (typeof value === "string") this.#commit(id, [], value);
-				else if (value) this.#commit(id, [value]);
+				const run = this.#runs.get(id), value = run?.fold(event);
+				if (typeof value === "string") {
+					this.#commit(id, [], value, run);
+					if (run?.reason && event.type !== "turn/end") this.#host.resident(id)?.cancel({
+						kind: "hook",
+						reason: run.reason
+					}, { keepInbox: true });
+				} else if (value) this.#commit(id, [value]);
 			},
 			released: (id) => {
 				this.#runs.get(id)?.stop();
@@ -26473,14 +26594,17 @@ var PaperService = class {
 			view.onClose.signal
 		]));
 	}
-	async folders(sourceId, signal) {
+	/** Use the live scope (which follows workspace changes), not the Session's initial header. */
+	async #workspaceRoot(sourceId, signal) {
 		const id = SessionId(sourceId), session = this.#ctx.sessions.get(id);
-		if (!session || session.header.origin === "side" || session.header.origin === "subagent" || this.#ctx.get("workingDirectory")?.host(session)) return {
-			root: null,
-			folders: []
-		};
-		const scope = await this.#views.workspace?.scopeOf(id, signal);
-		return listFolders(scope?.workspaceRoot, signal);
+		if (!session || session.header.origin === "side" || session.header.origin === "subagent" || this.#ctx.get("workingDirectory")?.host(session)) return void 0;
+		const scope = await this.#views.workspace?.scopeOf(id, signal).catch((_unavailable) => void 0);
+		signal.throwIfAborted();
+		const root = scope?.workspaceRoot;
+		return root && isAbsolute(root) && basename(root) && await stat(root).then((s) => s.isDirectory(), () => false) ? root : void 0;
+	}
+	async folders(sourceId, signal) {
+		return listFolders(await this.#workspaceRoot(sourceId, signal), signal);
 	}
 	/** The wire range is never an authority for a selection. Use the same validated grant for
 	* estimates, the click, all document tools, the notice and completion accounting. */
@@ -26528,10 +26652,12 @@ var PaperService = class {
 			if (!body.lines.length) pagesWithoutText++;
 			text.push(body.lines.join("\n"));
 		}
-		const code = input.kind === "code" ? 12e3 + 4200 * Math.max(text.length, input.selections?.length ?? 0) : 0;
+		const code = input.kind === "code" ? { selections: input.selections?.length ?? 0 } : void 0;
+		const tokens = estimateTokens(text, !!picture, code);
 		return {
 			pagesWithoutText,
-			tokens: estimateTokens(text, !!picture) + code,
+			tokens,
+			limit: usageLimit(tokens),
 			...model && { model: {
 				model: model.model,
 				provider: model.provider
@@ -26570,15 +26696,13 @@ var PaperService = class {
 			view.onClose.signal,
 			view.book.stop.signal
 		]);
-		let readable = false;
-		for (const n of pageNumbers(grant)) {
-			const page = await view.book.read(n, stop);
-			if ("page" in page && pageBody(page).visible.length) {
-				readable = true;
-				break;
-			}
-		}
-		if (!readable) return {
+		const cwd = input.kind === "code" ? await this.#workspaceRoot(input.sourceId, stop) : void 0;
+		if (input.kind === "code" && !cwd) return {
+			accepted: false,
+			reason: "workspace-unavailable"
+		};
+		const estimated = await this.estimate(peer, input, stop);
+		if (estimated.pagesWithoutText === pageNumbers(grant).length) return {
 			accepted: false,
 			reason: "no-text"
 		};
@@ -26587,6 +26711,9 @@ var PaperService = class {
 			kind: input.kind,
 			documentId: edition.documentId,
 			revision: edition.revision,
+			estimatedTokens: estimated.tokens,
+			limit: estimated.limit,
+			...input.folder && { folder: input.folder },
 			...grant
 		};
 		const zh = input.language ? input.language === "zh" : !/^[a-z][a-z .'-]{4,}$/iu.test(edition.title);
@@ -26596,6 +26723,7 @@ var PaperService = class {
 		const message = input.kind === "code" ? zh ? `请把${label}的内容与代码实现对照起来。` : `Compare ${label} with the implementation.` : zh ? `请标出${label}的重点。` : `Mark what matters on ${label}.`;
 		const result = await this.#host.createSpecial({
 			sourceId: input.sourceId,
+			cwd: cwd ?? "",
 			paper,
 			title,
 			message,
@@ -27022,7 +27150,7 @@ function withReader(Base) {
 					}, "citeciter: reader workspace access");
 				});
 				this.ctx.effect(() => () => this.reader.close(), "citeciter: reader resources");
-				this.feature(readerFeature(this.reader, this.readerEvidence));
+				this.feature(readerFeature(this.reader, this.readerEvidence, (id) => this.paper.readerRun(id)));
 				this.ctx.effect(() => () => this.paper.close(), "citeciter: paper resources");
 				this.feature(this.paper.feature);
 			}
@@ -27545,9 +27673,9 @@ const privateKey = /-----BEGIN [^\n]*PRIVATE KEY/iu;
 const redaction = "[protected line]";
 const key = (root, path) => pathKey(resolve(root, path).replaceAll("\\", "/"));
 /** DSH renders content and presentation meta from the returned structured value, not the earlier display text. */
-function protectCodeReads(ctx, topicId, root, material, workspace = root, privateRoots = []) {
-	const outside = `Only files inside this workspace can be read here: ${workspace}`;
-	const base = key(root, workspace), privateDirs = privateRoots.flatMap(rootForms).map((dir) => key(root, dir));
+function protectCodeReads(ctx, topicId, root, material, privateRoots = []) {
+	const outside = `Only files inside this workspace can be read here: ${root}`;
+	const base = key(root, "."), privateDirs = privateRoots.flatMap(rootForms).map((dir) => key(root, dir));
 	const changed = new Set(material?.files.filter((file) => file.status !== "unchanged").map((file) => key(root, file.path)));
 	const protectedFiles = new Set(material?.files.filter((file) => file.omitted === "protected").map((file) => key(root, file.path)));
 	const allowed = (path) => within(base, path) || changed.has(path);
@@ -28348,6 +28476,67 @@ function restoreCatalogFacts(record, events, boundary) {
 		...quote === void 0 ? {} : { quote }
 	};
 }
+
+//#endregion
+//#region .build/host/host/feature.js
+/** Every registration must choose its residency scope. Deletion hooks run independently of residency. */
+const TOPIC_FEATURES = {
+	options: {
+		ordinary: true,
+		code: true,
+		paper: false
+	},
+	workspace: {
+		ordinary: true,
+		code: false,
+		paper: false
+	},
+	code: {
+		ordinary: false,
+		code: true,
+		paper: false
+	},
+	board: {
+		ordinary: true,
+		code: false,
+		paper: false
+	},
+	"code-board": {
+		ordinary: false,
+		code: true,
+		paper: false
+	},
+	teacher: {
+		ordinary: true,
+		code: false,
+		paper: false
+	},
+	profile: {
+		ordinary: true,
+		code: true,
+		paper: true
+	},
+	reader: {
+		ordinary: true,
+		code: false,
+		paper: true
+	},
+	paper: {
+		ordinary: false,
+		code: false,
+		paper: true
+	},
+	migration: {
+		ordinary: true,
+		code: false,
+		paper: false
+	},
+	notes: {
+		ordinary: true,
+		code: true,
+		paper: true
+	}
+};
 
 //#endregion
 //#region .build/host/host/residency.js
@@ -29179,6 +29368,7 @@ var TopicRuntime = class {
 			return {
 				title: input.title,
 				message: input.message,
+				cwd: input.cwd,
 				record: { paper: input.paper }
 			};
 		});
@@ -29714,7 +29904,7 @@ var TopicRuntime = class {
 			version: 1,
 			topicId,
 			sourceId,
-			sourceCwd: cwd ?? source.cwd,
+			sourceCwd: cwd || source.cwd,
 			createdAt: now,
 			updatedAt: now,
 			archivedAt: null,
@@ -29745,7 +29935,8 @@ var TopicRuntime = class {
 	async #source(sourceId, signal) {
 		const id = SessionId(sourceId);
 		const live = this.#ctx.sessions.get(id);
-		let cwd = live?.header.cwd;
+		const working = live && this.#ctx.get("workingDirectory");
+		let cwd = live && working && !working.host(live) ? working.get(live) : live?.header.cwd;
 		if (cwd === void 0) {
 			const env_1 = {
 				stack: [],
@@ -29822,24 +30013,14 @@ var TopicRuntime = class {
 		});
 		else ({data, events} = await openTopicData(persistence, this.#ctx.sessionData, id, signal));
 		const fresh = events.length === 0;
-		const scope = record.paper ? [
-			"reader",
-			"paper",
-			"profile"
-		] : record.code ? [
-			"code",
-			"code-board",
-			"options",
-			"profile"
-		] : void 0;
-		const features = [...this.#features].filter((feature) => (!scope || scope.includes(feature.name)) && feature.applies?.(record) !== false).map((feature) => record.paper && feature.name === "profile" ? {
+		const scope = record.paper ? "paper" : record.code ? "code" : "ordinary";
+		const features = [...this.#features].filter((feature) => TOPIC_FEATURES[feature.name][scope] && feature.applies?.(record) !== false).map((feature) => record.paper && feature.name === "profile" ? {
 			...feature,
 			tools: []
 		} : feature);
 		this.#activeFeatures.set(topicId, features);
 		this.#resident.add(topicId);
 		try {
-			const workspace = record.code || record.paper?.kind === "code" ? await this.#ctx.get("workspaceFiles")?.scopeOf(SessionId(record.sourceId), signal) : void 0;
 			if (record.code) {
 				const files = new MaterialStore(this.assetsDir(topicId));
 				const source = new FrozenCode(files, await files.load(), record.sourceCwd, (signal) => this.#openSource(record.sourceId, signal), createHighlight((message) => this.#ctx.logger.warn(message)));
@@ -29867,7 +30048,7 @@ var TopicRuntime = class {
 					writable: (agent) => !record.paper && this.#writable(agent.session),
 					core: (agentCtx, agent) => {
 						const source = this.codeSource(topicId);
-						if (source || record.paper?.kind === "code") protectCodeReads(agentCtx, topicId, record.sourceCwd, source?.material, workspace?.workspaceRoot, [resolveDshHome(), this.root]);
+						if (source || record.paper?.kind === "code") protectCodeReads(agentCtx, topicId, record.sourceCwd, source?.material, [resolveDshHome(), this.root]);
 						if (record.paper) return;
 						this.#core(agentCtx, agent, record);
 						if (source) installCodeNotice(agentCtx, events, source.material.id, source.notice, topicId);

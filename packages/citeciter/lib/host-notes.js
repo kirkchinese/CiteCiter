@@ -1408,6 +1408,11 @@ const set = z.strictObject({
 		"stopped",
 		"failed"
 	]),
+	reason: z.enum(["budget", "files"]).optional(),
+	limit: count.optional(),
+	folder: z.string().max(4096).optional(),
+	/** Files actually inspected in a code comparison with no matches. */
+	searched: z.array(z.string().max(4096)).max(40).optional(),
 	notes: z.array(note).max(2e3),
 	pairs: z.array(pair).max(400)
 });
@@ -1419,7 +1424,11 @@ const paperRecordSchema = z.strictObject({
 	documentId: set.shape.documentId,
 	revision: set.shape.revision,
 	pages: set.shape.pages,
-	selectedPages: set.shape.selectedPages
+	selectedPages: set.shape.selectedPages,
+	/** Host estimate at admission; older Topics predate usage limits. */
+	estimatedTokens: count.optional(),
+	limit: count.optional(),
+	folder: set.shape.folder
 });
 const PAPER_SCHEMAS = {
 	/** `handle` is an open document of the reader. */
@@ -1477,7 +1486,8 @@ const PAPER_SCHEMAS = {
 			"no-text",
 			"model-unavailable",
 			"failed",
-			"too-many"
+			"too-many",
+			"workspace-unavailable"
 		])
 	})]),
 	PaperFolders: z.strictObject({ sourceId: sessionIdSchema }),
@@ -1495,6 +1505,8 @@ const PAPER_SCHEMAS = {
 	/** Tokens as DSH counts them, input and output, rounded; an estimate and labelled as one. */
 	PaperEstimated: z.strictObject({
 		tokens: count,
+		/** The running turn is cancelled after a completed model step exceeds this total. */
+		limit: count,
 		pagesWithoutText: count,
 		/** The model a start would use now, named on the panel; absent when none is available. */
 		model: z.strictObject({

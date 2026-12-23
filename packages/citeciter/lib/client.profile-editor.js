@@ -562,7 +562,7 @@ function ProfileEditor(props) {
 					t,
 					file,
 					changed
-				}, file.revision)
+				}, file.name)
 			] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 					className: profile_module_css_default.hint,
@@ -589,7 +589,7 @@ function ProfileEditor(props) {
 					t,
 					file: main,
 					changed
-				}, main.revision)] }),
+				}, main.name)] }),
 				["subject", "answers"].map((kind) => {
 					const entries = rows.filter((row) => row.kind === kind);
 					return entries.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -749,13 +749,28 @@ function Preferences({ profile, t, main: file, changed, saved, teaching }) {
 }
 function Points({ profile, t, file, changed }) {
 	const [editing, edit] = (0, react.useState)();
-	const [remove, confirm] = (0, react.useState)();
+	const [removal, confirm] = (0, react.useState)();
+	const remove = removal?.id;
+	const pending = editing ?? removal;
+	const stale = !!pending && pending.revision !== file.revision;
 	const [status, setStatus] = (0, react.useState)("idle");
 	const [query, search] = (0, react.useState)("");
+	const filter = (0, react.useRef)(null);
+	const buttons = (0, react.useRef)(/* @__PURE__ */ new Map());
+	const focusAfter = (0, react.useRef)([]);
 	const personal = file.name === "profile";
 	const all = pointsOf(file.text).filter((point) => !personal || point.state !== "answers");
 	const term = query.trim().toLocaleLowerCase();
 	const points = term ? all.filter((p) => `${p.text} ${t(`profile.${p.state}`)}`.toLocaleLowerCase().includes(term)) : all;
+	const groups = [
+		"unsure",
+		"knows",
+		"prefers",
+		"answers"
+	].map((state) => ({
+		state,
+		group: points.filter((p) => p.state === state)
+	}));
 	const details = (point) => {
 		const date = point.date && /* @__PURE__ */ new Date(`${point.date}T12:00:00`);
 		const stamp = date && Number.isFinite(date.getTime()) && date.toLocaleDateString(t("profile.locale"), {
@@ -767,13 +782,28 @@ function Points({ profile, t, file, changed }) {
 	};
 	const busy = status === "busy";
 	const bytes = new TextEncoder().encode(file.text).length;
+	(0, react.useLayoutEffect)(() => {
+		if (busy || !focusAfter.current.length) return;
+		const target = focusAfter.current.map((id) => buttons.current.get(id)).find(Boolean) ?? filter.current;
+		focusAfter.current = [];
+		target?.focus({ preventScroll: true });
+	}, [busy, pending]);
 	const save = async (text) => {
+		if (!pending || stale || busy) return;
 		setStatus("busy");
 		try {
-			changed(await profile.save({
+			const next = await profile.save({
 				...file,
 				text
-			}));
+			});
+			const order = groups.flatMap(({ group }) => group.map((p) => p.id));
+			const at = order.indexOf(pending.id);
+			if (at >= 0) focusAfter.current = [
+				pending.id,
+				order[at + 1],
+				order[at - 1]
+			].filter((id) => id !== void 0);
+			changed(next);
 			setStatus("idle");
 			edit(void 0);
 			confirm(void 0);
@@ -788,7 +818,10 @@ function Points({ profile, t, file, changed }) {
 			disabled: busy,
 			onClick: () => {
 				edit(void 0);
-				confirm(key);
+				confirm({
+					id: key,
+					revision: file.revision
+				});
 			},
 			children: t(!point && !file.name.startsWith("answers-") ? "profile.removeSubject" : "profile.delete")
 		});
@@ -799,7 +832,7 @@ function Points({ profile, t, file, changed }) {
 			children: t("profile.cancel")
 		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 			size: "sm",
-			disabled: busy,
+			disabled: busy || stale,
 			variant: "danger",
 			onClick: () => {
 				save(point && (point.state !== "answers" || all.length > 1) ? editPoint(file.text, point, null) : null);
@@ -808,7 +841,8 @@ function Points({ profile, t, file, changed }) {
 		})] });
 	};
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-		all.length > 20 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.TextInput, {
+		(all.length > 20 || query) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.TextInput, {
+			ref: filter,
 			type: "search",
 			value: query,
 			placeholder: t("profile.filter"),
@@ -817,19 +851,13 @@ function Points({ profile, t, file, changed }) {
 				search(e.target.value);
 				confirm(void 0);
 			},
-			disabled: busy || !!editing
+			disabled: busy || !!editing && !stale
 		}),
 		!points.length && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: profile_module_css_default.hint,
 			children: t(term ? "profile.noMatch" : "profile.empty")
 		}),
-		[
-			"unsure",
-			"knows",
-			"prefers",
-			"answers"
-		].map((state) => {
-			const group = points.filter((point) => point.state === state);
+		groups.map(({ state, group }) => {
 			return group.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: profile_module_css_default.group,
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("strong", {
@@ -876,7 +904,7 @@ function Points({ profile, t, file, changed }) {
 							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 								size: "sm",
 								variant: "primary",
-								disabled: busy || !editing.text.trim(),
+								disabled: busy || stale || !editing.text.trim(),
 								onClick: () => {
 									save(editPoint(file.text, point, editing));
 								},
@@ -896,9 +924,16 @@ function Points({ profile, t, file, changed }) {
 							children: [remove !== point.id && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 								size: "sm",
 								disabled: busy,
+								ref: (node) => {
+									if (node) buttons.current.set(point.id, node);
+									else buttons.current.delete(point.id);
+								},
 								onClick: () => {
 									confirm(void 0);
-									edit(point);
+									edit({
+										...point,
+										revision: file.revision
+									});
 								},
 								children: t("profile.edit")
 							}), deletion(point)]
@@ -914,7 +949,7 @@ function Points({ profile, t, file, changed }) {
 				limit: 8192
 			})
 		}),
-		status === "error" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		(status === "error" || stale && !busy) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			role: "alert",
 			className: profile_module_css_default.error,
 			children: t("profile.error")

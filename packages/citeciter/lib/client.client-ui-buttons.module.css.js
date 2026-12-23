@@ -61,6 +61,13 @@ function Tooltip({ label, portal: Portal, side = "bottom", children }) {
 		setPlace(void 0);
 	};
 	(0, react.useEffect)(() => cancel, []);
+	const keepInside = (bubble) => {
+		if (bubble === null) return;
+		bubble.style.marginLeft = "";
+		const rect = bubble.getBoundingClientRect();
+		const shift = Math.min(0, window.innerWidth - 8 - rect.right) || Math.max(0, 8 - rect.left);
+		if (shift !== 0) bubble.style.marginLeft = `${shift}px`;
+	};
 	const own = children.props;
 	const anchorRef = (element) => {
 		anchor.current = element;
@@ -96,6 +103,7 @@ function Tooltip({ label, portal: Portal, side = "bottom", children }) {
 		}
 	});
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [anchorElement, place !== void 0 && label !== "" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Portal, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+		ref: keepInside,
 		id,
 		role: "tooltip",
 		className: buttons_module_css_default.tooltip,
