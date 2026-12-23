@@ -1,0 +1,23 @@
+.row {
+  display: flex;
+  gap: 4px 8px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  overflow-wrap: anywhere;
+}
+
+.row button, .row a {
+  font: inherit;
+  color: var(--dsw-alias-label-primary);
+  background: transparent;
+  border-radius: var(--dsw-radius-sm);
+  border: 1px solid var(--dsw-alias-border-l1);
+  text-decoration: none;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.row button:hover, .row a:hover { background: var(--dsw-alias-interactive-bg-hover); }
