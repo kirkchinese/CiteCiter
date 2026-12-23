@@ -69,6 +69,17 @@
 | 批注 | Annotations |
 | 笔记 | Note |
 | 看重点 | Key points |
+| 再标一段… | Mark another part… |
+| 已有的标记 | Saved marks |
+| 已有的对照 | Saved comparisons |
+| 显示 | Show |
+| 隐藏 | Hide |
+| 删除 | Delete |
+| 用量上限 | Usage limit |
+| 换小一点的范围 | Try a smaller range |
+| 换几页再试 | Try other pages |
+| 换个文件夹再试 | Try another folder |
+| 查过这些文件 | Files checked |
 | 原文 | Page |
 | 重点 | Marks |
 | 问这个 | Ask about this |

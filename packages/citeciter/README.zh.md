@@ -72,6 +72,8 @@ dsh plugin --profile web add @kirkchinese/dsh-citeciter@next
 
 <!-- screenshot: assets/docs/paper-marks.zh.webp -->
 
+图中论文：Kross 等（2013），[*Facebook Use Predicts Declines in Subjective Well-Being in Young Adults*](https://doi.org/10.1371/journal.pone.0069841)，PLOS ONE，CC BY。
+
 ## 用教师模式复盘
 
 在「设置 → Citer → 更多 → 教师模式」中开启。保持 Citer 标签页打开，它会在本地标出命令先失败后成功等变化。点「复盘」先看证据，再决定是否提问。标记本身不调用模型。

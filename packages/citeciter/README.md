@@ -72,6 +72,8 @@ In a PDF, choose **Key points** to see methods, results and limits beside the pa
 
 <!-- screenshot: assets/docs/paper-marks.en.webp -->
 
+Paper shown: Kross et al. (2013), [*Facebook Use Predicts Declines in Subjective Well-Being in Young Adults*](https://doi.org/10.1371/journal.pone.0069841), PLOS ONE, CC BY.
+
 ## Review with Teacher mode
 
 Enable **Settings → Citer → More → Teacher mode** and keep a Citer tab open. Local rules flag events such as a command failing and then succeeding. Choose **Review** to see the evidence before asking a question. Marking events never calls a model.

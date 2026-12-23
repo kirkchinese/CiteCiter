@@ -70,7 +70,7 @@ The [persistence mount](../packages/citeciter/src/host/persistence.ts) isolates 
 
 A manual send or a configured direct-send preset admits an ordinary message. The pre-step listener matches its quotes and appends an [evidence notice](../packages/citeciter/src/host/evidence.ts) to the Topic. Unmatched text stays unverified.
 
-Explicit lecture and paper requests create [scoped Topics](../packages/citeciter/src/host/topics.ts) with assets prepared before submission. All start read-only. Code lectures can read the source and files. PDF runs cannot read the source; only code comparisons get workspace search and read tools.
+Code lectures and paper requests create [scoped Topics](../packages/citeciter/src/host/topics.ts) with assets prepared before submission. All start read-only. [TOPIC_FEATURES](../packages/citeciter/src/host/feature.ts) defines which features apply to each Topic kind.
 
 Starters and [follow-ups](../packages/citeciter/src/client/topic/follow-ups.tsx) append to drafts. Sending back quotes the Topic in the source composer, not its log. [Source links](../packages/citeciter/src/client/entry/source-links.ts) use host history and Citer's actions.
 

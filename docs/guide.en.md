@@ -35,6 +35,8 @@ To change it later, open **Settings → Citer → Teaching** or **My profile** i
 
 Choose **Citer** in the conversation header or on the right sidebar's start page. Browse, create and switch Topics in the same Citer tab. The arrow beside a Topic in the session panel also opens it here.
 
+A new Topic keeps the source conversation's working folder at creation, even if the source later switches folders.
+
 | Goal | Action |
 | --- | --- |
 | Continue a discussion | Select text in the main conversation and choose **Ask Citer**. It uses the most recent unarchived Topic or creates one. |
@@ -239,7 +241,7 @@ Choose **Disconnect** in the same settings when you're done. Excerpts already se
 2. Choose **Open in Obsidian** after saving. The note is a Markdown file. Board images go in the `attachments` subfolder beside it.
 3. To keep a newer version, choose **Save another copy**. Citer creates files without overwriting existing notes.
 
-Each scene includes the board, narration, code locations, questions and recorded answers where available. Your conversation follows, without tool calls or reasoning. A Topic without a lecture saves only the conversation. The note flags missing images or omitted text.
+Each scene includes the board, narration, code locations, questions and recorded answers where available. Your conversation follows, without tool calls or reasoning. Paper Topics and other Topics without a board save just the conversation. The note flags missing images or omitted text.
 
 ## Open and annotate a document
 
@@ -249,7 +251,7 @@ For a workspace file, choose **Read with Citer** in the file menu or preview hea
 
 PDFs can have up to 5,000 pages and be up to 128 MiB. If a PDF won't open, check the Reader's message for encryption, copying restrictions or damage.
 
-Use **Contents** and **Find** to navigate. In PDFs, you can jump by page number or label, fit the width, zoom and rotate. Search results may be incomplete during indexing or on pages without a text layer.
+Use **Contents** and **Find** to navigate. In PDFs, jump by page number or label, fit the width, zoom and rotate. In narrow windows, look under **⋯** for zoom, search, annotations, area selection and contents. Search may miss text during indexing or on pages without a text layer.
 
 Select a passage and choose **Highlight**. To add your thoughts, choose **Note**, enter text and choose **Save note**. Open **Annotations** to revisit or delete a mark. The Library saves your reading position.
 
@@ -274,9 +276,13 @@ Ask the model for a document citation. If the reply contains a verifiable citati
 
 Suppose you want to know what an experiment measured and when its conclusions apply. Start with the pages covering the experiment and results, not the whole paper.
 
-1. In the PDF Reader, choose **Key points**, then **This page**, **This section**, **Pages** or **Whole document**. Each run covers at most 40 pages. Without a usable outline, start with the current page.
-2. Check the range, model, token estimate and pages without text. **Choosing Start creates a Topic and calls the model.** On one paper, Flash used about 20,000 tokens for one page and 190,000 for 15 pages. Totals include cached input and output, not a fixed rate per page.
+1. In the PDF Reader, choose **Key points**. If there are already marks, use **⋯ → Mark another part…** instead. Choose **This page**, **This section**, **Pages** or **Whole document**, up to 40 pages per run. Without a usable outline, start with the current page.
+2. Check the pages, model, pages without text, token estimate and usage limit. **Choosing Start creates a Topic and calls the model.**
 3. Marks appear on the original pages as they are read. Select a mark to expand its numbered card, or a card to return to the passage. Press `J` for the next mark and `K` for the previous one.
+
+**Key points** and **Compare code** both show two token counts. The first estimates usage, usually within a third of the actual total. The second is the limit for this run. Citer stops automatically at the limit and keeps the marks or matches so far.
+
+On one paper, Flash used about 20,000 tokens for one page and 190,000 for 15 pages. These totals include cached input and output, not a fixed rate per page.
 
 Blue marks methods and definitions; orange marks questions, reasons and pitfalls. Green indicates details or examples, magenta results or theorems, and grey limits or terms. Each card also names its category. Numbers link cards to passages, not importance.
 
@@ -290,7 +296,11 @@ Compare important numbers and claims with the original page. When you see **Chec
 | Save to my notes | Adds the card to this document's **Annotations**, not Obsidian. |
 | Explain on the board | Puts the passage and a request for a lecture in a Topic draft for you to send. |
 
-**Stop** keeps marks already made. Switch to **Page** to read without the overlay. Under **Key points**, you can hide or show the marks again. **Deleting marks also deletes the Topic and conversation that produced them, not the document.**
+**Stop** keeps marks already made. If nothing on these pages needed a mark, choose **Try other pages**.
+
+Open **⋯ → Mark another part…**. Under **Saved marks**, each group lists its pages, count and date. Choose **Show** to view a group. **Hide** returns to the original page without switching to another group.
+
+You can delete each group separately. Check its pages and count before confirming: **this also deletes the Topic and its conversation**, not the document.
 
 ## Compare a paper with code
 
@@ -298,7 +308,7 @@ The paper specifies a sample standard deviation. Does the implementation divide 
 
 1. Choose **Start comparing** to open the panel, then select a section or page range. Alternatively, select text and choose **Compare code** from the selection actions. You can pick up to 12 passages.
 2. Select the folder containing the implementation. **This is a starting point, not an access boundary.** The model can read other workspace code.
-3. Check the range, model and token estimate, then choose **Start comparing** in the panel. Each run covers up to 40 pages. For picked passages, the model can read only the pages they touch. Picking pages 2 and 30 grants access to those two whole pages, not the pages between them.
+3. Check the range, model, token estimate and limit, then choose **Start comparing**. Each run covers up to 40 pages. For picked passages, the model can read only the pages they touch. Picking pages 2 and 30 grants access to those two whole pages, not the pages between them.
 
 Matching colors connect the passage to code. Choose **Open** to see the workspace file. Citer checks the passage location, file and line numbers. The model judges whether they match.
 
@@ -310,7 +320,13 @@ Matching colors connect the passage to code. Choose **Open** to see the workspac
 | Not found | No match in the files searched. Expand the list to check coverage before concluding that the project lacks an implementation. |
 | Not in the paper | The implementation adds a step the selected text doesn't describe. |
 
+At the usage limit, Citer keeps existing matches. Choose **Try a smaller range**. If no files were readable, check the folder and read access, then choose **Try another folder**. If no implementation was found, expand **Files checked** to see whether to search a different folder.
+
+Under **Saved comparisons**, you can show, hide or delete individual groups. Deleting a group removes its Topic and conversation, not your code or the document.
+
 <!-- screenshot: ../assets/docs/paper-code.en.webp -->
+
+Paper shown: Kross et al. (2013), [*Facebook Use Predicts Declines in Subjective Well-Being in Young Adults*](https://doi.org/10.1371/journal.pone.0069841), PLOS ONE, CC BY.
 
 ## Review with Teacher mode
 
