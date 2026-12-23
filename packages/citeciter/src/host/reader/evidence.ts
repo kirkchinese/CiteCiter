@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { documentEvidenceSchema, readerCitationSchema, type ReaderCitation } from '../../shared/reader.ts'
 import { EVIDENCE_SOURCE, messageText, quotesOf } from '../evidence.ts'
 import type { EvidenceClaim, EvidenceProvider, TopicHost, TopicLogFold } from '../feature.ts'
+import { within } from '../paper/notes.ts'
 import { atomic, directory, readJson, Serial } from './files.ts'
 import { owner, type ReaderViews } from './views.ts'
 
@@ -94,7 +95,14 @@ export class ReaderEvidence {
   }
   async grant(topicId: string, doc: string): Promise<Receipt | undefined> {
     const link = this.#states.get(topicId)?.grants.get(doc)
-    return link ? this.#get(topicId, link.citationId, link.hash) : undefined
+    if (!link) return
+    const receipt = await this.#get(topicId, link.citationId, link.hash)
+    return this.#allowed(receipt) ? receipt : undefined
+  }
+  #allowed(receipt: Receipt) {
+    const paper = this.#host.paperTopic?.(receipt.topicId)
+    return !paper || (receipt.anchor.documentId === paper.documentId && receipt.anchor.revision === paper.revision &&
+      receipt.anchor.parts.every(part => part.kind === 'page' && within(paper, part.page)))
   }
   async cite(receipt: Receipt, anchor: Anchor) {
     return this.#store({ topicId: receipt.topicId, sourceId: receipt.sourceId, title: receipt.title,
@@ -126,6 +134,7 @@ export class ReaderEvidence {
       const record: Receipt = { kind: intent, doc: `D${randomBytes(4).toString('hex')}`, topicId, sourceId,
         citationId: citeId(), created: Date.now(), title: book.edition.title,
         anchor: await book.validate(selected.anchor, signal), ...(selected.png && { png: selected.png }) }
+      if (!this.#allowed(record)) throw new Error('Selection outside paper grant')
       await this.#store(record)
       return { evidenceId: record.citationId, quote: quoteFor(record), summary: `${record.title} · ${location(record.anchor)}` }
     },
@@ -139,7 +148,7 @@ export class ReaderEvidence {
         if (!id || this.#states.get(topicId)?.links.has(id)) continue
         try {
           const receipt = await this.#get(topicId, id)
-          if (receipt.sourceId !== sourceId || receipt.kind === 'tool' || quoteFor(receipt) !== text) continue
+          if (!this.#allowed(receipt) || receipt.sourceId !== sourceId || receipt.kind === 'tool' || quoteFor(receipt) !== text) continue
           const { anchor, doc } = receipt
           const book = await this.#views.library.open(anchor.documentId, anchor.revision)
           await book.validate(anchor, signal)

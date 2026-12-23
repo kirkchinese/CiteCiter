@@ -64,7 +64,7 @@ export const READER_SCHEMAS = {
   ReaderCitations: z.strictObject({ topicId: session, messageId: z.string().min(1).max(200) }),
   ReaderLinks: z.strictObject({ citations: z.array(readerCitationSchema).max(24) }),
   ReaderJob: z.discriminatedUnion('type', [z.strictObject({ type: z.literal('ready') }),
-    z.strictObject({ type: z.literal('crop'), jobId: id, page: z.int().positive(), box: BoxSchema, detail: z.enum(['overview', 'detail']) }),
+    z.strictObject({ type: z.literal('crop'), jobId: id, page: z.int().positive(), box: BoxSchema, detail: z.enum(['overview', 'detail', 'paper']) }),
     z.strictObject({ type: z.literal('deleted') })]),
   ReaderCrop: handle.extend({ jobId: id, png: base64.nullable() }),
 } as const

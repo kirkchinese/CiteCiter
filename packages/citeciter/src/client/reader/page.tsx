@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { FenceMathBlock } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { anchor, buildFlow, decodeFlow, PDF_ASSET_VERSION, resolvePage, type Anchor, type FlowBook, type ReadingPlace,
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent,
+  type PointerEvent } from 'react'
+import { FenceMathBlock, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { anchor, buildFlow, decodeFlow, PDF_ASSET_VERSION, resolvePage, type Anchor, type Box, type FlowBook, type ReadingPlace,
   type Unit } from '@citeciter/reader'
-import { FlowViewer, PdfViewer, type BrowserPdfAssets, type Crop, type PdfRenderer, type ReaderTarget } from '@citeciter/reader/react'
+import { FlowViewer, PdfViewer, type BrowserPdfAssets, type Crop, type PageLayer, type PdfRenderer, type ReaderTarget } from '@citeciter/reader/react'
 import '@citeciter/reader/reader.css'
+import type { PaperNote, PaperPair } from '../../shared/paper.ts'
 import { BYTE_WINDOW, readerFormat, type ReaderEntryInfo, type ReaderInput, type ReaderResult, type ReaderRow } from '../../shared/reader.ts'
 import { Button, IconButton, type Portal } from '../ui/controls.tsx'
 import { BookIcon, PlusIcon } from '../ui/icons.tsx'
@@ -11,8 +13,17 @@ import { SearchIcon } from '../topic/icons.tsx'
 import { CloseIcon, DeleteIcon, DocumentIcon, ReaderHeader, ReaderStatus, SelectionActions, type Rail } from './chrome.tsx'
 import type { ReaderClient } from './client.ts'
 import type { ReaderEntry } from './index.tsx'
+import { modelLabel, type ModelDirectorySnapshot } from '../model.ts'
 import type { ReaderT } from './locale.ts'
-import { lastRead, selectionLabel, snippetParts, unitLabel } from './presentation.ts'
+import { lastRead, pdfLimit, selectionLabel, snippetParts, unitLabel, type PdfLimit } from './presentation.ts'
+import { PaperBar } from './paper/bar.tsx'
+import { Contents } from './paper/contents.tsx'
+import { notePage, numbering, outlineDots, outlineRows, pairOrder, rowAt, stepMark, toneOf } from './paper/layout.ts'
+import { CodeEmpty, CodePage, PairBody, verdictTone, type CodeContext } from './paper/code-view.tsx'
+import { CodeStart, type Picked } from './paper/code-start.tsx'
+import paperCss from './paper/paper.module.css'
+import { usePaper } from './paper/use-paper.ts'
+import { CardBody, markAt, PaperPage, reveal, Sheet, type CardContext } from './paper/view.tsx'
 import css from './page.module.css'
 
 interface Props {
@@ -25,6 +36,10 @@ interface Props {
   t: ReaderT
   portal: Portal
   title(name: string): void
+  /** Model directory of the source conversation, for readable model names. */
+  groups?: ModelDirectorySnapshot['groups'] | undefined
+  /** Open a workspace file of the source conversation at a line. */
+  openFile?: ((sourceId: string, path: string, line: number) => void) | undefined
 }
 
 async function base64(blob: Blob) {
@@ -37,7 +52,7 @@ async function base64(blob: Blob) {
 function Library({ client, sourceId, entry, t, portal }: Props) {
   const [rows, setRows] = useState<ReaderRow[]>()
   const [removing, setRemoving] = useState<string>()
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<PdfLimit | boolean>(false)
   const [progress, setProgress] = useState<number>()
   const [query, setQuery] = useState('')
   const input = useRef<HTMLInputElement>(null)
@@ -72,7 +87,7 @@ function Library({ client, sourceId, entry, t, portal }: Props) {
       if (!signal.aborted) entry.openDocument(sourceId, edition.documentId, edition.revision)
     } catch (failure) {
       if (uploadId) await client.call('importCancel', { uploadId }).catch((_disconnected: unknown) => undefined)
-      if (!signal.aborted) setFailed(true)
+      if (!signal.aborted) setFailed(pdfLimit(failure) ?? true)
     } finally { upload.current = undefined; setProgress(undefined) }
   }
   const matches = rows?.filter(row => row.edition.title.toLowerCase().includes(query.toLowerCase()))
@@ -87,7 +102,7 @@ function Library({ client, sourceId, entry, t, portal }: Props) {
     {progress !== undefined && <div className={css.upload} role="status">
       <span>{t('uploading')} · {progress}%</span><progress max={100} value={progress} />
     </div>}
-    {failed && <p role="alert" className={css.error}>{t('failedAction')}</p>}
+    {failed && <p role="alert" className={css.error}>{t(failed === true ? 'failedAction' : failed)}</p>}
     {rows?.length ? <>
       <label className={css.search}><SearchIcon /><input aria-label={t('searchBooks')} placeholder={t('searchBooks')} value={query} onChange={event => setQuery(event.target.value)} /></label>
       {!matches?.length && <p className={css.muted}>{t('none')}</p>}
@@ -124,7 +139,28 @@ function Library({ client, sourceId, entry, t, portal }: Props) {
 }
 
 let cachedWorker: string | undefined
+
+/** "3 处对应 · 1 处论文没写": lines of code the paper does not mention count once per pair. */
+function codeSummary(pairs: readonly PaperPair[], t: ReaderT) {
+  const matched = pairs.filter(pair => pair.verdict !== 'missing' && pair.verdict !== 'extra').length
+  const extra = pairs.filter(pair => pair.verdict === 'extra' || pair.code.some(block => block.marks.some(mark => mark.part === undefined))).length
+  return extra ? t('codeSummaryExtra', { n: matched, m: extra }) : t('codeSummary', { n: matched })
+}
 const renderMath = (tex: string) => <FenceMathBlock code={tex} />
+/** Reader widths where the layout changes: cards need a margin, the contents need room beside the page. */
+const NARROW = 760, WIDE = 1200, CONTENTS = 208
+
+function useWidth() {
+  const [width, setWidth] = useState(0)
+  const observer = useRef<ResizeObserver | undefined>(undefined)
+  const ref = useCallback((node: HTMLElement | null) => {
+    observer.current?.disconnect()
+    if (!node) return
+    observer.current = new ResizeObserver(([entry]) => setWidth(Math.round(entry!.contentRect.width)))
+    observer.current.observe(node)
+  }, [])
+  return [width, ref] as const
+}
 
 function Preview({ crop }: { crop: Crop }) {
   const [url, setUrl] = useState<string>()
@@ -162,6 +198,24 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
   const nav = useRef(1), seq = useRef(0), last = useRef<ReadingPlace | undefined>(info.place)
   const history = useRef<ReadingPlace[]>([])
   const [hasBack, setBack] = useState(false)
+  const [frameWidth, frameRef] = useWidth()
+  const paper = usePaper(client, handle, sourceId, fixed)
+  const [showing, setShowing] = useState(true)
+  const [active, setActive] = useState<string>()
+  const [hovered, setHovered] = useState<string>()
+  const [kept, setKept] = useState<ReadonlySet<string>>(new Set())
+  const [contentsOpen, setContentsOpen] = useState(true)
+  const [mode, setMode] = useState<'read' | 'code'>('read')
+  // One margin crop per document, chosen from the first page with text and never changed, so pages do not jump.
+  const [trim, setTrim] = useState<{ left: number; right: number } | null>()
+  const onText = useCallback((text: Box, width: number) => setTrim(old => {
+    if (old !== undefined) return old
+    const pad = 24 / width, left = Math.max(0, text[0] - pad), right = Math.min(1, text[2] + pad)
+    return right - left < 0.92 ? { left, right } : null
+  }), [])
+  const [picked, setPicked] = useState<Picked[]>([])
+  const codePanel = useId()
+  const viewer = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null), searchField = useRef<HTMLInputElement>(null)
   const search = useRef<AbortController | undefined>(undefined)
   const current = useRef<AbortController | undefined>(undefined)
@@ -250,21 +304,184 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
     finally { setWorking(false) }
   }
   const openFind = () => { setRail('find'); searchField.current?.focus() }
+  const page = typeof visible === 'number' ? visible : (flow?.index(visible) ?? 0) + 1
+  const rows = useMemo(() => outlineRows(outline?.outline ?? []), [outline])
+  const set = paper.current
+  const wide = frameWidth >= WIDE, compact = frameWidth > 0 && frameWidth < NARROW
+  // 对照代码 is offered when the source has a working folder, or a comparison already exists.
+  const canCode = fixed && (!!paper.code || paper.folders.root !== null)
+  const coding = canCode && mode === 'code'
+  const marking = fixed && showing && !!set && !coding
+  const contents = fixed && wide && contentsOpen && !rail && rows.length > 0 && !coding
+  const room = frameWidth - (contents ? CONTENTS : 0) - (rail ? Math.min(frameWidth * 0.34, 260) : 0)
+  // Cards are 320 px wide from 1,200 px on, narrower below; the page takes the rest.
+  const gutter = coding && compact ? 0 : coding ? Math.round(Math.min(680, Math.max(400, room * 0.46)))
+    : marking && !compact ? (wide ? 360 : Math.round(Math.min(360, Math.max(260, room * 0.3)))) : 0
+  const dots = useMemo(() => outlineDots(rows, set && showing ? set.notes : []), [rows, set, showing])
+  const numbers = useMemo(() => numbering(set?.notes ?? []), [set?.notes])
+  const pairNumbers = useMemo(() => new Map(pairOrder(paper.code?.pairs ?? []).map((pair, i) => [pair.id, i + 1])), [paper.code?.pairs])
+  async function paperDraft(note: PaperNote, explain: boolean) {
+    const signal = current.current?.signal
+    if (!signal || working || !set) return
+    setWorking(true); setError(undefined)
+    try {
+      const valid = await client.call('readerValidate', { handle, anchor: note.place.anchor }, signal)
+      const where = selectionLabel(t, flow, note.place.anchor)
+      if (explain) await client.draft(sourceId, valid, 'quote', fresh, signal, where, t('explainPrompt', { title: note.title }))
+      else await client.draft(sourceId, valid, 'quote', { topicId: set.topicId }, signal, where)
+    } catch (failure) { if (!signal.aborted) setError(t('issue')) }
+    finally { setWorking(false) }
+  }
+  async function keep(note: PaperNote) {
+    const signal = current.current?.signal
+    if (!signal || working) return
+    setWorking(true); setError(undefined)
+    try {
+      const saved = info.transient ? await client.call('readerSave', { handle }, signal) : info
+      const id = crypto.randomUUID()
+      const { notes } = await client.call('readerNote', { handle, id, expectedRev: 0, note: { id, anchor: anchor(saved.edition, note.place.anchor.parts),
+        kind: 'note', body: `${note.title}\n${note.text}`, rev: 0, updatedAt: Date.now() } }, signal)
+      update({ ...saved, notes })
+      setKept(old => new Set(old).add(note.id))
+    } catch (failure) { if (!signal.aborted) setError(t('failedAction')) }
+    finally { setWorking(false) }
+  }
+  async function askPair(pair: PaperPair) {
+    const signal = current.current?.signal, code = paper.code
+    if (!signal || working || !code || !pair.place) return
+    setWorking(true); setError(undefined)
+    try {
+      const valid = await client.call('readerValidate', { handle, anchor: pair.place.anchor }, signal)
+      await client.draft(sourceId, valid, 'quote', { topicId: code.topicId }, signal, selectionLabel(t, flow, pair.place.anchor))
+    } catch (failure) { if (!signal.aborted) setError(t('issue')) }
+    finally { setWorking(false) }
+  }
+  async function pick() {
+    const signal = current.current?.signal
+    if (!signal || working || !selection || picked.length >= 12) return
+    setWorking(true); setError(undefined)
+    try {
+      const saved = info.transient ? await client.call('readerSave', { handle }, signal) : info
+      if (saved !== info) update(saved)
+      const png = preview ? await base64(preview.blob) : undefined
+      const valid = await client.call('readerValidate', { handle: saved.handle, anchor: anchor(saved.edition, selection.parts), png }, signal)
+      const first = selection.parts[0]
+      setPicked(old => [...old, { selectionId: valid.selectionId, label: selectedUnits, page: first?.kind === 'page' ? first.page : 1 }])
+      setSelection(undefined); setCrop(undefined); setRegion(false); setMode('code')
+      requestAnimationFrame(() => document.getElementById(codePanel)?.showPopover())
+    } catch (failure) { if (!signal.aborted) setError(t('failedAction')) }
+    finally { setWorking(false) }
+  }
+  const latest = useRef({ paperDraft, keep, askPair }); latest.current = { paperDraft, keep, askPair }
+  const labels = useMemo(() => ({ code: { copyLabel: t('copy'), copiedLabel: t('copied') }, footnotes: t('footnotes') }), [t])
+  const context = useMemo<CardContext>(() => ({ t, kept, busy: working,
+    render: text => <MarkdownText text={text} labels={labels} variant="compact" />,
+    actions: {
+      activate: setActive,
+      ask: note => void latest.current.paperDraft(note, false),
+      keep: note => void latest.current.keep(note),
+      explain: note => void latest.current.paperDraft(note, true),
+    } }), [t, kept, working, labels])
+  const codeContext = useMemo<CodeContext>(() => ({ t, busy: working, activate: setActive,
+    render: text => <MarkdownText text={text} labels={labels} variant="compact" />,
+    open: (path, line) => props.openFile?.(sourceId, path, line),
+    ask: pair => void latest.current.askPair(pair) }), [t, working, labels, props.openFile, sourceId])
+  const more = useCallback((ids: string[]) => setActive(ids[0]), [])
+  const done = useMemo(() => new Set(set?.done), [set?.done])
+  const renderPage = useCallback((layer: PageLayer) => {
+    if (coding) return <CodePage {...layer} pairs={paper.pairPages.get(layer.number)} numbers={pairNumbers} onText={onText} active={active} hovered={hovered}
+      gutter={gutter} context={codeContext} more={more} />
+    if (!marking || !set) return null
+    const pending = layer.number < set.pages[0] || layer.number > set.pages[1] || done.has(layer.number) ? undefined
+      : set.state === 'writing' ? 'waiting' : 'skipped'
+    return <PaperPage {...layer} notes={paper.pages.get(layer.number)} numbers={numbers} onText={onText} pending={pending}
+      active={active} hovered={hovered} gutter={gutter} context={context} more={more} />
+  }, [onText, coding, marking, set, done, paper.pages, paper.pairPages, numbers, pairNumbers, active, hovered, gutter, context, codeContext, more])
+  const activeNote = active && !coding ? set?.notes.find(note => note.id === active) : undefined
+  const activePair = active && coding ? paper.code?.pairs.find(pair => pair.id === active) : undefined
+  useLayoutEffect(() => { if (active && !activeNote && !activePair) setActive(undefined) }, [active, activeNote, activePair])
+  // Narrow readers show the open card in a sheet; when its mark leaves the screen, the sheet names its page.
+  const [away, setAway] = useState(false)
+  const checkAway = useCallback(() => {
+    if (!compact || !active || !viewer.current) return
+    const mark = viewer.current.querySelector(`[data-mark="${CSS.escape(active)}"]`)
+    const box = viewer.current.getBoundingClientRect(), r = mark?.getBoundingClientRect()
+    setAway(!r || r.bottom < box.top || r.top > box.bottom)
+  }, [compact, active])
+  useLayoutEffect(checkAway, [checkAway])
+  function step(direction: 1 | -1) {
+    if (coding) {
+      const order = pairOrder(paper.code!.pairs), at = order.findIndex(pair => pair.id === active)
+      const pair = at >= 0 ? order[at + direction] : direction > 0 ? order.find(item => item.page >= page) : order.findLast(item => item.page <= page)
+      if (!pair) return
+      setActive(pair.id)
+      const mark = viewer.current?.querySelector(`[data-mark="${CSS.escape(pair.id)}"]`)
+      if (mark) reveal(mark, pair.id)
+      else setTarget({ revision: ++nav.current, unit: pair.page, yFraction: 0 })
+      return
+    }
+    const next = set && stepMark(set.notes, active, page, direction)
+    if (!next) return
+    setActive(next.id)
+    const mark = viewer.current?.querySelector(`[data-mark="${CSS.escape(next.id)}"]`)
+    if (mark) { reveal(mark, next.id); return }
+    const part = next.place.anchor.parts[0]
+    if (part?.kind === 'page') setTarget({ revision: ++nav.current, unit: part.page, yFraction: Math.max(0, (part.boxes[0]?.[1] ?? 0) - 0.15) })
+  }
+  function keys(event: KeyboardEvent) {
+    if (!(marking || coding) || event.ctrlKey || event.metaKey || event.altKey) return
+    if ((event.target as Element).closest('input, textarea, select, [contenteditable=true], [role=dialog]')) return
+    const key = event.key.toLowerCase()
+    if (key === 'j' || key === 'k') { event.preventDefault(); step(key === 'j' ? 1 : -1) }
+    else if (event.key === 'Escape' && active) setActive(undefined)
+  }
+  function point(event: PointerEvent) {
+    if (!(marking || coding) || event.pointerType === 'touch') return
+    const card = (event.target as Element).closest<HTMLElement>('[data-card]')
+    const id = card ? card.dataset.card : markAt(event.target, event.clientX, event.clientY)
+    if (id !== hovered) setHovered(id)
+  }
+  function click(event: MouseEvent) {
+    if (!(marking || coding) || !window.getSelection()?.isCollapsed) return
+    const id = markAt(event.target, event.clientX, event.clientY)
+    if (id) setActive(id)
+  }
+  const go = (unit: Unit) => { remember(); setTarget({ revision: ++nav.current, unit }) }
+  const contentsList = <Contents rows={rows} dots={dots} current={rowAt(rows, page, 2)} label={t('outline')}
+    go={row => { go(row.first); if (!wide) setRail(undefined) }} />
   const common = { edition, ...(target && { target }), onVisible: setVisible, onPlace: place, onFind: openFind,
     onSelection(value: Anchor) { setSelection(value); setCrop(undefined); setError(undefined) },
     onError() { setError(t('failedAction')) } }
-  return <div className={css.frame} data-citer-reader="">
-    <ReaderHeader t={t} portal={portal} title={edition.title.split(/[\\/]/u).at(-1) || edition.title} library={() => entry.openLibrary(sourceId)} fixed={fixed} rail={rail} setRail={setRail}
+  return <div ref={frameRef} className={css.frame} data-citer-reader="">
+    <ReaderHeader t={t} portal={portal} title={edition.title.split(/[\\/]/u).at(-1) || edition.title} library={() => entry.openLibrary(sourceId)} fixed={fixed}
+      rail={rail ?? (contents ? 'outline' : undefined)}
+      setRail={value => { if (value === undefined && contents) setContentsOpen(false); else if (value === 'outline' && wide && rows.length) { setRail(undefined); setContentsOpen(true) } else setRail(value) }}
+      paper={fixed && paper.available && <>{canCode && <div className={paperCss.segment} role="group">
+        <button type="button" aria-pressed={!coding} onClick={() => { setMode('read'); setActive(undefined) }}>{t('modeRead')}</button>
+        <button type="button" aria-pressed={coding} onClick={() => { setMode('code'); setActive(undefined) }}>{t('modeCode')}</button>
+      </div>}{coding ? <div className={paperCss.bar}>
+        {paper.code && <span className={paperCss.status}>{codeSummary(paper.code.pairs, t)}</span>}
+        {picked.length > 0 && <span className={paperCss.status}>{t('picked', { n: picked.length })}</span>}
+        {(paper.code || picked.length > 0) && <Button size="sm" popoverTarget={codePanel} data-code-start="">{t('codeStart')}</Button>}
+      </div> : <PaperBar t={t} set={set} hiddenSet={paper.hiddenSet} showing={showing} setShowing={setShowing}
+        page={page} pageCount={edition.pageCount ?? 1} rows={rows} estimate={paper.estimate} stop={paper.stop}
+        start={async pages => {
+          const saved = info.transient ? await client.call('readerSave', { handle }) : info
+          if (saved !== info) update(saved)
+          return paper.start(pages, t('language') === 'en' ? 'en' : 'zh', saved.handle)
+        }}
+        hide={paper.hide} remove={paper.remove} modelName={model => modelLabel(model, props.groups)} />}</>}
       region={region} area={() => { setRegion(!region); setSelection(undefined); setCrop(undefined) }} zoom={zoom} setZoom={setZoom}
-      page={typeof visible === 'number' ? visible : (flow?.index(visible) ?? 0) + 1} total={edition.pageCount ?? flow?.length} field={field} jump={jump}
+      page={page} total={edition.pageCount ?? flow?.length} field={field} jump={jump}
       previous={hasBack ? () => { const place = history.current.pop()!; setBack(!!history.current.length); setTarget({ revision: ++nav.current, place }) } : undefined}
       rotate={() => setRotation((rotation + 90) % 360 as typeof rotation)} />
     {info.transient && <div className={css.row}><small>{t('transient')}</small><Button size="sm" disabled={working} onClick={() => void act('save')}>{t('save')}</Button></div>}
     {error && <div role="alert" className={css.error}>{error}<IconButton portal={portal} label={t('close')} icon={<CloseIcon />} onClick={() => setError(undefined)} /></div>}
     <div className={css.body}>
+      {contents && <aside className={css.contents}>{contentsList}</aside>}
       {rail && <aside className={css.rail}>
         <div className={css.row}><strong>{t(rail)}</strong><IconButton portal={portal} label={t('close')} icon={<CloseIcon />} onClick={() => setRail(undefined)} /></div>
-        {rail === 'outline' && (outline?.outline.length ? outline.outline.map(row =>
+        {rail === 'outline' && (rows.length ? contentsList : outline?.outline.length ? outline.outline.map(row =>
           <button key={row.id} className={css.link} data-child={!!row.parent} onClick={() => navigate(row.first)}>{row.title}</button>) : <p className={css.muted}>{t(outline ? 'noOutline' : 'loading')}</p>)}
         {rail === 'find' && <>
           <form className={css.row} onSubmit={e => { e.preventDefault(); find() }}>
@@ -294,14 +511,45 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
           }} />
         </div>) : <p className={css.muted}>{t('noNotes')}</p>)}
       </aside>}
-      <div className={css.viewer}>
+      <div ref={viewer} className={css.viewer} data-over={hovered !== undefined && (marking || coding) ? '' : undefined} onScrollCapture={checkAway}
+        onKeyDown={keys} onPointerMove={point} onPointerLeave={() => setHovered(undefined)} onClick={click}>
         {fixed ? <PdfViewer {...common} source={{ length: edition.bytes, rendition: edition.rendition, read: bytes }} assets={assets}
-          zoom={zoom} rotation={rotation} region={region} onPaint={() => setRendered(true)} onCrop={setCrop} onRenderer={onRenderer} onTextError={() => setError(t('noText'))} />
+          zoom={zoom} rotation={rotation} region={region} onPaint={() => setRendered(true)} onCrop={setCrop} onRenderer={onRenderer} onTextError={() => setError(t('noText'))}
+          gutter={gutter} renderPage={renderPage} {...(trim && (marking || coding) && zoom === 'fit' && { trim })} />
           : flow ? <FlowViewer {...common} book={flow} renderMath={renderMath} /> : <ReaderStatus t={t} />}
         {fixed && !rendered && !error && <div className={css.loading}><ReaderStatus t={t} /></div>}
         {region && !selection && <div className={css.hint} role="status">{t('regionHint')}</div>}
+        {coding && !paper.code && rendered && <CodeEmpty t={t} panel={codePanel} width={compact ? undefined : gutter - 40} />}
       </div>
     </div>
+    {coding && compact && activePair && <Sheet tone={verdictTone(activePair)} title={activePair.title} t={t} closeLabel={t('close')} step={step} close={() => setActive(undefined)}
+      label={<span className={paperCss.kind} data-tone={verdictTone(activePair)}>{t(`verdict_${activePair.verdict}`)}</span>}
+      number={pairNumbers.get(activePair.id) ?? 1} away={away ? t('pageNumber', { n: activePair.page }) : undefined}
+      back={() => setTarget({ revision: ++nav.current, unit: activePair.page, yFraction: 0 })}>
+      <PairBody pair={activePair} context={codeContext} />
+    </Sheet>}
+    {marking && compact && activeNote && <Sheet tone={toneOf(activeNote.kind)} title={activeNote.title} t={t} closeLabel={t('close')} step={step} close={() => setActive(undefined)}
+      label={<span className={paperCss.kind}>{t(`kind_${activeNote.kind}`)}</span>}
+      number={numbers.get(activeNote.id) ?? 1} away={away ? t('pageNumber', { n: notePage(activeNote) }) : undefined}
+      back={() => {
+        const mark = viewer.current?.querySelector(`[data-mark="${CSS.escape(activeNote.id)}"]`)
+        if (mark) reveal(mark, activeNote.id)
+        else setTarget({ revision: ++nav.current, unit: notePage(activeNote), yFraction: 0 })
+      }}><CardBody note={activeNote} context={context} /></Sheet>}
+    {canCode && <CodeStart t={t} id={codePanel} page={page} pageCount={edition.pageCount ?? 1} rows={rows} folders={paper.folders} picked={picked}
+      clearPicked={() => setPicked([])} estimate={paper.estimateCode} modelName={model => modelLabel(model, props.groups)}
+      anchor={() => {
+        // The button that opened the panel has focus after its click; the header is the fallback for a picked passage.
+        const invoker = document.activeElement?.closest('[data-code-start]')
+        if (invoker) return invoker
+        const bar = viewer.current?.closest('[data-citer-reader]')?.querySelector('[data-citer-reader-bar]')
+        return bar?.querySelector('[data-code-start]') ?? bar ?? null
+      }}
+      start={async request => {
+        const saved = info.transient ? await client.call('readerSave', { handle }) : info
+        if (saved !== info) update(saved)
+        return paper.start(request.pages, t('language') === 'en' ? 'en' : 'zh', saved.handle, request)
+      }} />}
     {selection && <div className={css.selection} data-citer-selection="">
       <div className={css.quote}>
         {preview && <Preview crop={preview} />}
@@ -309,7 +557,8 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
         <IconButton portal={portal} label={t('clear')} icon={<CloseIcon />} onClick={() => { setSelection(undefined); setCrop(undefined); setNote('') }} />
       </div>
       <small>{t('access', { where: selectedUnits })} · {t(regionSelected ? 'areaExcerpt' : 'excerpt')}</small>
-      <SelectionActions t={t} portal={portal} fresh={fresh} setFresh={setFresh} working={working} pending={regionSelected && !preview} note={note} setNote={setNote} act={act} />
+      <SelectionActions t={t} portal={portal} fresh={fresh} setFresh={setFresh} working={working} pending={regionSelected && !preview} note={note} setNote={setNote} act={act}
+        code={canCode ? () => void pick() : undefined} />
     </div>}
   </div>
 }
@@ -318,7 +567,7 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
 export default function ReaderPage(props: Props) {
   const { input, client, t } = props
   const [document, setDocument] = useState<ReaderEntryInfo>()
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<PdfLimit | boolean>(false)
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     if (!input) return
@@ -328,10 +577,11 @@ export default function ReaderPage(props: Props) {
     client.call('readerOpen', input, controller.signal).then(value => {
       if (controller.signal.aborted) close(value.handle)
       else { handle = value.handle; props.title(value.edition.title.split(/[\\/]/u).at(-1) || value.edition.title); setDocument(value) }
-    }).catch((_failed: unknown) => { if (!controller.signal.aborted) setFailed(true) })
+    }).catch((failure: unknown) => { if (!controller.signal.aborted) setFailed(pdfLimit(failure) ?? true) })
     return () => { controller.abort(); if (handle) close(handle) }
   }, [client, retry])
   if (!input) return <Library {...props} />
-  if (failed) return <ReaderStatus t={t} error retry={() => { setFailed(false); setRetry(v => v + 1) }} />
+  if (failed) return <ReaderStatus t={t} error reason={failed === true ? undefined : t(failed)}
+    retry={failed === true ? () => { setFailed(false); setRetry(v => v + 1) } : undefined} />
   return document ? <Reader {...props} document={document} update={setDocument} /> : <ReaderStatus t={t} />
 }

@@ -93,7 +93,7 @@ export function registerReader(ctx: Context, host: CiterClientHost): ReaderEntry
     name: 'sidebar.right.pane.tab.title', key: id, locale: LOCALE_NAMESPACE, inject: () => titles,
   }, ReaderTitle))
   const injected: Omit<Injected, 'client'> = {
-    entry, isTopic: host.isTopicSession, setTitle: titles.setTitle,
+    entry, isTopic: host.isTopicSession, setTitle: titles.setTitle, modelGroups: host.modelGroups, openFile: host.openFile,
     route(sourceId, address) {
       const workspace = workspaces.get(address)
       if (workspace?.sourceId === sourceId) return { sourceId, path: workspace.path }
@@ -148,6 +148,9 @@ export interface Injected {
   forget(address: string): void
   isTopic: CiterClientHost['isTopicSession']
   setTitle: Titles['setTitle']
+  /** Model names of a source conversation; only for a source the reader tab is bound to. */
+  modelGroups: CiterClientHost['modelGroups']
+  openFile: CiterClientHost['openFile']
 }
 
 type TabProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsLocale<'citeciter'> & Omit<Injected, 'client'>

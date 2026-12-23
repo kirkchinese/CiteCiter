@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { OutlineNodeSchema, type Edition, type Query, type SearchResult, type Shard, type Unit } from '@citeciter/reader'
+import { OutlineNodeSchema, type Edition, type PageShard, type Query, type SearchResult, type Shard, type Unit } from '@citeciter/reader'
 import type { ReaderFormat } from '../../shared/reader.ts'
 
 export const infoSchema = z.strictObject({
@@ -13,6 +13,7 @@ export interface IndexBook { path: string; derived: string; edition: Edition; to
 export interface IndexRequest {
   inspect: { path: string; format: ReaderFormat }
   page: { book: IndexBook; unit: Unit }
+  measure: { book: IndexBook; page: number }
   find: { book: IndexBook; units?: Unit[]; query: Query; cursor?: string; completed: string }
   pause: Record<string, never>
   release: Record<string, never>
@@ -20,6 +21,7 @@ export interface IndexRequest {
 export interface IndexReply {
   inspect: Info
   page: Shard
+  measure: PageShard
   find: SearchResult
   pause: null
   release: null

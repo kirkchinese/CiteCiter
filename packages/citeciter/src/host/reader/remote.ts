@@ -1,6 +1,8 @@
 import { Remote } from '@deepseek-ai/dsh-typert-protocol'
 import { anchor, flowPart, pagePart } from '@citeciter/reader'
 import type { ReaderInput, ReaderResult } from '../../shared/reader.ts'
+import type { PaperStart } from '../../shared/paper.ts'
+import { PaperService } from '../paper/service.ts'
 import type { TopicRemoteClass } from '../remote.ts'
 import { ReaderEvidence } from './evidence.ts'
 import { readerFeature } from './tools.ts'
@@ -11,6 +13,7 @@ export function withReader<B extends TopicRemoteClass>(Base: B) {
   return class ReaderRemote extends Base {
     readonly reader = new ReaderViews(this.config.root)
     readonly readerEvidence = new ReaderEvidence(this.topicHost, this.reader)
+    readonly paper = new PaperService(this.ctx, this.topicHost, this.reader)
 
     constructor(...args: ConstructorParameters<TopicRemoteClass>) {
       super(...args)
@@ -22,6 +25,31 @@ export function withReader<B extends TopicRemoteClass>(Base: B) {
       })
       this.ctx.effect(() => () => this.reader.close(), 'citeciter: reader resources')
       this.feature(readerFeature(this.reader, this.readerEvidence))
+      this.ctx.effect(() => () => this.paper.close(), 'citeciter: paper resources')
+      this.feature(this.paper.feature)
+    }
+
+    @Remote({ name: 'paperFollow', mode: 'stream' })
+    async *paperFollow(input: { handle: string; sourceId: string }, signal: AbortSignal) {
+      yield* this.paper.follow(owner(this.ctx.invocation?.peer), input, signal)
+    }
+    @Remote('paperFolders')
+    paperFolders(input: { sourceId: string }, signal: AbortSignal) {
+      owner(this.ctx.invocation?.peer)
+      return this.paper.folders(input.sourceId, signal)
+    }
+    @Remote('paperEstimate')
+    paperEstimate(input: Parameters<PaperService['estimate']>[1], signal: AbortSignal) {
+      return this.paper.estimate(owner(this.ctx.invocation?.peer), input, signal)
+    }
+    @Remote('paperStart')
+    paperStart(input: PaperStart, signal: AbortSignal) {
+      return this.paper.start(owner(this.ctx.invocation?.peer), input, signal)
+    }
+    @Remote('paperStop')
+    paperStop(input: { topicId: string }, signal: AbortSignal) {
+      owner(this.ctx.invocation?.peer); signal.throwIfAborted()
+      return this.paper.stop(input.topicId)
     }
 
     @Remote({ name: 'library', mode: 'stream' })

@@ -1,6 +1,18 @@
 import type { Anchor, FlowBook, Span, Unit } from '@citeciter/reader'
 import type { ReaderT } from './locale.ts'
 
+/** Reasons the Host gives for a document it cannot open, carried as the error message. */
+export const PDF_LIMITS = ['PDF_PAGE_LIMIT', 'PDF_ENCRYPTED', 'PDF_DAMAGED', 'PDF_COPY_RESTRICTED'] as const
+export type PdfLimit = typeof PDF_LIMITS[number]
+
+/** Find a known reason in a failed request, so the user reads why instead of a generic failure. */
+export function pdfLimit(failure: unknown): PdfLimit | undefined {
+  // Remote failures may arrive as plain objects with a message rather than Error instances.
+  const message = typeof failure === 'string' ? failure : typeof failure === 'object' && failure !== null &&
+    'message' in failure && typeof failure.message === 'string' ? failure.message : ''
+  return PDF_LIMITS.find(code => message.includes(code))
+}
+
 /** Snippets use original UTF-16 offsets, so folded matches still mark the source glyphs. */
 export function snippetParts({ text, match, snippet }: { text: string; match: Span; snippet: Span }) {
   const first = Math.max(0, match.start - snippet.start)

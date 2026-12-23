@@ -155,10 +155,14 @@ export class ReaderViews {
       ...(input.png && { png: input.png }), created: Date.now() })
     return { selectionId, anchor, title, excerpt }
   }
-  take(peer: PeerScope, sourceId: string, id: string) {
+  peek(peer: PeerScope, sourceId: string, id: string) {
     const selection = this.#selections.get(id)
     if (!selection || selection.owner !== peer.id || selection.sourceId !== sourceId || Date.now() - selection.created > 300_000)
       throw new Error('Expired reader selection')
+    return selection
+  }
+  take(peer: PeerScope, sourceId: string, id: string) {
+    const selection = this.peek(peer, sourceId, id)
     this.#selections.delete(id)
     return selection
   }
@@ -186,7 +190,7 @@ export class ReaderViews {
     const job = this.#jobs.get(jobId)
     if (job?.view === view) job.resolve(png)
   }
-  async render(book: ReaderBook, page: number, box: Box, detail: 'detail' | 'overview', signal: AbortSignal) {
+  async render(book: ReaderBook, page: number, box: Box, detail: 'detail' | 'overview' | 'paper', signal: AbortSignal) {
     const target = [...this.#views.values()].find(v => v.send && sameRevision(book.edition, v.book.edition))
     if (!target?.send) return null
     const jobId = randomUUID(), reply = Promise.withResolvers<string | null>()

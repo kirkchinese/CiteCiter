@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { open, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { AnnotationSchema, EditionSchema, FLOW_PROJECTION, MAX_FLOW_BYTES, MAX_PDF_BYTES, PDF_PROJECTION,
+import { AnnotationSchema, EditionSchema, FLOW_PROJECTION, MAX_FLOW_BYTES, MAX_PAGES, MAX_PDF_BYTES, PDF_PROJECTION, PRIOR_PDF_PROJECTION,
   ReadingPlaceSchema, sameRevision, textHash, validateAnchor, type Anchor, type Annotation, type Coverage,
   type Edition, type Query, type ReadingPlace, type Shard, type Unit } from '@citeciter/reader'
 import { z } from 'zod'
@@ -13,7 +13,7 @@ import { infoSchema, type IndexBook, type Info } from './index-contract.ts'
 import { IndexScheduler } from './scheduler.ts'
 
 const stateSchema = z.strictObject({ place: ReadingPlaceSchema.optional(), notes: z.array(AnnotationSchema).max(256) })
-const progressSchema = z.string().max(2000).regex(/^[0txb]*$/u)
+const progressSchema = z.string().max(MAX_PAGES).regex(/^[0txb]*$/u)
 const manifestSchema = z.strictObject({ edition: EditionSchema, total: z.int().positive().max(250_000) })
 type Frame = ReaderResult<'library'>
 type State = z.infer<typeof stateSchema>
@@ -130,6 +130,11 @@ export class ReaderBook {
     })
   }
   read(unit: Unit, signal: AbortSignal): Promise<Shard> { return this.#page(unit, signal, false) }
+  /** Character metrics are transient: request only the page being marked, never every page on import. */
+  measure(page: number, signal: AbortSignal) {
+    if (this.edition.format !== 'pdf' || !Number.isSafeInteger(page) || page < 1 || page > this.info.total) throw new Error('Invalid page')
+    return this.#scheduler.run('measure', { book: this.index, page }, AbortSignal.any([signal, this.stop.signal]))
+  }
   validate(value: Anchor, signal: AbortSignal) {
     return validateAnchor(value, this.edition, unit => this.read(unit, signal))
   }
@@ -234,6 +239,9 @@ export class ReaderLibrary {
         const root = join(books, item.name)
         const { edition, total } = await readJson(join(root, 'manifest.json'), manifestSchema)
         if (edition.documentId !== item.name) continue
+        // Leave published bytes, the old manifest and annotations intact for downgrade. Rebuild
+        // only disposable shards when a reader opens a pre-correction edition.
+        if (edition.format === 'pdf' && edition.projectionId === PRIOR_PDF_PROJECTION) edition.projectionId = PDF_PROJECTION
         const status = await this.#status(root, edition, total)
         this.#catalog.set(item.name, { edition, progress: counts(edition, total, status),
           folder: await folderHint(root), readAt: await lastRead(root, edition) })

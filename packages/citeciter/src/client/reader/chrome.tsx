@@ -14,6 +14,7 @@ function AreaIcon() { return <Glyph><path d="M1.8 5V2h3m6 0h3v3m0 6v3h-3m-6 0h-3
 function HighlightIcon() { return <Glyph><path d="m3.3 9.3 4 3.9 7-7L10.4 2l-7.1 7.3Zm1 1.1-2 2V14H4l2-2M8.8 14h5" /></Glyph> }
 function NoteIcon() { return <Glyph><path d="M9 2H3.8A1.8 1.8 0 0 0 2 3.8v8.4A1.8 1.8 0 0 0 3.8 14h8.4a1.8 1.8 0 0 0 1.8-1.8V8m-1.5-6.6L6 8l-.6 2.7 2.6-.8 6.5-6.5z" /></Glyph> }
 function QuoteIcon() { return <Glyph><path d="M2 4h4.5v4.5c0 2.6-1.3 3.6-3.4 4.1M2 4v4.5h4M9.5 4H14v4.5c0 2.6-1.3 3.6-3.4 4.1M9.5 4v4.5h4" /></Glyph> }
+function CodeIcon() { return <Glyph><path d="M5.5 4 1.8 8l3.7 4m5-8 3.7 4-3.7 4M9.2 2.8 6.8 13.2" /></Glyph> }
 const more = <Glyph><path strokeWidth="2.4" d="M3 8h.01M8 8h.01M13 8h.01" /></Glyph>
 const outline = <Glyph><path d="M2.3 3.5h.4M2.3 8h.4m-.4 4.5h.4M6 3.5h8M6 8h8m-8 4.5h8" /></Glyph>
 const fit = <Glyph><path d="M1.5 3v10m13-10v10M4 8h8m-6-2.3L3.7 8 6 10.3m4-4.6L12.3 8 10 10.3" /></Glyph>
@@ -64,6 +65,8 @@ interface HeaderProps extends Common {
   field: RefObject<HTMLInputElement | null>; zoom: ReadingPlace['zoom']; rail: Rail | undefined
   setRail(value: Rail | undefined): void; setZoom(value: ReadingPlace['zoom']): void
   previous: (() => void) | undefined; library(): void; rotate(): void; area(): void; jump(e: FormEvent): void
+  /** Paper view controls, between the title and the reading tools. */
+  paper?: ReactNode
 }
 
 export function ReaderHeader(props: HeaderProps) {
@@ -87,6 +90,7 @@ export function ReaderHeader(props: HeaderProps) {
   return <header className={css.header} data-citer-reader-bar="">
     <IconButton portal={portal} label={t('library')} icon={<BackIcon />} onClick={props.library} />
     <Tooltip portal={portal} label={title}><strong className={css.title} tabIndex={0}>{title}</strong></Tooltip>
+    {props.paper}
     <div className={css.tools}>
       {[contents, search, notes].map((item, i) => <IconButton key={item.label} label={item.label} portal={portal}
         className={i === 1 ? undefined : css.railAction} icon={item.icon} aria-pressed={rail === (['outline', 'find', 'notes'] as const)[i]} onClick={item.action} />)}
@@ -108,9 +112,11 @@ export function ReaderHeader(props: HeaderProps) {
 interface SelectionProps extends Common {
   fresh: boolean; setFresh(fresh: boolean): void; working: boolean; pending: boolean
   note: string; setNote(note: string): void; act(action: 'ask' | 'quote' | 'highlight'): void
+  /** Collect the selection as a passage for 对照代码; absent when the source has no working folder. */
+  code?: (() => void) | undefined
 }
 
-export function SelectionActions({ portal, t, fresh, setFresh, working, pending, act, note, setNote }: SelectionProps) {
+export function SelectionActions({ portal, t, fresh, setFresh, working, pending, act, note, setNote, code }: SelectionProps) {
   const [editing, setEditing] = useState(false)
   const target = t(fresh ? 'fresh' : 'current')
   return <>
@@ -127,6 +133,8 @@ export function SelectionActions({ portal, t, fresh, setFresh, working, pending,
           onClick={() => act('highlight')}><HighlightIcon /><span>{t('highlight')}</span></Button></Tooltip>
         <Tooltip portal={portal} label={t('addNote')} side="top"><Button size="sm" aria-label={t('note')} aria-expanded={editing}
           disabled={working} onClick={() => setEditing(!editing)}><NoteIcon /><span>{t('note')}</span></Button></Tooltip>
+        {code && <Tooltip portal={portal} label={t('pickCode')} side="top"><Button size="sm" aria-label={t('pickCode')} disabled={working || pending}
+          onClick={code}><CodeIcon /><span>{t('pickCode')}</span></Button></Tooltip>}
       </div>
     </div>
     {editing && <form className={css.note} onSubmit={e => { e.preventDefault(); if (note.trim()) act('highlight') }}>
@@ -136,11 +144,11 @@ export function SelectionActions({ portal, t, fresh, setFresh, working, pending,
   </>
 }
 
-export function ReaderStatus({ t, error, retry, message }: { t: ReaderT; error?: boolean; retry?: () => void; message?: string }) {
+export function ReaderStatus({ t, error, retry, message, reason }: { t: ReaderT; error?: boolean; retry?: (() => void) | undefined; message?: string; reason?: string | undefined }) {
   return <div className={css.status} role={error ? 'alert' : 'status'}>
     <div className={css.symbol}><BookIcon /></div>
     <strong>{error ? t('errorTitle') : message ?? t('opening')}</strong>
-    {error && <p>{t('failed')}</p>}
+    {error && <p>{reason ?? t('failed')}</p>}
     {retry && <Button size="sm" variant="outline" onClick={retry}>{t('retry')}</Button>}
   </div>
 }

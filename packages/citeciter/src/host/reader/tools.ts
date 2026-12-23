@@ -51,6 +51,12 @@ const readSchema = z.strictObject({ target: targetSchema.optional(), around: z.s
 const imageSchema = z.strictObject({ page: z.int().positive().optional(), box: BoxSchema.optional(), detail: z.enum(['overview', 'detail']).default('overview') })
 const nextUnit = (shard: Shard): Unit => 'page' in shard ? shard.page : shard.unit
 
+function warning(shard: Shard, span: Span) {
+  if ('page' in shard && shard.runs.some(r => r.unreliable && r.start < span.end && r.end > span.start))
+    return { warning: 'Unreliable PDF glyphs. Check signs and numbers against the page image.' }
+  return {}
+}
+
 function targetUnits(book: ReaderBook, allowed: Unit[], target: z.infer<typeof targetSchema> | undefined): Unit[] {
   if (!target) return allowed.slice(0, 3)
   if ('unit' in target) return allowed.includes(target.unit) ? [target.unit] : []
@@ -77,9 +83,34 @@ function readSpan(text: string, start: number, budget: number): Span | undefined
   return { start, end }
 }
 
+/** The ordinary reader and the paper view share modality, attachment and pixel checks. */
+export async function readerImage(ctx: Context, topic: TopicAgentInfo, views: ReaderViews, book: ReaderBook, requested: number,
+  box: Box, detail: 'overview' | 'detail' | 'paper', ledger: TurnLedger, signal: AbortSignal, reuse?: string) {
+  if (!ledger.images || ledger.pixels <= 0) return { error: 'BUDGET_EXHAUSTED' } as const
+  const { agent } = topic
+  const llm = ctx.get('llm'), attachments = ctx.get('attachments')
+  const route = agent.session.requestHeader()?.config
+  const model = route?.model ?? agent.options.model, provider = route?.provider ?? agent.options.provider
+  if (!llm || !model || !provider || !(await llm.resolveModelInfo(provider, model, signal)).inputModalities?.includes('image'))
+    return { error: 'NO_VISION' } as const
+  if (!attachments) return { error: 'RENDER_UNAVAILABLE' } as const
+  const encoded = reuse || await views.render(book, requested, box, detail, signal)
+  if (!encoded) return { error: 'RENDER_UNAVAILABLE' } as const
+  const { data, width, height } = pngOf(encoded)
+  const limits = attachments.imageLimits
+  if (width * height > Math.min(ledger.pixels, limits.maxImagePixels) || Math.max(width, height) > limits.maxImageDimension ||
+    (detail === 'paper' && Math.max(width, height) > 1568) ||
+    data.length > Math.min(limits.maxImageBytes, limits.maxMessageImageBytes)) return { error: 'BUDGET_EXHAUSTED' } as const
+  signal.throwIfAborted()
+  const [attachment] = await attachments.saveImages([{ data, mediaType: 'image/png', name: `page-${requested}.png` }])
+  if (!attachment) return { error: 'RENDER_UNAVAILABLE' } as const
+  ledger.images--; ledger.pixels -= width * height
+  return { attachment } as const
+}
+
 function install(ctx: Context, topic: TopicAgentInfo, views: ReaderViews, evidence: ReaderEvidence) {
   const cursors = new Map<string, { ledger: TurnLedger; doc: string; units: Unit[]; offset: number }>()
-  const { topicId, agent } = topic
+  const { topicId } = topic
   async function image(book: ReaderBook, receipt: Receipt, ledger: TurnLedger, input: unknown, links: Link[], signal: AbortSignal) {
     const args = imageSchema.parse(input)
     const selected = receipt.anchor.parts[0]
@@ -87,27 +118,12 @@ function install(ctx: Context, topic: TopicAgentInfo, views: ReaderViews, eviden
     const requested = args.page ?? selected.page
     const reuse = !args.page && !args.box && receipt.png
     if (!reuse && !grantedUnits(receipt).includes(requested)) return { error: 'DENIED' }
-    if (!ledger.images || ledger.pixels <= 0) return { error: 'BUDGET_EXHAUSTED' }
-    const llm = ctx.get('llm'), attachments = ctx.get('attachments')
-    const route = agent.session.requestHeader()?.config
-    const model = route?.model ?? agent.options.model, provider = route?.provider ?? agent.options.provider
-    if (!llm || !model || !provider || !(await llm.resolveModelInfo(provider, model, signal)).inputModalities?.includes('image'))
-      return { error: 'NO_VISION' }
-    if (!attachments) return { error: 'RENDER_UNAVAILABLE' }
     const box: Box = reuse ? selected.boxes[0]! : args.box ?? [0, 0, 1, 1]
-    const encoded = reuse || await views.render(book, requested, box, args.detail, signal)
-    if (!encoded) return { error: 'RENDER_UNAVAILABLE' }
-    const { data, width, height } = pngOf(encoded)
-    const limits = attachments.imageLimits
-    if (width * height > Math.min(ledger.pixels, limits.maxImagePixels) || Math.max(width, height) > limits.maxImageDimension ||
-      data.length > Math.min(limits.maxImageBytes, limits.maxMessageImageBytes)) return { error: 'BUDGET_EXHAUSTED' }
-    signal.throwIfAborted()
-    const [attachment] = await attachments.saveImages([{ data, mediaType: 'image/png', name: `page-${requested}.png` }])
-    if (!attachment) return { error: 'RENDER_UNAVAILABLE' }
-    ledger.images--; ledger.pixels -= width * height
+    const result = await readerImage(ctx, topic, views, book, requested, box, args.detail, ledger, signal, reuse || undefined)
+    if ('error' in result) return result
     const link = await evidence.cite(receipt, anchor(book.edition, [{ kind: 'page', page: requested, boxes: [box] }]))
     links.push(link)
-    return { page: requested, cite: link.citationId, box, attachment }
+    return { page: requested, cite: link.citationId, box, attachment: result.attachment }
   }
 
   async function execute(name: Name, doc: string, input: unknown, ledger: TurnLedger, signal: AbortSignal): Promise<Output> {
@@ -159,7 +175,7 @@ function install(ctx: Context, topic: TopicAgentInfo, views: ReaderViews, eviden
       const items = []
       for (const hit of result.items) {
         const shard = await book.read(hit.unit, signal)
-        items.push({ at: hit.unit, cite: await cite(shard, hit.match), text: hit.text, quality: hit.quality })
+        items.push({ at: hit.unit, cite: await cite(shard, hit.match), text: hit.text, quality: hit.quality, ...warning(shard, hit.snippet) })
       }
       return finish({ ...result, items })
     }
@@ -184,10 +200,11 @@ function install(ctx: Context, topic: TopicAgentInfo, views: ReaderViews, eviden
     let next: string | undefined
     for (let i = 0; i < requested.length; i++) {
       const shard = await book.read(requested[i]!, signal)
+      if ('page' in shard && shard.quality === 'no-text') { offset = 0; continue }
       const span = readSpan(shard.text, offset, available - 120)
       const text = span ? shard.text.slice(span.start, span.end) : ''
       if (span && text.trim()) {
-        const item = { at: nextUnit(shard), cite: await cite(shard, span), text, quality: 'page' in shard ? shard.quality : 'text' }
+        const item = { at: nextUnit(shard), cite: await cite(shard, span), text, quality: 'page' in shard ? shard.quality : 'text', ...warning(shard, span) }
         items.push(item); available -= Buffer.byteLength(JSON.stringify(item))
       }
       if (shard.text.length && (!span || span.end < shard.text.length)) {

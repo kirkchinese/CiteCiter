@@ -1,5 +1,5 @@
 /** Reader-only UI, wire client and dictionary load on demand, not with the shell. */
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ReaderCitation } from '../../shared/reader.ts'
 import { Button } from '../ui/buttons.tsx'
@@ -11,11 +11,13 @@ export { dictionaries } from './locale.ts'
 const prefix = `dsh-resource://${RESOURCE_PROTOCOL}/doc/`
 const Page = lazy(() => import('./page.tsx'))
 
-export function ReaderTab({ useTabInfo, useDocumentPortal, sessionId, client, entry, route, destination, forget, setTitle, t }: PropsRuntime<'sidebar.right.pane.tab'> &
+export function ReaderTab({ useTabInfo, useDocumentPortal, sessionId, client, entry, route, destination, forget, setTitle, modelGroups, openFile, t }: PropsRuntime<'sidebar.right.pane.tab'> &
   { t: ReaderT } & InjectFace<Injected>) {
   const { tab } = useTabInfo()
   const portal = useDocumentPortal()
   const address = tab.contentId
+  const models = useMemo(() => modelGroups(sessionId), [modelGroups, sessionId])
+  const groups = useSyncExternalStore(models.subscribe, models.getSnapshot)?.groups
   useEffect(() => {
     const close = () => forget(address)
     tab.signal.addEventListener('abort', close, { once: true })
@@ -27,7 +29,7 @@ export function ReaderTab({ useTabInfo, useDocumentPortal, sessionId, client, en
   if (!isLibrary && !input) return <p role="alert">{t('failed')}</p>
   return <Suspense fallback={<p>{t('loading')}</p>}>
     <Page key={address} sourceId={sessionId} client={client} entry={entry} input={input} portal={portal} title={name => setTitle(address, name)}
-      destination={destination(address)} revision={tab.navigation.revision} t={t} />
+      destination={destination(address)} revision={tab.navigation.revision} t={t} groups={groups} openFile={openFile} />
   </Suspense>
 }
 

@@ -97,6 +97,9 @@
 .loading { position: absolute; inset: 0; background: var(--dsw-alias-bg-base); }
 .hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 5px 12px; pointer-events: none; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); border-radius: var(--dsw-radius-md); box-shadow: var(--dsw-elevation-soft); }
 .rail { width: min(34%, 260px); padding: 4px 8px; border-right: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); overflow: auto; }
+.contents { flex: none; width: 208px; display: flex; min-height: 0; border-right: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); }
+.contents > nav { flex: 1; }
+.viewer[data-over] :global(.cr-text) span { cursor: pointer; }
 .rail .muted { padding-inline: 8px; }
 .rail .link { display: block; max-height: 9em; overflow: hidden; }
 .link > strong { display: block; font-weight: 500; margin-bottom: 2px; }
