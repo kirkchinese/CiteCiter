@@ -16,17 +16,19 @@ Citer is a [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (
 
 Use DSH 0.3.0 with a working model. Support starts at 0.3.0-rc.4 and excludes 0.3.1 prereleases.
 
-Install `@kirkchinese/dsh-citeciter@next` from the DSH Plugins page, or run this for the Web profile:
+**Desktop:** Install `@kirkchinese/dsh-citeciter@next` from the DSH Plugins page.
+
+**Web:** This command installs Citer in the Web profile only, not in Desktop.
 
 ```sh
 dsh plugin --profile web add @kirkchinese/dsh-citeciter@next
 ```
 
-Restart and refresh the page when DSH prompts you.
+Restart and refresh the page when DSH prompts you. **First time? Choose a model in the main composer, then open the right sidebar → Citer → New Topic.** You can ask there without sending a message in the main conversation first.
 
 ## Open Citer
 
-Choose **Citer** in the conversation header to see its Topics. For a whole reply, choose **Explain in Citer** below it. File previews offer **Read with Citer**. The [guide](docs/guide.en.md) also lists keyboard shortcuts.
+In an existing conversation, choose **Citer** in the header to see its Topics. For a whole reply, choose **Explain in Citer** below it. File previews offer **Read with Citer**. The [guide](docs/guide.en.md) also lists keyboard shortcuts.
 
 ## Ask in a Topic
 
@@ -34,11 +36,13 @@ Create and switch Topics in one Citer tab. Click the title to search titles and 
 
 New Topics start read-only. Starters such as **Explain the latest answer** only fill the draft. The model runs when you submit a message or use an action set to **Send**. **Send to main conversation** inserts a quote with its Topic title and time.
 
+Turn on [suggested follow-ups](docs/guide.en.md#use-suggested-follow-ups) for ideas about what to ask next. They're off by default.
+
 ![A sidebar Topic explains how to reproduce out-of-order requests with two promises](assets/docs/topic.en.webp)
 
 ## Choose a teaching style
 
-On first use, choose **Engineering** for the conclusion first or **Learning** for a walkthrough from scratch. You can also skip. Open **My profile** in the Topic menu to edit your background and the subject notes shared across Topics.
+On first use, choose **Engineering** for the conclusion first or **Learning** for a walkthrough from scratch. You can also skip. Change this under **Settings → Citer → Teaching**. Open **My profile** in the Topic menu to edit the subject notes shared across Topics.
 
 You can [connect an Obsidian vault](docs/guide.en.md#connect-an-obsidian-vault). Access is read-only. Your model provider receives the vault path and any excerpts the model reads.
 
@@ -46,7 +50,7 @@ You can [connect an Obsidian vault](docs/guide.en.md#connect-an-obsidian-vault).
 
 Try “Draw both requests on the Blackboard and show which one wrote first.” Make the window taller and select a step in the outline. Question cards advance when you answer or the countdown ends.
 
-Use the speaker button for narration, billed per character. Reopen a closed board from the Topic header. See [playback and question settings](docs/guide.en.md#follow-a-blackboard-lecture-and-ask-about-a-step).
+Use the speaker button for narration, billed per character. Reopen a closed board from the Topic header. With DSH on this computer, you can [watch on a second screen](docs/guide.en.md#watch-the-blackboard-on-a-second-screen).
 
 ![Two Blackboard timelines show how the older request overwrites the newer draft](assets/docs/board.en.webp)
 
@@ -58,17 +62,19 @@ Import a PDF, Markdown document or text file from Citer's **Library**. Select te
 
 ## Review with Teacher mode
 
-Enable **Settings → Citer → Teacher mode** and keep a Citer tab open. Local rules flag events such as a command failing and then succeeding. Choose **Review** to see the evidence before asking a question. Marking events never calls a model.
+Enable **Settings → Citer → More → Teacher mode** and keep a Citer tab open. Local rules flag events such as a command failing and then succeeding. Choose **Review** to see the evidence before asking a question. Marking events never calls a model.
 
 ## Convert earlier data
 
-Choose **Start conversion** in the Topic list to copy earlier Topics, boards and documents. Originals stay intact. The prompt disappears after conversion. Check **Settings → Citer → Earlier Citer data** for unresolved items, reasons and a retry option.
+If you have earlier data, choose **Start conversion** in the Topic list to copy Topics, boards and documents. Originals stay intact. The prompt disappears after conversion. Check **Settings → Citer → More → Earlier Citer data** for unresolved items, reasons and a retry option.
 
 ## Data and privacy
 
 Citer stores Topic logs, citations, your profile and the Library under `$DSH_HOME/citeciter/v1/` on the DSH host. Topics stay out of the usual session list. The host can still see loaded Topics, for example in `@` suggestions.
 
-Check [data and permissions](docs/guide.en.md#understand-data-and-permissions) before sending.
+By default, the model provider receives a list of changed files. For sensitive repositories, [turn off codebase change reports](docs/guide.en.md#control-codebase-change-reports) first.
+
+Review [data and permissions](docs/guide.en.md#understand-data-and-permissions) before sending.
 
 ## Limits
 

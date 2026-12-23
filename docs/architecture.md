@@ -26,6 +26,7 @@ $DSH_HOME/citeciter/v1/
   assets/<topic>/                     Topic-local assets and recovery data
     reader/                           citation receipts and selected images
   receipts/deleted/                   completed Topic deletions
+  workspace/                          shared repository snapshots and per-Topic cursors
   profile/
     profile.md                        teaching style, background and subject index
     <subject>.md                      knowledge, uncertainties and preferences
@@ -65,9 +66,17 @@ The [persistence mount](../packages/citeciter/src/host/persistence.ts) isolates 
 
 A manual send or a configured direct-send preset admits a message. The pre-step listener matches its quotes and appends an [evidence notice](../packages/citeciter/src/host/evidence.ts) to the Topic. Unmatched text stays unverified.
 
-Starters append to the native draft. Sending back inserts an attributed quote in the source composer, not the source log. [Source links](../packages/citeciter/src/client/entry/source-links.ts) locate a cited message through host history and Citer's own action rows.
+Starters and [follow-ups](../packages/citeciter/src/client/topic/follow-ups.tsx) append to drafts. Sending back quotes the Topic in the source composer, not its log. [Source links](../packages/citeciter/src/client/entry/source-links.ts) use host history and Citer's actions.
 
 [Teacher mode](../packages/citeciter/src/host/teacher/feed.ts) watches new source events while the [review control](../packages/citeciter/src/client/teacher/index.tsx) is active. Bounded local rules produce markers. Accepting one adds a quote and question to the draft.
+
+## Workspace snapshots
+
+When enabled, the [workspace check](../packages/citeciter/src/host/workspace/feature.ts) runs on each explicit Topic submission. A two-second deadline protects message delivery. The first successful local Git check establishes that Topic's baseline.
+
+Each [snapshot](../packages/citeciter/src/host/workspace/snapshot.ts) records HEAD and a bounded overlay of changed, non-ignored paths. Git operations leave the repository untouched. Topics share a per-root pool with independent cursors. Deleting the last owner removes the pool.
+
+The [report](../packages/citeciter/src/host/workspace/changes.ts) combines net changes with available DSH turn summaries and Topic edit evidence. A logged notice carries file metadata or bounded patches. The read-only `workspace_changes` tool accepts only paths from that turn's report.
 
 ## Profile and Obsidian
 
@@ -90,6 +99,12 @@ The host authorizes one speaker per Topic. A connected board can request a trans
 
 When hidden, narrated playback keeps its clock without drawing. Silent playback pauses and resumes on return unless the user paused it. A question countdown stops on hover, focus or a hidden silent board. Answers go to the profile store without calling the model.
 
+## Second-screen player
+
+A click opens a [loopback listener](../packages/citeciter/src/host/board/screen.ts) for one Topic on a random port. The [browser player](../packages/citeciter/src/client/board/screen.tsx) exchanges a single-use ticket for a viewer session. It receives no DSH credentials or transcript.
+
+The page follows lecture updates under its own lease and controls its own playback. It can claim enabled narration but cannot submit answers. Replacement or revocation ends the view immediately. A disconnect releases the speaker and starts a short reconnect deadline.
+
 ## Reader
 
 1. The [library](../packages/citeciter/src/host/reader/library.ts) stages uploads before publishing an immutable revision. A [workspace view](../packages/citeciter/src/host/reader/views.ts) checks the file version before saving a copy.
@@ -99,7 +114,7 @@ When hidden, narrated playback keeps its clock without drawing. Silent playback 
 
 ## Conversion
 
-The Topic list checks conversion state without scanning source sessions. Only an explicit start or retry triggers [discovery](../packages/citeciter/src/host/migration/discover.ts) across source-local and central legacy stores.
+The Topic list checks conversion state. When needed, a once-per-host probe looks for legacy directory markers without opening transcripts. Only an explicit start or retry triggers full [discovery](../packages/citeciter/src/host/migration/discover.ts).
 
 [Conversion](../packages/citeciter/src/host/migration/migration.ts) records each copy and marks a finished pass complete even with unresolved items. Settings expose diagnostics and retries. Receipts prevent duplicate imports. Stopping closes the stream without completing the pass.
 
@@ -110,7 +125,7 @@ The [legacy board adapter](../packages/lecture-engine/src/legacy/v4.ts) interpre
 - Idle: no polling, periodic calls, timers or animation frames. A nonzero residency override schedules one release deadline, not a recurring refresh.
 - Open: a catalog load reads metadata. A cold restore folds that Topic's log once. A new [Topic feed](../packages/citeciter/src/client/topic-feed.ts) gets a baseline for one source.
 - Steady state: O(delta) per update. Fold appended events and push changed rows, beats, markers or jobs. Do not rescan logs or the library to refresh a view; their size is unrelated to the change.
-- Explicit work: bound source lookups, document reads and captures. Index the open document, not the library. Conversion may enumerate legacy data only for its cancellable run.
+- Explicit work: bound source lookups, document reads, captures and workspace comparisons. Index the open document, not the library. Limit full legacy discovery to cancellable conversion runs.
 
 ## Tests
 

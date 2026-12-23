@@ -16,17 +16,19 @@ Citer 是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（
 
 需要 DSH 0.3.0 和可用的模型。支持范围从 0.3.0-rc.4 开始，不含 0.3.1 的预发布版。
 
-在 DSH 插件页安装 `@kirkchinese/dsh-citeciter@next`，或为 Web 配置运行：
+**桌面版**：在 DSH 插件页安装 `@kirkchinese/dsh-citeciter@next`。
+
+**Web 版**：下面的命令只安装到 Web 配置，不会安装到桌面版。
 
 ```sh
 dsh plugin --profile web add @kirkchinese/dsh-citeciter@next
 ```
 
-按 DSH 提示重启并刷新页面。
+按 DSH 提示重启并刷新页面。**第一次用，先在主输入框选模型，再打开右侧栏 → Citer → 新 Topic。** 可以直接输入问题，不用先在主对话里发消息。
 
 ## 从哪里打开
 
-点会话标题栏的 **Citer** 查看这个会话的 Topic。想问一整条回答，点回答下方的「在 Citer 中讲解」。文件预览里有「用 Citer 阅读」。[指南](docs/guide.zh.md) 还列出了快捷键。
+已有对话时，点会话标题栏的 **Citer** 查看它的 Topic。想问一整条回答，点回答下方的「在 Citer 中讲解」。文件预览里有「用 Citer 阅读」。[指南](docs/guide.zh.md) 还列出了快捷键。
 
 ## 在 Topic 里追问
 
@@ -34,11 +36,13 @@ dsh plugin --profile web add @kirkchinese/dsh-citeciter@next
 
 新 Topic 默认只读。点「解释最近一轮回答」等提示只会填入草稿。你手动发送，或选择设为「发送」的动作，才会询问模型。「回传主对话」只插入带 Topic 标题和时间的引用。
 
+想让模型在回答后给出下一步问题，可开启[建议追问](docs/guide.zh.md#使用建议追问)。默认关闭。
+
 ![在右侧 Topic 里追问如何用两个 Promise 复现请求乱序](assets/docs/topic.zh.webp)
 
 ## 选择讲解方式
 
-初次使用时选「工程」先看结论，选「学习」从头学，也可以跳过。在 Topic 菜单的「我的档案」里，随时修改背景和所有 Topic 共用的学科笔记。
+初次使用时选「工程」先看结论，选「学习」从头学，也可以跳过。以后在「设置 → Citer → 讲解」里修改。所有 Topic 共用的学科笔记可在 Topic 菜单的「我的档案」里编辑。
 
 可以[连接 Obsidian 笔记库](docs/guide.zh.md#连接-obsidian-笔记库)。Citer 只读不写，笔记库路径和模型读到的摘录会发送给模型服务。
 
@@ -46,7 +50,7 @@ dsh plugin --profile web add @kirkchinese/dsh-citeciter@next
 
 试着问：「用黑板画出这两个请求，标出谁先写入。」拉高黑板窗口，点提纲跳到某一步。遇到题卡，回答后立即继续，不答也会在倒计时结束后继续。
 
-点扬声器可开启语音旁白，按字数计费。关掉黑板后，点 Topic 标题旁的黑板按钮即可重新打开。[查看播放和答题设置](docs/guide.zh.md#看黑板并追问某一步)。
+点扬声器可开启语音旁白，按字数计费。关掉黑板后，点 Topic 标题旁的黑板按钮即可重新打开。DSH 在本机运行时，还可以[把黑板放到第二块屏幕](docs/guide.zh.md#在第二块屏幕上看黑板)。
 
 ![黑板用两条时间线演示旧请求如何覆盖新草稿](assets/docs/board.zh.webp)
 
@@ -58,15 +62,17 @@ dsh plugin --profile web add @kirkchinese/dsh-citeciter@next
 
 ## 用教师模式复盘
 
-在「设置 → Citer → 教师模式」中开启。保持 Citer 标签页打开，它会在本地标出命令先失败后成功等变化。点「复盘」先看证据，再决定是否提问。标记本身不调用模型。
+在「设置 → Citer → 更多 → 教师模式」中开启。保持 Citer 标签页打开，它会在本地标出命令先失败后成功等变化。点「复盘」先看证据，再决定是否提问。标记本身不调用模型。
 
 ## 转换旧数据
 
-在 Topic 列表点「开始转换」，复制旧版 Topic、黑板和文档。原文件不变。转换结束后不再提示。未转换的项目可在「设置 → Citer → 旧版 Citer 数据」里查看原因并重试。
+有旧数据时，在 Topic 列表点「开始转换」，复制旧版 Topic、黑板和文档。原文件不变。转换结束后不再提示。未转换的项目可在「设置 → Citer → 更多 → 旧版 Citer 数据」里查看原因并重试。
 
 ## 数据与隐私
 
 Citer 把 Topic 日志、引用、学习档案和文库存放在 DSH 宿主的 `$DSH_HOME/citeciter/v1/`。Topic 不出现在普通会话列表里，但加载期间宿主仍能看到它，例如输入 `@` 时。
+
+默认会把变动文件清单发给模型服务。仓库含有敏感内容时，建议先[关闭代码库感知](docs/guide.zh.md#控制代码库感知范围)。
 
 发送前请查看[数据与权限说明](docs/guide.zh.md#了解数据与权限)。
 

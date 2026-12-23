@@ -15,7 +15,7 @@ Targets DSH `>=0.3.0-rc.4 <0.3.1-0`.
 - Teacher mode switched from automatic model calls to local markers with a review preview.
 - Moved Topic storage out of source conversations. Added resumable conversion that kept earlier files intact.
 - Removed the desktop pet, selection wheel and floating panel. Idle views stopped polling.
-- Removed learning cards, the learning route, suggested follow-up questions and workspace change notices. `0.9.0-beta.17` still has them.
+- Removed learning cards and the learning route.
 
 ### Changed since 1.0.0-alpha.0
 
@@ -30,6 +30,16 @@ Targets DSH `>=0.3.0-rc.4 <0.3.1-0`.
 - Added timed question cards. Answering continued the lecture immediately and saved the answer for the next message in that Topic.
 - Fixed misplaced plot labels and missed highlights in lists, tables and code.
 - Stopped prompting after a completed conversion. Settings now show unresolved items and let you retry.
+
+### Changed since 1.0.0-alpha.1
+
+- Restored codebase change notices on Topic messages. Choose the default file list, include diffs or turn the check off.
+- Restored optional suggested follow-ups, off by default. Clicking a question adds it to the draft without sending it.
+- Added a browser player for a second screen on the same computer. It can take over narration; answers stay in DSH.
+- Added Topic usage totals and a shortcut to the current Topic's context statistics when dsh-context is available.
+- Moved teaching style to the first settings page. Added controls for question frequency, lecture length, learning note updates and where questions and boards open.
+- Added a model picker for new Topics and controls for showing or hiding Citer entry points.
+- Hid the conversion prompt on fresh installations without earlier Citer data.
 
 ## 0.9.0 — 2026-09-28 to 2026-12-08
 
