@@ -28,7 +28,7 @@
 .pick[aria-expanded='true'] svg { transform: rotate(180deg); }
 .go:disabled, .pick:disabled { cursor: default; }
 .card[aria-busy='true'] button { cursor: progress; }
-.go:focus-visible, .pick:focus-visible {
+.go:focus-visible, .pick:focus-visible, .file:has(:focus-visible) {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
 }
@@ -50,7 +50,9 @@
   font-size: 12px;
 }
 .file input { margin: 0; accent-color: var(--dsw-alias-state-business-primary); }
-.file:has(:disabled) { cursor: default; color: var(--dsw-alias-label-tertiary); }
+.file input:focus-visible { outline: none; }
+.file:has([aria-disabled='true']) { cursor: default; color: var(--dsw-alias-label-tertiary); }
+.file input[aria-disabled='true'] { opacity: .55; }
 .path { overflow-wrap: anywhere; }
 .reason { color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .counts { grid-column: 4; gap: 6px; font: 11px/18px var(--ds-font-family-code); }
@@ -61,7 +63,7 @@
 .detail, .footer { margin-inline: 14px; min-width: 0; }
 .footer { flex-wrap: wrap; gap: 8px; justify-content: space-between; font-size: 12px; }
 @media (hover: hover) {
-  .go:hover:enabled, .pick:hover:enabled, .file:has(:enabled):hover { background: var(--dsw-alias-interactive-bg-hover); }
+  .go:hover:enabled, .pick:hover:enabled, .file:has([aria-disabled='false']):hover { background: var(--dsw-alias-interactive-bg-hover); }
 }
 @media (pointer: coarse) { .go, .pick, .file { min-height: 44px; box-sizing: border-box; } }
 @container (max-width: 380px) {

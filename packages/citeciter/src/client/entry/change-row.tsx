@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CodeChanges, CodeChangesInput, ExplainInput, ExplainResult } from '../../shared/code.ts'
@@ -20,22 +20,45 @@ export interface ChangeInjected {
 
 export type ChangeProps = PropsRuntime<'conversation.chat.turnTail'> & PropsLocale<'citeciter'> & InjectFace<ChangeInjected>
 
-function Picker({ summary, again, t, start, id, initial, groups }: {
+function Picker({ summary, again, t, start, id, initial, groups, remember, escape }: {
   summary: ChangeSummary; again: boolean; t: ChangeProps['t']; start(files: number[]): void; id: string; initial?: number[] | undefined
   groups: ModelDirectorySnapshot['groups'] | undefined
+  remember(files: number[]): void
+  escape(event: KeyboardEvent<HTMLElement>): void
 }) {
   const [selected, setSelected] = useState(() => new Set(initial ?? initialSelection(summary)))
+  const [active, setActive] = useState(0)
   const { files, model, total } = summary
   const limited = total > 40 || summary.added + summary.deleted > 1500
-  return <div className={css.picker} id={id}>
-    <div className={css.files}>
-      {files.map(file => <label key={file.index} className={css.file}>
-        <input type="checkbox" checked={selected.has(file.index)} disabled={!selectable(file)} onChange={event => {
-          const next = new Set(selected)
-          if (event.target.checked) next.add(file.index)
-          else next.delete(file.index)
-          setSelected(next)
-        }} />
+  const navigate = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const index = event.key === 'ArrowDown' ? Math.min(active + 1, files.length - 1)
+      : event.key === 'ArrowUp' ? Math.max(active - 1, 0)
+        : event.key === 'Home' ? 0 : event.key === 'End' ? files.length - 1 : undefined
+    if (index === undefined) return
+    event.preventDefault()
+    event.stopPropagation()
+    const row = event.currentTarget.children[index]
+    if (index === active) row?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+    else row?.querySelector('input')?.focus({ preventScroll: true })
+  }
+  return <div className={css.picker} id={id} onKeyDown={escape}>
+    <div className={css.files} role="group" aria-label={t('changes.pick')} onKeyDown={navigate}>
+      {files.map((file, index) => <label key={file.index} className={css.file}>
+        {/* Native disabled checkboxes cannot receive focus to announce their omission reason. */}
+        <input type="checkbox" tabIndex={index === active ? 0 : -1} onFocus={event => {
+          setActive(index)
+          event.currentTarget.labels?.[0]?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+        }}
+          checked={selected.has(file.index)} aria-disabled={!selectable(file)}
+          onClick={event => { if (!selectable(file)) event.preventDefault() }} onChange={event => {
+            if (!selectable(file)) return
+            const next = new Set(selected)
+            if (event.target.checked) next.add(file.index)
+            else next.delete(file.index)
+            setSelected(next)
+            remember([...next])
+          }} />
         <span className={css.path} title={file.path}>{file.path}</span>
         {file.omitted && <span className={css.reason}>{t(`changes.${file.omitted}`)}</span>}
         <span className={css.counts}><span>+{file.added}</span><span>−{file.deleted}</span></span>
@@ -66,6 +89,8 @@ type State = { phase: 'ready' | 'loading' | 'starting' | 'gone' }
 export default function ChangeRow({ sessionId, changeSeq, summary, explain, uncertain, useTopics, useTopicModel, useProjection,
   useModels, useDocumentPortal, t, open }: ChangeProps & { changeSeq: number }) {
   const id = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const saved = useRef<Set<string> | undefined>(undefined)
   const portal = useDocumentPortal()
   const directory = useModels(state => state)
   const model = recipient(useTopicModel(value => value), useProjection('modelSelection'), directory)
@@ -75,6 +100,16 @@ export default function ChangeRow({ sessionId, changeSeq, summary, explain, unce
     ? { phase: 'failed', message: t('changes.uncertain'), pick: false } : { phase: 'ready' })
   const busy = state.phase === 'loading' || state.phase === 'starting'
   const expanded = state.phase === 'picker'
+  const close = () => {
+    set({ phase: 'ready' })
+    trigger.current?.focus()
+  }
+  const escape = (event: KeyboardEvent<HTMLElement>) => {
+    if (!expanded || event.key !== 'Escape' || event.nativeEvent.isComposing) return
+    event.preventDefault()
+    event.stopPropagation()
+    close()
+  }
   const origin = { kind: 'turn', seq: changeSeq } as const
   const send = async (input: ExplainInput, changes?: ChangeSummary) => {
     set({ phase: 'starting' })
@@ -94,6 +129,7 @@ export default function ChangeRow({ sessionId, changeSeq, summary, explain, unce
       else set({ phase: 'failed', message, manual: result.topicId, pick: input.files !== undefined })
       return
     }
+    saved.current = undefined
     set({ phase: 'ready' })
     open(result.topicId)
   }
@@ -106,10 +142,11 @@ export default function ChangeRow({ sessionId, changeSeq, summary, explain, unce
     set({ phase: 'loading' })
     try {
       const changes = await summary({ sourceId: sessionId, origin })
+      const paths = preserve ?? saved.current
       if (changes.state === 'gone') set({ phase: 'gone' })
       else if (changes.origin.kind !== 'turn' || changes.origin.seq !== changeSeq) set({ phase: 'failed', message: t('changes.failed'), pick })
-      else if (preserve) set({ phase: 'picker', summary: changes, message: t('changes.changed'),
-        initial: changes.files.filter(file => selectable(file) && preserve.has(file.path)).map(file => file.index) })
+      else if (paths) set({ phase: 'picker', summary: changes, ...preserve ? { message: t('changes.changed') } : {},
+        initial: changes.files.filter(file => selectable(file) && paths.has(file.path)).map(file => file.index) })
       else if (pick || needsPicker(changes)) set({ phase: 'picker', summary: changes })
       else start(changes)
     } catch (error: unknown) {
@@ -139,12 +176,17 @@ export default function ChangeRow({ sessionId, changeSeq, summary, explain, unce
   return <div className={css.card} data-citeciter-changes={changeSeq} aria-busy={busy}>
     <div className={css.row}>
       {direct ? <Tooltip label={hint} portal={portal} side="top">{button}</Tooltip> : button}
-      <button type="button" className={css.pick} aria-expanded={expanded} aria-controls={expanded ? id : undefined}
-        disabled={busy || uncertain.has(key)} onClick={() => expanded ? set({ phase: 'ready' }) : void load(true)}>
+      <button type="button" className={css.pick} ref={trigger} aria-expanded={expanded} aria-controls={expanded ? id : undefined}
+        disabled={uncertain.has(key)} aria-disabled={busy} onKeyDown={escape} onClick={() => {
+          if (busy) return
+          if (expanded) close()
+          else void load(true)
+        }}>
         {t('changes.pick')}<ChevronDownIcon />
       </button>
     </div>
     {'message' in state && state.message && <div className={css.error} role="alert">{state.message}</div>}
-    {state.phase === 'picker' && <Picker id={id} summary={state.summary} groups={directory?.groups} initial={state.initial} again={!!previous} t={t} start={files => start(state.summary, files)} />}
+    {state.phase === 'picker' && <Picker id={id} summary={state.summary} groups={directory?.groups} initial={state.initial} again={!!previous} t={t}
+      escape={escape} remember={indexes => { saved.current = selectedPaths(state.summary, indexes) }} start={files => start(state.summary, files)} />}
   </div>
 }
