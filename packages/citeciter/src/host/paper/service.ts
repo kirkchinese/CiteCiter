@@ -1,3 +1,5 @@
+import { stat } from 'node:fs/promises'
+import { basename, isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
@@ -5,7 +7,7 @@ import type { z } from 'zod'
 import type { PAPER_SCHEMAS, PaperRecord, PaperSet, PaperStart } from '../../shared/paper.ts'
 import type { TopicFeature, TopicHost } from '../feature.ts'
 import type { ReaderViews } from '../reader/views.ts'
-import { estimateTokens, MAX_RUN_PAGES, pageBody, pageNumbers, validRange } from './notes.ts'
+import { estimateTokens, MAX_RUN_PAGES, pageBody, pageNumbers, usageLimit, validRange } from './notes.ts'
 import { PAPER_PROMPT, PaperRun } from './run.ts'
 import { PaperSets, type Delta } from './sets.ts'
 import { listFolders, prepareCode, readCodeOptions } from './code.ts'
@@ -23,8 +25,10 @@ export class PaperService {
   constructor(ctx: Context, host: TopicHost, views: ReaderViews) {
     this.#ctx = ctx; this.#host = host; this.#views = views; this.#sets = new PaperSets(host)
   }
-  #commit(topicId: string, updates: Delta[], state?: PaperSet['state']) {
-    void this.#sets.apply(topicId, updates, state).catch((error: unknown) => {
+  /** Keep this live: a resident paper Topic can receive ordinary questions after its first turn. */
+  readerRun(topicId: string): { readonly active: boolean } | undefined { return this.#runs.get(topicId) }
+  #commit(topicId: string, updates: Delta[], state?: PaperSet['state'], run?: PaperRun) {
+    void this.#sets.apply(topicId, updates, state, run?.reason, run && (() => run.searched())).catch((error: unknown) => {
       this.#ctx.logger.warn('Cannot update paper marks for %s: %s', topicId, error)
     })
   }
@@ -43,12 +47,15 @@ export class PaperService {
           if (typeof value === 'string') state = value
           else if (value) updates.push(value)
         }
-        if (updates.length || state) this.#commit(id, updates, state)
+        if (updates.length || state) this.#commit(id, updates, state, run)
       },
       appended: (id, event) => {
-        const value = this.#runs.get(id)?.fold(event)
-        if (typeof value === 'string') this.#commit(id, [], value)
-        else if (value) this.#commit(id, [value])
+        const run = this.#runs.get(id), value = run?.fold(event)
+        if (typeof value === 'string') {
+          this.#commit(id, [], value, run)
+          // Never cancel on history replay, after a completed turn, or for an ordinary follow-up.
+          if (run?.reason && event.type !== 'turn/end') this.#host.resident(id)?.cancel({ kind: 'hook', reason: run.reason }, { keepInbox: true })
+        } else if (value) this.#commit(id, [value])
       },
       released: id => { this.#runs.get(id)?.stop(); this.#runs.delete(id) },
     },
@@ -63,12 +70,18 @@ export class PaperService {
     if (view.sourceId !== input.sourceId) throw new Error('Reader belongs to a different source')
     return this.#sets.follow(input.sourceId, view.book.edition, AbortSignal.any([signal, peer.signal, view.onClose.signal]))
   }
-  async folders(sourceId: string, signal: AbortSignal) {
+  /** Use the live scope (which follows workspace changes), not the Session's initial header. */
+  async #workspaceRoot(sourceId: string, signal: AbortSignal) {
     const id = SessionId(sourceId), session = this.#ctx.sessions.get(id)
     if (!session || session.header.origin === 'side' || session.header.origin === 'subagent' || this.#ctx.get('workingDirectory')?.host(session))
-      return { root: null, folders: [] }
-    const scope = await this.#views.workspace?.scopeOf(id, signal)
-    return listFolders(scope?.workspaceRoot, signal)
+      return undefined
+    const scope = await this.#views.workspace?.scopeOf(id, signal).catch((_unavailable: unknown) => undefined)
+    signal.throwIfAborted()
+    const root = scope?.workspaceRoot
+    return root && isAbsolute(root) && basename(root) && await stat(root).then(s => s.isDirectory(), () => false) ? root : undefined
+  }
+  async folders(sourceId: string, signal: AbortSignal) {
+    return listFolders(await this.#workspaceRoot(sourceId, signal), signal)
   }
   /** The wire range is never an authority for a selection. Use the same validated grant for
    * estimates, the click, all document tools, the notice and completion accounting. */
@@ -109,9 +122,10 @@ export class PaperService {
       if (!body.lines.length) pagesWithoutText++
       text.push(body.lines.join('\n'))
     }
-    // No workspace bodies are read for an estimate. Include the expected search/read rounds of the comparison.
-    const code = input.kind === 'code' ? 12000 + 4200 * Math.max(text.length, input.selections?.length ?? 0) : 0
-    return { pagesWithoutText, tokens: estimateTokens(text, !!picture) + code, ...(model && { model: { model: model.model, provider: model.provider } }) }
+    // No workspace bodies are read for an estimate.
+    const code = input.kind === 'code' ? { selections: input.selections?.length ?? 0 } : undefined
+    const tokens = estimateTokens(text, !!picture, code)
+    return { pagesWithoutText, tokens, limit: usageLimit(tokens), ...(model && { model: { model: model.model, provider: model.provider } }) }
   }
   async start(peer: PeerScope, input: PaperStart, signal: AbortSignal): Promise<Started> {
     const view = this.#views.view(peer, input.handle)
@@ -125,20 +139,19 @@ export class PaperService {
     try { grant = this.#grant(peer, input) } catch (_invalid) { return { accepted: false, reason: 'failed' } }
     const [first, last] = grant.pages
     const stop = AbortSignal.any([signal, peer.signal, view.onClose.signal, view.book.stop.signal])
-    let readable = false
-    for (const n of pageNumbers(grant)) {
-      const page = await view.book.read(n, stop)
-      if ('page' in page && pageBody(page).visible.length) { readable = true; break }
-    }
-    if (!readable) return { accepted: false, reason: 'no-text' }
-    const paper: PaperRecord = { requestId: input.requestId, kind: input.kind, documentId: edition.documentId, revision: edition.revision, ...grant }
+    const cwd = input.kind === 'code' ? await this.#workspaceRoot(input.sourceId, stop) : undefined
+    if (input.kind === 'code' && !cwd) return { accepted: false, reason: 'workspace-unavailable' }
+    const estimated = await this.estimate(peer, input, stop)
+    if (estimated.pagesWithoutText === pageNumbers(grant).length) return { accepted: false, reason: 'no-text' }
+    const paper: PaperRecord = { requestId: input.requestId, kind: input.kind, documentId: edition.documentId, revision: edition.revision,
+      estimatedTokens: estimated.tokens, limit: estimated.limit, ...(input.folder && { folder: input.folder }), ...grant }
     const zh = input.language ? input.language === 'zh' : !/^[a-z][a-z .'-]{4,}$/iu.test(edition.title)
     const range = grant.selectedPages?.join(zh ? '、' : ', ') ?? (first === last ? `${first}` : `${first}–${last}`)
     const label = zh ? `第 ${range} 页` : `${first === last ? 'page' : 'pages'} ${range}`
     const title = `${edition.title.slice(0, 90)} · ${label}`
     const message = input.kind === 'code' ? zh ? `请把${label}的内容与代码实现对照起来。` : `Compare ${label} with the implementation.`
       : zh ? `请标出${label}的重点。` : `Mark what matters on ${label}.`
-    const result = await this.#host.createSpecial({ sourceId: input.sourceId, paper, title, message,
+    const result = await this.#host.createSpecial({ sourceId: input.sourceId, cwd: cwd ?? '', paper, title, message,
       initialize: async id => {
         await this.#sets.initialize(id, paper)
         if (paper.kind === 'code') await prepareCode(this.#host.assetsDir(id), this.#views, peer, input.sourceId, paper,

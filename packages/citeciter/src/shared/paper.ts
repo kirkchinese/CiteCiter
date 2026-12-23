@@ -88,6 +88,11 @@ const set = z.strictObject({
   selectedPages: z.array(page).min(1).max(40).optional(),
   done: z.array(page).max(5000),
   state: z.enum(['writing', 'ready', 'stopped', 'failed']),
+  reason: z.enum(['budget', 'files']).optional(),
+  limit: count.optional(),
+  folder: z.string().max(4096).optional(),
+  /** Files actually inspected in a code comparison with no matches. */
+  searched: z.array(z.string().max(4096)).max(40).optional(),
   notes: z.array(note).max(2000),
   pairs: z.array(pair).max(400),
 })
@@ -102,6 +107,10 @@ export const paperRecordSchema = z.strictObject({
   revision: set.shape.revision,
   pages: set.shape.pages,
   selectedPages: set.shape.selectedPages,
+  /** Host estimate at admission; older Topics predate usage limits. */
+  estimatedTokens: count.optional(),
+  limit: count.optional(),
+  folder: set.shape.folder,
 })
 export type PaperRecord = z.infer<typeof paperRecordSchema>
 
@@ -130,7 +139,7 @@ export const PAPER_SCHEMAS = {
   }),
   PaperStarted: z.discriminatedUnion('accepted', [
     z.strictObject({ accepted: z.literal(true), topicId: sessionId }),
-    z.strictObject({ accepted: z.literal(false), topicId: sessionId.optional(), reason: z.enum(['no-text', 'model-unavailable', 'failed', 'too-many']) }),
+    z.strictObject({ accepted: z.literal(false), topicId: sessionId.optional(), reason: z.enum(['no-text', 'model-unavailable', 'failed', 'too-many', 'workspace-unavailable']) }),
   ]),
   PaperFolders: z.strictObject({ sourceId: sessionId }),
   PaperFolderList: z.strictObject({ root: z.string().nullable(), folders: z.array(z.string().max(4096)).max(300) }),
@@ -139,6 +148,8 @@ export const PAPER_SCHEMAS = {
   /** Tokens as DSH counts them, input and output, rounded; an estimate and labelled as one. */
   PaperEstimated: z.strictObject({
     tokens: count,
+    /** The running turn is cancelled after a completed model step exceeds this total. */
+    limit: count,
     pagesWithoutText: count,
     /** The model a start would use now, named on the panel; absent when none is available. */
     model: z.strictObject({ provider: z.string(), model: z.string() }).optional(),

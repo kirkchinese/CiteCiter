@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { NOTE_KINDS, type PaperNote, type PaperRecord } from '../../shared/paper.ts'
 
 export const MAX_RUN_PAGES = 40
+export const usageLimit = (estimate: number) => Math.max(60_000, 3 * estimate)
 export const PAGE_BYTES = 24 * 1024
 export const pageNumber = z.int().positive()
 export const passage = z.strictObject({ lines: z.array(pageNumber).min(1).max(32), quote: z.string().trim().min(1).max(1200) })
@@ -46,7 +47,7 @@ export function pageBody(page: PageShard) {
 
 /** Token estimate includes all prior messages on each new model step, including cached input.
  * Three read calls per batch, then note calls pipelined with the next reads, then a closing sentence. */
-export function estimateTokens(pages: readonly string[], visual: boolean) {
+export function estimateTokens(pages: readonly string[], visual: boolean, code?: { selections: number }) {
   if (!pages.length) return 0
   let history = 2650, total = 0, previous = 0, dense = 0, fragmented = 0
   for (let i = 0; i < pages.length; i += 3) {
@@ -71,7 +72,10 @@ export function estimateTokens(pages: readonly string[], visual: boolean) {
   // quotes and formula fragments cost an additional round over the accumulated text.
   const retry = Math.min(1, 4 / pages.length) + (visual ? 2.5 : 5) * dense / pages.length +
     (!visual && fragmented > pages.length / 2 ? 1 : 0)
-  const accumulated = total + history + previous * 400 + final * (1 + retry) + 50
+  // Code spends its extra steps on workspace searches/reads, not a second set of paper
+  // retries. The four calibration runs averaged ~32k tokens above the one-pass paper cost.
+  const overhead = code ? 26_000 + 4_200 * Math.max(pages.length, code.selections) : final * retry
+  const accumulated = total + history + previous * 400 + final + overhead + 50
   const longText = !visual && pages.length > 5 ? Math.min(.25, (pages.length - 5) * .025) : 0
   return Math.ceil(accumulated * (1 + longText) / 100) * 100
 }

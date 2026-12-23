@@ -82,6 +82,14 @@ export function Tooltip({ label, portal: Portal, side = 'bottom', children }: {
     setPlace(undefined)
   }
   useEffect(() => cancel, [])
+  // Centred on its anchor, a bubble next to the window edge would be cut off; it moves inward just enough.
+  const keepInside = (bubble: HTMLSpanElement | null): void => {
+    if (bubble === null) return
+    bubble.style.marginLeft = ''
+    const rect = bubble.getBoundingClientRect()
+    const shift = Math.min(0, window.innerWidth - 8 - rect.right) || Math.max(0, 8 - rect.left)
+    if (shift !== 0) bubble.style.marginLeft = `${shift}px`
+  }
   const own = children.props
   const anchorRef = (element: HTMLElement | null): void => {
     anchor.current = element
@@ -112,7 +120,7 @@ export function Tooltip({ label, portal: Portal, side = 'bottom', children }: {
       {anchorElement}
       {place !== undefined && label !== '' && (
         <Portal>
-          <span id={id} role="tooltip" className={css.tooltip} data-side={side} style={{ left: place.x, top: place.y }}>{label}</span>
+          <span ref={keepInside} id={id} role="tooltip" className={css.tooltip} data-side={side} style={{ left: place.x, top: place.y }}>{label}</span>
         </Portal>
       )}
     </>

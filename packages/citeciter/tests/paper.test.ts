@@ -12,8 +12,8 @@ import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { PDF_PROJECTION, anchor, pagePart, pageLines, textHash, validateAnchor, type Edition, type PageShard } from '@citeciter/reader'
 import { evidenceNotice, messageText } from '../src/host/evidence.ts'
 import type { TopicAgentInfo, TopicHost } from '../src/host/feature.ts'
-import { checkNotes, estimateTokens, pageBody, PAGE_BYTES, pageNumbers, within } from '../src/host/paper/notes.ts'
-import { ReaderEvidence } from '../src/host/reader/evidence.ts'
+import { checkNotes, estimateTokens, pageBody, PAGE_BYTES, pageNumbers, usageLimit, within } from '../src/host/paper/notes.ts'
+import { ReaderEvidence, TurnLedger } from '../src/host/reader/evidence.ts'
 import { readerFeature } from '../src/host/reader/tools.ts'
 import { PaperRun } from '../src/host/paper/run.ts'
 import { PaperService } from '../src/host/paper/service.ts'
@@ -21,7 +21,7 @@ import { checkPairs, FileEvidence } from '../src/host/paper/code.ts'
 import { PaperSets } from '../src/host/paper/sets.ts'
 import { highlight } from '../src/host/code/highlight.ts'
 import type { ReaderViews } from '../src/host/reader/views.ts'
-import { paperSetSchema, type PaperRecord, type PaperStart } from '../src/shared/paper.ts'
+import { paperRecordSchema, paperSetSchema, type PaperRecord, type PaperStart } from '../src/shared/paper.ts'
 
 const signal = new AbortController().signal
 const peer = { id: 'one', principal: { kind: 'owner' }, signal } as unknown as PeerScope
@@ -172,6 +172,24 @@ test('paper code resolves real lines, rejects traversal, fabricated files and ma
     const [block] = checked.pairs[0]!.code
     assert.equal(block!.rows[1]?.text, 'export const y = -x'); assert(block!.rows[1]?.tokens?.length)
     assert.equal(checked.pairs[0]!.parts[0]!.boxes.length, 1)
+    const absent = { label: 'unverified', lines: [1], quote: 'not here' }
+    const both = { ...code, marks: [{ line: 1, part: 0, label: 'x'.repeat(60) }, { line: 2, part: 1, label: 'take negative' }] }
+    const repaired = await check([
+      { ...match, parts: [], code: [code] }, { ...match, parts: [absent], code: [code] },
+      { ...match, parts: [absent, match.parts[0]], code: [both] },
+      { ...match, parts: [{ ...absent, quote: 'second value' }], code: [code] },
+      { ...match, parts: [absent], quote: 'not here', code: [code] },
+      { ...match, parts: [absent], code: [{ ...code, to: 12 }] },
+    ])
+    assert.equal(repaired.pairs.length, 4); assert.equal(repaired.refused.length, 2)
+    for (const i of [0, 1, 3]) {
+      const recovered = repaired.pairs[i]!, source = recovered.place!.anchor.parts[0]!
+      assert(source.kind === 'page'); assert.deepEqual(recovered.parts[0]?.boxes, source.boxes)
+      assert.equal(recovered.code[0]?.marks[0]?.part, 0)
+    }
+    assert.deepEqual(repaired.pairs[2]!.code[0]!.marks, [
+      { line: 1, label: 'x'.repeat(39) + '…' }, { line: 2, part: 0, label: 'take negative' },
+    ])
     const paper: PaperRecord = { ...record, kind: 'code', pages: [3, 3] }
     const host = { ready: async () => {}, assetsDir: () => root, paperTopic: () => paper, paperTopics: () => [{ topicId, paper }] } as unknown as TopicHost
     const sets = new PaperSets(host)
@@ -213,18 +231,26 @@ test('picked pages are a sparse grant, not the supplied range; no gap read, esti
     const ids: string[] = [randomUUID(), randomUUID(), randomUUID()]
     const selection = (n: number) => anchor(edition, [pagePart(page(n), { start: 0, end: 5 })])
     const peek = (_peer: unknown, _source: string, id: string) => ({ anchor: selection([30, 2, 30][ids.indexOf(id)] ?? 15) })
+    let currentRoot: string | undefined
     const reader = { view: () => ({ book, sourceId, onClose: new AbortController() }), peek, take: peek,
+      workspace: { scopeOf: async () => currentRoot ? { workspaceRoot: currentRoot } : undefined },
       library: { open: async () => book } } as unknown as ReaderViews
     let stored: PaperRecord | undefined
     const host = { ready: async () => {}, assetsDir: () => root, paperTopics: () => [], paperTopic: () => stored, topicModel: async () => undefined,
       createSpecial: async (arg: Parameters<TopicHost['createSpecial']>[0]) => {
         assert.equal(arg.message, '请把第 2、30 页的内容与代码实现对照起来。')
+        assert.equal(arg.cwd, root)
         stored = arg.paper; await arg.initialize(topicId); return { accepted: true, topicId }
       } } as unknown as TopicHost
-    const service = new PaperService({} as Context, host, reader)
+    const service = new PaperService({ sessions: { get: () => ({ header: { cwd: cache } }) }, get: () => undefined } as unknown as Context, host, reader)
     const request: PaperStart = { ...input, kind: 'code', pages: [1, 50], selections: ids }
-    await service.estimate(peer, request, signal); assert.deepEqual(calls, [2, 30])
-    assert.deepEqual(await service.start(peer, request, signal), { accepted: true, topicId }); assert.deepEqual(stored, paper)
+    const estimate = await service.estimate(peer, request, signal); assert.deepEqual(calls, [2, 30])
+    assert.deepEqual(await service.start(peer, request, signal), { accepted: false, reason: 'workspace-unavailable' })
+    assert.equal(stored, undefined)
+    currentRoot = root
+    assert.equal((await service.folders(sourceId, signal)).root, root.slice(cache.length).replace(/^[\\/]/u, ''))
+    assert.deepEqual(await service.start(peer, request, signal), { accepted: true, topicId })
+    assert.deepEqual(stored, { ...paper, estimatedTokens: estimate.tokens, limit: estimate.limit })
     const run = new PaperRun(paper, reader)
     run.fold(start); run.fold(notice)
     const ctx = { get: () => undefined } as unknown as Context
@@ -257,6 +283,111 @@ test('picked pages are a sparse grant, not the supplied range; no gap read, esti
     assert.equal((await check(paper)).pairs.length, 0)
     assert.equal((await check({ ...paper, pages: [2, 3], selectedPages: [2, 3] })).pairs[0]?.place?.anchor.parts.length, 2)
     await service.close()
+  } finally {
+    assert.equal(dirname(resolve(root)), resolve(cache)); await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('only the initial turn spends its immutable paper limit; old records and follow-ups have no brake', async () => {
+  const usage = (totalTokens: number) => event('assistant/message', { usage: { totalTokens } })
+  const old = paperRecordSchema.parse(record)
+  assert.equal(old.limit, undefined)
+  for (const kind of ['notes', 'code'] as const) {
+    const prior = new PaperRun({ ...old, kind }, views())
+    prior.fold(start); prior.fold(notice); assert.equal(prior.fold(usage(900_000)), undefined)
+    const limit = usageLimit(24_000); assert.equal(limit, 72_000); assert.equal(usageLimit(19_200), 60_000)
+    const current = new PaperRun({ ...record, kind, estimatedTokens: 24_000, limit }, views())
+    current.fold(start); current.fold(notice); current.fold(usage(40_000))
+    assert.equal(current.fold(usage(32_000)), undefined); assert(current.active)
+    assert.equal(current.fold(usage(1)), 'stopped'); assert.equal(current.reason, 'budget'); assert(!current.active)
+    assert.equal(current.fold(event('turn/end', { reason: { kind: 'aborted' } })), undefined)
+    const done = new PaperRun({ ...record, kind, limit }, views())
+    done.fold(start); done.fold(notice); done.fold(usage(10_000)); done.fold(event('turn/end', { reason: { kind: 'completed' } }))
+    done.fold(start); assert.equal(done.fold(usage(100_000)), undefined); assert.equal(done.reason, undefined)
+  }
+})
+
+test('only the marking turn blocks ordinary reader tools, before a grant lookup or an image request', async () => {
+  for (const kind of ['notes', 'code'] as const) {
+    const ledger = new TurnLedger(), run = new PaperRun({ ...record, kind }, views())
+    let lookups = 0
+    const evidence = { ledger: () => ledger, grant: async () => { lookups++; return undefined }, soleAlias: () => undefined } as unknown as ReaderEvidence
+    const tools = new Map<string, ToolDefinition>()
+    const registry = { tools: { register(tool: ToolDefinition) { tools.set(tool.name, tool) } } } as unknown as Context
+    await readerFeature(views(), evidence, () => run).setup!(registry, topic)
+    run.fold(start); run.fold(notice)
+    const call = async (name: string) => {
+      const tool = tools.get(name)!
+      const value = await tool.execute({ doc: 'D3', ...(name === 'citer_find' && { query: 'mood' }) },
+        { agent, signal } as unknown as Parameters<typeof tool.execute>[1])
+      assert(typeof value === 'string'); return messageText(tool.output.render({}, value))
+    }
+    for (const name of ['citer_outline', 'citer_read', 'citer_find', 'citer_image']) assert.match(await call(name), /paper_page/u)
+    assert.equal(lookups, 0); assert.equal(ledger.calls, 6)
+    run.fold(event('turn/end', { reason: { kind: 'completed' } }))
+    assert.match(await call('citer_image'), /DENIED/u)
+    assert.equal(lookups, 1); assert.equal(ledger.calls, 5)
+  }
+})
+
+test('crossing the threshold cancels one live turn, preserves earlier evidence and never cancels while restoring the log', async () => {
+  const cache = fileURLToPath(new URL('../node_modules/.cache/', import.meta.url))
+  await mkdir(cache, { recursive: true })
+  const root = await mkdtemp(join(cache, 'paper-brake-'))
+  const current = { ...record, estimatedTokens: 18000, limit: usageLimit(18000) }
+  const cancels: string[] = []
+  const host = { ready: async () => {}, paperTopic: () => current, paperTopics: () => [{ topicId, paper: current }],
+    resident: () => ({ cancel: (cause: { reason: string }) => cancels.push(cause.reason) }), assetsDir: () => root } as unknown as TopicHost
+  const service = new PaperService({} as Context, host, views())
+  try {
+    await new PaperSets(host).initialize(topicId, current)
+    const p = page(3), { notes } = await checkNotes(edition, p, pageLines(p), true, [good])
+    const fold = service.feature.fold!
+    const events = [start, notice, event('tool/call', { name: 'paper_note', callId: 'n1' }),
+      event('tool/result', { message: { toolCallId: 'n1' }, meta: { kind: 'paper-update', page: 3, notes, pairs: [] } }),
+      event('assistant/message', { usage: { totalTokens: 60_001 } }), event('turn/end', { reason: { kind: 'aborted' } })]
+    fold.restored(topicId, [])
+    for (const e of events) fold.appended(topicId, e)
+    assert.deepEqual(cancels, ['budget'])
+    fold.released!(topicId); fold.restored(topicId, events)
+    const stream = service.follow(peer, { handle, sourceId }, signal), data = (await stream.next()).value
+    assert(data?.type === 'baseline'); const set = data.sets[0]!
+    assert.equal(set.state, 'stopped'); assert.equal(set.reason, 'budget'); assert.equal(set.limit, 60_000)
+    assert.deepEqual(set.notes, notes); assert.deepEqual(cancels, ['budget'])
+    await stream.return(undefined)
+  } finally {
+    await service.close(); assert.equal(dirname(resolve(root)), resolve(cache)); await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('two unavailable-path submissions stop comparison; a completed empty search is not a failed comparison', async () => {
+  const cache = fileURLToPath(new URL('../node_modules/.cache/', import.meta.url))
+  await mkdir(cache, { recursive: true })
+  const root = await mkdtemp(join(cache, 'paper-stop-'))
+  const paper: PaperRecord = { ...record, kind: 'code', limit: 60_000, folder: 'impl' }
+  const run = new PaperRun(paper, views())
+  const ctx = { get: () => undefined, on() {}, tools: { register() {} } } as unknown as Context
+  const info = { ...topic, sourceCwd: root }
+  try {
+    run.install(ctx, info, { selections: [] }); run.fold(start); run.fold(notice)
+    const missing = { title: 'example', text: 'description', verdict: 'extra', code: [{ path: 'unavailable.ts', from: 1, to: 1 }] }
+    for (const callId of ['first', 'second']) {
+      await run.execute(ctx, info, 'read', { page: 3 }, topicId, signal)
+      const result = JSON.parse(await run.execute(ctx, info, 'code', { page: 3, pairs: [missing] }, topicId, signal))
+      assert.equal(result.update.kind, 'paper-files')
+      run.fold(event('tool/call', { callId, name: 'paper_code' }))
+      const outcome = run.fold(event('tool/result', { message: { toolCallId: callId }, meta: result.update }))
+      assert.equal(outcome, callId === 'first' ? undefined : 'failed')
+    }
+    assert.equal(run.reason, 'files'); assert.equal(run.active, false)
+    const host = { assetsDir: () => root, paperTopic: () => paper } as unknown as TopicHost
+    const sets = new PaperSets(host)
+    await sets.initialize(topicId, paper); await sets.apply(topicId, [], 'failed', run.reason)
+    const saved = async () => paperSetSchema.parse(JSON.parse(await readFile(join(root, 'paper.json'), 'utf8')))
+    assert.equal((await saved()).reason, 'files'); assert.equal((await saved()).folder, 'impl')
+    await sets.initialize(topicId, paper); await sets.apply(topicId, [], 'ready', undefined, async () => ['examined.ts'])
+    const empty = await saved(); assert.deepEqual(empty.searched, ['examined.ts']); assert.equal(empty.state, 'ready')
+    assert.equal(empty.limit, 60_000)
   } finally {
     assert.equal(dirname(resolve(root)), resolve(cache)); await rm(root, { recursive: true, force: true })
   }

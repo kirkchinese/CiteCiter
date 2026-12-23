@@ -24,7 +24,7 @@ export function withReader<B extends TopicRemoteClass>(Base: B) {
         }, 'citeciter: reader workspace access')
       })
       this.ctx.effect(() => () => this.reader.close(), 'citeciter: reader resources')
-      this.feature(readerFeature(this.reader, this.readerEvidence))
+      this.feature(readerFeature(this.reader, this.readerEvidence, id => this.paper.readerRun(id)))
       this.ctx.effect(() => () => this.paper.close(), 'citeciter: paper resources')
       this.feature(this.paper.feature)
     }

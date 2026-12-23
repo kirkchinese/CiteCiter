@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { opendir, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { AnchorSchema, locatePassage, validateAnchor, type Edition, type Lookup, type PageLine, type PageShard } from '@citeciter/reader'
+import { AnchorSchema, boundary, locatePassage, validateAnchor, type Edition, type Lookup, type PageLine, type PageShard } from '@citeciter/reader'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { z } from 'zod'
 import { paperSetSchema, type PaperPair, type PaperRecord } from '../../shared/paper.ts'
@@ -42,7 +42,10 @@ export async function listFolders(root: string | undefined, signal: AbortSignal)
 }
 const options = z.strictObject({ folder: path.optional(), selections: z.array(AnchorSchema).max(12) })
 export type CodeOptions = z.infer<typeof options>
-const label = z.string().trim().min(1).max(40)
+function shortLabel(text: string) {
+  return text.length <= 40 ? text : text.slice(0, boundary(text, 39) ? 39 : 38) + '…'
+}
+const label = z.string().trim().min(1).transform(shortLabel)
 const specimen = z.strictObject({ path, from: pageNumber, to: pageNumber,
   marks: z.array(z.strictObject({ line: pageNumber, part: z.int().nonnegative().optional(), label })).max(60).default([]) })
 const pair = z.strictObject({
@@ -117,9 +120,9 @@ export class FileEvidence {
   }
 }
 
-async function block(root: string, input: z.infer<typeof specimen>, partCount: number, signal: AbortSignal, highlight: Highlight) {
+async function block(root: string, input: z.infer<typeof specimen>, index: ReadonlyMap<number, number>, signal: AbortSignal, highlight: Highlight) {
   const { path, from, to, marks } = input
-  if (from > to || to - from >= 120 || marks.some(m => m.line < from || m.line > to || (m.part !== undefined && m.part >= partCount)))
+  if (from > to || to - from >= 120 || marks.some(m => m.line < from || m.line > to))
     throw new Error('Invalid file range or line mark')
   const { text } = await localText(root, path, signal)
   if (text === undefined) throw new Error('File unavailable or protected')
@@ -129,7 +132,37 @@ async function block(root: string, input: z.infer<typeof specimen>, partCount: n
   if (Buffer.byteLength(JSON.stringify(rows)) > 48 * 1024) throw new Error('Shorten the code block')
   const lang = language(path)
   await highlight(lang, rows, signal)
-  return { path, lang, rows, marks }
+  return { path, lang, rows, marks: marks.map(({ line, label, part }) => {
+    const number = part === undefined ? undefined : index.get(part)
+    return { line, label, ...(number !== undefined && { part: number }) }
+  }) }
+}
+
+/** Sub-phrases are optional decoration. Only locations inside the already verified quote
+ * can be colored. An unresolved phrase never invalidates the actual passage or code. */
+function locateParts(edition: Edition, page: PageShard, rows: PageLine[], p: z.infer<typeof pair>, place: PaperPair['place']) {
+  const parts: PaperPair['parts'] = [], index = new Map<number, number>()
+  if (!place || place.certainty !== 'text') return { parts, index }
+  for (const [i, part] of p.parts.entries()) {
+    try {
+      const found = locatePassage(edition, page, rows, part.lines, part.quote)
+      const boxes = found.anchor.parts.flatMap(a => a.kind === 'page' ? a.boxes : [])
+      if (found.estimated || !boxes.length || boxes.length > 8 || !found.anchor.parts.every(a => a.quote &&
+          place.anchor.parts.some(b => b.kind === 'page' && b.page === page.page && b.quote &&
+            b.quote.start <= a.quote!.start && b.quote.end >= a.quote!.end))) continue
+      index.set(i, parts.length)
+      parts.push({ label: part.label, boxes })
+    } catch (_unmatchedPhrase) { /* Keep this code line, but remove its reference to an unverified phrase. */ }
+  }
+  const used = p.code.flatMap(b => b.marks.flatMap(m => m.part === undefined ? [] : [m.part]))
+  if (!parts.length && (p.parts.length || (used.length && used.every(i => i === 0)))) {
+    const boxes = place.anchor.parts.flatMap(a => a.kind === 'page' && a.page === page.page && a.quote ? a.boxes : [])
+    if (boxes.length && boxes.length <= 8) {
+      parts.push({ label: shortLabel(p.title), boxes })
+      for (const i of used) if (i < Math.max(1, p.parts.length)) index.set(i, 0)
+    }
+  }
+  return { parts, index }
 }
 
 export async function checkPairs(root: string, context: CodeOptions, files: FileEvidence, edition: Edition,
@@ -138,7 +171,10 @@ export async function checkPairs(root: string, context: CodeOptions, files: File
   let searched: string[] | undefined, bytes = 0
   for (const [index, item] of raw.entries()) {
     const parsed = pair.safeParse(item)
-    if (!parsed.success) { refused.push({ index, reason: 'Invalid pair fields' }); continue }
+    if (!parsed.success) {
+      const pathError = parsed.error.issues.every(issue => issue.path[0] === 'code' && issue.path[2] === 'path')
+      refused.push({ index, reason: pathError ? 'File unavailable or protected' : 'Invalid pair fields' }); continue
+    }
     const p = parsed.data
     try {
       let place: PaperPair['place']
@@ -158,15 +194,9 @@ export async function checkPairs(root: string, context: CodeOptions, files: File
         searched ??= await files.verified(root, signal)
         if (!searched.length || p.code.length) throw new Error('Read or search files before reporting missing')
       } else if (!p.code.length) throw new Error('Name a real file and its lines')
-      const parts = p.parts.map(part => {
-        const found = locatePassage(edition, page, rows, part.lines, part.quote)
-        const boxes = found.anchor.parts.flatMap(a => a.kind === 'page' ? a.boxes : [])
-        const covered = found.anchor.parts.every(a => a.quote && place?.anchor.parts.some(b => b.quote &&
-          b.quote.start <= a.quote!.start && b.quote.end >= a.quote!.end))
-        return { label: part.label, boxes: covered && !found.estimated && boxes.length <= 8 ? boxes : [] }
-      })
+      const { parts, index: partIndex } = locateParts(edition, page, rows, p, place)
       const code = []
-      for (const spec of p.code) code.push(await block(root, spec, parts.length, signal, highlight))
+      for (const spec of p.code) code.push(await block(root, spec, partIndex, signal, highlight))
       const value = paperSetSchema.shape.pairs.element.parse({ id: randomUUID(), page: page.page, title: p.title, text: p.text,
         verdict: p.verdict, ...(place && { place }), parts, code, ...(p.verdict === 'missing' && { searched }) })
       const size = Buffer.byteLength(JSON.stringify(value))

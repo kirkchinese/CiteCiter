@@ -35,7 +35,8 @@ export const PAPER_PROMPT = [
 ].join('\n')
 
 interface Read { hash: string; picture: boolean; attempts: number; retry: boolean; submitted: boolean }
-interface Output { body: unknown; image?: ImageAttachmentRef; update?: Delta }
+const rejected = z.strictObject({ kind: z.literal('paper-files'), page: pageNumber, lastAttempt: z.boolean() })
+interface Output { body: unknown; image?: ImageAttachmentRef; update?: Delta | z.infer<typeof rejected> }
 const output = {
   schema: { type: 'string' } as const,
   render(_args: unknown, value: string): ContentBlock[] {
@@ -63,31 +64,55 @@ export class PaperRun {
   readonly #done = new Set<number>()
   readonly #files = new FileEvidence()
   #code?: CodeOptions
+  #cwd?: string
+  #usage = 0
+  #reason?: NonNullable<PaperSet['reason']>
+  readonly #fileFailures = new Set<number>()
+  #hasPairs = false
   readonly #stop = new AbortController()
   #notice = false
   #active = false
   #finished = false
   constructor(record: PaperRecord, views: ReaderViews) { this.record = record; this.#views = views }
   get active() { return this.#active && !this.#finished && !this.#stop.signal.aborted }
+  get reason() { return this.#reason }
+  async searched() { return this.#cwd ? this.#files.verified(this.#cwd, AbortSignal.timeout(2000)) : [] }
   stop() { this.#stop.abort(); this.#active = false; this.#finished = true }
 
   /** Only logged notices authorize reads. Only logged successful calls change the persisted view. */
   fold(event: SessionEvent): Delta | PaperSet['state'] | undefined {
-    if (this.record.kind === 'code' && !this.#finished) this.#files.fold(event)
-    if (event.type === 'turn/start' && !this.#finished) this.#active = true
+    if (this.#finished) return
+    if (this.record.kind === 'code') this.#files.fold(event)
+    if (event.type === 'turn/start') this.#active = true
     if (event.type === 'user/message' && event.data.source.kind === 'citeciter-paper' &&
         event.data.source.requestId === this.record.requestId) this.#notice = true
+    if (event.type === 'assistant/message' && this.active && this.#notice && this.record.limit !== undefined) {
+      const tokens = event.data.usage?.totalTokens
+      if (tokens !== undefined && Number.isSafeInteger(tokens) && tokens > 0) this.#usage += tokens
+      if (this.#usage > this.record.limit) {
+        this.#reason = 'budget'; this.stop(); return 'stopped'
+      }
+    }
     if (event.type === 'tool/call' && (event.data.name === 'paper_note' || event.data.name === 'paper_code')) this.#calls.add(event.data.callId)
     if (event.type === 'tool/result' && this.#calls.delete(event.data.message.toolCallId) && !event.data.message.isError) {
+      const failure = rejected.safeParse(event.data.meta)
+      if (failure.success && this.record.kind === 'code' && within(this.record, failure.data.page)) {
+        const repeated = this.#fileFailures.has(failure.data.page)
+        this.#fileFailures.add(failure.data.page)
+        if (repeated || (failure.data.lastAttempt && !this.#hasPairs)) { this.#reason = 'files'; this.stop(); return 'failed' }
+        return
+      }
       const parsed = delta.safeParse(event.data.meta)
       if (parsed.success && within(this.record, parsed.data.page) && !this.#done.has(parsed.data.page)) {
         this.#done.add(parsed.data.page)
+        if (parsed.data.pairs.length) this.#hasPairs = true
         return parsed.data
       }
     }
-    if (event.type === 'turn/end' && this.#notice && !this.#finished) {
+    if (event.type === 'turn/end' && this.#notice) {
       this.stop(); this.#calls.clear()
       const reason = event.data.reason.kind
+      if (reason === 'completed' && this.#fileFailures.size && !this.#hasPairs) { this.#reason = 'files'; return 'failed' }
       return reason === 'aborted' || reason === 'interrupted' ? 'stopped' : reason === 'completed' ? 'ready' : 'failed'
     }
     return undefined
@@ -96,7 +121,7 @@ export class PaperRun {
   install(ctx: Context, topic: TopicAgentInfo, code?: CodeOptions) {
     const { requestId, pages: [first, last] } = this.record
     const grant = this.record.selectedPages?.join(', ') ?? `${first} through ${last} inclusive`
-    if (code) this.#code = code
+    if (code) { this.#code = code; this.#cwd = topic.sourceCwd }
     ctx.on('agent/pre-step', async ({ signal }, next) => {
       const decision = await next()
       if (this.#notice || signal.aborted || decision.kind === 'reject' || !decision.messages.some(m => m.source.kind === 'user')) return decision
@@ -174,7 +199,10 @@ export class PaperRun {
       previous.retry = !accepted && !!refused.length && previous.attempts < 2
       const body = { page, accepted, refused, retryRead: previous.retry,
         ...(accepted && refused.length && { status: 'Page complete. Do not retry refused notes.' }) }
-      if (!accepted && refused.length) return JSON.stringify({ body })
+      if (!accepted && refused.length) {
+        const files = action === 'code' && refused.every(item => item.reason === 'File unavailable or protected')
+        return JSON.stringify({ body, ...(files && { update: { kind: 'paper-files', page, lastAttempt: !previous.retry } }) })
+      }
       const update: Delta = { kind: 'paper-update', page, notes, pairs }
       return JSON.stringify({ body, update })
     } catch (error) {

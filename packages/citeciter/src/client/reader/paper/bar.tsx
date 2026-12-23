@@ -1,16 +1,20 @@
 /**
  * Header controls of the paper view: 原文 | 重点, the run status and the 看重点 panel. Nothing runs until Start; the panel
- * asks for an estimate only while it is open.
+ * asks for an estimate only while it is open. Once a set has marks the big 看重点 button leaves the header and the page
+ * opens the same panel from ⋯ as 再标一段, so the button cannot crowd out the reading tools.
  */
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { Button } from '../../ui/buttons.tsx'
 import type { PaperSet } from '../../../shared/paper.ts'
 import type { ReaderT } from '../locale.ts'
 import { defaultRange, sectionPages, rowAt, type Row } from './layout.ts'
+import { Groups } from './groups.tsx'
+import { tokenLine } from './words.ts'
 import css from './paper.module.css'
 
-export interface Estimate { tokens: number; pagesWithoutText: number; model?: { provider: string; model: string } | undefined }
-export type StartResult = 'started' | 'no-text' | 'model-unavailable' | 'too-many' | 'failed'
+/** `limit` is where the Host stops a run; older Hosts do not send it. */
+export interface Estimate { tokens: number; limit?: number | undefined; pagesWithoutText: number; model?: { provider: string; model: string } | undefined }
+export type StartResult = 'started' | 'no-text' | 'model-unavailable' | 'too-many' | 'failed' | 'workspace-unavailable'
 type Choice = 'page' | 'section' | 'pages' | 'all'
 /** Pages one run may read; the Host refuses more with `too-many`. */
 export const RUN_PAGES = 40
@@ -28,20 +32,20 @@ export interface BarProps {
   estimate(pages: [number, number], signal: AbortSignal): Promise<Estimate>
   start(pages: [number, number]): Promise<StartResult>
   stop(topicId: string): void
-  hide(topicId: string, hidden: boolean): void
   remove(topicId: string): Promise<void>
   /** Readable model name. */
   modelName(model: { provider: string; model: string }): string
+  /** The run panel, so ⋯ can open it once the header no longer shows 看重点. */
+  panelRef?: RefObject<HTMLDivElement | null>
+  /** Every notes set, newest first, listed in the panel with its own 显示/隐藏 and 删除. */
+  groups: readonly PaperSet[]
+  /** Shows one set, or with `null` the original page. */
+  view(topicId: string | null): void
 }
 
-export const FAILURES = { 'no-text': 'start_noText', 'model-unavailable': 'start_noModel', 'too-many': 'runLimit', failed: 'start_failed' } as const
+export const FAILURES = { 'no-text': 'start_noText', 'model-unavailable': 'start_noModel', 'too-many': 'runLimit', failed: 'start_failed',
+  'workspace-unavailable': 'start_noWorkspace' } as const
 export const fits = (pages: [number, number] | undefined) => !!pages && pages[1] - pages[0] < RUN_PAGES
-/** An estimate shows two significant digits; more would claim a precision it does not have. */
-export function roundTokens(n: number): number {
-  if (n < 100) return n
-  const step = 10 ** (Math.floor(Math.log10(n)) - 1)
-  return Math.round(n / step) * step
-}
 
 export function ranges(rows: readonly Row[], page: number, pageCount: number) {
   const section = defaultRange(rows, page, pageCount)
@@ -54,16 +58,32 @@ export function ranges(rows: readonly Row[], page: number, pageCount: number) {
   }
 }
 
+/** Whether the header keeps 看重点 visible; with marks it moves into ⋯ as 再标一段. */
+export const runInHeader = (shown: PaperSet | undefined) => !shown?.notes.length
+
+/**
+ * Places a 300 px popover panel next to the control that opened it, inside the viewport: below when there is room,
+ * otherwise on the roomier side, scrolling within the space it gets. `align` is the edge shared with the control.
+ */
+export function placePanel(style: CSSStyleDeclaration, rect: DOMRect, align: 'left' | 'right') {
+  const width = Math.min(300, window.innerWidth - 16)
+  const left = align === 'left' ? rect.left : rect.right - width
+  style.right = 'auto'; style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`
+  const below = window.innerHeight - rect.bottom - 14, above = rect.top - 14
+  if (below >= 320 || below >= above) { style.bottom = 'auto'; style.top = `${rect.bottom + 6}px`; style.maxHeight = `${below}px` }
+  else { style.top = 'auto'; style.bottom = `${window.innerHeight - rect.top + 6}px`; style.maxHeight = `${above}px` }
+}
+
 export function PaperBar(props: BarProps) {
   const { t, set, hiddenSet, showing, setShowing } = props
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
-  const panel = useRef<HTMLDivElement>(null)
+  const own = useRef<HTMLDivElement>(null)
+  const panel = props.panelRef ?? own
   const [open, setOpen] = useState(false)
   const [choice, setChoice] = useState<Choice>('section')
   const [estimate, setEstimate] = useState<Estimate | 'busy' | 'failed'>()
   const [problem, setProblem] = useState<StartResult>()
-  const [confirm, setConfirm] = useState(false)
   const [starting, setStarting] = useState(false)
   const options = ranges(props.rows, props.page, props.pageCount)
   const [from, setFrom] = useState(String(props.page))
@@ -97,25 +117,35 @@ export function PaperBar(props: BarProps) {
   const shown = set ?? hiddenSet
   return <div className={css.bar} data-citer-paper-bar="">
     {shown && <div className={css.segment} role="group">
-      <button type="button" aria-pressed={!showing || !set} onClick={() => { if (set) setShowing(false); }}>{t('paperOriginal')}</button>
-      <button type="button" aria-pressed={showing && !!set} onClick={() => { if (!set && hiddenSet) props.hide(hiddenSet.topicId, false); setShowing(true) }}>{t('paperMarks')}</button>
+      <button type="button" aria-pressed={!showing || !set} onClick={() => { if (set) props.view(null) }}>{t('paperOriginal')}</button>
+      <button type="button" aria-pressed={showing && !!set} onClick={() => { if (!set && hiddenSet) props.view(hiddenSet.topicId); setShowing(true) }}>{t('paperMarks')}</button>
     </div>}
     {writing ? <>
-      <span className={css.status} role="status">{t('running', { done, total })}</span>
-      <progress className={css.progress} max={total} value={done} aria-hidden="true" />
+      <span className={css.status} role="status" data-citer-status="">{t('running', { done, total })}</span>
+      <progress className={css.progress} max={total} value={done} aria-hidden="true" data-citer-status="" />
       <Button size="sm" variant="outline" onClick={() => props.stop(set.topicId)}>{t('stop')}</Button>
     </> : <>
-      {set && set.state !== 'ready' && <span className={css.status} role="status">{t(set.state === 'stopped' ? 'stopped' : 'runFailed', { done, total })}</span>}
-      {set?.state === 'ready' && !set.notes.length && <span className={css.status} role="status">{t('noMarks')}</span>}
-      <Button ref={trigger} size="sm" popoverTarget={id} aria-haspopup="dialog" aria-expanded={open}>{t('paperRun')}</Button>
+      {set && set.state !== 'ready' && <span className={css.status} role="status" data-citer-status="">{t(set.state === 'stopped' ? 'stopped' : 'runFailed', { done, total })}</span>}
+      {set?.state === 'ready' && !set.notes.length && <span className={css.status} role="status" data-citer-status="">{t('noMarks')}</span>}
+      {runInHeader(shown) && <Button ref={trigger} size="sm" popoverTarget={id} aria-haspopup="dialog" aria-expanded={open}>{t('paperRun')}</Button>}
     </>}
     <div ref={panel} id={id} role="dialog" aria-label={t('runTitle')} className={css.panel} popover="auto"
       onBeforeToggle={event => {
-        if (event.newState !== 'open' || !trigger.current) return
+        // Without 看重点 in the header the panel hangs under ⋯, which ReaderHeader marks.
+        const anchor = trigger.current ?? event.currentTarget.closest('[data-citer-reader-bar]')?.querySelector('[data-citer-more]')
+        if (event.newState !== 'open' || !anchor) return
         setFrom(String(props.page)); setTo(String(Math.min(props.pageCount, props.page + 4)))
-        const rect = trigger.current.getBoundingClientRect(), style = event.currentTarget.style
-        style.right = `${Math.max(8, window.innerWidth - rect.right)}px`; style.top = `${rect.bottom + 6}px`
-      }} onToggle={event => { setOpen(event.newState === 'open'); if (event.newState !== 'open') { setConfirm(false); setProblem(undefined) } }}>
+        placePanel(event.currentTarget.style, anchor.getBoundingClientRect(), 'right')
+      }} onToggle={event => {
+        const opened = event.newState === 'open', element = event.currentTarget
+        setOpen(opened)
+        if (!opened) setProblem(undefined)
+        // Opened from ⋯ there is no invoker to return focus to, so the panel takes it and hands it back to ⋯.
+        if (trigger.current) return
+        if (opened) element.querySelector<HTMLElement>('input:checked, input, button')?.focus()
+        else if (!document.activeElement || document.activeElement === document.body)
+          element.closest('[data-citer-reader-bar]')?.querySelector<HTMLElement>('[data-citer-more]')?.focus()
+      }}>
       <strong>{t('runTitle')}</strong>
       {(['page', 'section', 'pages', 'all'] as const).map(key => {
         if (key === 'section' && !options.section) return null
@@ -134,26 +164,17 @@ export function PaperBar(props: BarProps) {
       {(!fits(options.all) || !allowed) && <p className={css.hint}>{t('runLimit')}</p>}
       <div className={css.facts} aria-live="polite">
         {estimate === 'busy' || estimate === undefined ? <p>{t('estimating')}</p> : estimate === 'failed' ? <p>{t('start_failed')}</p> : <>
-          <p>{range(pages)} · {t('tokens', { n: roundTokens(estimate.tokens).toLocaleString() })}</p>
+          <p>{range(pages)} · {tokenLine(t, estimate, 'notes')}</p>
           {estimate.pagesWithoutText > 0 && <p>{estimate.pagesWithoutText === 1 ? t('noTextPage') : t('noTextPages', { n: estimate.pagesWithoutText })}</p>}
           <p>{model ? t('modelName', { name: props.modelName(model) }) : t('noModel')}</p>
         </>}
       </div>
       {problem && problem !== 'started' && <p className={css.problem} role="alert">{t(FAILURES[problem])}</p>}
-      {confirm && shown ? <>
-        <p className={css.problem}>{t('deleteConfirm')}</p>
-        <div className={css.panelActions}>
-          <span />
-          <Button size="sm" onClick={() => setConfirm(false)}>{t('cancel')}</Button>
-          <Button size="sm" variant="danger" onClick={() => { void props.remove(shown.topicId).finally(() => panel.current?.hidePopover()) }}>{t('remove')}</Button>
-        </div>
-      </> : <div className={css.panelActions}>
-        {shown ? <span>
-          <Button size="sm" onClick={() => { props.hide(shown.topicId, !!set); panel.current?.hidePopover() }}>{t(set ? 'hideSet' : 'showSet')}</Button>
-          <Button size="sm" onClick={() => setConfirm(true)}>{t('deleteSet')}</Button>
-        </span> : <span />}
+      <div className={css.panelActions}>
+        <span />
         <Button size="sm" variant="primary" disabled={starting || !model || writing || !allowed} onClick={() => void go()}>{t('start')}</Button>
-      </div>}
+      </div>
+      <Groups t={t} sets={props.groups} shown={set?.topicId} view={props.view} remove={props.remove} />
     </div>
   </div>
 }

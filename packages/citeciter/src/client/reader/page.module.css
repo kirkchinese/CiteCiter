@@ -23,12 +23,21 @@
 .title, .libraryBar > strong, .bookOpen strong, .row > strong {
   font-weight: 500; font-size: 14px; line-height: 20px;
 }
-.title { flex: 1; padding: 4px; overflow: hidden; text-overflow: ellipsis; }
+/* Every header control keeps its size; ReaderHeader folds whole controls into ⋯ instead of letting them squeeze. */
+.title { flex: 1 1 0; min-width: 5em; padding: 4px; overflow: hidden; text-overflow: ellipsis; }
 .tools { flex: none; margin-left: auto; }
+.header > :not(.title), .paper > *, .paper > * > * { flex-shrink: 0; }
+.paper { display: flex; align-items: center; gap: 4px; }
+.header[data-quiet] [data-citer-status] { display: none; }
+.header[data-wrap] { flex-wrap: wrap; row-gap: 6px; }
+.header[data-wrap] .paper { order: 1; flex: 1 1 100%; flex-wrap: wrap; row-gap: 6px; }
+.header[data-wrap] .paper > * { flex-wrap: wrap; row-gap: 6px; }
 .header svg, .actions svg, .library svg, .menu svg, .target svg { flex: none; }
 .tools button[aria-pressed=true], .actions button[aria-expanded=true], .more[aria-expanded=true] { background: var(--dsw-alias-interactive-bg-active); color: var(--dsw-alias-label-primary); }
 .header button.more { padding: 0; width: 28px; }
 .header button.area { display: inline-flex; gap: 5px; padding: 0 7px; font-weight: 400; }
+.header button.area[data-icon] { width: 28px; padding: 0; justify-content: center; }
+.area[data-icon] > span { display: none; }
 .jump { display: flex; align-items: center; gap: 5px; margin-inline: 6px; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
 .jump input, .field, .search {
   font: inherit; color: inherit; padding: 2px 8px; min-width: 0; max-width: 100%; height: 28px; box-sizing: border-box;
@@ -40,7 +49,7 @@
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -1px;
 }
 .menu {
-  position: fixed; inset: auto; margin: 0; min-width: 174px; padding: 5px; max-height: min(76vh, 390px); overflow: auto;
+  position: fixed; inset: auto; margin: 0; min-width: 174px; padding: 5px; max-height: min(76vh, 390px); overflow: auto; white-space: normal;
   --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
   border: 0; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2);
   box-shadow: var(--dsw-elevation-prominent);
@@ -52,22 +61,6 @@
 .menu button { display: flex; gap: 10px; align-items: center; padding: 6px 9px; }
 .menuLabel { flex: 1; }
 .menu button:is(:focus-visible,:hover), .link:hover, .book:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.menu button.hiddenRail, .menu button.hiddenZoom { display: none; }
-@container reader (max-width: 619px) {
-  .header button.area { width: 28px; padding: 0; }
-  .area > span { display: none; }
-}
-@container reader (max-width: 519px) {
-  .zoom { display: none; }
-  .menu button.hiddenZoom { display: flex; }
-}
-@container reader (max-width: 429px) {
-  .header { gap: 2px; padding-inline: 8px; }
-  .header button.railAction { display: none; }
-  .menu button.hiddenRail { display: flex; }
-  .jump { margin-inline: 2px; }
-  .tools { gap: 2px; }
-}
 .library { overflow: auto; }
 .column { max-width: 720px; margin: 0 auto; padding: 12px 16px; }
 .libraryBar { gap: 8px; margin-bottom: 12px; }

@@ -86,6 +86,7 @@
 .empty[data-compact=true] { top: auto; bottom: 12px; left: 12px; right: 12px; }
 .empty strong { display: block; font-size: 14px; font-weight: 600; }
 .empty p { margin: 4px 0 10px; color: var(--dsw-alias-label-secondary); }
+.empty .searched { margin: -4px 0 10px; }
 .folder { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; font-size: 13px; }
 .folder select {
   flex: 1; min-width: 0; height: 28px; font: inherit; font-family: var(--ds-font-family-code, Consolas, monospace); font-size: 12px;
@@ -150,7 +151,7 @@
 .status { font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 .progress { width: 48px; height: 3px; accent-color: var(--dsw-alias-state-business-primary); }
 .panel {
-  position: fixed; inset: auto; margin: 0; width: 300px; max-width: calc(100vw - 16px); padding: 12px; box-sizing: border-box;
+  position: fixed; inset: auto; margin: 0; width: 300px; max-width: calc(100vw - 16px); padding: 12px; box-sizing: border-box; overflow: auto; white-space: normal;
   border: 0; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
   box-shadow: var(--dsw-elevation-prominent); font-size: 13px; line-height: 20px;
 }
@@ -167,12 +168,20 @@
   border: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l2); font-variant-numeric: tabular-nums;
 }
 .hint { margin: 4px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
-@container reader (max-width: 619px) { .status, .progress { display: none; } }
 .facts { margin: 8px 0 10px; padding: 8px 0 0; border-top: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
 .facts p { margin: 0; }
 .panelActions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .panelActions > :first-child { margin-right: auto; }
 .problem { margin: 0 0 8px; color: var(--dsw-alias-state-error-primary); font-size: 12px; }
+.groups { margin: 12px 0 0; padding: 10px 0 0; border-top: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l2); }
+.groups > strong { display: block; margin: 0 0 4px; font-size: 12px; font-weight: 500; color: var(--dsw-alias-label-secondary); }
+.group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 8px; margin: 0 -4px; border-radius: var(--dsw-radius-sm); }
+.group[data-shown=true] { background: var(--dsw-alias-interactive-bg-hover); }
+.groupText { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.groupText small { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.groupActions { display: flex; gap: 4px; flex: none; }
+.groupConfirm { flex: 1 1 100%; }
+.groupConfirm p { margin: 4px 0 6px; font-size: 12px; line-height: 18px; }
 
 /* Narrow: the open card as a sheet at the bottom. */
 .sheet {

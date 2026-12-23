@@ -2,10 +2,11 @@
  * Starting 对照代码: which passages, which folder, what it costs and which model. Nothing is sent before 开始; the
  * estimate is asked only while the panel is open.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Button } from '../../ui/buttons.tsx'
 import type { ReaderT } from '../locale.ts'
-import { FAILURES, fits, ranges, roundTokens, type Estimate, type StartResult } from './bar.tsx'
+import { FAILURES, fits, placePanel, ranges, type Estimate, type StartResult } from './bar.tsx'
+import { tokenLine } from './words.ts'
 import type { Row } from './layout.ts'
 import css from './paper.module.css'
 
@@ -29,6 +30,8 @@ export interface CodeStartProps {
   modelName(model: { provider: string; model: string }): string
   /** Where the panel opens: below this element's bottom right. */
   anchor(): Element | null
+  /** The comparisons so far, each with its own 显示/隐藏 and 删除. */
+  children?: ReactNode
 }
 
 export function CodeStart(props: CodeStartProps) {
@@ -64,9 +67,9 @@ export function CodeStart(props: CodeStartProps) {
   return <div id={props.id} role="dialog" aria-label={t('codeTitle')} className={css.panel} popover="auto"
     onBeforeToggle={event => {
       if (event.newState !== 'open') return
-      const rect = props.anchor()?.getBoundingClientRect(), style = event.currentTarget.style
+      const rect = props.anchor()?.getBoundingClientRect()
       // Open from the left edge of the button towards the empty code column, never over the page.
-      if (rect) { style.right = 'auto'; style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 308))}px`; style.top = `${rect.bottom + 6}px` }
+      if (rect) placePanel(event.currentTarget.style, rect, 'left')
       if (picked.length) setChoice('picked')
       setFrom(String(props.page)); setTo(String(props.page))
     }} onToggle={event => { setOpen(event.newState === 'open'); if (event.newState !== 'open') setProblem(undefined) }}>
@@ -96,7 +99,7 @@ export function CodeStart(props: CodeStartProps) {
     </label>
     <div className={css.facts} aria-live="polite">
       {!allowed ? null : estimate === 'busy' || estimate === undefined ? <p>{t('estimating')}</p> : estimate === 'failed' ? <p>{t('start_failed')}</p> : <>
-        <p>{selected === 'picked' ? t('pickedCount', { n: picks!.length }) : range(pages)} · {t('tokens', { n: roundTokens(estimate.tokens).toLocaleString() })}</p>
+        <p>{selected === 'picked' ? t('pickedCount', { n: picks!.length }) : range(pages)} · {tokenLine(t, estimate, 'code')}</p>
         <p>{model ? t('modelName', { name: props.modelName(model) }) : t('noModel')}</p>
       </>}
       <p>{t('codeReads')}</p>
@@ -113,5 +116,6 @@ export function CodeStart(props: CodeStartProps) {
         })
       }}>{t('codeStart')}</Button>
     </div>
+    {props.children}
   </div>
 }

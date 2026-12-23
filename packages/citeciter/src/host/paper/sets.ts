@@ -19,6 +19,7 @@ function header(set: PaperSet): PaperFrame {
 
 function blank(topicId: string, paper: PaperRecord): PaperSet {
   return { topicId, kind: paper.kind, documentId: paper.documentId, revision: paper.revision, createdAt: Date.now(),
+    ...(paper.limit && { limit: paper.limit }), ...(paper.folder && { folder: paper.folder }),
     pages: paper.pages, ...(paper.selectedPages && { selectedPages: paper.selectedPages }), done: [], state: 'writing', notes: [], pairs: [] }
 }
 
@@ -53,7 +54,7 @@ export class PaperSets {
     })
   }
   /** Only successfully committed tool results enter a set. Replaying a log is idempotent by page. */
-  apply(topicId: string, updates: readonly Delta[], state?: PaperSet['state']) {
+  apply(topicId: string, updates: readonly Delta[], state?: PaperSet['state'], reason?: PaperSet['reason'], searched?: () => Promise<string[]>) {
     return this.#serial.run(async () => {
       const record = this.#host.paperTopic(topicId)
       if (!record) return
@@ -73,7 +74,12 @@ export class PaperSets {
         if (pairs.length) frames.push({ type: 'pairs', topicId, pairs })
       }
       const prior = set.state
-      if (state && set.state === 'writing') set.state = state === 'ready' && set.done.length !== pageNumbers(record).length ? 'failed' : state
+      if (state && set.state === 'writing') {
+        const empty = record.kind === 'code' && !set.pairs.length
+        set.state = state === 'ready' && !empty && set.done.length !== pageNumbers(record).length ? 'failed' : state
+        if (reason) set.reason = reason
+        if (empty && state === 'ready' && searched) set.searched = await searched().catch((_unavailable: unknown) => [])
+      }
       if (completed === set.done.length && prior === set.state) return
       set.done.sort((a, b) => a - b)
       if (!this.#host.paperTopic(topicId)) return

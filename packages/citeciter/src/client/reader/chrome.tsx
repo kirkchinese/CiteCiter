@@ -1,5 +1,5 @@
 /** Reader-only controls live with the lazy viewer, not the workspace entry. */
-import { useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import type { ReadingPlace } from '@citeciter/reader'
 import { Button, IconButton, Tooltip, type Portal } from '../ui/controls.tsx'
 import { BookIcon, ChevronDownIcon, Glyph, PlusIcon, SendBackIcon } from '../ui/icons.tsx'
@@ -11,7 +11,7 @@ export function CloseIcon() { return <Glyph><path d="M4 4l8 8m0-8-8 8" /></Glyph
 export function DeleteIcon() { return <Glyph><path d="M2 4h12M6 4V2.3h4V4M3.5 4l.6 9.2a1 1 0 0 0 1 .9h5.8a1 1 0 0 0 1-.9l.6-9.2M6.6 6.6v5m2.8-5v5" /></Glyph> }
 export function DocumentIcon() { return <Glyph><path d="M9.3 1.6H4A1.4 1.4 0 0 0 2.6 3v10A1.4 1.4 0 0 0 4 14.4h8a1.4 1.4 0 0 0 1.4-1.4V5.7zM9 2v4h4M5.5 8.5h5m-5 2.7h3.3" /></Glyph> }
 function AreaIcon() { return <Glyph><path d="M1.8 5V2h3m6 0h3v3m0 6v3h-3m-6 0h-3v-3M1.8 8H2m12 0h.2M8 2h.2M8 14h.2" /></Glyph> }
-function HighlightIcon() { return <Glyph><path d="m3.3 9.3 4 3.9 7-7L10.4 2l-7.1 7.3Zm1 1.1-2 2V14H4l2-2M8.8 14h5" /></Glyph> }
+export function HighlightIcon() { return <Glyph><path d="m3.3 9.3 4 3.9 7-7L10.4 2l-7.1 7.3Zm1 1.1-2 2V14H4l2-2M8.8 14h5" /></Glyph> }
 function NoteIcon() { return <Glyph><path d="M9 2H3.8A1.8 1.8 0 0 0 2 3.8v8.4A1.8 1.8 0 0 0 3.8 14h8.4a1.8 1.8 0 0 0 1.8-1.8V8m-1.5-6.6L6 8l-.6 2.7 2.6-.8 6.5-6.5z" /></Glyph> }
 function QuoteIcon() { return <Glyph><path d="M2 4h4.5v4.5c0 2.6-1.3 3.6-3.4 4.1M2 4v4.5h4M9.5 4H14v4.5c0 2.6-1.3 3.6-3.4 4.1M9.5 4v4.5h4" /></Glyph> }
 function CodeIcon() { return <Glyph><path d="M5.5 4 1.8 8l3.7 4m5-8 3.7 4-3.7 4M9.2 2.8 6.8 13.2" /></Glyph> }
@@ -22,7 +22,9 @@ const minus = <Glyph><path d="M3 8h10" /></Glyph>
 const rotate = <Glyph><path d="M13.5 6A5.8 5.8 0 1 0 13 11M13.5 2.5V6H10" /></Glyph>
 
 interface Common { t: ReaderT; portal: Portal }
-interface Item { label: string; icon: ReactNode; action(): void; className?: string | undefined; selected?: boolean }
+/** One row of a header menu; `selected` makes it a checkable row. */
+export interface MenuItem { label: string; icon: ReactNode; action(): void; selected?: boolean }
+type Item = MenuItem
 
 /** Native popovers handle dismissal and Escape without installing page-level listeners. */
 function Actions({ label, items, portal, target }: { label: string; items: Item[]; portal: Portal; target?: string }) {
@@ -31,7 +33,8 @@ function Actions({ label, items, portal, target }: { label: string; items: Item[
   const [open, setOpen] = useState(false)
   return <>
     <Tooltip label={label} portal={portal} side={target ? 'top' : 'bottom'}>
-      <Button ref={trigger} size="sm" className={target ? css.target : css.more} popoverTarget={id} aria-haspopup="menu" aria-expanded={open} aria-label={label}>
+      <Button ref={trigger} size="sm" className={target ? css.target : css.more} popoverTarget={id} aria-haspopup="menu" aria-expanded={open} aria-label={label}
+        data-citer-more={target ? undefined : ''}>
         {target ? <><span>{target}</span><ChevronDownIcon /></> : more}
       </Button>
     </Tooltip>
@@ -51,8 +54,8 @@ function Actions({ label, items, portal, target }: { label: string; items: Item[
         const index = rows.indexOf(event.target as HTMLButtonElement)
         rows[(index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus()
       }}>
-      {items.map(item => <button type="button" key={item.label} className={item.className}
-        role={target ? 'menuitemradio' : 'menuitem'} aria-checked={item.selected} onClick={e => {
+      {items.map(item => <button type="button" key={item.label}
+        role={target ? 'menuitemradio' : item.selected === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={item.selected} onClick={e => {
           e.currentTarget.parentElement?.hidePopover(); item.action()
         }}>{item.icon}<span className={css.menuLabel}>{item.label}</span>{item.selected && <CheckIcon />}</button>)}
     </div>
@@ -67,14 +70,43 @@ interface HeaderProps extends Common {
   previous: (() => void) | undefined; library(): void; rotate(): void; area(): void; jump(e: FormEvent): void
   /** Paper view controls, between the title and the reading tools. */
   paper?: ReactNode
+  /** Extra rows at the top of the ⋯ menu: they matter more than the folded tools. */
+  extra?: readonly MenuItem[] | undefined
+}
+
+/**
+ * What the header gives up, in this order, while its controls do not fit its own width. Each step keeps the previous
+ * ones; 返回, the paper switches, the page field and ⋯ never go. Everything folded stays reachable from ⋯.
+ */
+const FOLDS = ['status', 'zoom', 'areaIcon', 'rails', 'find', 'area', 'title', 'wrap'] as const
+type Fold = typeof FOLDS[number]
+
+/**
+ * Measures instead of guessing breakpoints, because the paper controls change with language, font size and run state.
+ * A ResizeObserver on the header's own parts restarts the fit; layout effects then fold step by step before paint.
+ */
+function useFold(parts: readonly RefObject<HTMLElement | null>[], header: RefObject<HTMLElement | null>, watch: unknown) {
+  const [fit, setFit] = useState({ fold: 0, round: 0 })
+  useLayoutEffect(() => {
+    const element = header.current
+    if (element && fit.fold < FOLDS.length && element.scrollWidth > element.clientWidth) setFit({ fold: fit.fold + 1, round: fit.round })
+  }, [fit])
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(() => setFit(old => ({ fold: 0, round: old.round + 1 })))
+    for (const part of [header, ...parts]) if (part.current) observer.observe(part.current)
+    return () => observer.disconnect()
+  }, [watch])
+  return (step: Fold) => fit.fold > FOLDS.indexOf(step)
 }
 
 export function ReaderHeader(props: HeaderProps) {
   const { t, portal, region, fixed, title, field, zoom, rail, setRail, setZoom } = props
-  const railButton = (key: Rail, icon: ReactNode, className?: string): Item => ({ label: t(key), icon, className,
+  const header = useRef<HTMLElement>(null), paperPart = useRef<HTMLDivElement>(null), tools = useRef<HTMLDivElement>(null)
+  const folded = useFold([paperPart, tools], header, !!props.paper)
+  const railButton = (key: Rail, icon: ReactNode): Item => ({ label: t(key), icon, selected: rail === key,
     action: () => setRail(rail === key ? undefined : key) })
-  const contents = railButton('outline', outline, css.hiddenRail)
-  const notes = railButton('notes', <NoteIcon />, css.hiddenRail)
+  const contents = railButton('outline', outline)
+  const notes = railButton('notes', <NoteIcon />)
   const search = railButton('find', <SearchIcon />)
   const zooms: Item[] = [
     { icon: minus, label: t('zoomOut'), action: () => setZoom(Math.max(0.25, (zoom === 'fit' ? 1 : zoom) - 0.25)) },
@@ -82,28 +114,36 @@ export function ReaderHeader(props: HeaderProps) {
       label: zoom === 'fit' ? t('actual') : t('fit'), action: () => setZoom(zoom === 'fit' ? 1 : 'fit') },
     { icon: <PlusIcon />, label: t('zoomIn'), action: () => setZoom(Math.min(5, (zoom === 'fit' ? 1 : zoom) + 0.25)) },
   ]
-  const choices: Item[] = [contents, notes]
-  if (props.previous) choices.push({ label: t('previous'), icon: <SendBackIcon />, action: props.previous })
-  if (fixed) choices.push(...zooms.map(item => ({ ...item, className: css.hiddenZoom })),
-    { label: t('rotate'), icon: rotate, action: props.rotate })
   const area = t('area')
-  return <header className={css.header} data-citer-reader-bar="">
-    <IconButton portal={portal} label={t('library')} icon={<BackIcon />} onClick={props.library} />
-    <Tooltip portal={portal} label={title}><strong className={css.title} tabIndex={0}>{title}</strong></Tooltip>
-    {props.paper}
-    <div className={css.tools}>
-      {[contents, search, notes].map((item, i) => <IconButton key={item.label} label={item.label} portal={portal}
-        className={i === 1 ? undefined : css.railAction} icon={item.icon} aria-pressed={rail === (['outline', 'find', 'notes'] as const)[i]} onClick={item.action} />)}
+  const choices: Item[] = [...props.extra ?? []]
+  if (folded('rails')) choices.push(contents)
+  if (folded('find')) choices.push(search)
+  if (folded('rails')) choices.push(notes)
+  if (props.previous) choices.push({ label: t('previous'), icon: <SendBackIcon />, action: props.previous })
+  if (fixed && folded('zoom')) choices.push(...zooms)
+  if (fixed && folded('area')) choices.push({ label: t('areaFull'), icon: <AreaIcon />, selected: region, action: props.area })
+  if (fixed) choices.push({ label: t('rotate'), icon: rotate, action: props.rotate })
+  const railTool = (item: Item, key: Rail) => <IconButton key={key} label={item.label} portal={portal} icon={item.icon}
+    aria-pressed={rail === key} onClick={item.action} />
+  return <header ref={header} className={css.header} data-citer-reader-bar=""
+    data-quiet={folded('status') ? '' : undefined} data-wrap={folded('wrap') ? '' : undefined}>
+    <IconButton portal={portal} label={folded('title') ? t('libraryTitle', { title }) : t('library')} icon={<BackIcon />} onClick={props.library} />
+    {!folded('title') && <Tooltip portal={portal} label={title}><strong className={css.title} tabIndex={0}>{title}</strong></Tooltip>}
+    {props.paper && <div ref={paperPart} className={css.paper}>{props.paper}</div>}
+    <div ref={tools} className={css.tools}>
+      {!folded('rails') && railTool(contents, 'outline')}
+      {!folded('find') && railTool(search, 'find')}
+      {!folded('rails') && railTool(notes, 'notes')}
       <form className={css.jump} onSubmit={props.jump}>
         <input ref={field} aria-label={fixed ? t('page') : t('line')} placeholder={String(props.page)} autoComplete="off" />
         <span>/ {props.total ?? '…'}</span>
       </form>
-      {fixed && <>
-        <div className={css.zoom}>{zooms.map(item => <IconButton label={item.label} portal={portal} icon={item.icon} key={item.label} onClick={item.action} />)}</div>
-        <Tooltip label={area} portal={portal}><Button size="sm" className={css.area} aria-label={area} aria-pressed={region} onClick={props.area}>
+      {fixed && !folded('zoom') && <div className={css.zoom}>{zooms.map(item =>
+        <IconButton label={item.label} portal={portal} icon={item.icon} key={item.label} onClick={item.action} />)}</div>}
+      {fixed && !folded('area') && <Tooltip label={t('areaFull')} portal={portal}>
+        <Button size="sm" className={css.area} data-icon={folded('areaIcon') ? '' : undefined} aria-label={t('areaFull')} aria-pressed={region} onClick={props.area}>
           <AreaIcon /><span>{area}</span>
-        </Button></Tooltip>
-      </>}
+        </Button></Tooltip>}
       <Actions portal={portal} label={t('more')} items={choices} />
     </div>
   </header>

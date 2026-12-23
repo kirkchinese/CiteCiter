@@ -108,7 +108,10 @@ export async function readerImage(ctx: Context, topic: TopicAgentInfo, views: Re
   return { attachment } as const
 }
 
-function install(ctx: Context, topic: TopicAgentInfo, views: ReaderViews, evidence: ReaderEvidence) {
+type PaperRunState = { readonly active: boolean }
+const marking = 'Unavailable while marking or comparing a paper. Use only paper_page for the document; it already includes the page image when available. Do not retry.'
+
+function install(ctx: Context, topic: TopicAgentInfo, views: ReaderViews, evidence: ReaderEvidence, run?: PaperRunState) {
   const cursors = new Map<string, { ledger: TurnLedger; doc: string; units: Unit[]; offset: number }>()
   const { topicId } = topic
   async function image(book: ReaderBook, receipt: Receipt, ledger: TurnLedger, input: unknown, links: Link[], signal: AbortSignal) {
@@ -220,12 +223,13 @@ function install(ctx: Context, topic: TopicAgentInfo, views: ReaderViews, eviden
   }
   for (const name of names) {
     const declaration = declarations[name]
-    ctx.tools.register(defineTool({ name, description: declaration.description, host: 'independent',
+    ctx.tools.register(defineTool({ name, description: run ? `${marking} For later questions: ${declaration.description}` : declaration.description, host: 'independent',
       parameters: { doc: { type: 'string', required: true, description: 'Exact D-prefixed doc value from the evidence notice. Never a filename or citation ID.' }, ...declaration.parameters },
       output,
       async execute(args, exec) {
         const ledger = evidence.ledger(topicId)
         if (!ledger?.active || exec.agent?.session.id !== topicId) return JSON.stringify({ text: '{"error":"DENIED"}', links: [] })
+        if (run?.active) return JSON.stringify({ text: marking, links: [] })
         const { doc, ...input } = args
         try { return JSON.stringify(await ledger.serial.run(() => execute(name, doc, input, ledger, exec.signal))) }
         catch (error) {
@@ -238,7 +242,7 @@ function install(ctx: Context, topic: TopicAgentInfo, views: ReaderViews, eviden
 }
 
 /** Only this Topic's agent receives the tools and the submission-bound evidence fold. */
-export function readerFeature(views: ReaderViews, evidence: ReaderEvidence): TopicFeature {
+export function readerFeature(views: ReaderViews, evidence: ReaderEvidence, paperRun?: (id: string) => PaperRunState | undefined): TopicFeature {
   return { name: 'reader', tools: names, prompt: instructions, evidence: evidence.provider, fold: evidence.fold,
-    setup: (ctx, topic) => install(ctx, topic, views, evidence) }
+    setup: (ctx, topic) => install(ctx, topic, views, evidence, paperRun?.(topic.topicId)) }
 }

@@ -10,17 +10,19 @@ import { BYTE_WINDOW, readerFormat, type ReaderEntryInfo, type ReaderInput, type
 import { Button, IconButton, type Portal } from '../ui/controls.tsx'
 import { BookIcon, PlusIcon } from '../ui/icons.tsx'
 import { SearchIcon } from '../topic/icons.tsx'
-import { CloseIcon, DeleteIcon, DocumentIcon, ReaderHeader, ReaderStatus, SelectionActions, type Rail } from './chrome.tsx'
+import { CloseIcon, DeleteIcon, DocumentIcon, HighlightIcon, ReaderHeader, ReaderStatus, SelectionActions, type Rail } from './chrome.tsx'
 import type { ReaderClient } from './client.ts'
 import type { ReaderEntry } from './index.tsx'
 import { modelLabel, type ModelDirectorySnapshot } from '../model.ts'
 import type { ReaderT } from './locale.ts'
 import { lastRead, pdfLimit, selectionLabel, snippetParts, unitLabel, type PdfLimit } from './presentation.ts'
-import { PaperBar } from './paper/bar.tsx'
+import { PaperBar, runInHeader } from './paper/bar.tsx'
 import { Contents } from './paper/contents.tsx'
 import { notePage, numbering, outlineDots, outlineRows, pairOrder, rowAt, stepMark, toneOf } from './paper/layout.ts'
 import { CodeEmpty, CodePage, PairBody, verdictTone, type CodeContext } from './paper/code-view.tsx'
 import { CodeStart, type Picked } from './paper/code-start.tsx'
+import { Groups } from './paper/groups.tsx'
+import { Outcome } from './paper/outcome.tsx'
 import paperCss from './paper/paper.module.css'
 import { usePaper } from './paper/use-paper.ts'
 import { CardBody, markAt, PaperPage, reveal, Sheet, type CardContext } from './paper/view.tsx'
@@ -218,6 +220,7 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
   const viewer = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null), searchField = useRef<HTMLInputElement>(null)
   const search = useRef<AbortController | undefined>(undefined)
+  const runPanel = useRef<HTMLDivElement>(null)
   const current = useRef<AbortController | undefined>(undefined)
   const renderer = useRef<PdfRenderer | undefined>(undefined)
   const onRenderer = useCallback((render: PdfRenderer | undefined) => { renderer.current = render }, [])
@@ -309,7 +312,7 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
   const set = paper.current
   const wide = frameWidth >= WIDE, compact = frameWidth > 0 && frameWidth < NARROW
   // 对照代码 is offered when the source has a working folder, or a comparison already exists.
-  const canCode = fixed && (!!paper.code || paper.folders.root !== null)
+  const canCode = fixed && (paper.groups.code.length > 0 || paper.folders.root !== null)
   const coding = canCode && mode === 'code'
   const marking = fixed && showing && !!set && !coding
   const contents = fixed && wide && contentsOpen && !rail && rows.length > 0 && !coding
@@ -447,6 +450,8 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
     if (id) setActive(id)
   }
   const go = (unit: Unit) => { remember(); setTarget({ revision: ++nav.current, unit }) }
+  // With marks the header drops 看重点; the same panel opens from ⋯ under a name that says what it does.
+  const again = fixed && paper.available && !coding && set?.state !== 'writing' && !runInHeader(set ?? paper.hiddenSet)
   const contentsList = <Contents rows={rows} dots={dots} current={rowAt(rows, page, 2)} label={t('outline')}
     go={row => { go(row.first); if (!wide) setRail(undefined) }} />
   const common = { edition, ...(target && { target }), onVisible: setVisible, onPlace: place, onFind: openFind,
@@ -454,23 +459,25 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
     onError() { setError(t('failedAction')) } }
   return <div ref={frameRef} className={css.frame} data-citer-reader="">
     <ReaderHeader t={t} portal={portal} title={edition.title.split(/[\\/]/u).at(-1) || edition.title} library={() => entry.openLibrary(sourceId)} fixed={fixed}
+      extra={again ? [{ label: t('paperAgain'), icon: <HighlightIcon />, action: () => runPanel.current?.showPopover() }] : undefined}
       rail={rail ?? (contents ? 'outline' : undefined)}
       setRail={value => { if (value === undefined && contents) setContentsOpen(false); else if (value === 'outline' && wide && rows.length) { setRail(undefined); setContentsOpen(true) } else setRail(value) }}
       paper={fixed && paper.available && <>{canCode && <div className={paperCss.segment} role="group">
         <button type="button" aria-pressed={!coding} onClick={() => { setMode('read'); setActive(undefined) }}>{t('modeRead')}</button>
         <button type="button" aria-pressed={coding} onClick={() => { setMode('code'); setActive(undefined) }}>{t('modeCode')}</button>
       </div>}{coding ? <div className={paperCss.bar}>
-        {paper.code && <span className={paperCss.status}>{codeSummary(paper.code.pairs, t)}</span>}
-        {picked.length > 0 && <span className={paperCss.status}>{t('picked', { n: picked.length })}</span>}
+        {paper.code && <span className={paperCss.status} data-citer-status="">{codeSummary(paper.code.pairs, t)}</span>}
+        {picked.length > 0 && <span className={paperCss.status} data-citer-status="">{t('picked', { n: picked.length })}</span>}
         {(paper.code || picked.length > 0) && <Button size="sm" popoverTarget={codePanel} data-code-start="">{t('codeStart')}</Button>}
-      </div> : <PaperBar t={t} set={set} hiddenSet={paper.hiddenSet} showing={showing} setShowing={setShowing}
+      </div> : <PaperBar t={t} set={set} hiddenSet={paper.hiddenSet} showing={showing} setShowing={setShowing} panelRef={runPanel}
         page={page} pageCount={edition.pageCount ?? 1} rows={rows} estimate={paper.estimate} stop={paper.stop}
         start={async pages => {
           const saved = info.transient ? await client.call('readerSave', { handle }) : info
           if (saved !== info) update(saved)
           return paper.start(pages, t('language') === 'en' ? 'en' : 'zh', saved.handle)
         }}
-        hide={paper.hide} remove={paper.remove} modelName={model => modelLabel(model, props.groups)} />}</>}
+        groups={paper.groups.notes} view={topicId => paper.view('notes', topicId)}
+        remove={paper.remove} modelName={model => modelLabel(model, props.groups)} />}</>}
       region={region} area={() => { setRegion(!region); setSelection(undefined); setCrop(undefined) }} zoom={zoom} setZoom={setZoom}
       page={page} total={edition.pageCount ?? flow?.length} field={field} jump={jump}
       previous={hasBack ? () => { const place = history.current.pop()!; setBack(!!history.current.length); setTarget({ revision: ++nav.current, place }) } : undefined}
@@ -520,6 +527,9 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
         {fixed && !rendered && !error && <div className={css.loading}><ReaderStatus t={t} /></div>}
         {region && !selection && <div className={css.hint} role="status">{t('regionHint')}</div>}
         {coding && !paper.code && rendered && <CodeEmpty t={t} panel={codePanel} width={compact ? undefined : gutter - 40} />}
+        {rendered && (coding ? paper.code : marking && set) && <Outcome t={t} set={(coding ? paper.code : set)!}
+          width={compact || gutter < 260 || (coding ? paper.code?.pairs.length : set?.notes.length) ? undefined : gutter - 40}
+          again={() => coding ? document.getElementById(codePanel)?.showPopover() : runPanel.current?.showPopover()} />}
       </div>
     </div>
     {coding && compact && activePair && <Sheet tone={verdictTone(activePair)} title={activePair.title} t={t} closeLabel={t('close')} step={step} close={() => setActive(undefined)}
@@ -549,7 +559,9 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
         const saved = info.transient ? await client.call('readerSave', { handle }) : info
         if (saved !== info) update(saved)
         return paper.start(request.pages, t('language') === 'en' ? 'en' : 'zh', saved.handle, request)
-      }} />}
+      }}>
+      <Groups t={t} sets={paper.groups.code} shown={paper.code?.topicId} view={topicId => paper.view('code', topicId)} remove={paper.remove} />
+    </CodeStart>}
     {selection && <div className={css.selection} data-citer-selection="">
       <div className={css.quote}>
         {preview && <Preview crop={preview} />}
