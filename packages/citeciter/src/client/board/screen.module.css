@@ -26,6 +26,7 @@
   --dsh-content-font-size: clamp(14px, 1.05vw, 21px);
   --dsh-content-font-size-secondary: clamp(13px, 0.9vw, 18px);
   --dsh-content-font-delta: calc(var(--dsh-content-font-size) - 14px);
+  --ds-font-family-code: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
   font: 14px/1.5 system-ui, sans-serif;
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);

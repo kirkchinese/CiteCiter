@@ -3,10 +3,12 @@
  * captions and the transport in normal flow below it, so a narrow sidebar never hides a question behind the board.
  */
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
-import { parseRich, plainMath, type MathLayout } from '@citeciter/lecture-engine'
+import { codeOutline, parseRich, plainMath, type MathLayout } from '@citeciter/lecture-engine'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { LecturePlayer, PlayerSnapshot } from '@citeciter/lecture-engine/player'
-import type { TopicDraftResult, TopicQuoteSummary } from '../host-seams.ts'
+import type { CiterClientHost, TopicDraftResult, TopicQuoteSummary } from '../host-seams.ts'
+import { lazy, Suspense, type ComponentType } from 'react'
+import type { CodeActions, CodeSurfaceProps, CodeMoment } from '../code/contract.ts'
 import { Button, IconButton, TextInput, Tooltip, type Portal } from '../ui/controls.tsx'
 import type { BoardClient } from './board-client.ts'
 import type { PlayRequest } from './index.tsx'
@@ -14,10 +16,21 @@ import { BOARD_SPEEDS, clock, sceneNames, sceneTitle } from './board-model.ts'
 import type { BoardSettings } from './board-settings.ts'
 import css from './board-page.module.css'
 import { BoardSession, type BoardView } from './session.ts'
+export { dictionaries } from './page-locale.ts'
+export { dictionaries as codeDictionaries } from '../code/locale.ts'
+
+const Editor = memo(lazy(() => import('../code/editor.tsx')))
+const Parts = memo(lazy(() => import('../code/parts.tsx')))
 
 /** Props the board tab hands the page. */
 export interface BoardPageProps {
+  readonly SaveNote?: ComponentType<{ topicId: string }> | undefined
+  readonly tCode?: TranslateNS<'citeciterCode'>
+  readonly openFile?: CiterClientHost['openFile']
+  readonly openReason?: CiterClientHost['openReason']
+  readonly sendBack?: CiterClientHost['sendBack']
   readonly topicId: string
+  readonly topicTitle?: string | undefined
   readonly sourceId: string
   /** Whether the tab is the visible one of its pane. */
   readonly visible: boolean
@@ -32,7 +45,7 @@ export interface BoardPageProps {
   /** DSH's own fullscreen for the board ("class mode"). */
   readonly classMode: { readonly active: boolean; toggle(): void }
   readonly portal: Portal
-  readonly t: TranslateNS<'citeciterBoard'>
+  readonly t: TranslateNS<'citeciterBoard' | 'citeciterBoardPage'>
 }
 
 function Glyph({ d }: { readonly d: string }) {
@@ -150,13 +163,80 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
   const timeline = player.timeline()
   const fallback = t('untitled')
   const names = useMemo(() => sceneNames(timeline.scenes, fallback), [timeline.scenes, fallback])
+  const { material } = view
+  const [mode, setMode] = useState(settings.codeView)
+  const [switching, setSwitching] = useState(false)
+  useEffect(() => setMode(settings.codeView), [settings.codeView])
+  const changeView = async (next: BoardSettings['codeView']) => {
+    if (next === mode || switching) return
+    setMode(next)
+    if (props.viewer) return
+    setSwitching(true)
+    if (!await props.client.codeView?.(next).catch(() => false)) { setMode(settings.codeView); setNotice(t('viewFailed')) }
+    setSwitching(false)
+  }
+  const outline = useMemo(() => {
+    if (view.preview && !timeline.scenes.length) {
+      const { title, before, after, plan } = view.preview
+      return codeOutline([{ spec: { title, code: { kind: 'overview', before, after, plan } }, beats: [] }], true)
+    }
+    return codeOutline(timeline.scenes, !!timeline.scenes.at(-1)?.beats.some(b => b.provisional))
+  }, [timeline.scenes, view.preview])
+  const beatIndex = snapshot.beat?.index
+  const moment = useMemo<CodeMoment | null>(() => {
+    if (beatIndex === undefined) return null
+    const beat = timeline.beats[beatIndex]
+    if (!beat) return null
+    const part = outline.parts.findIndex(p => p.scene === beat.scene)
+    if (part < 0) return null
+    return { part, beat: beatIndex, text: beat.info.text, shot: timeline.scenes[beat.scene]?.beats[beat.local]?.spec.code }
+  }, [beatIndex, outline, timeline])
+  const active = moment && outline.parts[moment.part]
+  const lectureTitle = props.topicTitle ?? outline.parts.find(p => p.kind === 'overview')?.title ?? props.tCode?.('changes')
+  const file = moment?.shot && material?.files.find(f => f.key === moment.shot?.file)
+  const line = moment?.shot?.look?.from ?? moment?.shot?.from
+  const old = file?.status === 'deleted' || (moment?.shot?.look?.side ?? moment?.shot?.side) === 'old'
+  const path = old ? file?.from ?? file?.path : file?.path
+  const locationLabel = path && line ? `${path.split(/[/\\]/u).at(-1)}:${old ? 'old' : ''}${line}` : undefined
+  const { ask: askDraft, openFile, openReason, sendBack, sourceId, topicId, tCode } = props
+  const actions = useMemo<CodeActions>(() => ({
+    seekPart(index) {
+      const scene = outline.parts[index]?.scene
+      if (scene === undefined) return
+      player.pause()
+      player.seek(timeline.sceneStart[scene]!)
+    },
+    ...(openFile ? { openFile(path, line) { player.pause(); openFile(sourceId, path, line) } } : {}),
+    ...(openReason ? { openReason(seq) { player.pause(); void openReason(sourceId, seq).catch(() => setNotice(t('backFailed'))) } } : {}),
+    ...(askDraft ? { ask({ path, line, code, side }) {
+      player.pause()
+      const detail = side === 'old' ? `old${line}` : String(line)
+      const label = `${path}:${detail}`
+      void askDraft(sourceId, topicId, `${label}\n${code}`, { label, title: path, detail, body: code })
+        .then(result => setNotice(result.ok ? t('asked') : t('askFailed')), () => setNotice(t('askFailed')))
+    } } : {}),
+    ...(sendBack ? { sendBack() {
+      player.pause()
+      const text = [outline.overview && `${outline.overview.before} → ${outline.overview.after}`,
+        ...outline.parts.flatMap(p => {
+          if (p.kind !== 'change' || p.scene === undefined) return []
+          const note = timeline.scenes[p.scene]?.beats.findLast(b => b.spec.code?.note)?.spec.code?.note
+          return [`${p.n}. ${p.title}${note ? ` · ${note}` : ''}`]
+        }), ...outline.effects.map(e => `${tCode?.(e.verdict)} · ${e.path}:${e.line} · ${e.text}`)].filter(Boolean).join('\n')
+      void sendBack(topicId, text || outline.parts[0]?.title || fallback).catch(() => setNotice(t('backFailed')))
+    } } : {}),
+  }), [player, outline, timeline, openFile, openReason, askDraft, sendBack, sourceId, topicId, tCode, t, fallback])
+  const code: CodeSurfaceProps | null = material && tCode && outline.parts.length ? { material, moment, outline, actions, t: tCode } : null
+  const editor = !!code && mode === 'editor'
+  const pause = useCallback(() => player.pause(), [player])
+  const resume = useCallback(() => session.play(), [session])
 
   useEffect(() => { session.setVoice(settings.boardVoice) }, [session, settings.boardVoice])
   useEffect(() => { props.scene(props.topicId, sceneTitle(snapshot.scene?.title)) }, [props.scene, props.topicId, snapshot.scene?.title])
   useEffect(() => () => { props.scene(props.topicId, undefined) }, [props.scene, props.topicId])
   useEffect(() => { player.setRate(settings.boardSpeed) }, [player, settings.boardSpeed])
   useEffect(() => { player.setMotion(settings.boardMotion) }, [player, settings.boardMotion])
-  useEffect(() => { session.setVisible(props.visible && inView && pageVisible) }, [session, props.visible, inView, pageVisible])
+  useEffect(() => { session.setVisible(props.visible && inView && pageVisible, editor) }, [session, props.visible, inView, pageVisible, editor])
   useEffect(() => {
     if (props.playRequest !== undefined) session.playCall(props.playRequest)
   }, [session, props.playRequest])
@@ -181,7 +261,7 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
     })
     resize.observe(box)
     const intersection = new IntersectionObserver((entries) => { setInView(entries.some(entry => entry.isIntersecting)) })
-    intersection.observe(box)
+    intersection.observe(board.current ?? box)
     const visibility = (): void => { setPageVisible(document.visibilityState === 'visible') }
     document.addEventListener('visibilitychange', visibility)
     return () => {
@@ -257,6 +337,7 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
       const url = await props.client.screen({ topicId: props.topicId, options: open ? {
         speed: snapshot.rate, captions: settings.boardCaptions, countdown: settings.boardCheckTimeout,
         language: t('language') === 'zh' ? 'zh' : 'en', motion: settings.boardMotion,
+        ...(code ? { codeView: mode, title: lectureTitle?.slice(0, 200), dark: board.current?.ownerDocument.body.hasAttribute('data-ds-dark-theme') ?? false } : {}),
         ...(position ? { position } : {}),
       } : null })
       if (url && open) window.open(url, '_blank', 'noopener,noreferrer')
@@ -273,14 +354,26 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
 
   const status = statusLine(view, snapshot, t)
   return (
+    <div className={css.container}><div className={css.layout} data-split={code && !editor || undefined}>
     <div ref={board} className={css.root} tabIndex={0} onKeyDown={onKey} aria-label={names[snapshot.scene?.index ?? 0] ?? t('title')} data-citeciter-board={props.topicId} data-viewer={props.viewer ? '' : undefined}
-      data-state={snapshot.state} data-beats={snapshot.ticks.length} data-live={snapshot.live ? 'true' : 'false'} data-connection={view.status}>
-      <div className={css.stage}>
+      data-state={snapshot.state} data-beats={snapshot.ticks.length} data-live={snapshot.live ? 'true' : 'false'} data-connection={view.status} data-code-view={code ? mode : undefined}>
+      {code && <div className={css.header}>
+        <strong title={lectureTitle}>{lectureTitle}</strong>
+        {status?.tone === 'info' && <span className={css.status} role="status">{status.text}</span>}
+        <div role="group" aria-label={t('view')} className={css.switch}>
+          {(['board', 'editor'] as const).map(value => <button key={value} type="button" aria-pressed={mode === value} disabled={switching} onClick={() => { void changeView(value) }}>{t(value)}</button>)}
+        </div>
+      </div>}
+      <div className={css.stage} hidden={editor}>
         <div ref={frame} className={css.frame}>
-          {view.status === 'ready' && view.empty && <div className={css.empty}>{t('empty')}</div>}
+          {view.status === 'ready' && view.empty && <div className={css.empty}>{view.preview?.title ?? (view.writing ? t('writing') : t('empty'))}</div>}
           {props.expand && <Tooltip label={t('expand')} portal={props.portal}><button type="button" aria-label={t('expand')} className={css.expand} onClick={props.expand} /></Tooltip>}
         </div>
       </div>
+      {code && editor && <div className={css.editor}><Suspense fallback={<p className={css.status}>{t('loading')}</p>}>
+        <Editor {...code} file={session.file} playing={playing} motion={settings.boardMotion} spoken={session.spoken}
+          pause={pause} resume={resume} attachSketch={session.attachSketch} />
+      </Suspense></div>}
       <Seat kind={waiting ? 'question' : showFeedback ? 'feedback' : 'caption'} motion={settings.boardMotion === 'full'}>
         {waiting ? <QuestionSeat key={`${snapshot.scene?.id}:${snapshot.beat?.id}`} check={snapshot.check} seconds={timeout} viewer={!!props.viewer}
           hidden={!(props.visible && inView && pageVisible) && view.voice.state !== 'on'} done={respond} t={t} /> : <>
@@ -288,7 +381,11 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
             {feedback.correct !== undefined && <span aria-hidden="true"><Glyph d={feedback.correct ? 'M3 8l3.2 3.5L13 4' : 'M4 4l8 8M12 4l-8 8'} /></span>}
             <p className={css.feedback}><Rich text={feedback.text} /></p>
           </div></section>}
-          {settings.boardCaptions && <Caption snapshot={snapshot} />}
+          {!editor && settings.boardCaptions && <Caption snapshot={snapshot} />}
+          {code && !editor && active && <div className={css.place}>
+            {active.reason?.quoted && active.reason.seq !== undefined && actions.openReason && <button type="button" title={active.reason.text} onClick={() => actions.openReason?.(active.reason!.seq!)}>{t('reason')} ↗</button>}
+            {path && line && (!old && actions.openFile ? <button type="button" title={path} onClick={() => actions.openFile?.(path, line)}>{locationLabel} ↗</button> : <span title={path}>{locationLabel}</span>)}
+          </div>}
         </>}
       </Seat>
       {local && view.screen !== 'closed' && <div className={css.voiceNote} role="status" data-screen={view.screen}>
@@ -310,7 +407,8 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
       {notice && <div className={css.voiceNote} role="status"><span>{notice}</span>
         <IconButton label={t('dismiss')} icon={<Glyph d="M4 4l8 8M12 4l-8 8" />} onClick={() => { setNotice(null) }} />
       </div>}
-      {status !== null && <p className={css.status} data-tone={status.tone} role={status.tone === 'error' ? 'alert' : undefined}>{status.text}</p>}
+      {status !== null && (!code || status.tone !== 'info') && <p className={css.status} data-tone={status.tone} role={status.tone === 'error' ? 'alert' : undefined}>{status.text}</p>}
+      {snapshot.state === 'ended' && !view.empty && !view.writing && props.SaveNote && <props.SaveNote topicId={props.topicId} />}
       <div className={css.transport} data-board-transport="">
         <IconButton label={t('previous')} portal={props.portal} tooltipSide="top" icon={<Glyph d={PREVIOUS} />} onClick={() => { player.previous() }} />
         <IconButton
@@ -322,6 +420,11 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
           onClick={() => { if (waiting) session.continue(); else session.toggle() }}
         />
         <IconButton label={t('next')} portal={props.portal} tooltipSide="top" icon={<Glyph d={NEXT} />} onClick={() => { player.next() }} />
+        <div className={css.scrub} data-segments={code ? '' : undefined}>
+        {code && <div className={css.segments} aria-hidden="true">{timeline.sceneStart.map((start, i) => {
+          const length = Math.max(1, (timeline.sceneStart[i + 1] ?? snapshot.duration) - start)
+          return <span key={i} style={{ flexGrow: length }}><span style={{ width: `${Math.max(0, Math.min(100, (snapshot.t - start) / length * 100))}%` }} /></span>
+        })}</div>}
         <input
           className={css.seek}
           type="range"
@@ -333,6 +436,7 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
           aria-valuetext={`${clock(snapshot.t)} / ${clock(snapshot.duration)}`}
           onChange={(event) => { if (playing) player.pause(); player.seek(Number(event.currentTarget.value)) }}
         />
+        </div>
         <span className={css.time}>{clock(snapshot.t)} / {clock(snapshot.duration)}</span>
         <select className={css.speed} aria-label={t('speed')} disabled={savingSpeed} value={String(snapshot.rate)} onChange={event => { void changeSpeed(Number(event.currentTarget.value)) }}>
           {BOARD_SPEEDS.map(rate => <option key={rate} value={String(rate)}>{rate}×</option>)}
@@ -343,7 +447,7 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
         {props.ask && <Button size="sm" className={css.ask} disabled={snapshot.beat === null} onClick={() => { void ask() }}>{t('ask')}</Button>}
         {local && <IconButton label={t('openScreen')} tooltipSide="top" portal={props.portal} icon={<Glyph d={OPEN_BROWSER} />}
           disabled={opening || view.status !== 'ready'} onClick={() => { void screen(true) }} />}
-        {props.viewer && <Button size="sm" aria-pressed={settings.boardCaptions} onClick={props.viewer.toggleCaptions}>{t('captions')}</Button>}
+        {props.viewer && !editor && <Button size="sm" aria-pressed={settings.boardCaptions} onClick={props.viewer.toggleCaptions}>{t('captions')}</Button>}
         <IconButton
           label={props.viewer ? t(props.classMode.active ? 'exitFull' : 'full') : t(props.classMode.active ? 'classModeExit' : 'classMode')}
           portal={props.portal}
@@ -353,8 +457,10 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
           onClick={() => { props.classMode.toggle() }}
         />
       </div>
-      {!view.empty && <Outline player={player} timeline={timeline} names={names} current={snapshot.beat?.index} t={t} />}
+      {!view.empty && !code && <Outline player={player} timeline={timeline} names={names} current={snapshot.beat?.index} t={t} />}
     </div>
+    {code && !editor && <div className={css.parts}><Suspense fallback={null}><Parts {...code} /></Suspense></div>}
+    </div></div>
   )
 }
 
@@ -364,7 +470,7 @@ const Outline = memo(function Outline({ player, timeline, names, current, t }: {
   readonly names: readonly string[]
   readonly timeline: ReturnType<LecturePlayer['timeline']>
   readonly current: number | undefined
-  readonly t: TranslateNS<'citeciterBoard'>
+  readonly t: BoardPageProps['t']
 }) {
   return (
     <div className={css.remainder}>
@@ -387,7 +493,7 @@ const Outline = memo(function Outline({ player, timeline, names, current, t }: {
  * The line under the board: connection failures, a rejected step, writing, voice problems and notices.
  * @returns the text and its tone, or `null` when there is nothing to say.
  */
-function statusLine(view: BoardView, snapshot: PlayerSnapshot, t: TranslateNS<'citeciterBoard'>): { text: string; tone: 'info' | 'warn' | 'error' } | null {
+function statusLine(view: BoardView, snapshot: PlayerSnapshot, t: BoardPageProps['t']): { text: string; tone: 'info' | 'warn' | 'error' } | null {
   if (view.status === 'failed') return { text: t('failed', { message: view.failure }), tone: 'error' }
   if (view.held !== null) return { text: t('held'), tone: 'warn' }
   if (snapshot.state === 'buffering') return { text: t('preparing'), tone: 'info' }
@@ -401,7 +507,7 @@ function statusLine(view: BoardView, snapshot: PlayerSnapshot, t: TranslateNS<'c
  * Why narration is silent, in the student's language when the Host gave a known code.
  * @returns the reason text.
  */
-function voiceReason(failure: { readonly code: string; readonly message: string }, t: TranslateNS<'citeciterBoard'>): string {
+function voiceReason(failure: { readonly code: string; readonly message: string }, t: BoardPageProps['t']): string {
   if (failure.code === 'service-unavailable' || failure.code === 'no-service' || failure.code === 'no-provider') return t('voiceNoService')
   if (failure.code === 'sign-in-required' || failure.code === 'api-key-invalid') return t('voiceSignIn')
   if (failure.code === 'rate-limited' || failure.code === 'quota-exceeded') return t('voiceQuota')
@@ -428,7 +534,7 @@ function Caption({ snapshot }: { readonly snapshot: PlayerSnapshot }) {
 function QuestionSeat({ check, done, t, seconds, hidden, viewer }: {
   readonly check: PlayerSnapshot['check']
   readonly done: (answer?: string, correct?: boolean) => void
-  readonly t: TranslateNS<'citeciterBoard'>
+  readonly t: BoardPageProps['t']
   readonly seconds: number
   readonly hidden: boolean
   readonly viewer: boolean

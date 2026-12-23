@@ -132,6 +132,47 @@ test('the live tap streams beats as they close, then the result commits them', a
   await iterator.return?.(undefined)
 })
 
+test('code tap waits for real rows, commits once and replays without a resolver or the model arguments', async () => {
+  const { lecture: board } = lecture()
+  const sequence: string[] = []
+  board.bindCode({
+    async prepare(header) { sequence.push('prepare'); return { ...header.part && { part: header.part } } },
+    async need() { await Promise.resolve(); sequence.push('ready') },
+    slice() { sequence.push('slice'); return { file: 'f1', path: 'x.ts', lang: 'ts', rows: [{ new: 9, kind: 'add', text: 'hello()' }] } },
+  }, async () => undefined, async () => { throw new Error('no file') })
+  const stop = new AbortController()
+  const reader = board.follow(stop.signal)
+  await reader.next()
+  const args = { part: { title: 'Explain', kind: 'change' }, beats: [{ code: 'h1', look: 'L9' }, { say: 'hello', look: 'L9 `hello`' }] }
+  board.stream(frame('a', { type: 'start' }))
+  board.stream(delta('a', JSON.stringify(args), 'code_lecture'))
+  board.stream(frame('a', { type: 'end', outcome: { kind: 'committed', eventType: 'assistant/message', seq: 7 } }))
+  const executed = await board.execute('live1', args)
+  assert.deepEqual(sequence, ['prepare', 'ready', 'slice', 'prepare', 'ready', 'slice'])
+  assert.equal((await reader.next()).value?.type, 'writing')
+  for (const spec of executed.meta.compiled!.beats) {
+    const frame = (await reader.next()).value
+    assert.equal(frame?.type, 'live')
+    if (frame?.type === 'live') assert.deepEqual(frame.beat.spec, spec)
+  }
+  assert.equal((await board.committedState()).scenes.length, 0)
+  board.fold(call('live1', 'code_lecture', args))
+  board.fold(result('live1', executed.meta))
+  await board.ready()
+  const commit = (await reader.next()).value
+  assert.equal(commit?.type, 'commit')
+  if (commit?.type === 'commit') {
+    assert.deepEqual(commit.call.args, executed.meta.compiled)
+    assert.equal(commit.call.meta['compiled'], undefined, 'no duplicate rows in the wire payload')
+  }
+  stop.abort()
+  await reader.return(undefined)
+  const restored = lecture().lecture
+  restored.fold(call('live1', 'code_lecture', {}))
+  restored.fold(result('live1', executed.meta))
+  assert.deepEqual((await restored.committedState()).scenes[0]?.beats[1]?.spec, executed.meta.compiled!.beats[1])
+})
+
 test('an abandoned attempt aborts its live beats; a late header holds the call', async () => {
   const { lecture: board } = lecture()
   await board.ready()
@@ -153,6 +194,26 @@ test('an abandoned attempt aborts its live beats; a late header holds the call',
   assert.deepEqual(late, ['writing', 'live', 'held'])
   controller.abort()
   await iterator.return?.(undefined)
+})
+
+test('the overview plan reaches existing and new followers before the first beat, then vanishes on abandonment', async () => {
+  const board = lecture().lecture
+  board.bindCode({ prepare: async () => ({}), need: () => undefined, slice: () => 'no rows' }, async () => undefined, async () => { throw new Error() })
+  const controller = new AbortController()
+  const stream = board.follow(controller.signal)
+  await stream.next()
+  board.stream(frame('a', { type: 'start' }))
+  board.stream(delta('a', '{"part":{"kind":"overview","title":"T","before":"one","after":"two"},"plan":["First","Last"],"beats":[', 'code_lecture'))
+  assert.equal((await stream.next()).value?.type, 'writing')
+  const preview = (await stream.next()).value
+  assert.equal(preview?.type, 'preview')
+  const { frames, stop } = await first(board)
+  assert.deepEqual(frames[0]?.type === 'baseline' && frames[0].preview, preview?.type === 'preview' && preview.preview)
+  stop()
+  board.stream(frame('a', { type: 'end', outcome: { kind: 'abandoned' } }))
+  assert.equal((await stream.next()).value?.type, 'abort')
+  controller.abort()
+  await stream.return(undefined)
 })
 
 test('spoken narration drops cue marks and collapses spaces', () => {

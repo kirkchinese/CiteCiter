@@ -5,6 +5,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import { LECTURE_PROMPT_SECTION } from '@citeciter/lecture-engine'
+import { CODE_TOOL } from '../../shared/code.ts'
 import { BOARD_TOOLS, type CaptureReplyInput, type LectureFrame, type ScreenOptions, type SpeakFrame, type SpeakInput, type SpeechInfo } from '../../shared/board.ts'
 import { BoardScreen, type ScreenTimeouts } from './screen.ts'
 import type { TopicFeature, TopicHost } from '../feature.ts'
@@ -66,12 +67,29 @@ export class BoardHost {
 
   /** The feature registered with the Topic runtime. */
   feature(): TopicFeature {
+    return this.#feature(false)
+  }
+
+  /** A code Topic cannot call the ordinary board tool and write its own copy of the source. */
+  codeFeature(): TopicFeature {
+    return this.#feature(true)
+  }
+
+  #feature(code: boolean): TopicFeature {
     return {
-      name: 'board',
-      tools: [BOARD_TOOLS.lecture, BOARD_TOOLS.inspect],
-      prompt: LECTURE_PROMPT_SECTION,
+      name: code ? 'code-board' : 'board',
+      applies: record => (record.code !== undefined) === code,
+      tools: [code ? CODE_TOOL : BOARD_TOOLS.lecture, BOARD_TOOLS.inspect],
+      ...(code ? {} : { prompt: LECTURE_PROMPT_SECTION }),
       setup: (agentCtx, topic) => {
-        registerBoardTools(agentCtx, topic.topicId, () => this.#lectures.get(topic.topicId))
+        if (code) {
+          const { topicHost } = this.#options
+          const { topicId } = topic
+          const lecture = this.#lectures.get(topicId)!
+          lecture.bindCode(topicHost.codeSource(topicId), () => topicHost.codeMaterial(topicId), key => topicHost.codeFile(topicId, key))
+          agentCtx.effect(() => topicHost.onCodeMaterial(topicId, material => lecture.material(material)), 'citeciter: code material')
+        }
+        registerBoardTools(agentCtx, topic.topicId, () => this.#lectures.get(topic.topicId), code)
         agentCtx.on('agent/assistant-stream', ({ agent, frame }) => {
           if (agent !== topic.agent) return
           this.#lectures.get(topic.topicId)?.stream(frame)

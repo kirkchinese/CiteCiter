@@ -7,7 +7,9 @@ import { checkMeta, parseBeat, parseScene, textMathProvider, type LegacyBoardCal
 import { LecturePlayer, type FeedCall, type LiveBeat } from '@citeciter/lecture-engine/player'
 import { createRenderer, type RendererChannel } from '@citeciter/lecture-engine/worker'
 import workerSource from '@citeciter/lecture-engine/worker-bundle?raw'
-import type { CaptureJob, LectureFrame, ScreenState, Speaker, WireFeedCall, WireLiveBeat } from '../../shared/board.ts'
+import type { CaptureJob, LectureFrame, OverviewPreview, ScreenState, Speaker, WireFeedCall, WireLiveBeat } from '../../shared/board.ts'
+import type { CodeMaterial, CodeFileBody } from '../../shared/code.ts'
+import type { CodeEditorProps } from '../code/contract.ts'
 import { failureText } from '../streams.ts'
 import type { BoardClient, LectureStream } from './board-client.ts'
 import type { PlayRequest } from './index.tsx'
@@ -15,6 +17,8 @@ import { SpeechNarration, type VoiceStatus } from './speech.ts'
 
 /** What the board page shows besides the player's own snapshot. */
 export interface BoardView {
+  readonly material?: CodeMaterial | undefined
+  readonly preview?: OverviewPreview | undefined
   readonly status: 'connecting' | 'ready' | 'failed'
   readonly failure: string
   /** No lecture has been written in this Topic yet. */
@@ -38,7 +42,7 @@ const MAX_PNG_BYTES = 2 * 1024 * 1024
  * @param call - wire call.
  * @returns the feed call.
  */
-function feedCall(call: WireFeedCall): FeedCall | undefined {
+export function feedCall(call: WireFeedCall): FeedCall | undefined {
   const meta = checkMeta(call.meta)
   const beats = call.args['beats']
   if (meta === null || !Array.isArray(beats) || beats.length < meta.accepted) return undefined
@@ -50,7 +54,7 @@ function feedCall(call: WireFeedCall): FeedCall | undefined {
     accepted.push(parsed.beat.then === undefined ? beats[i] : { ...beats[i], then: parsed.beat.then })
   }
   const scene = call.args['scene']
-  if (scene !== undefined && 'issue' in parseScene(scene)) return undefined
+  if (scene !== undefined && 'issue' in parseScene(scene, 'scene', true)) return undefined
   return { callId: call.callId, args: { ...call.args, beats: accepted } as FeedCall['args'], meta }
 }
 
@@ -60,14 +64,14 @@ function feedCall(call: WireFeedCall): FeedCall | undefined {
  * @returns the live beat.
  */
 function liveBeat(beat: WireLiveBeat): LiveBeat | undefined {
-  const spec = parseBeat(beat.spec, 'beat')
+  const spec = parseBeat(beat.spec, 'beat', true)
   if ('issue' in spec) return undefined
   // The resolved beat has the shape of one pinned beat; check it through a one-beat meta.
   const meta = checkMeta({ v: 1, engine: 'wire', timing: 1, scene: 's1', newScene: false, accepted: 1, beats: [beat.resolved] })
   if (meta === null) return undefined
   let scene: LiveBeat['scene']
   if (beat.scene !== undefined) {
-    const parsed = parseScene(beat.scene)
+    const parsed = parseScene(beat.scene, 'scene', true)
     if ('issue' in parsed) return undefined
     scene = parsed.scene
   }
@@ -109,6 +113,10 @@ export class BoardSession {
   #voiceOn = false
   #pendingPlay: PlayRequest | null = null
   #visible = true
+  #editor = false
+  #sketchId = 0
+  #sketch: { render(): void; draw(id: number, image: ImageBitmap, aspect: number): void } | undefined
+  readonly #files = new Map<string, Promise<CodeFileBody>>()
 
   /**
    * @param client - board calls.
@@ -166,11 +174,12 @@ export class BoardSession {
   #frame(frame: LectureFrame): void {
     switch (frame.type) {
       case 'baseline': {
+        if (frame.material?.id !== this.#view.material?.id) this.#files.clear()
         const position = this.#loaded ? this.player.position(true) : this.#client.positions.get(this.#topicId)
         this.#calls = frame.calls.flatMap(call => feedCall(call) ?? [])
         const legacy = frame.legacy as LegacyBoardCall[]
         this.player.load(this.#calls, legacy, { reconnect: this.#loaded })
-        this.#set({ speaker: frame.speaker, screen: frame.screen ?? 'closed' })
+        this.#set({ speaker: frame.speaker, screen: frame.screen ?? 'closed', material: frame.material, preview: frame.preview })
         this.setVoice(this.#voiceOn)
         if (frame.writing) this.player.streamStarted()
         let live = 0
@@ -186,12 +195,15 @@ export class BoardSession {
         this.#playPending()
         return
       }
+      case 'material': this.#set({ material: frame.material }); return
+      case 'preview': this.#set({ preview: frame.preview }); return
       case 'commit': {
         const call = feedCall(frame.call)
         if (call === undefined) return
         this.#calls.push(call)
         this.player.commit(call)
-        this.#set({ empty: false, held: null })
+        if (call.args.scene?.code && this.player.getSnapshot().state === 'idle' && this.#view.writing) this.player.play()
+        this.#set({ empty: false, held: null, preview: undefined })
         this.#playPending()
         return
       }
@@ -199,12 +211,12 @@ export class BoardSession {
         const beat = liveBeat(frame.beat)
         if (beat === undefined) return
         this.player.live(beat)
-        this.#set({ empty: false, writing: true })
+        this.#set({ empty: false, writing: true, preview: undefined })
         return
       }
       case 'abort':
         this.player.abort(frame.callId)
-        this.#set({ held: null })
+        this.#set({ held: null, preview: undefined, empty: this.player.timeline().beats.length === 0 })
         return
       case 'held':
         this.#set({ held: frame.reason })
@@ -295,10 +307,65 @@ export class BoardSession {
   }
 
   /** Stage visibility: the tab, the viewport and the page. Hidden narration continues without drawing. */
-  setVisible(visible: boolean): void {
-    if (visible === this.#visible) return
+  setVisible(visible: boolean, editor = false): void {
+    if (visible === this.#visible && editor === this.#editor) return
     this.#visible = visible
+    this.#editor = editor
     this.player.setVisible(visible)
+    this.#channel?.send({ type: 'visible', visible: visible && !editor })
+  }
+
+  /** A frozen key is immutable for a material. Keep successes while switching views; failures can be retried. */
+  readonly file = (key: string): Promise<CodeFileBody> => {
+    let value = this.#files.get(key)
+    if (!value) {
+      value = this.#client.file(this.#topicId, key, this.#lifetime.signal)
+      this.#files.set(key, value)
+      void value.catch(() => { if (this.#files.get(key) === value) this.#files.delete(key) })
+    }
+    return value
+  }
+
+  readonly spoken: CodeEditorProps['spoken'] = {
+    subscribe: listener => this.player.subscribe(listener),
+    getSnapshot: () => {
+      const { beat, t } = this.player.getSnapshot()
+      const current = beat && this.player.timeline().beats[beat.index]
+      if (!current || !current.info.text) return 0
+      const local = t - current.start
+      if (local >= current.timing.sayMs) return 1
+      const words = current.timing.words
+      if (!words?.length) return Math.max(0, local / current.timing.sayMs)
+      return (words.findLast(([, ms]) => ms <= local)?.[0] ?? 0) / current.info.text.length
+    },
+  }
+
+  readonly attachSketch: CodeEditorProps['attachSketch'] = (canvas, width, height, options) => {
+    canvas.width = width
+    canvas.height = height
+    let requested = -1, previous = -1
+    const sketch = {
+      render: () => {
+        const index = this.player.getSnapshot().beat?.index
+        if (index === undefined || index === previous || !this.#channel) return
+        const current = this.player.timeline().beats[index]
+        if (!current) return
+        previous = index
+        requested = ++this.#sketchId
+        this.#channel.send({ type: 'sketch', id: requested, width, height, transparent: options?.transparent ?? false, scene: current.scene, beat: current.local })
+      },
+      draw: (id: number, image: ImageBitmap, aspect: number) => {
+        if (id !== requested) return
+        const ctx = canvas.getContext('2d')
+        ctx?.clearRect(0, 0, width, height)
+        ctx?.drawImage(image, 0, 0)
+        options?.resize(aspect)
+      },
+    }
+    this.#sketch = sketch
+    const stop = this.player.subscribe(sketch.render)
+    sketch.render()
+    return () => { stop(); if (this.#sketch === sketch) this.#sketch = undefined }
   }
 
   // ---------------------------------------------------------------- renderer
@@ -328,11 +395,17 @@ export class BoardSession {
       this.#channel = channel
       if (this.#size !== undefined && (this.#size.width !== width || this.#size.height !== height)) channel.send({ type: 'resize', ...this.#size })
       channel.listen(message => {
+        if (message.type === 'sketch') {
+          try { this.#sketch?.draw(message.id, message.image, message.aspect) } finally { message.image.close() }
+          return
+        }
         if (message.type !== 'formula') return
         this.#formulas.get(message.id)?.ready(message.layout)
         this.#formulas.delete(message.id)
       })
       this.player.attach(channel)
+      if (this.#editor) channel.send({ type: 'visible', visible: false })
+      this.#sketch?.render()
       for (const [id, { tex }] of this.#formulas) channel.send({ type: 'formula', id, tex })
     }, (error: unknown) => {
       if (!detached) this.#set({ status: 'failed', failure: failureText(error) })

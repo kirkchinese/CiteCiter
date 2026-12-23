@@ -13,6 +13,7 @@ export function withBoard<B extends TopicRemoteClass>(Base: B) {
       super(...args)
       this.ctx.effect(() => () => { this.board.close() }, 'citeciter: board lectures')
       this.feature(this.board.feature())
+      this.feature(this.board.codeFeature())
     }
 
     /**

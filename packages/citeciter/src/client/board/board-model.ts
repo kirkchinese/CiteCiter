@@ -44,7 +44,7 @@ function argsSummary(argsRaw: string): { scene: string; total: number } {
     return { scene: '', total: 0 }
   }
   const args = record(parsed)
-  const title = record(args?.['scene'])?.['title']
+  const title = record(args?.['scene'] ?? args?.['part'])?.['title']
   const beats = args?.['beats']
   return { scene: typeof title === 'string' ? title.slice(0, 120) : '', total: Array.isArray(beats) ? beats.length : 0 }
 }
@@ -66,7 +66,7 @@ export function lectureCardModel(result: { readonly text: string; readonly isErr
     return { state: 'error', scene, accepted: 0, total: args.total, message: line.slice(0, 200) }
   }
   const accepted = typeof meta?.['accepted'] === 'number' ? meta['accepted'] : args.total
-  const total = Math.max(args.total, accepted)
+  const total = Math.max(typeof meta?.['total'] === 'number' ? meta['total'] : args.total, accepted)
   return { state: accepted < total ? 'partial' : 'ok', scene, accepted, total, message: '' }
 }
 

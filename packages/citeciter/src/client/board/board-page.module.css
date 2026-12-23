@@ -1,5 +1,29 @@
 /* Board tab: the chalkboard canvas, the question seat, captions and the transport, stacked so nothing overlays the board. */
 
+.container { height: 100%; min-width: 0; container: lecture / size; }
+.layout { height: 100%; min-width: 0; }
+.layout[data-split] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(238px, 21cqw, 320px);
+  grid-template-rows: minmax(0, 1fr);
+}
+.parts {
+  --dsh-content-font-size: 14px;
+  --dsh-content-font-size-secondary: 13px;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  padding: 12px 8px 20px;
+  border-left: 1px solid var(--dsw-alias-border-l1);
+}
+@container lecture (width < 900px) {
+  .layout[data-split] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, min(calc(56.25cqw + 209px), 74cqh)) minmax(0, 1fr);
+  }
+  .parts { border-left: 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+}
+
 .root {
   box-sizing: border-box;
   container: board / size;
@@ -23,7 +47,7 @@
   margin-top: 8px;
 }
 
-.root[data-viewer] > :not(.stage) {
+.root[data-viewer]:not([data-code-view]) > :not(.stage) {
   align-self: center;
   width: min(100%, max(520px, var(--citer-canvas-width, 100%)));
 }
@@ -43,6 +67,29 @@
   display: grid;
   place-items: center;
 }
+
+.root > .stage[hidden] { display: none; }
+.root > .editor {
+  min-width: 0;
+  min-height: 145px;
+  flex: 1 1 0;
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+}
+.header, .place { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.header { justify-content: space-between; font-size: var(--dsh-content-font-size, 14px); }
+.header strong { font-weight: 500; }
+.header > .status { margin-left: auto; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.switch { display: flex; gap: 2px; flex: none; padding: 2px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-interactive-bg-hover); }
+.switch button, .place button { border: none; color: inherit; background: transparent; cursor: pointer; font: inherit; }
+.switch button { font-size: 13px; padding: 4px 12px; border-radius: var(--dsw-radius-sm); color: var(--dsw-alias-label-secondary); }
+.switch button[aria-pressed='true'] { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); box-shadow: 0 0 0 0.5px var(--dsw-alias-border-l1); }
+.place { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: var(--dsh-content-font-size-secondary, 13px); }
+.place button { padding: 0; }
+.place button:hover { text-decoration: underline; color: var(--dsw-alias-label-primary); }
+.place button:last-child { flex-shrink: 0; max-width: 58%; }
+.header strong, .place > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .frame {
   position: relative;
@@ -221,9 +268,21 @@
   gap: 4px;
 }
 
-.seek {
+.scrub {
+  position: relative;
+  display: flex;
+  align-items: center;
   flex: 1 1 140px;
   min-width: 100px;
+}
+.segments { position: absolute; inset-inline: 4px; display: flex; gap: 4px; height: 5px; pointer-events: none; }
+.segments > span { overflow: hidden; background: var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm); }
+.segments > span > span { display: block; height: 100%; background: var(--dsw-alias-state-business-primary); }
+.scrub[data-segments] .seek { opacity: 0; cursor: pointer; }
+.scrub[data-segments]:focus-within { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); border-radius: var(--dsw-radius-sm); }
+.seek {
+  width: 100%;
+  min-width: 0;
   accent-color: var(--dsw-alias-state-business-primary);
   outline: none;
   border-radius: var(--dsw-radius-sm);
@@ -262,7 +321,7 @@
 /* Keep a complete control row on narrow panes, with a second row for the timeline. */
 @container board (width < 540px) {
   .transport { justify-content: space-between; }
-  .seek { order: 1; flex-basis: calc(100% - 104px); }
+  .scrub { order: 1; flex-basis: calc(100% - 104px); }
   .time { order: 2; }
 }
 

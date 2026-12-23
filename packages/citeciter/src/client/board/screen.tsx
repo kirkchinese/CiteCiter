@@ -5,12 +5,16 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { z } from 'zod'
 import { BOARD_SCHEMAS, type ScreenOptions, type SpeakFrame } from '../../shared/board.ts'
+import { CODE_SCHEMAS } from '../../shared/code.ts'
+import { dictionaries as codeStrings } from '../code/locale.ts'
 import type { BoardClient, LectureStream } from './board-client.ts'
 import BoardPage, { type BoardPageProps } from './board-page.tsx'
-import { dictionaries } from './locale.ts'
+import { dictionaries as common } from './locale.ts'
+import { dictionaries as local } from './page-locale.ts'
 import './screen.module.css'
 
 const launch = location.hash.slice(1)
+const dictionaries = { zh: { ...common.zh, ...local.zh }, en: { ...common.en, ...local.en } }
 history.replaceState(null, '', '/')
 const key = 'citer-screen'
 const controller = new AbortController()
@@ -62,7 +66,7 @@ async function* lines(response: Response): AsyncGenerator<unknown> {
   } finally { reader.releaseLock() }
 }
 
-/** Only the three authorized actions in this view: read this stream, change the local speaker, hear a narration. */
+/** A frozen file key and this screen's lecture are the only readable resources. */
 function viewingClient(response: Response, token: string, source: ScreenOptions, stopStream: AbortController, setVoice: (on: boolean) => void): BoardClient {
   const stream: LectureStream = {
     async *[Symbol.asyncIterator]() {
@@ -87,6 +91,11 @@ function viewingClient(response: Response, token: string, source: ScreenOptions,
   return {
     positions,
     played: new Map(), lecture: () => stream,
+    async file(_topic, key, signal) {
+      const result = await request('/file', token, AbortSignal.any([signal, stopStream.signal]), key)
+      if (!result.ok) throw new Error('File unavailable')
+      return CODE_SCHEMAS.CodeFileBody.parse(await result.json())
+    },
     async claimVoice() { return (await request('/claim', token, stopStream.signal)).ok },
     async voice(on) {
       if (!on && !(await request('/mute', token, stopStream.signal)).ok) return false
@@ -110,18 +119,20 @@ function Screen({ options, token, response, controller }: {
   const [voice, setVoice] = useState(false)
   const [captions, setCaptions] = useState(options.captions)
   const [full, setFull] = useState(false)
+  const tCode = useMemo<NonNullable<BoardPageProps['tCode']>>(() => (name, parameters) => (codeStrings[options.language][name as keyof typeof codeStrings.zh] ?? name)
+    .replace(/\{(\w+)\}/gu, (_, field: string) => String(parameters?.[field] ?? '')), [options.language])
   const client = useMemo(() => viewingClient(response, token, options, controller, setVoice), [response, token, options, controller])
   useEffect(() => {
     const changed = () => setFull(!!document.fullscreenElement)
     document.addEventListener('fullscreenchange', changed)
     return () => document.removeEventListener('fullscreenchange', changed)
   }, [])
-  return <BoardPage topicId={localId} sourceId={localId} visible client={client} playRequest={undefined} expand={undefined} scene={title}
-    settings={{ boardAutoOpen: false, boardVoice: voice, boardCaptions: captions, boardSpeed: options.speed,
+  return <BoardPage topicId={localId} topicTitle={options.title} sourceId={localId} visible client={client} playRequest={undefined} expand={undefined} scene={title}
+    settings={{ codeView: options.codeView ?? 'board', boardAutoOpen: false, boardVoice: voice, boardCaptions: captions, boardSpeed: options.speed,
       boardCheckTimeout: options.countdown, boardMotion: options.motion }}
     viewer={{ toggleCaptions: () => setCaptions(on => !on) }}
     classMode={{ active: full, toggle: () => { void (full ? document.exitFullscreen() : document.documentElement.requestFullscreen()) } }}
-    portal={Portal} t={t} />
+    portal={Portal} t={t} tCode={tCode} />
 }
 
 async function start(): Promise<void> {
@@ -134,9 +145,13 @@ async function start(): Promise<void> {
   const token = response.headers.get('X-Citer-Session')
   if (!response.ok || !token) { stop('closed'); return }
   savedSession(token)
-  const options = screenOptions.parse(JSON.parse(atob(response.headers.get('X-Citer-Options') ?? '')))
+  const bytes = Uint8Array.from(atob(response.headers.get('X-Citer-Options') ?? ''), c => c.charCodeAt(0))
+  const options = screenOptions.parse(JSON.parse(new TextDecoder().decode(bytes)))
   strings = dictionaries[options.language]
   document.documentElement.lang = options.language
+  const dark = options.dark ?? matchMedia('(prefers-color-scheme: dark)').matches
+  document.body.toggleAttribute('data-ds-dark-theme', dark)
+  document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
   root.render(<Screen options={options} token={token} response={response} controller={controller} />)
 }
 

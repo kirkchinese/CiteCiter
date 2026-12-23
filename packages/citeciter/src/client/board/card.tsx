@@ -16,6 +16,7 @@ import type { BoardSettings } from './board-settings.ts'
 
 /** What the card registration injects. */
 export interface LectureCardInjected {
+  readonly tool?: string
   readonly hooks: { readonly settings: ObservableSnapshot<BoardSettings> }
   /**
    * Open the board of a Topic in its source's sidebar.
@@ -89,7 +90,7 @@ export default function LectureCard(props: LectureCardProps) {
           : t('cardSteps', { scene, count: model.accepted })
   const playable = topic && sourceId !== undefined && (model.state === 'ok' || model.state === 'partial' || model.state === 'writing')
   return (
-    <div ref={root} className={css.card} data-tool="board_lecture" data-state={model.state}>
+    <div ref={root} className={css.card} data-tool={props.tool} data-state={model.state}>
       <span className={css.icon} aria-hidden="true"><BoardIcon /></span>
       <span className={css.title}>{t('card')}</span>
       <span className={css.separator} aria-hidden="true" />

@@ -5,12 +5,13 @@
  */
 import {
   BeatStreamScanner, LectureProjection, LiveCall, acceptCall, checkMeta, plainMath, type CallOutcome, type EngineOptions,
-  type LectureCallMeta, type LectureState, type LegacyBoardCall, type MathProvider,
+  CodeCall, acceptCodeCall, type BeatOutcome, type CodeSource, type LectureCallMeta, type LectureState, type LegacyBoardCall, type MathProvider,
 } from '@citeciter/lecture-engine'
 import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { BOARD_TOOLS, LEGACY_BOARD_TOOLS, type CaptureJob, type LectureFrame, type ScreenState, type Speaker, type WireFeedCall, type WireLiveBeat } from '../../shared/board.ts'
+import { BOARD_TOOLS, LEGACY_BOARD_TOOLS, overviewPreview, type OverviewPreview, type CaptureJob, type LectureFrame, type ScreenState, type Speaker, type WireFeedCall, type WireLiveBeat } from '../../shared/board.ts'
 import { SpeechPool } from './speech.ts'
+import { CODE_TOOL, type CodeFileBody, type CodeMaterial } from '../../shared/code.ts'
 
 /** A committed call as followers receive it: arguments plus the normalized pinned resolution. */
 export interface CommittedCall {
@@ -37,15 +38,18 @@ export interface TopicLectureHost {
 
 /** A record waiting to be folded (layout needs the math provider, which loads asynchronously). */
 type Pending =
-  | { readonly kind: 'call'; readonly callId: string; readonly args: unknown; readonly meta: unknown }
+  | { readonly kind: 'call'; readonly callId: string; readonly args: unknown; readonly meta: unknown; readonly code: boolean }
   | { readonly kind: 'legacy'; readonly call: LegacyBoardCall }
 
 /** One `board_lecture` tool call being streamed by the model. */
 interface StreamingCall {
   readonly callId: string
   readonly scanner: BeatStreamScanner
-  header: { scene?: unknown; replaceFrom?: unknown }
-  live: LiveCall | null
+  header: { scene?: unknown; replaceFrom?: unknown; part?: unknown; plan?: unknown; effects?: unknown }
+  live: LiveCall | CodeCall | null
+  preview?: OverviewPreview
+  /** Some providers sort JSON keys. Never apply a beat to the preceding part while its own header is incomplete. */
+  deferred?: unknown[]
   /** Beats sent to followers for this call. */
   readonly sent: WireLiveBeat[]
   /** Set when a beat failed or the stream was malformed: nothing more is sent for this call. */
@@ -112,9 +116,29 @@ export class TopicLecture {
   readonly #captures = new Map<string, (reply: { frames: { at: number; png: string }[]; failure?: string }) => void>()
   #ready: Promise<void> | null = null
   #disposed = false
+  #code?: { source: CodeSource | undefined; load: () => Promise<CodeMaterial | undefined>; file: (key: string) => Promise<CodeFileBody> }
+  #material?: CodeMaterial
+  #codeWork: Promise<void> = Promise.resolve()
 
   constructor(host: TopicLectureHost) {
     this.#host = host
+  }
+
+  /** Called after restore: frozen pins replay even if this installation no longer has the material. */
+  bindCode(source: CodeSource | undefined, load: () => Promise<CodeMaterial | undefined>, file: (key: string) => Promise<CodeFileBody>): void {
+    this.#code = { source, load, file }
+  }
+
+  material(material: CodeMaterial): void {
+    if (this.#disposed) return
+    this.#material = material
+    this.#emit({ type: 'material', material })
+  }
+
+  /** Second screens may read only keys from their own lecture, never paths. */
+  async file(key: string): Promise<CodeFileBody> {
+    if (this.#disposed || !this.#code || !this.#material?.files.some(f => f.key === key && f.body !== 'none')) throw new Error('File not in this lecture')
+    return this.#code.file(key)
   }
 
   // ---------------------------------------------------------------- log fold (synchronous, O(event))
@@ -133,9 +157,9 @@ export class TopicLecture {
     }
     if (event.type === 'tool/call') {
       const { callId, name, arguments: args } = event.data
-      if (name === BOARD_TOOLS.lecture || LEGACY_BOARD_TOOLS.includes(name)) this.#calls.set(callId, { name, args })
+      if (name === BOARD_TOOLS.lecture || name === CODE_TOOL || LEGACY_BOARD_TOOLS.includes(name)) this.#calls.set(callId, { name, args })
       if (name === BOARD_TOOLS.inspect) this.#inspectTurn = event.data.turn
-      if (name === BOARD_TOOLS.lecture) this.#teaching = true
+      if (name === BOARD_TOOLS.lecture || name === CODE_TOOL) this.#teaching = true
       return false
     }
     if (event.type !== 'tool/result') return false
@@ -144,15 +168,16 @@ export class TopicLecture {
     if (call === undefined) return false
     this.#calls.delete(callId)
     const failed = event.data.message.isError === true
-    if (call.name === BOARD_TOOLS.lecture) {
+    if (call.name === BOARD_TOOLS.lecture || call.name === CODE_TOOL) {
       if (failed) {
         this.#executed.delete(callId)
         this.#dropLive(callId)
         return false
       }
-      const args = parseArgs(call.args)
+      const code = call.name === CODE_TOOL
+      const args = code ? {} : parseArgs(call.args)
       if (args === undefined) return false
-      this.#queue.push({ kind: 'call', callId, args, meta: event.data.meta })
+      this.#queue.push({ kind: 'call', callId, args, meta: event.data.meta, code })
       return true
     }
     // Only successful `blackboard_apply` batches changed the earlier board; its other tools only read it.
@@ -200,9 +225,14 @@ export class TopicLecture {
       }
       const pinned = this.#executed.get(item.callId)
       this.#executed.delete(item.callId)
-      const { outcome } = projection.apply({ callId: item.callId, args: item.args as never, meta: checkMeta(item.meta) ?? pinned?.meta })
+      const meta = checkMeta(item.meta) ?? pinned?.meta
+      const args = item.code ? meta?.compiled : item.args
+      if (!args) { this.#dropLive(item.callId); this.#host.warn('Missing compiled code lecture'); continue }
+      // Send the source rows once, as arguments. The resolution need not duplicate the compiled pin.
+      const { compiled: _compiled, ...resolution } = meta ?? {}
+      const { outcome } = projection.apply({ callId: item.callId, args, meta: meta ? resolution : undefined })
       if (outcome.accepted === 0) { this.#dropLive(item.callId); continue }
-      const committed: CommittedCall = { callId: item.callId, args: item.args as Record<string, unknown>, meta: outcome.meta }
+      const committed: CommittedCall = { callId: item.callId, args: args as Record<string, unknown>, meta: outcome.meta }
       this.#committed.push(committed)
       this.#count(committed)
       this.#dropLive(item.callId, false)
@@ -253,6 +283,18 @@ export class TopicLecture {
    */
   async execute(callId: string, args: unknown): Promise<CallOutcome> {
     await this.ready()
+    if (this.#code) {
+      const source = this.#code.source
+      if (!source) throw new Error('The frozen code is unavailable. Open a new change lecture.')
+      const result = this.#codeWork.then(async () => {
+        if (this.#disposed) throw new Error('The Topic closed')
+        const outcome = await acceptCodeCall(this.#base(), args, this.#options!, source)
+        if (outcome.accepted > 0) this.#executed.set(callId, outcome)
+        return outcome
+      })
+      this.#codeWork = result.then(() => undefined, () => undefined)
+      return result
+    }
     const outcome = acceptCall(this.#base(), args, this.#options!)
     if (outcome.accepted > 0) this.#executed.set(callId, outcome)
     return outcome
@@ -262,6 +304,12 @@ export class TopicLecture {
   async state(): Promise<LectureState> {
     await this.ready()
     return this.#base()
+  }
+
+  /** A durable export cannot include calls still waiting for their tool result. */
+  async committedState(): Promise<LectureState> {
+    await this.ready()
+    return this.#projection!.state
   }
 
   /**
@@ -355,7 +403,7 @@ export class TopicLecture {
       const runs = frame.outcome.kind === 'committed' && frame.outcome.eventType === 'assistant/message'
       if (!runs) this.#abandonAttempt()
       else {
-        for (const call of this.#streaming.values()) if (call.name === BOARD_TOOLS.lecture) this.#pendingLive.set(call.callId, call)
+        for (const call of this.#streaming.values()) if (call.name === BOARD_TOOLS.lecture || call.name === CODE_TOOL) this.#pendingLive.set(call.callId, call)
         this.#streaming.clear()
       }
       this.#attempt = null
@@ -365,10 +413,10 @@ export class TopicLecture {
     if (chunk.type !== 'tool-call-delta') return
     let call = this.#streaming.get(chunk.index)
     if (call === undefined) {
-      call = { callId: chunk.id, name: chunk.name ?? '', scanner: new BeatStreamScanner(), header: {}, live: null, sent: [], held: false, announced: false }
+      call = { callId: chunk.id, name: chunk.name ?? '', scanner: new BeatStreamScanner(!!this.#code), header: {}, live: null, sent: [], held: false, announced: false }
       this.#streaming.set(chunk.index, call)
     } else if (chunk.name !== undefined && call.name === '') call.name = chunk.name
-    if (call.name !== BOARD_TOOLS.lecture || call.held) return
+    if (call.name !== (this.#code ? CODE_TOOL : BOARD_TOOLS.lecture) || call.held) return
     const target = call
     const work = (): void => { this.#scan(target, chunk.argumentsDelta) }
     if (this.#options === null || this.#folded < this.#queue.length) {
@@ -394,23 +442,57 @@ export class TopicLecture {
       if (call.held) return
       switch (event.type) {
         case 'scene':
+        case 'part':
+        case 'plan':
+        case 'effects':
         case 'replaceFrom':
           if (call.live !== null) {
             // The header must precede the beats; a late header changes what was already played.
             this.#hold(call, `"${event.type}" came after the first beat`)
             return
           }
-          if (event.type === 'scene') call.header.scene = event.value
-          else call.header.replaceFrom = event.value
+          call.header[event.type] = event.value
+          if (this.#code && !call.preview && call.header.plan) {
+            const part = record(call.header.part)
+            if (part?.['kind'] === 'overview') {
+              const parsed = overviewPreview.safeParse({ callId: call.callId, title: part['title'], before: part['before'], after: part['after'], plan: call.header.plan })
+              if (parsed.success) {
+                call.preview = parsed.data
+                this.#emit({ type: 'preview', preview: parsed.data })
+              }
+            }
+          }
           break
-        case 'beat': this.#beat(call, event.value); break
+        case 'beat': {
+          const kind = record(call.header.part)?.['kind']
+          if (this.#code && (!kind || kind === 'overview' && !call.header.plan || kind === 'effect' && !call.header.effects)) {
+            (call.deferred ??= []).push(event.value)
+          } else this.#beat(call, event.value)
+          break
+        }
         case 'error': this.#hold(call, event.message); return
-        case 'end': break
+        case 'end': for (const beat of call.deferred ?? []) this.#beat(call, beat); break
       }
     }
   }
 
   #beat(call: StreamingCall, value: unknown): void {
+    if (this.#code) {
+      const { source } = this.#code
+      if (!source) { this.#hold(call, 'The frozen code is unavailable'); return }
+      const first = !call.live
+      const live = call.live ??= new CodeCall(this.#base(), this.#options!, source)
+      if (!(live instanceof CodeCall)) return
+      this.#codeWork = this.#codeWork.then(async () => {
+        if (this.#disposed || call.held) return
+        if (first) {
+          const rejected = await live.begin(call.header)
+          if (rejected) { this.#hold(call, rejected.message); return }
+        }
+        if (!this.#disposed && !call.held) this.#publishBeat(call, await live.beat(value), first)
+      }).catch((error: unknown) => { this.#hold(call, String(error)) })
+      return
+    }
     let first = false
     if (call.live === null) {
       const base = this.#base()
@@ -419,9 +501,15 @@ export class TopicLecture {
       if (rejected !== null) { this.#hold(call, rejected.message); return }
       first = true
     }
-    const outcome = call.live.beat(value)
+    if (call.live instanceof LiveCall) this.#publishBeat(call, call.live.beat(value), first)
+  }
+
+  #publishBeat(call: StreamingCall, outcome: BeatOutcome, first: boolean): void {
+    if (this.#disposed || call.held) return
     if (!outcome.ok) { this.#hold(call, `${outcome.path}: ${outcome.message}`); return }
-    const state = call.live.state
+    const state = outcome.state
+    // A note-only amendment has no new clock interval. Commit will replace the provisional beat in place.
+    if (call.sent.length && call.sent.length === call.live?.accepted.length) return
     const scene = state.scenes[state.scenes.length - 1]
     const startsScene = first && scene !== undefined && state.scenes.length > this.#base().scenes.length
     const replaceFrom = first && typeof call.header.replaceFrom === 'string' && !startsScene ? call.header.replaceFrom : undefined
@@ -447,13 +535,13 @@ export class TopicLecture {
     this.#pendingLive.delete(callId)
     if (pending !== undefined) {
       pending.held = true
-      if (announce && pending.sent.length > 0) this.#emit({ type: 'abort', callId })
+      if (announce && (pending.sent.length > 0 || pending.preview)) this.#emit({ type: 'abort', callId })
     }
     for (const [index, call] of this.#streaming) {
       if (call.callId !== callId) continue
       call.held = true
       this.#streaming.delete(index)
-      if (announce && call.sent.length > 0) this.#emit({ type: 'abort', callId })
+      if (announce && (call.sent.length > 0 || call.preview)) this.#emit({ type: 'abort', callId })
     }
     if (announce && !this.#writing()) this.#emit({ type: 'writing', active: false })
   }
@@ -462,7 +550,7 @@ export class TopicLecture {
     let any = false
     for (const call of this.#streaming.values()) {
       call.held = true
-      if (call.sent.length > 0) { this.#emit({ type: 'abort', callId: call.callId }); any = true }
+      if (call.sent.length > 0 || call.preview) { this.#emit({ type: 'abort', callId: call.callId }); any = true }
     }
     this.#streaming.clear()
     if ((any || this.#attempt !== null) && !this.#writing()) this.#emit({ type: 'writing', active: false })
@@ -504,6 +592,12 @@ export class TopicLecture {
    */
   async *follow(signal: AbortSignal, peer: string = crypto.randomUUID(), browser = false): AsyncGenerator<LectureFrame> {
     await this.ready()
+    if (this.#code && !this.#material) {
+      try {
+        const material = await this.#code.load()
+        if (material) this.#material ??= material
+      } catch (error) { this.#host.warn(`Code material unavailable; replaying the board only: ${String(error)}`) }
+    }
     if (signal.aborted || this.#disposed) return
     const queue: LectureFrame[] = []
     let wake: (() => void) | null = null
@@ -520,7 +614,9 @@ export class TopicLecture {
     signal.addEventListener('abort', stop, { once: true })
     try {
       const live = this.#activeCalls().flatMap(call => call.sent)
-      yield { type: 'baseline', calls: this.#committed.map(wireCall), legacy: this.#legacy, live, writing: this.#writing(), speaker: this.speaker(peer), screen: this.#screen }
+      const preview = this.#activeCalls().find(call => call.preview && !call.sent.length)?.preview
+      yield { type: 'baseline', calls: this.#committed.map(wireCall), legacy: this.#legacy, live, writing: this.#writing(), speaker: this.speaker(peer), screen: this.#screen,
+        ...(this.#material ? { material: this.#material } : {}), ...(preview ? { preview } : {}) }
       while (!signal.aborted && !this.#disposed) {
         if (queue.length === 0) await new Promise<void>((resolve) => { wake = resolve })
         wake = null

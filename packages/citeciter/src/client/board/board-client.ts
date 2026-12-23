@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { LecturePosition } from '@citeciter/lecture-engine/player'
 import type { BoardScreenInput, CaptureReplyInput, LectureFrame, SpeakFrame, SpeakInput } from '../../shared/board.ts'
 import type { ProfileAnswer } from '../../shared/profile.ts'
+import type { CodeFileBody } from '../../shared/code.ts'
 import { carrierLost } from '../streams.ts'
 
 /** One delivered `lecture` frame (the shape of `RemoteStreamItem`). */
@@ -24,6 +25,8 @@ export interface BoardClient {
   readonly played: Map<string, number>
   /** Follow a Topic's lecture; reconnects after a carrier loss or a Host restart. */
   lecture(topicId: string): LectureStream
+  file(topicId: string, key: string, signal: AbortSignal): Promise<CodeFileBody>
+  codeView?(mode: 'board' | 'editor'): Promise<boolean>
   /** Hand rendered frames to a waiting `board_inspect`. */
   captureReply?(input: CaptureReplyInput, signal: AbortSignal): Promise<void>
   /** Only a DSH page on the Host machine may open or close an external view. */
@@ -47,12 +50,14 @@ export interface BoardClient {
 export function boardClient(ctx: Context): BoardClient {
   let writeVoice: ((on: boolean) => Promise<boolean>) | undefined
   let writeSpeed: ((rate: number) => Promise<boolean>) | undefined
+  let writeView: BoardClient['codeView']
   ctx.inject(['configForms'], scope => {
     const form = scope.configForms.get<unknown>('citeciter')
     scope.effect(() => {
       writeVoice = on => form.set('boardVoice', on)
       writeSpeed = rate => form.set('boardSpeed', rate)
-      return () => { writeVoice = undefined; writeSpeed = undefined }
+      writeView = view => form.set('codeView', view)
+      return () => { writeVoice = undefined; writeSpeed = undefined; writeView = undefined }
     }, 'citeciter: voice setting')
   })
   return {
@@ -62,6 +67,12 @@ export function boardClient(ctx: Context): BoardClient {
       return result.value.url
     },
     positions: new Map(),
+    codeView: view => writeView?.(view) ?? Promise.resolve(false),
+    async file(topicId, file, signal) {
+      const result = await ctx.remote.citeciter.codeFile({ topicId, file }, signal)
+      if (!result.ok) throw new Error(result.error.message)
+      return result.value
+    },
     played: new Map(),
     voice: on => writeVoice?.(on) ?? Promise.resolve(false),
     speed: rate => writeSpeed?.(rate) ?? Promise.resolve(false),

@@ -11,9 +11,10 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { parameterSchemaSpecToJsonSchema, type ParameterSchemaSpec, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import {
   BOARD_INSPECT_DESCRIPTION, BOARD_LECTURE_DESCRIPTION, boardInspectParameters, boardLectureParameters, inspect,
-  parseInspectArgs, renderCallResult, sceneModel, timeScene,
+  parseInspectArgs, renderCallResult, sceneModel, timeScene, CODE_LECTURE_DESCRIPTION, codeLectureParameters,
 } from '@citeciter/lecture-engine'
 import { BOARD_TOOLS } from '../../shared/board.ts'
+import { CODE_TOOL } from '../../shared/code.ts'
 import type { TopicLecture } from './lecture.ts'
 
 /** Canonical value of `board_lecture`: the result text and the resolution to pin. */
@@ -78,7 +79,7 @@ function frameSize(limits: { readonly maxImagePixels: number; readonly maxImageD
  * @param topicId - the Topic; calls from any other session are refused.
  * @param lecture - the Topic's lecture while it is resident.
  */
-export function registerBoardTools(agentCtx: Context, topicId: string, lecture: () => TopicLecture | undefined): void {
+export function registerBoardTools(agentCtx: Context, topicId: string, lecture: () => TopicLecture | undefined, code = false): void {
   const own = (agent: Agent | undefined): TopicLecture => {
     if (agent?.session.id !== topicId) throw new Error('the board tools run only in their own Citer Topic')
     const target = lecture()
@@ -87,9 +88,9 @@ export function registerBoardTools(agentCtx: Context, topicId: string, lecture: 
   }
 
   const lectureTool: ToolDefinition = {
-    name: BOARD_TOOLS.lecture,
-    description: BOARD_LECTURE_DESCRIPTION,
-    parameters: jsonParameters(boardLectureParameters()),
+    name: code ? CODE_TOOL : BOARD_TOOLS.lecture,
+    description: code ? CODE_LECTURE_DESCRIPTION : BOARD_LECTURE_DESCRIPTION,
+    parameters: jsonParameters(code ? codeLectureParameters() : boardLectureParameters()),
     host: 'independent',
     output: {
       schema: stringSchema,
@@ -102,7 +103,7 @@ export function registerBoardTools(agentCtx: Context, topicId: string, lecture: 
       // Nothing accepted: an error result, so the call never enters the lecture and the model sees why.
       if (outcome.accepted === 0) throw new Error(text)
       // The meta is the engine's pinned resolution plus the scene title the transcript card shows.
-      return JSON.stringify({ text, meta: { ...outcome.meta, sceneTitle: outcome.sceneTitle } } satisfies LectureValue)
+      return JSON.stringify({ text, meta: { ...outcome.meta, sceneTitle: outcome.sceneTitle, ...(code ? { total: outcome.total } : {}) } } satisfies LectureValue)
     },
   }
 

@@ -68,7 +68,8 @@ function viewingFrame(frame: LectureFrame): LectureFrame | undefined {
   if (frame.type === 'held') return { ...frame, reason: '' }
   if (frame.type !== 'baseline') return frame
   const legacy = legacyProjection(frame.legacy)
-  return { type: 'baseline', calls: frame.calls.map(accepted), legacy, live: frame.live, writing: frame.writing, speaker: frame.speaker }
+  return { type: 'baseline', calls: frame.calls.map(accepted), legacy, live: frame.live, writing: frame.writing, speaker: frame.speaker,
+    ...(frame.material ? { material: frame.material } : {}), ...(frame.preview ? { preview: frame.preview } : {}) }
 }
 
 function reject(res: ServerResponse, status = 403): void { res.writeHead(status, { Connection: 'close' }).end() }
@@ -134,8 +135,9 @@ export class BoardScreen {
     }
     if (req.method !== 'POST' || req.headers.origin !== origin || req.headersDistinct.origin?.length !== 1
       || (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin')) return reject(res)
-    if (!['/watch', '/claim', '/mute', '/speak'].includes(req.url ?? '')) return reject(res, 404)
-    if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) > (req.url === '/speak' ? 1600 : 0)) return reject(res, 413)
+    if (!['/watch', '/claim', '/mute', '/speak', '/file'].includes(req.url ?? '')) return reject(res, 404)
+    const limit = req.url === '/speak' ? 1600 : req.url === '/file' ? 5 : 0
+    if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) > limit) return reject(res, 413)
     const secret = /^Bearer ([-\w]{43})$/u.exec(req.headers.authorization ?? '')?.[1]
     if (!secret || req.headersDistinct.authorization?.length !== 1) return reject(res)
     if (req.url === '/watch') {
@@ -145,6 +147,16 @@ export class BoardScreen {
     const client = this.#client
     if (!client || this.#session !== secret) return reject(res)
     const source = this.#source
+    if (req.url === '/file') {
+      let key = ''
+      req.setEncoding('utf8')
+      for await (const chunk of req) key += String(chunk)
+      if (client !== this.#client || !/^f\d{1,4}$/u.test(key)) return reject(res, 404)
+      const value = await source.lecture.file(key).catch(() => undefined)
+      if (!value || client !== this.#client || value.file !== key) return reject(res, 404)
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value))
+      return
+    }
     if (req.url === '/mute') {
       source.lecture.releaseVoice(client.peer)
       res.writeHead(204).end()

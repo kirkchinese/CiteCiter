@@ -4,6 +4,7 @@ import type { SyncedFields } from '../controller.ts'
 
 /** Board settings as the board reads them; field names are the Host Config fields. */
 export interface BoardSettings {
+  readonly codeView: 'board' | 'editor'
   readonly boardAutoOpen: boolean
   readonly boardCaptions: boolean
   readonly boardVoice: boolean
@@ -12,8 +13,8 @@ export interface BoardSettings {
   readonly boardMotion: 'full' | 'reduced'
 }
 
-const DEFAULTS: BoardSettings = Object.freeze({ boardAutoOpen: true, boardCaptions: true, boardVoice: false, boardSpeed: 1, boardMotion: 'full', boardCheckTimeout: 30 })
-const FIELDS = ['boardAutoOpen', 'boardCaptions', 'boardVoice', 'boardSpeed', 'boardMotion', 'boardCheckTimeout'] as const
+const DEFAULTS: BoardSettings = Object.freeze({ codeView: 'board', boardAutoOpen: true, boardCaptions: true, boardVoice: false, boardSpeed: 1, boardMotion: 'full', boardCheckTimeout: 30 })
+const FIELDS = ['boardAutoOpen', 'boardCaptions', 'boardVoice', 'boardSpeed', 'boardMotion', 'boardCheckTimeout', 'codeView'] as const
 
 /**
  * Observe the board settings.
@@ -31,6 +32,7 @@ export function boardSettings(config: SyncedFields): ObservableSnapshot<BoardSet
       const speed = config.boardSpeed?.get()
       const timeout = config.boardCheckTimeout?.get()
       const next: BoardSettings = {
+        codeView: config.codeView?.get() === 'editor' ? 'editor' : 'board',
         boardAutoOpen: flag('boardAutoOpen'),
         boardCaptions: flag('boardCaptions'),
         boardVoice: flag('boardVoice'),

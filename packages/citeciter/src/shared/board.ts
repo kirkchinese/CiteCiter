@@ -6,6 +6,7 @@
 import { z } from 'zod'
 import { sessionIdSchema as sessionId } from './ids.ts'
 import type { MethodSpec } from './remote-spec.ts'
+import { codeMaterialSchema } from './code.ts'
 const callId = z.string().min(1).max(200)
 const record = z.record(z.string(), z.unknown())
 
@@ -36,16 +37,25 @@ const captureJob = z.strictObject({
 const speaker = z.enum(['here', 'elsewhere', 'available', 'browser'])
 const screenState = z.enum(['closed', 'opening', 'connected', 'disconnected', 'expired'])
 const screenOptions = z.strictObject({
+  codeView: z.enum(['board', 'editor']).optional(), dark: z.boolean().optional(),
+  title: z.string().max(200).optional(),
   language: z.enum(['zh', 'en']), captions: z.boolean(), speed: z.number().min(0.5).max(2),
   motion: z.enum(['full', 'reduced']), countdown: z.union([z.literal(0), z.literal(15), z.literal(30), z.literal(60)]),
   position: z.strictObject({ scene: z.string().max(40), beat: z.string().max(40), fraction: z.number().min(0).max(1),
     resume: z.enum(['play', 'follow', 'question']).optional() }).optional(),
 })
 
+/** The plan is visible before the first beat, but never becomes a committed scene by itself. */
+export const overviewPreview = z.strictObject({ callId, title: z.string().min(1).max(120), before: z.string().min(1).max(300),
+  after: z.string().min(1).max(300), plan: z.array(z.string().min(1).max(120)).min(1).max(50) })
+export type OverviewPreview = z.infer<typeof overviewPreview>
+
 /** `lecture` frames: one baseline per stream generation, then deltas. */
 const lectureFrame = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('baseline'),
+    material: codeMaterialSchema.optional(),
+    preview: overviewPreview.optional(),
     calls: z.array(feedCall).max(2000),
     legacy: z.array(legacyCall).max(2000),
     live: z.array(liveBeat).max(24),
@@ -55,6 +65,8 @@ const lectureFrame = z.discriminatedUnion('type', [
     screen: screenState.optional(),
   }),
   z.strictObject({ type: z.literal('screen'), screen: screenState }),
+  z.strictObject({ type: z.literal('material'), material: codeMaterialSchema }),
+  z.strictObject({ type: z.literal('preview'), preview: overviewPreview }),
   z.strictObject({ type: z.literal('speaker'), speaker }),
   z.strictObject({ type: z.literal('commit'), call: feedCall }),
   z.strictObject({ type: z.literal('live'), beat: liveBeat }),

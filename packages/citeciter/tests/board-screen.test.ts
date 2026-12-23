@@ -117,6 +117,31 @@ test('screen: concurrent launches settle both RPCs and only the replacement owns
   assert.equal(f.leases(), 0)
 })
 
+test('screen: material updates and file keys belong to this lecture and its current viewing session only', async t => {
+  const f = await fixture()
+  t.after(() => f.close())
+  const board = f.host.lecture('alpha')!
+  const file = { key: 'f1', path: 'x.ts', lang: 'ts', body: 'full' as const, status: 'added' as const, added: 1, deleted: 0, hunks: [] }
+  const material = { id: crypto.randomUUID(), origin: { kind: 'uncommitted' as const }, total: 1, added: 1, deleted: 0, files: [file] }
+  const seen: string[] = []
+  board.bindCode(undefined, async () => material, async key => { seen.push(key); return { file: key, rows: [{ kind: 'add', new: 1, text: 'visible' }] } })
+  f.mute()
+  const url = await f.open(), second = await f.open('beta')
+  const page = await watch(url)
+  assert.deepEqual((await page.read()).material, material)
+  const body = (key: string, session = page.token) => post(url, '/file', session, url.origin, key)
+  assert.equal((await body('f1', url.hash.slice(1))).status, 403)
+  assert.equal((await post(second, '/file', page.token, second.origin, 'f1')).status, 403)
+  assert.equal((await body('x.ts')).status, 404)
+  assert.equal((await body('f2')).status, 404)
+  assert.deepEqual(seen, [])
+  assert.equal((await body('f1')).status, 200)
+  board.material({ ...material, files: [file, { ...file, key: 'f2', path: 'other.ts' }] })
+  assert.equal((await page.read()).type, 'material')
+  assert.equal((await body('f2')).status, 200)
+  assert.deepEqual(seen, ['f1', 'f2'])
+})
+
 test('screen: legacy projection strips unknown properties and placeholder HTML from updates too', async t => {
   const f = await fixture()
   t.after(() => f.close())

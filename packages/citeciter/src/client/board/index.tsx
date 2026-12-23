@@ -4,13 +4,16 @@
  * opens, so the initial script stays small.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { lazy, Suspense, useEffect, useRef, type ComponentProps } from 'react'
+import { lazy, Suspense, useEffect, useRef, type ComponentProps, type ComponentType } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { BOARD_ADDRESS_PATTERN, BOARD_TAB_KIND, BOARD_TOOLS, boardAddress, parseBoardAddress } from '../../shared/board.ts'
+import { CODE_TOOL } from '../../shared/code.ts'
+import { lazyLocale } from '../locale-loader.ts'
+import type { BoardPageProps } from './board-page.tsx'
 import type { SyncedFields } from '../controller.ts'
 import type { CiterClientHost, TopicDraftResult, TopicQuoteSummary } from '../host-seams.ts'
 import { resourceFailure } from '../resources.ts'
@@ -53,6 +56,7 @@ export interface BoardEntry {
 
 /** What the board tab body receives. */
 export interface BoardTabInjected {
+  readonly Page: ComponentType<Omit<BoardPageProps, 't'>>
   readonly hooks: {
     readonly settings: ObservableSnapshot<BoardSettings>
     readonly playRequests: ObservableSnapshot<Readonly<Record<string, PlayRequest>>>
@@ -82,7 +86,6 @@ export interface BoardTabInjected {
 /** Props of the board tab body. */
 export type BoardTabProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsLocale<'citeciterBoard'> & InjectFace<BoardTabInjected>
 
-const BoardPage = lazy(() => import('./board-page.tsx'))
 const LectureCard = lazy(() => import('./card.tsx'))
 
 interface BoardTitleInjected { readonly hooks: { readonly sceneTitles: ObservableSnapshot<Readonly<Record<string, string>>> } }
@@ -160,10 +163,11 @@ function BoardTab(props: BoardTabProps) {
   return (
     <div ref={root} style={{ minWidth: 0, minHeight: 0, height: '100%' }}>
       <Suspense fallback={<p>{props.t('loading')}</p>}>
-        <BoardPage
+        <props.Page
           key={topicId}
           topicId={topicId}
           sourceId={props.sessionId}
+          topicTitle={props.topicTitle(topicId)}
           visible={tab.visible}
           settings={settings}
           playRequest={request}
@@ -179,7 +183,6 @@ function BoardTab(props: BoardTabProps) {
           ask={props.ask}
           classMode={classMode}
           portal={portal}
-          t={props.t}
         />
       </Suspense>
     </div>
@@ -193,11 +196,20 @@ function BoardTab(props: BoardTabProps) {
  * @param config - synced Host Config fields of the Citer row.
  * @returns the board's entry points.
  */
-export function registerBoard(ctx: Context, host: CiterClientHost, config: SyncedFields): BoardEntry {
+export function registerBoard(ctx: Context, host: CiterClientHost, config: SyncedFields, SaveNote?: ComponentType<{ topicId: string }>): BoardEntry {
   ctx.effect(() => ctx.locale.register(BOARD_LOCALE, dictionaries), 'citeciter: board dictionary')
   const t = ctx.locale.bind(BOARD_LOCALE)
   const settings = boardSettings(config)
   const client = boardClient(ctx)
+  const register = lazyLocale(ctx, 'citeciterBoardPage', BOARD_LOCALE)
+  const Page = lazy(async () => {
+    const page = await import('./board-page.tsx')
+    const t = register(page.dictionaries)
+    host.registerCode(page.codeDictionaries)
+    const tCode = ctx.locale.bind('citeciterCode')
+    return { default: (props: Omit<BoardPageProps, 't'>) => <page.default {...props} t={t} SaveNote={SaveNote} tCode={tCode}
+      openReason={host.openReason} openFile={host.openFile} sendBack={host.sendBack} /> }
+  })
   let titles: Readonly<Record<string, string>> = {}
   const titleListeners = new Set<() => void>()
   const sceneTitles: ObservableSnapshot<Readonly<Record<string, string>>> = {
@@ -260,6 +272,7 @@ export function registerBoard(ctx: Context, host: CiterClientHost, config: Synce
   }), 'citeciter: board tab type')
 
   const tabInjected: BoardTabInjected = {
+    Page,
     hooks: { settings, playRequests },
     client,
     scene(topicId, title) {
@@ -308,8 +321,8 @@ export function registerBoard(ctx: Context, host: CiterClientHost, config: Synce
     },
     isTopic: host.isTopicSession,
   }
-  ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
-    name: 'tool.call.toolview', key: BOARD_TOOLS.lecture, locale: BOARD_LOCALE, inject: () => cardInjected,
+  for (const key of [BOARD_TOOLS.lecture, CODE_TOOL]) ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
+    name: 'tool.call.toolview', key, locale: BOARD_LOCALE, inject: () => ({ ...cardInjected, tool: key }),
   }, LectureCardRow))
 
   return entry
