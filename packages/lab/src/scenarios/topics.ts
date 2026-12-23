@@ -17,7 +17,7 @@ import { labProcesses, startLab, stopLab } from '../host.ts'
 import { idleWindow } from '../traffic.ts'
 
 /** Tools a Topic may offer: Citer's, the reader's and the read-only host tools of `composition.ts`. */
-const ALLOWED_TOOLS = /^(read_source_session|citer_[a-z_]+|board_[a-z_]+|read|read_image|glob|grep|web_search|web_fetch|ask_user_question)$/u
+const ALLOWED_TOOLS = /^(read_source_session|workspace_changes|citer_[a-z_]+|board_[a-z_]+|read|read_image|glob|grep|web_search|web_fetch|ask_user_question)$/u
 
 /** Outcome of one run. */
 export interface TopicsReport {
@@ -132,6 +132,12 @@ export async function topicsScenario(options: { idleMs: number }): Promise<Topic
     const logFile = topicFiles(afterTurn, record.topicId).find(path => /session\.v\d+\.jsonl$/u.test(path))
     if (logFile === undefined) throw new Error('the Topic log is not under Citer\'s topics root')
     const { header, events } = await readLog(logFile)
+    // This scenario never changes the workspace. A non-repository may report a single diagnostic, not a file delta.
+    const workspaceNotices = (rows: LogEvent[]) => rows.filter(event => event.type === 'user/message'
+      && (event.data['source'] as { kind?: string } | undefined)?.kind === 'citeciter-workspace')
+    const baseline = workspaceNotices(events)
+    check(baseline.length <= 1 && baseline.every(event => typeof (event.data['source'] as { warning?: unknown }).warning === 'string'),
+      'the first Topic message received changes before it had a baseline')
     const hostAfterTurn = await snapshotFiles([hostSessions])
     const hostDiff = diffSnapshots(sessionsBefore, hostAfterTurn)
     steps['hostSessionsAfterTurn'] = hostDiff
@@ -188,6 +194,9 @@ export async function topicsScenario(options: { idleMs: number }): Promise<Topic
     }, null, { timeout: 60_000 })
     steps['restored'] = { messages: await topicMessages(page) }
     steps['afterRestart'] = { messages: await sendInTopic(page, '谢谢，请再用一句话总结。') }
+    const repeated = workspaceNotices((await readLog(logFile)).events)
+    steps['workspace'] = { baseline: baseline.length, afterRestart: repeated.length }
+    check(repeated.length === baseline.length, 'an unchanged workspace produced another notice after restart')
     await screenshot(page, 'topics-03-restored')
 
     // 6. Delete from the home tab: only the Topic's files go, an identity-only receipt stays.

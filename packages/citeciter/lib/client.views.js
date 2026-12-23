@@ -1,6 +1,7 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.views.js", deps: ["./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.views.js", deps: ["./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-const require_controls = require('./client.client-ui-controls.module.css.js');
+const require_buttons = require('./client.client-ui-buttons.module.css.js');
+require('./client.client-ui-controls.module.css.js');
 const require_settings_module_css = require('./client.client-settings-settings.module.css.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
@@ -57,7 +58,7 @@ function Card({ t, client, sourceId }) {
 		const request = new AbortController();
 		client.status(request.signal).then((reply) => {
 			if (!request.signal.aborted && reply.ok) {
-				show(!reply.value.complete && !reply.value.dismissed);
+				show(!reply.value.complete && !reply.value.dismissed && !reply.value.empty);
 				pause(!!reply.value.interrupted);
 			}
 		}).catch((_disconnected) => void 0);
@@ -88,7 +89,7 @@ function Card({ t, client, sourceId }) {
 				role: "status",
 				children: state?.text ?? t(failed ? "migration.dismissFailed" : paused ? "migration.paused" : "migration.offer")
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				variant: "outline",
 				onClick: () => {
@@ -97,7 +98,7 @@ function Card({ t, client, sourceId }) {
 				},
 				children: t(`migration.${action}`)
 			}),
-			action !== "stop" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+			action !== "stop" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 				label: t("migration.dismiss"),
 				title: t("migration.dismiss"),
 				look: "row",
@@ -144,7 +145,8 @@ function Report({ t, client }) {
 					set({
 						...result.value,
 						complete: status.value.complete,
-						interrupted: !!status.value.interrupted
+						interrupted: !!status.value.interrupted,
+						empty: !!status.value.empty
 					});
 					fail(false);
 				} else fail(true);
@@ -167,6 +169,20 @@ function Report({ t, client }) {
 		else if (lifetime.current) client.run.start(lifetime.current.signal);
 	};
 	const label = report?.interrupted ? t("migration.paused") : unresolved ? t("migration.unconverted", { count: unresolved }) : t(report?.complete ? "migration.complete" : "migration.offer");
+	if (!failed && !state && (!report || report.empty)) return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: require_settings_module_css.settings_module_css_default.row,
+		"data-citeciter-migration-settings": "",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+			className: require_settings_module_css.settings_module_css_default.groupTitle,
+			children: t("migration.title")
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+			variant: "outline",
+			size: "sm",
+			onClick: click,
+			disabled: !report,
+			children: t("migration.again")
+		})]
+	});
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: require_settings_module_css.settings_module_css_default.group,
 		"data-citeciter-migration-settings": "",
@@ -187,7 +203,7 @@ function Report({ t, client }) {
 						className: require_settings_module_css.settings_module_css_default.hint,
 						children: t("migration.hint")
 					})]
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 					variant: "outline",
 					size: "sm",
 					onClick: click,
@@ -244,13 +260,13 @@ function Notice({ topicId, sourceId, details, open, draft, t }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: views_module_css_default.row,
 		children: [
-			book && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			book && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				title: book.title,
 				onClick: () => open(sourceId, book.documentId, book.revision, book.anchor),
 				children: t("migration.open")
 			}),
-			data.draft && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			data.draft && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				disabled: busy,
 				onClick: () => {

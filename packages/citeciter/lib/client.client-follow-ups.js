@@ -1,34 +1,40 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-model.js", factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-follow-ups.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
+//#region src/client/follow-ups.ts
+const FOLLOW_UPS = "citer-next";
+function withoutFollowUps(text) {
+	if (!/citer-next/iu.test(text)) return text;
+	let fence;
+	let hidden = false;
+	const out = [];
+	for (const line of text.split(/(?<=\n)/u)) {
+		const match = /^(?: {0,3}>[ \t]?)* {0,3}(`{3,}|~{3,})([^\r\n]*)/u.exec(line);
+		if (!match) {
+			if (!hidden) out.push(line);
+			continue;
+		}
+		const token = match[1];
+		const info = match[2].trim();
+		if (fence === void 0) {
+			fence = token;
+			hidden = /^citer-next(?:[^\w-]|$)/iu.test(info);
+		} else if (!info && token.startsWith(fence)) {
+			fence = void 0;
+			if (hidden) {
+				hidden = false;
+				continue;
+			}
+		}
+		if (!hidden) out.push(line);
+	}
+	const clean = out.join("");
+	return clean === text ? text : clean.trimEnd();
+}
+
+//#endregion
 //#region src/client/model.ts
-const DEFAULT_SETTINGS = Object.freeze({
-	topicModel: "",
-	topicPermission: "read-only",
-	presets: void 0,
-	boardAutoOpen: true,
-	boardCaptions: true,
-	boardVoice: false,
-	boardCheckTimeout: 30,
-	boardSpeed: 1,
-	boardMotion: "full",
-	teacherMarkers: false,
-	residencyGraceMs: 0
-});
-const BOARD_SPEEDS = [
-	.75,
-	1,
-	1.25,
-	1.5
-];
 const PRESET_ID = /^[a-z][a-z0-9-]{0,63}$/u;
 const MAX_PRESETS = 12;
-function field(source, key, accept, fallback) {
-	const value = source[key];
-	return accept(value) ? value : fallback;
-}
-const isString = (value) => typeof value === "string";
-const isBoolean = (value) => typeof value === "boolean";
-const isFiniteNumber = (value) => typeof value === "number" && Number.isFinite(value);
 function readPreset(value) {
 	if (typeof value !== "object" || value === null) return void 0;
 	const record = value;
@@ -57,34 +63,9 @@ function readPresets(value) {
 	}
 	return presets.length === 0 ? void 0 : presets;
 }
-function readSettings(value) {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return DEFAULT_SETTINGS;
-	const source = value;
-	const speed = field(source, "boardSpeed", isFiniteNumber, DEFAULT_SETTINGS.boardSpeed);
-	const grace = field(source, "residencyGraceMs", isFiniteNumber, DEFAULT_SETTINGS.residencyGraceMs);
-	return {
-		topicModel: field(source, "topicModel", isString, DEFAULT_SETTINGS.topicModel).trim(),
-		topicPermission: source.topicPermission === "inherit" ? "inherit" : "read-only",
-		presets: readPresets(source.presets),
-		boardAutoOpen: field(source, "boardAutoOpen", isBoolean, DEFAULT_SETTINGS.boardAutoOpen),
-		boardCaptions: field(source, "boardCaptions", isBoolean, DEFAULT_SETTINGS.boardCaptions),
-		boardVoice: field(source, "boardVoice", isBoolean, DEFAULT_SETTINGS.boardVoice),
-		boardCheckTimeout: source.boardCheckTimeout === 0 || source.boardCheckTimeout === 15 || source.boardCheckTimeout === 60 ? source.boardCheckTimeout : DEFAULT_SETTINGS.boardCheckTimeout,
-		boardSpeed: speed >= .5 && speed <= 2 ? speed : DEFAULT_SETTINGS.boardSpeed,
-		boardMotion: source.boardMotion === "reduced" ? "reduced" : "full",
-		teacherMarkers: field(source, "teacherMarkers", isBoolean, DEFAULT_SETTINGS.teacherMarkers),
-		residencyGraceMs: grace >= 0 ? Math.round(grace) : DEFAULT_SETTINGS.residencyGraceMs
-	};
-}
-function nextPresetId(presets) {
-	const used = new Set(presets.map((preset) => preset.id));
-	let index = presets.length + 1;
-	while (used.has(`action-${String(index)}`)) index += 1;
-	return `action-${String(index)}`;
-}
 function textOf(blocks) {
 	if (!Array.isArray(blocks)) return void 0;
-	const text = blocks.flatMap((block) => block.kind === "text" && typeof block.text === "string" ? [block.text] : []).join("");
+	const text = withoutFollowUps(blocks.flatMap((block) => block.kind === "text" && typeof block.text === "string" ? [block.text] : []).join(""));
 	return text.trim() === "" ? void 0 : text;
 }
 function replyText(nodes, messageId) {
@@ -139,10 +120,32 @@ function askRoute(session, fresh) {
 }
 
 //#endregion
-Object.defineProperty(exports, 'BOARD_SPEEDS', {
+//#region src/client/entries.ts
+const ENTRY_KEYS = [
+	"selection",
+	"reply",
+	"header",
+	"panel",
+	"file"
+];
+function entryEnabled(value, key) {
+	return typeof value !== "object" || value === null || value[key] !== false;
+}
+function readEntries(value) {
+	return Object.fromEntries(ENTRY_KEYS.map((key) => [key, entryEnabled(value, key)]));
+}
+
+//#endregion
+Object.defineProperty(exports, 'ENTRY_KEYS', {
   enumerable: true,
   get: function () {
-    return BOARD_SPEEDS;
+    return ENTRY_KEYS;
+  }
+});
+Object.defineProperty(exports, 'FOLLOW_UPS', {
+  enumerable: true,
+  get: function () {
+    return FOLLOW_UPS;
   }
 });
 Object.defineProperty(exports, 'askRoute', {
@@ -157,6 +160,12 @@ Object.defineProperty(exports, 'attributedQuote', {
     return attributedQuote;
   }
 });
+Object.defineProperty(exports, 'entryEnabled', {
+  enumerable: true,
+  get: function () {
+    return entryEnabled;
+  }
+});
 Object.defineProperty(exports, 'isTopicSession', {
   enumerable: true,
   get: function () {
@@ -169,22 +178,16 @@ Object.defineProperty(exports, 'messageAt', {
     return messageAt;
   }
 });
-Object.defineProperty(exports, 'nextPresetId', {
+Object.defineProperty(exports, 'readEntries', {
   enumerable: true,
   get: function () {
-    return nextPresetId;
+    return readEntries;
   }
 });
 Object.defineProperty(exports, 'readPresets', {
   enumerable: true,
   get: function () {
     return readPresets;
-  }
-});
-Object.defineProperty(exports, 'readSettings', {
-  enumerable: true,
-  get: function () {
-    return readSettings;
   }
 });
 Object.defineProperty(exports, 'replyText', {
@@ -197,6 +200,12 @@ Object.defineProperty(exports, 'topicStatus', {
   enumerable: true,
   get: function () {
     return topicStatus;
+  }
+});
+Object.defineProperty(exports, 'withoutFollowUps', {
+  enumerable: true,
+  get: function () {
+    return withoutFollowUps;
   }
 });
 return module.exports; } });

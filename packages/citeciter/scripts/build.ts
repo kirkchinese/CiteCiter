@@ -15,6 +15,7 @@ import { builtinModules, createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type InlineConfig } from 'tsdown'
+import ts from 'typescript'
 import { clientBundle, MODULE_TABLE } from './client-bundle.ts'
 import { buildReader, readerClient } from './reader-build.ts'
 
@@ -111,12 +112,20 @@ async function normalize(): Promise<void> {
   }
 }
 
-/** Every bare module request in emitted JavaScript. */
+/**
+ * Every bare module request in emitted JavaScript. It reads the syntax tree: a text search takes prose and inlined
+ * worker source for imports, and `ts.preProcessFile` misses real ones in a bundle.
+ */
 function requests(code: string): string[] {
   const found = new Set<string>()
-  for (const match of code.matchAll(/\bfrom\s*"([^"]+)"|\bimport\s*"([^"]+)"|\bimport\(\s*"([^"]+)"\s*\)|\brequire\(\s*"([^"]+)"\s*\)/gu)) {
-    const request = match[1] ?? match[2] ?? match[3] ?? match[4]
-    if (request !== undefined && !request.startsWith('.')) found.add(request)
+  const pending: ts.Node[] = [ts.createSourceFile('emitted.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)]
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    let request: ts.Node | undefined
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) request = node.moduleSpecifier
+    else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword
+      || (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) request = node.arguments[0]
+    if (request !== undefined && ts.isStringLiteralLike(request) && !request.text.startsWith('.')) found.add(request.text)
+    ts.forEachChild(node, (child) => { pending.push(child) })
   }
   return [...found]
 }
@@ -149,6 +158,7 @@ compileHost()
 await build(hostBundle())
 await buildReader(root, lib)
 await build(readerClient(clientBundle({ id: manifest.name, root, entry: 'src/client/index.tsx', outDir: 'lib', tsconfig: 'tsconfig.client.json' })))
+await build(clientBundle({ id: manifest.name, root, entry: 'src/client/board/screen.tsx', outDir: 'lib', tsconfig: 'tsconfig.client.json', standalone: true }))
 await rm(intermediate, { recursive: true, force: true })
 await normalize()
 await check()

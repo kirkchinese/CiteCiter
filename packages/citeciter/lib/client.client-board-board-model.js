@@ -1,6 +1,15 @@
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-board-board-model.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 //#region src/client/board/board-model.ts
+const BOARD_SPEEDS = [
+	.5,
+	.75,
+	1,
+	1.25,
+	1.5,
+	1.75,
+	2
+];
 function sceneTitle(raw) {
 	const title = raw?.trim();
 	return title && title !== "Lecture" ? title : void 0;
@@ -68,6 +77,12 @@ function clock(ms) {
 }
 
 //#endregion
+Object.defineProperty(exports, 'BOARD_SPEEDS', {
+  enumerable: true,
+  get: function () {
+    return BOARD_SPEEDS;
+  }
+});
 Object.defineProperty(exports, 'clock', {
   enumerable: true,
   get: function () {

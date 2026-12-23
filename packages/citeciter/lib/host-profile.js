@@ -600,6 +600,8 @@ const titleSourceSchema = z.enum([
 const topicFacts = {
 	/** User intent, separate from background completion time. Older v1 rows fall back to `updatedAt`. */
 	usedAt: z.number().int().nonnegative().optional(),
+	/** Last committed DSH tokenUsage projection, absent until the first restore on older v1 Topics. */
+	tokens: z.number().int().nonnegative().optional(),
 	turns: z.number().int().nonnegative().optional(),
 	quote: z.object({
 		excerpt: z.string().max(200),
@@ -677,6 +679,8 @@ const prepareInputSchema = z.object({
 		z.literal("new"),
 		z.object({ topicId: sessionIdSchema })
 	]),
+	/** Only for a manual empty New Topic. The Host verifies the live model, permissions and source again. */
+	blankCandidate: sessionIdSchema.optional(),
 	evidence: evidenceInputSchema.optional(),
 	title: titleSchema.optional()
 });
@@ -784,8 +788,38 @@ const captureJob = z.strictObject({
 const speaker = z.enum([
 	"here",
 	"elsewhere",
-	"available"
+	"available",
+	"browser"
 ]);
+const screenState = z.enum([
+	"closed",
+	"opening",
+	"connected",
+	"disconnected",
+	"expired"
+]);
+const screenOptions = z.strictObject({
+	language: z.enum(["zh", "en"]),
+	captions: z.boolean(),
+	speed: z.number().min(.5).max(2),
+	motion: z.enum(["full", "reduced"]),
+	countdown: z.union([
+		z.literal(0),
+		z.literal(15),
+		z.literal(30),
+		z.literal(60)
+	]),
+	position: z.strictObject({
+		scene: z.string().max(40),
+		beat: z.string().max(40),
+		fraction: z.number().min(0).max(1),
+		resume: z.enum([
+			"play",
+			"follow",
+			"question"
+		]).optional()
+	}).optional()
+});
 /** `lecture` frames: one baseline per stream generation, then deltas. */
 const lectureFrame = z.discriminatedUnion("type", [
 	z.strictObject({
@@ -795,7 +829,12 @@ const lectureFrame = z.discriminatedUnion("type", [
 		live: z.array(liveBeat).max(24),
 		/** The model is writing a `board_lecture` call right now. */
 		writing: z.boolean(),
-		speaker
+		speaker,
+		screen: screenState.optional()
+	}),
+	z.strictObject({
+		type: z.literal("screen"),
+		screen: screenState
 	}),
 	z.strictObject({
 		type: z.literal("speaker"),
@@ -867,6 +906,11 @@ const speechInfo = z.discriminatedUnion("available", [z.strictObject({
 })]);
 const BOARD_SCHEMAS = {
 	BoardTopicInput: z.strictObject({ topicId: sessionIdSchema }),
+	BoardScreenInput: z.strictObject({
+		topicId: sessionIdSchema,
+		options: screenOptions.nullable()
+	}),
+	BoardScreenResult: z.strictObject({ url: z.string().regex(/^http:\/\/127\.0\.0\.1:\d{1,5}\/#[-\w]{43}$/u).nullable() }),
 	BoardLectureFrame: lectureFrame,
 	BoardCaptureReply: z.strictObject({
 		topicId: sessionIdSchema,
@@ -889,6 +933,11 @@ const BOARD_METHODS = {
 		mode: "stream",
 		input: "BoardTopicInput",
 		result: "BoardLectureFrame"
+	},
+	boardScreen: {
+		mode: "unary",
+		input: "BoardScreenInput",
+		result: "BoardScreenResult"
 	},
 	claimVoice: {
 		mode: "unary",
@@ -991,6 +1040,7 @@ const MIGRATION_SCHEMAS = {
 	MigrationEmpty: z.strictObject({}),
 	MigrationStatus: z.strictObject({
 		complete: z.boolean(),
+		empty: z.literal(true).optional(),
 		dismissed: z.literal(true).optional(),
 		interrupted: z.literal(true).optional()
 	}),

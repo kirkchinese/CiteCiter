@@ -1,13 +1,13 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-profile-index.js", deps: ["./client.client-ui-controls.module.css.js","./client.shared-profile.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-profile-index.js", deps: ["./client.client-ui-buttons.module.css.js","./client.shared-profile.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-const require_controls = require('./client.client-ui-controls.module.css.js');
+const require_buttons = require('./client.client-ui-buttons.module.css.js');
 const require_profile = require('./client.shared-profile.js');
 let react = require("react");
 let _deepseek_ai_dsh_client_store = require("@deepseek-ai/dsh-client-store");
 let react_jsx_runtime = require("react/jsx-runtime");
 
 //#region src/client/profile/index.tsx
-function createProfile(ctx) {
+function createProfile(ctx, config) {
 	const state = (0, _deepseek_ai_dsh_client_store.createSnapshotStore)({
 		editing: false,
 		error: false
@@ -15,6 +15,7 @@ function createProfile(ctx) {
 	let latest = 0;
 	let folder = () => "";
 	let connect = (_path) => Promise.resolve(false);
+	let setUpdates = (_enabled) => Promise.resolve(false);
 	ctx.inject(["configForms"], (scope) => {
 		const form = scope.configForms.get("citeciter");
 		folder = () => {
@@ -22,6 +23,7 @@ function createProfile(ctx) {
 			return typeof value === "string" ? value : "";
 		};
 		connect = (path) => form.set("obsidianVault", path);
+		setUpdates = (enabled) => scope.configForms.get("citeciter").set("profileUpdates", enabled);
 	});
 	const read = async (name) => {
 		const result = await ctx.remote.citeciter.profileRead({ name });
@@ -48,6 +50,11 @@ function createProfile(ctx) {
 		state,
 		read,
 		load,
+		updates: {
+			getSnapshot: () => config.profileUpdates?.get() !== false,
+			subscribe: (listener) => config.profileUpdates?.subscribe(listener) ?? (() => {})
+		},
+		setUpdates: (enabled) => setUpdates(enabled),
 		open() {
 			state.set({
 				...state.getSnapshot(),
@@ -92,8 +99,9 @@ function createProfile(ctx) {
 		}
 	};
 }
-const Editor = (0, react.lazy)(() => require.async("./client.editor.js", { deps: ["./client.client-ui-controls.module.css.js","./client.shared-ids.js","./client.shared-profile.js"] }));
-function Profile({ profile, t, settings }) {
+const Editor = (0, react.lazy)(() => require.async("./client.editor.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-ui-controls.module.css.js"] }));
+function Profile({ profile, t, settings, teaching }) {
+	const [keepFirst, keep] = (0, react.useState)(false);
 	const state = (0, react.useSyncExternalStore)(profile.state.subscribe, profile.state.getSnapshot);
 	(0, react.useEffect)(() => {
 		profile.load();
@@ -103,7 +111,7 @@ function Profile({ profile, t, settings }) {
 		children: [
 			t("profile.loadError"),
 			" ",
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				onClick: () => {
 					profile.load();
@@ -114,7 +122,7 @@ function Profile({ profile, t, settings }) {
 	});
 	if (!state.main) return null;
 	const first = !settings && !state.editing;
-	if (first && require_profile.readProfile(state.main.text).focus) return null;
+	if (first && !keepFirst && require_profile.readProfile(state.main.text).focus) return null;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
 		fallback: null,
 		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Editor, {
@@ -122,7 +130,9 @@ function Profile({ profile, t, settings }) {
 			t,
 			main: state.main,
 			first,
-			settings
+			settings,
+			teaching,
+			keep
 		})
 	});
 }

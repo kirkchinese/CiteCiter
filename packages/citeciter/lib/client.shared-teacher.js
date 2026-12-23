@@ -56,6 +56,7 @@ const titleSourceSchema = zod.z.enum([
 ]);
 const topicFacts = {
 	usedAt: zod.z.number().int().nonnegative().optional(),
+	tokens: zod.z.number().int().nonnegative().optional(),
 	turns: zod.z.number().int().nonnegative().optional(),
 	quote: zod.z.object({
 		excerpt: zod.z.string().max(200),
@@ -125,6 +126,7 @@ const prepareInputSchema = zod.z.object({
 		zod.z.literal("new"),
 		zod.z.object({ topicId: require_ids.sessionIdSchema })
 	]),
+	blankCandidate: require_ids.sessionIdSchema.optional(),
 	evidence: evidenceInputSchema.optional(),
 	title: titleSchema.optional()
 });

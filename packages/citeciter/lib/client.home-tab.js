@@ -1,10 +1,11 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.home-tab.js", deps: ["./client.shared-teacher.js","./client.client-drafts.js","./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.client-profile-index.js","./client.client-topic-icons.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.home-tab.js", deps: ["./client.shared-teacher.js","./client.client-drafts.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-profile-index.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_addresses = require('./client.shared-teacher.js');
 const require_drafts = require('./client.client-drafts.js');
 const require_icons = require('./client.client-ui-icons.js');
-const require_controls = require('./client.client-ui-controls.module.css.js');
+const require_buttons = require('./client.client-ui-buttons.module.css.js');
 const require_profile = require('./client.client-profile-index.js');
+const require_controls = require('./client.client-ui-controls.module.css.js');
 const require_icons$1 = require('./client.client-topic-icons.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
@@ -33,6 +34,24 @@ function WorkspaceFocus({ profile, t, landing, visible }) {
 //#endregion
 //#region \0citeciter-asset:assets/citeciter-mascot.png
 var citeciter_mascot_default = require.asset("plugins/@kirkchinese/dsh-citeciter/assets/citeciter-mascot-584de5be7da1.png");
+
+//#endregion
+//#region src/shared/usage.ts
+function tokenTotal(usage) {
+	if (typeof usage !== "object" || usage === null) return void 0;
+	let total = 0;
+	for (const key of [
+		"uncachedInputTokens",
+		"cacheReadTokens",
+		"cacheWriteTokens",
+		"outputTokens"
+	]) {
+		const count = usage[key];
+		if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return void 0;
+		total += count;
+	}
+	return Number.isSafeInteger(total) ? total : void 0;
+}
 
 //#endregion
 //#region src/client/topic/presentation.ts
@@ -69,19 +88,24 @@ function matchingTopics(rows, archived, query) {
 	return rows.filter((row) => row.archived === archived && (needle === "" || normalize(row.title).includes(needle) || normalize(row.quote?.excerpt ?? "").includes(needle)));
 }
 function totalTokens(usage) {
-	if (typeof usage !== "object" || usage === null) return 0;
+	return tokenTotal(usage) ?? 0;
+}
+function catalogTokens(rows) {
 	let total = 0;
-	for (const key of [
-		"uncachedInputTokens",
-		"cacheReadTokens",
-		"cacheWriteTokens",
-		"outputTokens"
-	]) {
-		const count = usage[key];
-		if (typeof count !== "number" || !Number.isFinite(count) || count < 0) return 0;
-		total += count;
+	let known = false;
+	let partial = false;
+	for (const row of rows) {
+		if (row.deletionPending) continue;
+		if (row.tokens === void 0) partial = true;
+		else {
+			total += row.tokens;
+			known = true;
+		}
 	}
-	return total;
+	return known ? {
+		total,
+		partial
+	} : void 0;
 }
 
 //#endregion
@@ -118,7 +142,8 @@ var topic_module_css_default = {
 	"switcher": "_7JMD3W_switcher",
 	"tokens": "_7JMD3W_tokens",
 	"topic": "_7JMD3W_topic",
-	"turns": "_7JMD3W_turns"
+	"turns": "_7JMD3W_turns",
+	"usage": "_7JMD3W_usage"
 };
 
 //#endregion
@@ -139,7 +164,7 @@ function TopicFilter({ t, query, setQuery, archived, setArchived, focus = false 
 					setQuery(event.target.value);
 				}
 			})]
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 			size: "sm",
 			icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.ArchiveIcon, {}),
 			className: topic_module_css_default.archive,
@@ -163,6 +188,7 @@ function Activity({ row, t }) {
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(age.key, { count: age.count }) }),
 			row.turns !== void 0 && row.turns > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: turnsLabel(row.turns, t) }),
+			row.tokens !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("topic.usage", { count: row.tokens.toLocaleString() }) }),
 			row.modelSelectionRequired && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: topic_module_css_default.attention,
 				children: t("home.chooseModel")
@@ -276,7 +302,7 @@ function Switcher({ view }) {
 					]
 				}, row.topicId))
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.PlusIcon, {}),
 				onClick: () => {
@@ -312,10 +338,16 @@ function Facts({ view, tokens, blank }) {
 				row,
 				t
 			}),
-			tokens > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			tokens > 0 && (view.toggleContext && !blank ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+				type: "button",
+				className: topic_module_css_default.usage,
+				onClick: view.toggleContext,
+				title: t(view.context ? "topic.chat" : "topic.context"),
+				children: t("topic.usage", { count: tokens.toLocaleString() })
+			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: topic_module_css_default.tokens,
 				children: t("topic.usage", { count: tokens.toLocaleString() })
-			}),
+			})),
 			jump !== void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 				type: "button",
 				className: topic_module_css_default.source,
@@ -339,7 +371,12 @@ function TopicBar({ view, tokens, blank }) {
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: topic_module_css_default.bar,
 			children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+				view.context ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+					size: "sm",
+					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.BackIcon, {}),
+					onClick: view.toggleContext,
+					children: t("topic.chat")
+				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.BackIcon, {}),
 					portal,
 					label: t("topic.back"),
@@ -349,10 +386,10 @@ function TopicBar({ view, tokens, blank }) {
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: topic_module_css_default.actions,
 					children: [
-						hasBoard && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Tooltip, {
+						hasBoard && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Tooltip, {
 							portal,
 							label: t("menu.board"),
-							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 								size: "sm",
 								icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.BoardIcon, {}),
 								"aria-label": t("menu.board"),
@@ -363,7 +400,7 @@ function TopicBar({ view, tokens, blank }) {
 								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("menu.boardLabel") })
 							})
 						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 							size: "sm",
 							className: topic_module_css_default.newTopic,
 							icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.PlusIcon, {}),
@@ -407,7 +444,7 @@ function Starters({ view }) {
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("topic.source", { title: view.source }) }),
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 					className: topic_module_css_default.suggestions,
-					children: starters.map(([key, Icon]) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+					children: view.hasAnswer ? starters.map(([key, Icon]) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 						type: "button",
 						onClick: () => {
 							view.starter(t(`topic.prompt.${key}`));
@@ -417,7 +454,31 @@ function Starters({ view }) {
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(`topic.starter.${key}`) }),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.InsertIcon, {})
 						]
-					}, key))
+					}, key)) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+							type: "button",
+							onClick: () => view.starter(t("starter.projectDraft")),
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.ExplainIcon, {}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("starter.project") }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.InsertIcon, {})
+							]
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+							type: "button",
+							onClick: () => view.starter(t("starter.conceptDraft")),
+							children: [
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.BoardIcon, {}),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("starter.concept") }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.InsertIcon, {})
+							]
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+							type: "button",
+							onClick: view.openLibrary,
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.BookIcon, {}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("starter.library") })]
+						})
+					] })
 				})
 			]
 		})
@@ -425,8 +486,50 @@ function Starters({ view }) {
 }
 
 //#endregion
+//#region src/client/topic/questions.ts
+function questionsOf(code) {
+	if (code.length > 2048) return [];
+	const questions = /* @__PURE__ */ new Set();
+	for (const line of code.split(/\r?\n/u)) {
+		const text = line.trim().replace(/^(?:[-*•]|\d{1,2}[.)、])\s+/u, "");
+		if (!text || [...text].length > 80 || /^(?:\/|!|>|#)|[\p{Cc}\p{Cf}]|```|~~~|<\/?[a-z][^>]*>|\]\(|\*\*|https?:\/\//iu.test(text)) continue;
+		questions.add(text);
+		if (questions.size === 3) break;
+	}
+	return questions.size >= 2 ? [...questions] : [];
+}
+
+//#endregion
+//#region \0citeciter-css:src/client/topic/follow-ups.module.css.mjs
+var follow_ups_module_css_default = { "questions": "wqz7Ya_questions" };
+
+//#endregion
+//#region src/client/topic/follow-ups.tsx
+const TopicContext = (0, react.createContext)(null);
+function FollowUps(props) {
+	const view = (0, react.useContext)(TopicContext);
+	if (!view || view.topicId !== props.sessionId) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: props.children });
+	if (!view.followUps || props.streaming || props.meta?.trim()) return null;
+	const questions = questionsOf(props.code);
+	if (!questions.length) return null;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+		className: follow_ups_module_css_default.questions,
+		"data-citeciter-follow-ups": "",
+		"data-text-interaction-exclude": "",
+		role: "group",
+		"aria-label": view.t("settings.followUps"),
+		children: questions.map((question) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+			type: "button",
+			onClick: () => {
+				view.starter(question);
+			},
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: question }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.InsertIcon, {})]
+		}, question))
+	});
+}
+
+//#endregion
 //#region src/client/topic/topic-tab.tsx
-const View = (0, react.createContext)(null);
 const Blank = (0, react.createContext)(false);
 function TopicTab(props) {
 	const { tab } = props.useTabInfo();
@@ -447,8 +550,20 @@ function TopicPanel(props) {
 	const resource = props.useResource(require_addresses.topicAddress(topicId));
 	const source = props.useSessions((state) => state.byId[sessionId]?.title)?.trim() || t("topic.main");
 	const nodes = props.useChat((snapshot) => snapshot.nodes);
+	const hasAnswer = props.useChat((snapshot) => snapshot.navigation.items().some((turn) => turn.response.trim() !== ""));
 	const catalog = props.useTopics((snapshot) => snapshot);
+	const followUps = props.useFollowUps((enabled) => enabled);
+	const available = props.useContextView((enabled) => enabled);
+	const { contextTopics } = props;
+	const [requested, setRequested] = (0, react.useState)(() => contextTopics.has(topicId));
 	const row = catalog.topics.topics.find((topic) => topic.topicId === topicId);
+	const canShow = available && (row?.turns ?? 0) > 0;
+	const context = requested && canShow;
+	const toggleContext = canShow ? () => {
+		if (context) contextTopics.delete(topicId);
+		else contextTopics.add(topicId);
+		setRequested(!context);
+	} : void 0;
 	const sessionTitle = props.useSessions((state) => state.byId[topicId]?.title);
 	const title = row?.title.trim() || sessionTitle?.trim() || t("topic.untitled");
 	const { tab } = props.useTabInfo();
@@ -459,7 +574,7 @@ function TopicPanel(props) {
 		return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: topic_module_css_default.status,
 			role: failed ? "alert" : "status",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				onClick: props.back,
 				children: t("topic.back")
@@ -475,6 +590,11 @@ function TopicPanel(props) {
 		catalog,
 		t,
 		portal,
+		followUps,
+		context,
+		toggleContext,
+		hasAnswer,
+		openLibrary: props.openLibrary,
 		drafts: props.drafts,
 		visible: tab.visible,
 		openTopic: props.openTopic,
@@ -498,7 +618,9 @@ function TopicPanel(props) {
 					sourceId: sessionId,
 					title,
 					archived: row?.archived ?? false,
-					surface: props.separate ? "separate" : "workspace"
+					surface: props.separate ? "separate" : "workspace",
+					context,
+					toggleContext
 				}
 			},
 			label: t("home.more", { title }),
@@ -520,7 +642,7 @@ function TopicPanel(props) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 		className: topic_module_css_default.root,
 		"data-citeciter-topic": topicId,
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(View.Provider, {
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TopicContext.Provider, {
 			value: view,
 			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SessionProvider, {
 				session: value.value,
@@ -530,9 +652,9 @@ function TopicPanel(props) {
 	});
 }
 function TopicViews(props) {
-	const view = (0, react.useContext)(View);
+	const view = (0, react.useContext)(TopicContext);
 	const blank = (0, react.useContext)(Blank);
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [blank && view !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Starters, { view }), props.renderSlot("conversation.session", { view: "chat" })] });
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [blank && view !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Starters, { view }), props.renderSlot("conversation.session", { view: !blank && view?.visible && view.context ? "context" : "chat" })] });
 }
 const noWorkspace = () => Promise.resolve();
 function DraftObserver({ view, useInput, blank }) {
@@ -561,7 +683,7 @@ function DraftObserver({ view, useInput, blank }) {
 	return null;
 }
 function TopicConversation({ sessionId, useSession, useSessions, useConversation, useInput, useTokenUsage, renderFactorySlot }) {
-	const view = (0, react.useContext)(View);
+	const view = (0, react.useContext)(TopicContext);
 	const engaged = useConversation((conversation) => conversation.activeTargets.size > 0);
 	const started = useSession((session) => !session.blank && !session.awaitingFirstTurn);
 	const running = useSession((session) => session.running || session.awaitingFirstTurn || session.pendingSubmissions.length > 0);
@@ -609,7 +731,8 @@ var home_page_module_css_default = {
 	"row": "_3TrgJG_row",
 	"rowMain": "_3TrgJG_rowMain",
 	"rowTitle": "_3TrgJG_rowTitle",
-	"status": "_3TrgJG_status"
+	"status": "_3TrgJG_status",
+	"usage": "_3TrgJG_usage"
 };
 
 //#endregion
@@ -653,7 +776,7 @@ function DeletionRow({ topic, retryDeletion, t }) {
 				className: home_page_module_css_default.rowTitle,
 				children: topic.title.trim() || t("topic.untitled")
 			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("home.deletionPending") })]
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 			size: "sm",
 			variant: "outline",
 			disabled: busy,
@@ -711,7 +834,7 @@ function TopicRow(props) {
 					})
 				]
 			}),
-			topic.lecture !== void 0 && topic.lecture.beats > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+			topic.lecture !== void 0 && topic.lecture.beats > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 				portal,
 				label: t("menu.board"),
 				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.BoardIcon, {}),
@@ -740,6 +863,7 @@ function HomePage(props) {
 	const markers = (0, react.useSyncExternalStore)(props.drafts.state.subscribe, props.drafts.state.getSnapshot);
 	const { tab } = props.useTabInfo();
 	const topics = matchingTopics(snapshot.topics.topics, archived, query);
+	const usage = catalogTokens(snapshot.topics.topics);
 	const portal = props.useDocumentPortal();
 	const content = () => {
 		if (snapshot.failure !== void 0) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
@@ -772,7 +896,7 @@ function HomePage(props) {
 			children: [
 				t("home.noMatches"),
 				" ",
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 					size: "sm",
 					onClick: () => {
 						props.setQuery("");
@@ -805,13 +929,13 @@ function HomePage(props) {
 					className: home_page_module_css_default.header,
 					children: [
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", { children: t("home.active") }),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 							size: "sm",
 							icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.BookIcon, {}),
 							onClick: props.openLibrary,
 							children: t("home.library")
 						}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 							size: "sm",
 							variant: "primary",
 							icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.PlusIcon, {}),
@@ -819,6 +943,10 @@ function HomePage(props) {
 							children: t("home.new")
 						})
 					]
+				}),
+				usage && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					className: home_page_module_css_default.usage,
+					children: t(usage.partial ? "home.knownTokens" : "home.totalTokens", { count: usage.total.toLocaleString() })
 				}),
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(WorkspaceFocus, {
 					profile,
@@ -862,12 +990,12 @@ function TopicDialogBody({ dialog, useDocumentPortal, close, rename, remove, t }
 			closeLabel: t("dialog.close"),
 			onClose: close,
 			portal,
-			footer: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			footer: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				variant: "outline",
 				onClick: close,
 				children: t("dialog.cancel")
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				variant: "primary",
 				disabled: busy || title.trim() === "",
@@ -894,13 +1022,13 @@ function TopicDialogBody({ dialog, useDocumentPortal, close, rename, remove, t }
 		closeLabel: t("dialog.close"),
 		onClose: close,
 		portal,
-		footer: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+		footer: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 			size: "sm",
 			variant: "outline",
 			"data-dialog-autofocus": "",
 			onClick: close,
 			children: t("dialog.cancel")
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 			size: "sm",
 			variant: "danger",
 			disabled: busy,
@@ -965,12 +1093,14 @@ function HomeTab(props) {
 }
 
 //#endregion
+exports.FollowUps = FollowUps;
 exports.HomeTab = HomeTab;
 exports.TopicConversation = TopicConversation;
 exports.TopicDialogBody = TopicDialogBody;
 exports.TopicTab = TopicTab;
 return module.exports; },
 meta: () => ({ stylesheets: {
-  "src/client/topic/topic.module.css": { text: (context) => `._7JMD3W_root{width:100%;min-width:0;height:100%;min-height:0;color:var(--dsw-alias-label-primary);flex-direction:column;display:flex;container:_7JMD3W_topic/size}._7JMD3W_status{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);margin:0;padding:16px;line-height:20px}._7JMD3W_header{border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:none;padding:6px 12px}._7JMD3W_bar,._7JMD3W_actions,._7JMD3W_more,._7JMD3W_switcher,._7JMD3W_filter,._7JMD3W_search,._7JMD3W_activity,._7JMD3W_caption{align-items:center;gap:4px;min-width:0;display:flex}._7JMD3W_actions{flex:none;margin-left:auto}._7JMD3W_more{justify-content:center;width:28px;height:28px}._7JMD3W_switcher,._7JMD3W_match,._7JMD3W_suggestions button,button._7JMD3W_source{color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:var(--dsw-radius-sm);background:0 0;border:0;padding:0}._7JMD3W_switcher{padding:4px 6px;font-size:14px;font-weight:500;line-height:20px}._7JMD3W_switcher svg,._7JMD3W_suggestions svg{color:var(--dsw-alias-label-secondary);flex:none}._7JMD3W_switcher span,._7JMD3W_source,._7JMD3W_source>span,._7JMD3W_match>span:first-child,._7JMD3W_starters p{text-overflow:ellipsis;white-space:nowrap;min-width:0;overflow:hidden}._7JMD3W_caption,._7JMD3W_activity{color:var(--dsw-alias-label-tertiary);white-space:nowrap;font-variant-numeric:tabular-nums;gap:2px 0;font-size:12px;line-height:18px}._7JMD3W_caption{margin:2px 4px 2px 38px}._7JMD3W_activity{flex-wrap:wrap}._7JMD3W_caption>*+:before,._7JMD3W_activity>*+:before{content:"·";color:var(--dsw-alias-label-tertiary);margin-inline:6px}._7JMD3W_running{color:var(--dsw-alias-state-business-primary);align-items:center;display:inline-flex}._7JMD3W_spinner{box-sizing:border-box;corner-shape:round;border:1.5px solid;border-right-color:#0000;border-radius:50%;width:12px;height:12px;margin-right:4px}@media (prefers-reduced-motion:no-preference){._7JMD3W_spinner{animation:.8s linear infinite _7JMD3W_spinning}}@keyframes _7JMD3W_spinning{to{transform:rotate(1turn)}}._7JMD3W_attention{color:var(--dsw-alias-state-warn-primary)}button._7JMD3W_source{color:var(--dsw-alias-label-secondary);align-items:center;display:inline-flex}button._7JMD3W_source span{padding-right:4px}._7JMD3W_notices{flex:none;max-height:45%;overflow:auto}._7JMD3W_notices:not(:empty){box-sizing:border-box;flex-direction:column;gap:8px;width:min(100%,752px);margin-inline:auto;padding:8px 16px;display:flex}._7JMD3W_notices>*{flex:none}._7JMD3W_picker{--citer-width:min(356px, 100vw - 16px);inset:auto;left:clamp(8px, var(--citer-picker-x), 100vw - var(--citer-width) - 8px);top:min(var(--citer-picker-y), max(8px, 100dvh - 220px));box-sizing:border-box;width:var(--citer-width);max-height:min(404px, 100dvh - min(var(--citer-picker-y), max(8px, 100dvh - 220px)) - 12px);border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);border:0;margin:0;padding:4px;font-size:14px;position:fixed}._7JMD3W_picker:popover-open{flex-direction:column;display:flex}._7JMD3W_picker>._7JMD3W_filter{padding:6px}._7JMD3W_picker>button{flex:none;justify-content:flex-start;height:34px;font-size:13px}._7JMD3W_results{border-block:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);margin-bottom:4px;padding-block:4px;overflow:hidden auto}._7JMD3W_results p{color:var(--dsw-alias-label-tertiary);margin:12px;font-size:13px}._7JMD3W_match{grid-template-columns:minmax(0,1fr) 16px;gap:2px 6px;width:100%;padding:6px 10px;font-size:13px;line-height:20px;display:grid}._7JMD3W_match ._7JMD3W_activity{grid-area:2/1}._7JMD3W_match>svg{grid-area:1/2/3;align-self:center}._7JMD3W_match[aria-current=true],._7JMD3W_archive[aria-pressed=true],._7JMD3W_switcher[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-active)}._7JMD3W_filter{flex:none;gap:8px;container-type:inline-size}._7JMD3W_archive{flex:none}._7JMD3W_search{flex:1;position:relative}._7JMD3W_search>svg{pointer-events:none;color:var(--dsw-alias-label-tertiary);position:absolute;left:9px}._7JMD3W_search ._7JMD3W_field{width:100%;padding-left:32px}._7JMD3W_intro{box-sizing:border-box;flex:1 0 auto;justify-content:center;align-items:center;padding:24px;display:flex}._7JMD3W_starters{text-align:center;width:min(100%,480px);min-width:0}._7JMD3W_starters img{corner-shape:round;border-radius:50%;width:40px;height:40px;margin:0 auto 12px;display:block}._7JMD3W_starters h3{margin:0;font-size:18px;font-weight:500;line-height:28px}._7JMD3W_starters p{color:var(--dsw-alias-label-tertiary);margin:4px 0 20px;font-size:13px;line-height:20px}._7JMD3W_suggestions{gap:8px;display:grid}._7JMD3W_suggestions button{border-radius:var(--dsw-radius-md);box-shadow:inset 0 0 0 var(--dsh-hairline-width,.5px) var(--dsw-alias-border-l3);align-items:center;gap:12px;padding:10px 12px;font-size:14px;line-height:22px;display:flex}._7JMD3W_suggestions span{flex:1}._7JMD3W_suggestions svg:last-child{color:var(--dsw-alias-label-tertiary)}@media (hover:hover){._7JMD3W_suggestions button:hover,._7JMD3W_switcher:hover,._7JMD3W_match:hover{background:var(--dsw-alias-interactive-bg-hover)}button._7JMD3W_source:hover{text-decoration:underline}}@container (width<=290px){._7JMD3W_archive>span:last-child{display:none}._7JMD3W_filter ._7JMD3W_archive{width:28px;padding-inline:0}}@container _7JMD3W_topic (width<=600px){._7JMD3W_bar ._7JMD3W_newTopic>span:last-child{display:none}._7JMD3W_bar ._7JMD3W_newTopic{width:28px;padding-inline:0}._7JMD3W_caption[data-has-turns=true] ._7JMD3W_started{display:none}._7JMD3W_caption ._7JMD3W_turns:before{content:none}}@container _7JMD3W_topic (width<=480px){._7JMD3W_bar ._7JMD3W_board>span:last-child{display:none}._7JMD3W_bar ._7JMD3W_board{width:28px;padding-inline:0}._7JMD3W_header{padding-inline:8px}._7JMD3W_caption:has(._7JMD3W_running,._7JMD3W_attention) ._7JMD3W_duration{display:none}._7JMD3W_caption>*+:before{margin-inline:4px}._7JMD3W_intro{padding:16px}}@container _7JMD3W_topic (width<=310px){._7JMD3W_bar ._7JMD3W_newTopic,._7JMD3W_tokens,._7JMD3W_duration{display:none}._7JMD3W_bar,._7JMD3W_actions{gap:0}._7JMD3W_caption{margin-left:34px}._7JMD3W_suggestions button{gap:8px}}@container _7JMD3W_topic (height<=440px){._7JMD3W_notices{max-height:32%}._7JMD3W_intro{padding-block:8px}._7JMD3W_starters img{display:none}._7JMD3W_starters h3{font-size:15px;line-height:20px}._7JMD3W_starters p{margin:2px 0 8px}._7JMD3W_suggestions{grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:4px}._7JMD3W_suggestions button{gap:6px;padding:6px 8px;font-size:12px;line-height:18px}._7JMD3W_suggestions svg:last-child{display:none}}` },
-  "src/client/home/home-page.module.css": { text: (context) => `._3TrgJG_frame{--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);width:100%;height:100%;min-height:0;overflow:auto;container-type:inline-size}._3TrgJG_page{box-sizing:border-box;max-width:760px;min-height:100%;color:var(--dsw-alias-label-primary);flex-direction:column;gap:16px;margin:0 auto;padding:20px;font-size:14px;display:flex}._3TrgJG_header{align-items:center;gap:4px;display:flex}._3TrgJG_header h2{flex:1;margin:0;font-size:18px;font-weight:500;line-height:28px}._3TrgJG_status{color:var(--dsw-alias-label-tertiary);margin:0;font-size:13px;line-height:20px}._3TrgJG_list{flex-direction:column;gap:2px;margin:-8px -8px 0;padding:0;list-style:none;display:flex}._3TrgJG_row{border-radius:var(--dsw-radius-sm);align-items:center;gap:12px;min-width:0;padding-right:12px;display:flex}._3TrgJG_row:focus-within{background:var(--dsw-alias-interactive-bg-hover)}@media (hover:hover){._3TrgJG_row:hover{background:var(--dsw-alias-interactive-bg-hover)}}._3TrgJG_rowMain{border-radius:var(--dsw-radius-md);min-width:0;color:inherit;font:inherit;text-align:start;cursor:pointer;background:0 0;border:0;flex-direction:column;flex:1;gap:3px;padding:10px 0 10px 8px;display:flex}._3TrgJG_rowMain:focus-visible{outline-offset:-2px}._3TrgJG_pending{flex-direction:column;flex:1;gap:3px;min-width:0;padding:10px 0 10px 8px;display:flex}._3TrgJG_pending>span:last-child{color:var(--dsw-alias-state-warn-primary);font-size:12px;line-height:18px}._3TrgJG_rowTitle,._3TrgJG_excerpt{text-overflow:ellipsis;white-space:nowrap;min-width:0;line-height:20px;overflow:hidden}._3TrgJG_rowTitle{font-size:14px;font-weight:500}._3TrgJG_draft{color:var(--dsw-alias-state-business-primary);margin-right:8px;font-size:12px}._3TrgJG_excerpt{border-left:2px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(20px + var(--dsh-content-font-delta,0px));padding-left:8px}._3TrgJG_renaming{flex:1;margin:8px}._3TrgJG_empty{text-align:center;flex-direction:column;flex:1;justify-content:center;align-items:center;gap:8px;padding:24px 0 15%;display:flex}._3TrgJG_empty h3{margin:4px 0 0;font-size:15px;font-weight:500;line-height:22px}._3TrgJG_empty p{max-width:280px;color:var(--dsw-alias-label-secondary);text-wrap:balance;margin:0;font-size:13px;line-height:20px}@container (width<=400px){._3TrgJG_page{gap:12px;padding:16px 12px}}@container (width<=270px){._3TrgJG_header{flex-wrap:wrap}._3TrgJG_header h2{flex-basis:100%;font-size:16px}._3TrgJG_header button{padding-inline:6px}}` },
+  "src/client/topic/topic.module.css": { text: (context) => `._7JMD3W_root{width:100%;min-width:0;height:100%;min-height:0;color:var(--dsw-alias-label-primary);flex-direction:column;display:flex;container:_7JMD3W_topic/size}._7JMD3W_status{color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size-secondary,13px);margin:0;padding:16px;line-height:20px}._7JMD3W_header{border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:none;padding:6px 12px}._7JMD3W_bar,._7JMD3W_actions,._7JMD3W_more,._7JMD3W_switcher,._7JMD3W_filter,._7JMD3W_search,._7JMD3W_activity,._7JMD3W_caption{align-items:center;gap:4px;min-width:0;display:flex}._7JMD3W_actions{flex:none;margin-left:auto}._7JMD3W_more{justify-content:center;width:28px;height:28px}._7JMD3W_switcher,._7JMD3W_usage,._7JMD3W_match,._7JMD3W_suggestions button,button._7JMD3W_source{color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:var(--dsw-radius-sm);background:0 0;border:0;padding:0}._7JMD3W_switcher{padding:4px 6px;font-size:14px;font-weight:500;line-height:20px}._7JMD3W_switcher svg,._7JMD3W_suggestions svg{color:var(--dsw-alias-label-secondary);flex:none}._7JMD3W_switcher span,._7JMD3W_source,._7JMD3W_source>span,._7JMD3W_match>span:first-child,._7JMD3W_starters p{text-overflow:ellipsis;white-space:nowrap;min-width:0;overflow:hidden}._7JMD3W_caption,._7JMD3W_activity{color:var(--dsw-alias-label-tertiary);white-space:nowrap;font-variant-numeric:tabular-nums;gap:2px 0;font-size:12px;line-height:18px}._7JMD3W_caption{margin:2px 4px 2px 38px}._7JMD3W_usage{color:var(--dsw-alias-label-secondary);text-underline-offset:2px;text-decoration:underline}._7JMD3W_activity{flex-wrap:wrap}._7JMD3W_caption>*+:before,._7JMD3W_activity>*+:before{content:"·";color:var(--dsw-alias-label-tertiary);margin-inline:6px}._7JMD3W_running{color:var(--dsw-alias-state-business-primary);align-items:center;display:inline-flex}._7JMD3W_spinner{box-sizing:border-box;corner-shape:round;border:1.5px solid;border-right-color:#0000;border-radius:50%;width:12px;height:12px;margin-right:4px}@media (prefers-reduced-motion:no-preference){._7JMD3W_spinner{animation:.8s linear infinite _7JMD3W_spinning}}@keyframes _7JMD3W_spinning{to{transform:rotate(1turn)}}._7JMD3W_attention{color:var(--dsw-alias-state-warn-primary)}button._7JMD3W_source{color:var(--dsw-alias-label-secondary);align-items:center;display:inline-flex}button._7JMD3W_source span{padding-right:4px}._7JMD3W_notices{flex:none;max-height:45%;overflow:auto}._7JMD3W_notices:not(:empty){box-sizing:border-box;flex-direction:column;gap:8px;width:min(100%,752px);margin-inline:auto;padding:8px 16px;display:flex}._7JMD3W_notices>*{flex:none}._7JMD3W_picker{--citer-width:min(356px, 100vw - 16px);inset:auto;left:clamp(8px, var(--citer-picker-x), 100vw - var(--citer-width) - 8px);top:min(var(--citer-picker-y), max(8px, 100dvh - 220px));box-sizing:border-box;width:var(--citer-width);max-height:min(404px, 100dvh - min(var(--citer-picker-y), max(8px, 100dvh - 220px)) - 12px);border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);border:0;margin:0;padding:4px;font-size:14px;position:fixed}._7JMD3W_picker:popover-open{flex-direction:column;display:flex}._7JMD3W_picker>._7JMD3W_filter{padding:6px}._7JMD3W_picker>button{flex:none;justify-content:flex-start;height:34px;font-size:13px}._7JMD3W_results{border-block:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);margin-bottom:4px;padding-block:4px;overflow:hidden auto}._7JMD3W_results p{color:var(--dsw-alias-label-tertiary);margin:12px;font-size:13px}._7JMD3W_match{grid-template-columns:minmax(0,1fr) 16px;gap:2px 6px;width:100%;padding:6px 10px;font-size:13px;line-height:20px;display:grid}._7JMD3W_match ._7JMD3W_activity{grid-area:2/1}._7JMD3W_match>svg{grid-area:1/2/3;align-self:center}._7JMD3W_match[aria-current=true],._7JMD3W_archive[aria-pressed=true],._7JMD3W_switcher[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-active)}._7JMD3W_filter{flex:none;gap:8px;container-type:inline-size}._7JMD3W_archive{flex:none}._7JMD3W_search{flex:1;position:relative}._7JMD3W_search>svg{pointer-events:none;color:var(--dsw-alias-label-tertiary);position:absolute;left:9px}._7JMD3W_search ._7JMD3W_field{width:100%;padding-left:32px}._7JMD3W_intro{box-sizing:border-box;flex:1 0 auto;justify-content:center;align-items:center;padding:24px;display:flex}._7JMD3W_starters{text-align:center;width:min(100%,480px);min-width:0}._7JMD3W_starters img{corner-shape:round;border-radius:50%;width:40px;height:40px;margin:0 auto 12px;display:block}._7JMD3W_starters h3{margin:0;font-size:18px;font-weight:500;line-height:28px}._7JMD3W_starters p{color:var(--dsw-alias-label-tertiary);margin:4px 0 20px;font-size:13px;line-height:20px}._7JMD3W_suggestions{gap:8px;display:grid}._7JMD3W_suggestions button{border-radius:var(--dsw-radius-md);box-shadow:inset 0 0 0 var(--dsh-hairline-width,.5px) var(--dsw-alias-border-l3);align-items:center;gap:12px;padding:10px 12px;font-size:14px;line-height:22px;display:flex}._7JMD3W_suggestions span{flex:1}._7JMD3W_suggestions svg:last-child{color:var(--dsw-alias-label-tertiary)}@media (hover:hover){._7JMD3W_suggestions button:hover,._7JMD3W_switcher:hover,._7JMD3W_match:hover{background:var(--dsw-alias-interactive-bg-hover)}button._7JMD3W_source:hover{text-decoration:underline}}@container (width<=290px){._7JMD3W_archive>span:last-child{display:none}._7JMD3W_filter ._7JMD3W_archive{width:28px;padding-inline:0}}@container _7JMD3W_topic (width<=600px){._7JMD3W_bar ._7JMD3W_newTopic>span:last-child{display:none}._7JMD3W_bar ._7JMD3W_newTopic{width:28px;padding-inline:0}._7JMD3W_caption[data-has-turns=true] ._7JMD3W_started{display:none}._7JMD3W_caption ._7JMD3W_turns:before{content:none}}@container _7JMD3W_topic (width<=480px){._7JMD3W_bar ._7JMD3W_board>span:last-child{display:none}._7JMD3W_bar ._7JMD3W_board{width:28px;padding-inline:0}._7JMD3W_header{padding-inline:8px}._7JMD3W_caption:has(._7JMD3W_running,._7JMD3W_attention) ._7JMD3W_duration{display:none}._7JMD3W_caption>*+:before{margin-inline:4px}._7JMD3W_intro{padding:16px}}@container _7JMD3W_topic (width<=310px){._7JMD3W_bar ._7JMD3W_newTopic,._7JMD3W_tokens,._7JMD3W_duration{display:none}._7JMD3W_bar,._7JMD3W_actions{gap:0}._7JMD3W_caption{margin-left:34px}._7JMD3W_suggestions button{gap:8px}}@container _7JMD3W_topic (height<=440px){._7JMD3W_notices{max-height:32%}._7JMD3W_intro{padding-block:8px}._7JMD3W_starters img{display:none}._7JMD3W_starters h3{font-size:15px;line-height:20px}._7JMD3W_starters p{margin:2px 0 8px}._7JMD3W_suggestions{grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:4px}._7JMD3W_suggestions button{gap:6px;padding:6px 8px;font-size:12px;line-height:18px}._7JMD3W_suggestions svg:last-child{display:none}}` },
+  "src/client/topic/follow-ups.module.css": { text: (context) => `.wqz7Ya_questions{user-select:none;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;display:flex}.wqz7Ya_questions button{border-radius:var(--dsw-radius-md);max-width:100%;min-height:32px;box-shadow:inset 0 0 0 var(--dsh-hairline-width,.5px) var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary);font:inherit;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(20px + var(--dsh-content-font-delta,0px));text-align:start;overflow-wrap:anywhere;white-space:normal;cursor:pointer;background:0 0;border:none;align-items:center;gap:8px;padding:5px 10px;display:flex}.wqz7Ya_questions svg{color:var(--dsw-alias-label-tertiary);flex:none}@media (hover:hover){.wqz7Ya_questions button:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}}.wqz7Ya_questions button:active{background:var(--dsw-alias-interactive-bg-active)}` },
+  "src/client/home/home-page.module.css": { text: (context) => `._3TrgJG_frame{--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);width:100%;height:100%;min-height:0;overflow:auto;container-type:inline-size}._3TrgJG_page{box-sizing:border-box;max-width:760px;min-height:100%;color:var(--dsw-alias-label-primary);flex-direction:column;gap:16px;margin:0 auto;padding:20px;font-size:14px;display:flex}._3TrgJG_header{align-items:center;gap:4px;display:flex}._3TrgJG_header h2{flex:1;margin:0;font-size:18px;font-weight:500;line-height:28px}._3TrgJG_usage{color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;margin-top:-8px;font-size:12px;line-height:18px}._3TrgJG_status{color:var(--dsw-alias-label-tertiary);margin:0;font-size:13px;line-height:20px}._3TrgJG_list{flex-direction:column;gap:2px;margin:-8px -8px 0;padding:0;list-style:none;display:flex}._3TrgJG_row{border-radius:var(--dsw-radius-sm);align-items:center;gap:12px;min-width:0;padding-right:12px;display:flex}._3TrgJG_row:focus-within{background:var(--dsw-alias-interactive-bg-hover)}@media (hover:hover){._3TrgJG_row:hover{background:var(--dsw-alias-interactive-bg-hover)}}._3TrgJG_rowMain{border-radius:var(--dsw-radius-md);min-width:0;color:inherit;font:inherit;text-align:start;cursor:pointer;background:0 0;border:0;flex-direction:column;flex:1;gap:3px;padding:10px 0 10px 8px;display:flex}._3TrgJG_rowMain:focus-visible{outline-offset:-2px}._3TrgJG_pending{flex-direction:column;flex:1;gap:3px;min-width:0;padding:10px 0 10px 8px;display:flex}._3TrgJG_pending>span:last-child{color:var(--dsw-alias-state-warn-primary);font-size:12px;line-height:18px}._3TrgJG_rowTitle,._3TrgJG_excerpt{text-overflow:ellipsis;white-space:nowrap;min-width:0;line-height:20px;overflow:hidden}._3TrgJG_rowTitle{font-size:14px;font-weight:500}._3TrgJG_draft{color:var(--dsw-alias-state-business-primary);margin-right:8px;font-size:12px}._3TrgJG_excerpt{border-left:2px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(20px + var(--dsh-content-font-delta,0px));padding-left:8px}._3TrgJG_renaming{flex:1;margin:8px}._3TrgJG_empty{text-align:center;flex-direction:column;flex:1;justify-content:center;align-items:center;gap:8px;padding:24px 0 15%;display:flex}._3TrgJG_empty h3{margin:4px 0 0;font-size:15px;font-weight:500;line-height:22px}._3TrgJG_empty p{max-width:280px;color:var(--dsw-alias-label-secondary);text-wrap:balance;margin:0;font-size:13px;line-height:20px}@container (width<=400px){._3TrgJG_page{gap:12px;padding:16px 12px}}@container (width<=270px){._3TrgJG_header{flex-wrap:wrap}._3TrgJG_header h2{flex-basis:100%;font-size:16px}._3TrgJG_header button{padding-inline:6px}}` },
 } }) });

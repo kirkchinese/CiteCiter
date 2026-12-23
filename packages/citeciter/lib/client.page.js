@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.page.js", deps: ["./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.page.js", deps: ["./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 //#region \0rolldown/runtime.js
 var __defProp = Object.defineProperty;
@@ -20,7 +20,8 @@ var __exportAll = (all, no_symbols) => {
 const require_model = require('./client.workspace-reader-src-model.js');
 const require_reader = require('./client.workspace-reader-src-search.js');
 const require_icons = require('./client.client-ui-icons.js');
-const require_controls = require('./client.client-ui-controls.module.css.js');
+const require_buttons = require('./client.client-ui-buttons.module.css.js');
+require('./client.client-ui-controls.module.css.js');
 const require_icons$1 = require('./client.client-topic-icons.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
@@ -10325,7 +10326,7 @@ function ActivePdf({ restore, ...props }) {
 			rendition: source.rendition,
 			read: (offset, length, signal) => latest.current.source.read(offset, length, signal)
 		};
-		require.async("./client.browser-pdf.js", { deps: ["./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js","./client.page.js"] }).then(async (runtime) => {
+		require.async("./client.browser-pdf.js", { deps: ["./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js","./client.page.js"] }).then(async (runtime) => {
 			const doc = await runtime.openBrowserPdf(pinned, signal, reject, assets);
 			if (doc.numPages !== edition.pageCount) throw new Error("PDF page count changed");
 			if (!signal.aborted) setOpen({
@@ -10742,11 +10743,11 @@ function Actions({ label, items, portal, target }) {
 	const id = (0, react.useId)();
 	const trigger = (0, react.useRef)(null);
 	const [open, setOpen] = (0, react.useState)(false);
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Tooltip, {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Tooltip, {
 		label,
 		portal,
 		side: target ? "top" : "bottom",
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 			ref: trigger,
 			size: "sm",
 			className: target ? page_module_css_default.target : page_module_css_default.more,
@@ -10856,13 +10857,13 @@ function ReaderHeader(props) {
 		className: page_module_css_default.header,
 		"data-citer-reader-bar": "",
 		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 				portal,
 				label: t("library"),
 				icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.BackIcon, {}),
 				onClick: props.library
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Tooltip, {
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Tooltip, {
 				portal,
 				label: title,
 				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", {
@@ -10878,7 +10879,7 @@ function ReaderHeader(props) {
 						contents,
 						search,
 						notes
-					].map((item, i) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+					].map((item, i) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 						label: item.label,
 						portal,
 						className: i === 1 ? void 0 : page_module_css_default.railAction,
@@ -10902,16 +10903,16 @@ function ReaderHeader(props) {
 					}),
 					fixed && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 						className: page_module_css_default.zoom,
-						children: zooms.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+						children: zooms.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 							label: item.label,
 							portal,
 							icon: item.icon,
 							onClick: item.action
 						}, item.label))
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Tooltip, {
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Tooltip, {
 						label: area,
 						portal,
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_controls.Button, {
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_buttons.Button, {
 							size: "sm",
 							className: page_module_css_default.area,
 							"aria-label": area,
@@ -10953,7 +10954,7 @@ function SelectionActions({ portal, t, fresh, setFresh, working, pending, act, n
 					action: () => setFresh(true)
 				}]
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				variant: "primary",
 				disabled: working || pending,
@@ -10963,11 +10964,11 @@ function SelectionActions({ portal, t, fresh, setFresh, working, pending, act, n
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: page_module_css_default.actions,
 				children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Tooltip, {
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Tooltip, {
 						portal,
 						label: t("quote"),
 						side: "top",
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_controls.Button, {
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_buttons.Button, {
 							size: "sm",
 							"aria-label": t("quote"),
 							disabled: working || pending,
@@ -10975,11 +10976,11 @@ function SelectionActions({ portal, t, fresh, setFresh, working, pending, act, n
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(QuoteIcon, {}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("quote") })]
 						})
 					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Tooltip, {
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Tooltip, {
 						portal,
 						label: t("highlight"),
 						side: "top",
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_controls.Button, {
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_buttons.Button, {
 							size: "sm",
 							"aria-label": t("highlight"),
 							disabled: working,
@@ -10987,11 +10988,11 @@ function SelectionActions({ portal, t, fresh, setFresh, working, pending, act, n
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(HighlightIcon, {}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("highlight") })]
 						})
 					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Tooltip, {
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Tooltip, {
 						portal,
 						label: t("addNote"),
 						side: "top",
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_controls.Button, {
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_buttons.Button, {
 							size: "sm",
 							"aria-label": t("note"),
 							"aria-expanded": editing,
@@ -11016,7 +11017,7 @@ function SelectionActions({ portal, t, fresh, setFresh, working, pending, act, n
 			placeholder: t("addNote"),
 			value: note,
 			onChange: (e) => setNote(e.target.value)
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 			size: "sm",
 			type: "submit",
 			variant: "outline",
@@ -11036,7 +11037,7 @@ function ReaderStatus({ t, error, retry, message }) {
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: error ? t("errorTitle") : message ?? t("opening") }),
 			error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("failed") }),
-			retry && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			retry && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				variant: "outline",
 				onClick: retry,
@@ -11172,13 +11173,13 @@ function Library({ client, sourceId, entry, t, portal }) {
 								if (file) add(file);
 							}
 						}),
-						progress === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+						progress === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 							variant: "primary",
 							size: "sm",
 							icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.PlusIcon, {}),
 							onClick: () => input.current?.click(),
 							children: t("importFile")
-						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 							size: "sm",
 							onClick: () => upload.current?.abort(),
 							children: t("cancel")
@@ -11237,12 +11238,12 @@ function Library({ client, sourceId, entry, t, portal }) {
 						className: page_module_css_default.book,
 						children: removing === edition.documentId ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("confirm") }),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 								size: "sm",
 								onClick: () => setRemoving(void 0),
 								children: t("cancel")
 							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 								variant: "danger",
 								size: "sm",
 								onClick: () => {
@@ -11281,7 +11282,7 @@ function Library({ client, sourceId, entry, t, portal }) {
 									max: progress.total
 								})] })
 							] })]
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 							icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeleteIcon, {}),
 							portal,
 							label: t("remove"),
@@ -11580,7 +11581,7 @@ function Reader(props) {
 			}),
 			info.transient && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: page_module_css_default.row,
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("small", { children: t("transient") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("small", { children: t("transient") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 					size: "sm",
 					disabled: working,
 					onClick: () => void act("save"),
@@ -11590,7 +11591,7 @@ function Reader(props) {
 			error && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				role: "alert",
 				className: page_module_css_default.error,
-				children: [error, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+				children: [error, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 					portal,
 					label: t("close"),
 					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CloseIcon, {}),
@@ -11604,7 +11605,7 @@ function Reader(props) {
 					children: [
 						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: page_module_css_default.row,
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: t(rail) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: t(rail) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 								portal,
 								label: t("close"),
 								icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CloseIcon, {}),
@@ -11640,7 +11641,7 @@ function Reader(props) {
 										setResults(void 0);
 										search.current?.abort();
 									}
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 									portal,
 									type: "submit",
 									icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.SearchIcon, {}),
@@ -11686,7 +11687,7 @@ function Reader(props) {
 										]
 									}, `${hit.unit}:${hit.match.start}`);
 								}),
-								results.next && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+								results.next && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 									size: "sm",
 									onClick: () => find(results.next),
 									children: t("next")
@@ -11699,7 +11700,7 @@ function Reader(props) {
 								className: page_module_css_default.link,
 								onClick: () => show(item.anchor),
 								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: selectionLabel(t, flow, item.anchor) }), item.body || item.anchor.parts[0]?.quote?.exact || t("region")]
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 								portal,
 								icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeleteIcon, {}),
 								label: t("remove"),
@@ -11767,7 +11768,7 @@ function Reader(props) {
 								className: page_module_css_default.excerpt,
 								children: regionSelected ? t("region") : selection.parts.map((p) => p.quote?.exact).join("\n")
 							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 								portal,
 								label: t("clear"),
 								icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CloseIcon, {}),

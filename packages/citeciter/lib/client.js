@@ -756,6 +756,7 @@ const titleSourceSchema = zod.z.enum([
 ]);
 const topicFacts = {
 	usedAt: zod.z.number().int().nonnegative().optional(),
+	tokens: zod.z.number().int().nonnegative().optional(),
 	turns: zod.z.number().int().nonnegative().optional(),
 	quote: zod.z.object({
 		excerpt: zod.z.string().max(200),
@@ -825,6 +826,7 @@ const prepareInputSchema = zod.z.object({
 		zod.z.literal("new"),
 		zod.z.object({ topicId: require_ids.sessionIdSchema })
 	]),
+	blankCandidate: require_ids.sessionIdSchema.optional(),
 	evidence: evidenceInputSchema.optional(),
 	title: titleSchema.optional()
 });
@@ -1040,6 +1042,217 @@ Object.defineProperty(exports, 'topicsInputSchema', {
   }
 });
 return module.exports; } });
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-follow-ups.js", factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+//#region src/client/follow-ups.ts
+const FOLLOW_UPS = "citer-next";
+function withoutFollowUps(text) {
+	if (!/citer-next/iu.test(text)) return text;
+	let fence;
+	let hidden = false;
+	const out = [];
+	for (const line of text.split(/(?<=\n)/u)) {
+		const match = /^(?: {0,3}>[ \t]?)* {0,3}(`{3,}|~{3,})([^\r\n]*)/u.exec(line);
+		if (!match) {
+			if (!hidden) out.push(line);
+			continue;
+		}
+		const token = match[1];
+		const info = match[2].trim();
+		if (fence === void 0) {
+			fence = token;
+			hidden = /^citer-next(?:[^\w-]|$)/iu.test(info);
+		} else if (!info && token.startsWith(fence)) {
+			fence = void 0;
+			if (hidden) {
+				hidden = false;
+				continue;
+			}
+		}
+		if (!hidden) out.push(line);
+	}
+	const clean = out.join("");
+	return clean === text ? text : clean.trimEnd();
+}
+
+//#endregion
+//#region src/client/model.ts
+const PRESET_ID = /^[a-z][a-z0-9-]{0,63}$/u;
+const MAX_PRESETS = 12;
+function readPreset(value) {
+	if (typeof value !== "object" || value === null) return void 0;
+	const record = value;
+	const id = record.id;
+	const label = record.label;
+	if (typeof id !== "string" || !PRESET_ID.test(id) || typeof label !== "string" || label.trim() === "") return void 0;
+	const prompt = typeof record.prompt === "string" ? record.prompt : "";
+	const delivery = record.delivery === "send" ? "send" : "draft";
+	return {
+		id,
+		label: label.trim().slice(0, 40),
+		prompt: prompt.slice(0, 2e3),
+		delivery
+	};
+}
+function readPresets(value) {
+	if (!Array.isArray(value) || value.length === 0) return void 0;
+	const seen = /* @__PURE__ */ new Set();
+	const presets = [];
+	for (const item of value) {
+		const preset = readPreset(item);
+		if (preset === void 0 || seen.has(preset.id)) continue;
+		seen.add(preset.id);
+		presets.push(preset);
+		if (presets.length === MAX_PRESETS) break;
+	}
+	return presets.length === 0 ? void 0 : presets;
+}
+function textOf(blocks) {
+	if (!Array.isArray(blocks)) return void 0;
+	const text = withoutFollowUps(blocks.flatMap((block) => block.kind === "text" && typeof block.text === "string" ? [block.text] : []).join(""));
+	return text.trim() === "" ? void 0 : text;
+}
+function replyText(nodes, messageId) {
+	for (const node of nodes) {
+		if (typeof node !== "object" || node === null) continue;
+		const data = node.data;
+		if (typeof data !== "object" || data === null) continue;
+		const record = data;
+		const closing = record.closing;
+		if (closing?.finalNode?.messageId === messageId) {
+			const text = textOf(closing.blocks);
+			if (text !== void 0) return text;
+		}
+		const final = record.finalNode;
+		if (final?.messageId === messageId) {
+			const text = textOf(final.blocks) ?? textOf(record.blocks);
+			if (text !== void 0) return text;
+		}
+	}
+}
+function attributedQuote(title, text, time) {
+	const pad = (value) => String(value).padStart(2, "0");
+	const date = `${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
+	return `Citer · ${title.trim().replace(/\s+/gu, " ")} · ${date}\n${text}`;
+}
+function messageAt(nodes, seq) {
+	for (const node of nodes) {
+		const entry = node;
+		const data = entry.data;
+		const final = data?.closing?.finalNode ?? data?.finalNode;
+		if (final?.seq === seq) return final.messageId;
+		if (data?.messageId !== void 0 && (data.seq ?? entry.anchorSeq) === seq) return data.messageId;
+	}
+}
+function topicStatus(topic) {
+	if (topic.attention) return "attention";
+	return topic.running ? "running" : "done";
+}
+function isTopicSession(summary) {
+	return (summary?.retainedBy.citeciter ?? 0) > 0;
+}
+function askRoute(session, fresh) {
+	if (!session.topic) return {
+		sourceId: session.sessionId,
+		target: fresh ? "new" : "active"
+	};
+	if (session.parentId === void 0) return void 0;
+	return {
+		sourceId: session.parentId,
+		target: fresh ? "new" : { topicId: session.sessionId }
+	};
+}
+
+//#endregion
+//#region src/client/entries.ts
+const ENTRY_KEYS = [
+	"selection",
+	"reply",
+	"header",
+	"panel",
+	"file"
+];
+function entryEnabled(value, key) {
+	return typeof value !== "object" || value === null || value[key] !== false;
+}
+function readEntries(value) {
+	return Object.fromEntries(ENTRY_KEYS.map((key) => [key, entryEnabled(value, key)]));
+}
+
+//#endregion
+Object.defineProperty(exports, 'ENTRY_KEYS', {
+  enumerable: true,
+  get: function () {
+    return ENTRY_KEYS;
+  }
+});
+Object.defineProperty(exports, 'FOLLOW_UPS', {
+  enumerable: true,
+  get: function () {
+    return FOLLOW_UPS;
+  }
+});
+Object.defineProperty(exports, 'askRoute', {
+  enumerable: true,
+  get: function () {
+    return askRoute;
+  }
+});
+Object.defineProperty(exports, 'attributedQuote', {
+  enumerable: true,
+  get: function () {
+    return attributedQuote;
+  }
+});
+Object.defineProperty(exports, 'entryEnabled', {
+  enumerable: true,
+  get: function () {
+    return entryEnabled;
+  }
+});
+Object.defineProperty(exports, 'isTopicSession', {
+  enumerable: true,
+  get: function () {
+    return isTopicSession;
+  }
+});
+Object.defineProperty(exports, 'messageAt', {
+  enumerable: true,
+  get: function () {
+    return messageAt;
+  }
+});
+Object.defineProperty(exports, 'readEntries', {
+  enumerable: true,
+  get: function () {
+    return readEntries;
+  }
+});
+Object.defineProperty(exports, 'readPresets', {
+  enumerable: true,
+  get: function () {
+    return readPresets;
+  }
+});
+Object.defineProperty(exports, 'replyText', {
+  enumerable: true,
+  get: function () {
+    return replyText;
+  }
+});
+Object.defineProperty(exports, 'topicStatus', {
+  enumerable: true,
+  get: function () {
+    return topicStatus;
+  }
+});
+Object.defineProperty(exports, 'withoutFollowUps', {
+  enumerable: true,
+  get: function () {
+    return withoutFollowUps;
+  }
+});
+return module.exports; } });
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-drafts.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 //#region src/client/drafts.ts
@@ -1111,208 +1324,6 @@ Object.defineProperty(exports, 'reusableTopic', {
   enumerable: true,
   get: function () {
     return reusableTopic;
-  }
-});
-return module.exports; } });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-model.js", factory: (require) => {
-var module = { exports: {} }; var exports = module.exports;
-//#region src/client/model.ts
-const DEFAULT_SETTINGS = Object.freeze({
-	topicModel: "",
-	topicPermission: "read-only",
-	presets: void 0,
-	boardAutoOpen: true,
-	boardCaptions: true,
-	boardVoice: false,
-	boardCheckTimeout: 30,
-	boardSpeed: 1,
-	boardMotion: "full",
-	teacherMarkers: false,
-	residencyGraceMs: 0
-});
-const BOARD_SPEEDS = [
-	.75,
-	1,
-	1.25,
-	1.5
-];
-const PRESET_ID = /^[a-z][a-z0-9-]{0,63}$/u;
-const MAX_PRESETS = 12;
-function field(source, key, accept, fallback) {
-	const value = source[key];
-	return accept(value) ? value : fallback;
-}
-const isString = (value) => typeof value === "string";
-const isBoolean = (value) => typeof value === "boolean";
-const isFiniteNumber = (value) => typeof value === "number" && Number.isFinite(value);
-function readPreset(value) {
-	if (typeof value !== "object" || value === null) return void 0;
-	const record = value;
-	const id = record.id;
-	const label = record.label;
-	if (typeof id !== "string" || !PRESET_ID.test(id) || typeof label !== "string" || label.trim() === "") return void 0;
-	const prompt = typeof record.prompt === "string" ? record.prompt : "";
-	const delivery = record.delivery === "send" ? "send" : "draft";
-	return {
-		id,
-		label: label.trim().slice(0, 40),
-		prompt: prompt.slice(0, 2e3),
-		delivery
-	};
-}
-function readPresets(value) {
-	if (!Array.isArray(value) || value.length === 0) return void 0;
-	const seen = /* @__PURE__ */ new Set();
-	const presets = [];
-	for (const item of value) {
-		const preset = readPreset(item);
-		if (preset === void 0 || seen.has(preset.id)) continue;
-		seen.add(preset.id);
-		presets.push(preset);
-		if (presets.length === MAX_PRESETS) break;
-	}
-	return presets.length === 0 ? void 0 : presets;
-}
-function readSettings(value) {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return DEFAULT_SETTINGS;
-	const source = value;
-	const speed = field(source, "boardSpeed", isFiniteNumber, DEFAULT_SETTINGS.boardSpeed);
-	const grace = field(source, "residencyGraceMs", isFiniteNumber, DEFAULT_SETTINGS.residencyGraceMs);
-	return {
-		topicModel: field(source, "topicModel", isString, DEFAULT_SETTINGS.topicModel).trim(),
-		topicPermission: source.topicPermission === "inherit" ? "inherit" : "read-only",
-		presets: readPresets(source.presets),
-		boardAutoOpen: field(source, "boardAutoOpen", isBoolean, DEFAULT_SETTINGS.boardAutoOpen),
-		boardCaptions: field(source, "boardCaptions", isBoolean, DEFAULT_SETTINGS.boardCaptions),
-		boardVoice: field(source, "boardVoice", isBoolean, DEFAULT_SETTINGS.boardVoice),
-		boardCheckTimeout: source.boardCheckTimeout === 0 || source.boardCheckTimeout === 15 || source.boardCheckTimeout === 60 ? source.boardCheckTimeout : DEFAULT_SETTINGS.boardCheckTimeout,
-		boardSpeed: speed >= .5 && speed <= 2 ? speed : DEFAULT_SETTINGS.boardSpeed,
-		boardMotion: source.boardMotion === "reduced" ? "reduced" : "full",
-		teacherMarkers: field(source, "teacherMarkers", isBoolean, DEFAULT_SETTINGS.teacherMarkers),
-		residencyGraceMs: grace >= 0 ? Math.round(grace) : DEFAULT_SETTINGS.residencyGraceMs
-	};
-}
-function nextPresetId(presets) {
-	const used = new Set(presets.map((preset) => preset.id));
-	let index = presets.length + 1;
-	while (used.has(`action-${String(index)}`)) index += 1;
-	return `action-${String(index)}`;
-}
-function textOf(blocks) {
-	if (!Array.isArray(blocks)) return void 0;
-	const text = blocks.flatMap((block) => block.kind === "text" && typeof block.text === "string" ? [block.text] : []).join("");
-	return text.trim() === "" ? void 0 : text;
-}
-function replyText(nodes, messageId) {
-	for (const node of nodes) {
-		if (typeof node !== "object" || node === null) continue;
-		const data = node.data;
-		if (typeof data !== "object" || data === null) continue;
-		const record = data;
-		const closing = record.closing;
-		if (closing?.finalNode?.messageId === messageId) {
-			const text = textOf(closing.blocks);
-			if (text !== void 0) return text;
-		}
-		const final = record.finalNode;
-		if (final?.messageId === messageId) {
-			const text = textOf(final.blocks) ?? textOf(record.blocks);
-			if (text !== void 0) return text;
-		}
-	}
-}
-function attributedQuote(title, text, time) {
-	const pad = (value) => String(value).padStart(2, "0");
-	const date = `${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
-	return `Citer · ${title.trim().replace(/\s+/gu, " ")} · ${date}\n${text}`;
-}
-function messageAt(nodes, seq) {
-	for (const node of nodes) {
-		const entry = node;
-		const data = entry.data;
-		const final = data?.closing?.finalNode ?? data?.finalNode;
-		if (final?.seq === seq) return final.messageId;
-		if (data?.messageId !== void 0 && (data.seq ?? entry.anchorSeq) === seq) return data.messageId;
-	}
-}
-function topicStatus(topic) {
-	if (topic.attention) return "attention";
-	return topic.running ? "running" : "done";
-}
-function isTopicSession(summary) {
-	return (summary?.retainedBy.citeciter ?? 0) > 0;
-}
-function askRoute(session, fresh) {
-	if (!session.topic) return {
-		sourceId: session.sessionId,
-		target: fresh ? "new" : "active"
-	};
-	if (session.parentId === void 0) return void 0;
-	return {
-		sourceId: session.parentId,
-		target: fresh ? "new" : { topicId: session.sessionId }
-	};
-}
-
-//#endregion
-Object.defineProperty(exports, 'BOARD_SPEEDS', {
-  enumerable: true,
-  get: function () {
-    return BOARD_SPEEDS;
-  }
-});
-Object.defineProperty(exports, 'askRoute', {
-  enumerable: true,
-  get: function () {
-    return askRoute;
-  }
-});
-Object.defineProperty(exports, 'attributedQuote', {
-  enumerable: true,
-  get: function () {
-    return attributedQuote;
-  }
-});
-Object.defineProperty(exports, 'isTopicSession', {
-  enumerable: true,
-  get: function () {
-    return isTopicSession;
-  }
-});
-Object.defineProperty(exports, 'messageAt', {
-  enumerable: true,
-  get: function () {
-    return messageAt;
-  }
-});
-Object.defineProperty(exports, 'nextPresetId', {
-  enumerable: true,
-  get: function () {
-    return nextPresetId;
-  }
-});
-Object.defineProperty(exports, 'readPresets', {
-  enumerable: true,
-  get: function () {
-    return readPresets;
-  }
-});
-Object.defineProperty(exports, 'readSettings', {
-  enumerable: true,
-  get: function () {
-    return readSettings;
-  }
-});
-Object.defineProperty(exports, 'replyText', {
-  enumerable: true,
-  get: function () {
-    return replyText;
-  }
-});
-Object.defineProperty(exports, 'topicStatus', {
-  enumerable: true,
-  get: function () {
-    return topicStatus;
   }
 });
 return module.exports; } });
@@ -1452,43 +1463,29 @@ Object.defineProperty(exports, 'SendBackIcon', {
   }
 });
 return module.exports; } });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-ui-controls.module.css.js", factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-ui-buttons.module.css.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region \0citeciter-css:src/client/ui/controls.module.css.mjs
-var controls_module_css_default = {
-	"button": "nfzfKW_button",
-	"citer-fade-in": "nfzfKW_citer-fade-in",
-	"danger": "nfzfKW_danger",
-	"dialog": "nfzfKW_dialog",
-	"dialogBody": "nfzfKW_dialogBody",
-	"dialogFooter": "nfzfKW_dialogFooter",
-	"dialogHeader": "nfzfKW_dialogHeader",
-	"dialogRoot": "nfzfKW_dialogRoot",
-	"dialogTitle": "nfzfKW_dialogTitle",
-	"ghost": "nfzfKW_ghost",
-	"glyph": "nfzfKW_glyph",
-	"iconButton": "nfzfKW_iconButton",
-	"indicator": "nfzfKW_indicator",
-	"input": "nfzfKW_input",
-	"mask": "nfzfKW_mask",
-	"messageAction": "nfzfKW_messageAction",
-	"multiline": "nfzfKW_multiline",
-	"outline": "nfzfKW_outline",
-	"primary": "nfzfKW_primary",
-	"rowAction": "nfzfKW_rowAction",
-	"segment": "nfzfKW_segment",
-	"segments": "nfzfKW_segments",
-	"small": "nfzfKW_small",
-	"switch": "nfzfKW_switch",
-	"thumb": "nfzfKW_thumb",
-	"tooltip": "nfzfKW_tooltip"
+//#region \0citeciter-css:src/client/ui/buttons.module.css.mjs
+var buttons_module_css_default = {
+	"button": "_3dN5iW_button",
+	"citer-fade-in": "_3dN5iW_citer-fade-in",
+	"danger": "_3dN5iW_danger",
+	"ghost": "_3dN5iW_ghost",
+	"glyph": "_3dN5iW_glyph",
+	"iconButton": "_3dN5iW_iconButton",
+	"messageAction": "_3dN5iW_messageAction",
+	"outline": "_3dN5iW_outline",
+	"primary": "_3dN5iW_primary",
+	"rowAction": "_3dN5iW_rowAction",
+	"small": "_3dN5iW_small",
+	"tooltip": "_3dN5iW_tooltip"
 };
 
 //#endregion
-//#region src/client/ui/controls.tsx
+//#region src/client/ui/buttons.tsx
 function classes(...names) {
 	return names.filter((name) => typeof name === "string" && name !== "").join(" ");
 }
@@ -1496,10 +1493,10 @@ const Button = (0, react.forwardRef)(function Button({ variant = "ghost", size =
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 		ref,
 		type: "button",
-		className: classes(controls_module_css_default.button, controls_module_css_default[variant], size === "sm" && controls_module_css_default.small, className),
+		className: classes(buttons_module_css_default.button, buttons_module_css_default[variant], size === "sm" && buttons_module_css_default.small, className),
 		...rest,
 		children: [icon !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: controls_module_css_default.glyph,
+			className: buttons_module_css_default.glyph,
 			"aria-hidden": "true",
 			children: icon
 		}), children]
@@ -1566,7 +1563,7 @@ function Tooltip({ label, portal: Portal, side = "bottom", children }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [anchorElement, place !== void 0 && label !== "" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Portal, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 		id,
 		role: "tooltip",
-		className: controls_module_css_default.tooltip,
+		className: buttons_module_css_default.tooltip,
 		"data-side": side,
 		style: {
 			left: place.x,
@@ -1579,7 +1576,7 @@ function IconButton({ label, icon, portal, look = "toolbar", tooltipSide = "bott
 	const button = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 		type: "button",
 		"aria-label": label,
-		className: classes(controls_module_css_default.iconButton, look === "message" && controls_module_css_default.messageAction, look === "row" && controls_module_css_default.rowAction, className),
+		className: classes(buttons_module_css_default.iconButton, look === "message" && buttons_module_css_default.messageAction, look === "row" && buttons_module_css_default.rowAction, className),
 		...rest,
 		children: icon
 	});
@@ -1590,140 +1587,6 @@ function IconButton({ label, icon, portal, look = "toolbar", tooltipSide = "bott
 		children: button
 	});
 }
-function Switch({ checked, onChange, label, disabled = false, describedBy }) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-		type: "button",
-		role: "switch",
-		"aria-checked": checked,
-		"aria-label": label,
-		"aria-describedby": describedBy,
-		disabled,
-		className: controls_module_css_default.switch,
-		onClick: () => {
-			onChange(!checked);
-		},
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { className: controls_module_css_default.thumb })
-	});
-}
-const TextInput = (0, react.forwardRef)(function TextInput({ className, style, ...rest }, ref) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-		className: classes(controls_module_css_default.input, className),
-		style,
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-			ref,
-			...rest
-		})
-	});
-});
-function TextArea({ className, ...rest }) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-		className: classes(controls_module_css_default.input, controls_module_css_default.multiline, className),
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", { ...rest })
-	});
-}
-function Segmented({ value, options, onChange, label, disabled = false, className }) {
-	const index = Math.max(0, options.findIndex((option) => option.value === value));
-	const move = (event) => {
-		const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
-		if (step === 0 || options.length === 0) return;
-		event.preventDefault();
-		const next = options[(index + step + options.length) % options.length];
-		if (next !== void 0) onChange(next.value);
-	};
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		role: "radiogroup",
-		"aria-label": label,
-		className: classes(controls_module_css_default.segments, className),
-		style: {
-			"--citer-segment-count": options.length,
-			"--citer-segment-index": index
-		},
-		onKeyDown: move,
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			className: controls_module_css_default.indicator,
-			"aria-hidden": "true"
-		}), options.map((option) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-			type: "button",
-			role: "radio",
-			"aria-checked": option.value === value,
-			tabIndex: option.value === value ? 0 : -1,
-			disabled,
-			className: controls_module_css_default.segment,
-			onClick: () => {
-				onChange(option.value);
-			},
-			children: option.label
-		}, option.value))]
-	});
-}
-function Dialog({ open, title, closeLabel, onClose, portal: Portal, children, footer }) {
-	const dialog = (0, react.useRef)(null);
-	(0, react.useLayoutEffect)(() => {
-		if (!open) return void 0;
-		const previous = dialog.current?.ownerDocument.activeElement;
-		(dialog.current?.querySelector("[data-dialog-autofocus]") ?? dialog.current)?.focus();
-		return () => {
-			if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
-		};
-	}, [open]);
-	if (!open) return null;
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Portal, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		className: controls_module_css_default.dialogRoot,
-		role: "presentation",
-		onKeyDown: (event) => {
-			if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
-			event.preventDefault();
-			event.stopPropagation();
-			onClose();
-		},
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: controls_module_css_default.mask,
-			"aria-hidden": "true",
-			onClick: onClose
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			ref: dialog,
-			className: controls_module_css_default.dialog,
-			role: "dialog",
-			"aria-modal": "true",
-			"aria-label": title,
-			tabIndex: -1,
-			children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: controls_module_css_default.dialogHeader,
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-						className: controls_module_css_default.dialogTitle,
-						children: title
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconButton, {
-						label: closeLabel,
-						icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CloseGlyph, {}),
-						onClick: onClose
-					})]
-				}),
-				children !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: controls_module_css_default.dialogBody,
-					children
-				}),
-				footer !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-					className: controls_module_css_default.dialogFooter,
-					children: footer
-				})
-			]
-		})]
-	}) });
-}
-function CloseGlyph() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
-		viewBox: "0 0 16 16",
-		fill: "none",
-		"aria-hidden": "true",
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", {
-			d: "M4 4l8 8M12 4l-8 8",
-			stroke: "currentColor",
-			strokeWidth: "1.3",
-			strokeLinecap: "round"
-		})
-	});
-}
 
 //#endregion
 Object.defineProperty(exports, 'Button', {
@@ -1732,40 +1595,10 @@ Object.defineProperty(exports, 'Button', {
     return Button;
   }
 });
-Object.defineProperty(exports, 'Dialog', {
-  enumerable: true,
-  get: function () {
-    return Dialog;
-  }
-});
 Object.defineProperty(exports, 'IconButton', {
   enumerable: true,
   get: function () {
     return IconButton;
-  }
-});
-Object.defineProperty(exports, 'Segmented', {
-  enumerable: true,
-  get: function () {
-    return Segmented;
-  }
-});
-Object.defineProperty(exports, 'Switch', {
-  enumerable: true,
-  get: function () {
-    return Switch;
-  }
-});
-Object.defineProperty(exports, 'TextArea', {
-  enumerable: true,
-  get: function () {
-    return TextArea;
-  }
-});
-Object.defineProperty(exports, 'TextInput', {
-  enumerable: true,
-  get: function () {
-    return TextInput;
   }
 });
 Object.defineProperty(exports, 'Tooltip', {
@@ -1774,9 +1607,15 @@ Object.defineProperty(exports, 'Tooltip', {
     return Tooltip;
   }
 });
+Object.defineProperty(exports, 'classes', {
+  enumerable: true,
+  get: function () {
+    return classes;
+  }
+});
 return module.exports; },
 meta: () => ({ stylesheets: {
-  "src/client/ui/controls.module.css": { text: (context) => `.nfzfKW_button{box-sizing:border-box;border-radius:var(--dsw-radius-md);height:36px;color:var(--dsw-alias-label-primary);font:inherit;white-space:nowrap;cursor:pointer;background:0 0;border:none;justify-content:center;align-items:center;gap:4px;padding:0 14px;font-size:14px;line-height:22px;display:inline-flex}.nfzfKW_button:disabled{cursor:not-allowed;opacity:.4}.nfzfKW_small{border-radius:var(--dsw-radius-sm);height:28px;padding:0 10px;font-size:12px;line-height:18px}.nfzfKW_primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}.nfzfKW_danger{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-primary-foreground)}.nfzfKW_outline{box-shadow:inset 0 0 0 var(--dsh-hairline-width,.5px) var(--dsw-alias-border-l3)}.nfzfKW_ghost:active:not(:disabled),.nfzfKW_outline:active:not(:disabled){background:var(--dsw-alias-interactive-bg-active)}@media (hover:hover){.nfzfKW_primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}.nfzfKW_ghost:hover:not(:disabled),.nfzfKW_outline:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}.nfzfKW_glyph{flex:none;justify-content:center;align-items:center;width:16px;height:16px;display:inline-flex}.nfzfKW_glyph>svg{width:16px;height:16px}.nfzfKW_iconButton{border-radius:var(--dsw-radius-sm);width:28px;height:28px;color:var(--dsw-alias-label-secondary);cursor:pointer;background:0 0;border:none;flex:none;justify-content:center;align-items:center;padding:0;display:inline-flex}.nfzfKW_iconButton>svg{width:15px;height:15px}.nfzfKW_iconButton:disabled{cursor:not-allowed;opacity:.4}.nfzfKW_messageAction{width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px));color:var(--dsw-alias-label-tertiary);padding:6px}.nfzfKW_messageAction>svg{width:calc(15px + var(--dsh-content-font-delta,0px));height:calc(15px + var(--dsh-content-font-delta,0px))}.nfzfKW_rowAction{border-radius:var(--dsw-radius-xs);width:24px;height:24px;color:var(--dsw-alias-label-tertiary);margin:-4px}.nfzfKW_rowAction>svg{width:14px;height:14px}@media (hover:hover){.nfzfKW_iconButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.nfzfKW_rowAction:hover:not(:disabled){background:0 0}}.nfzfKW_iconButton:focus-visible,.nfzfKW_segment:focus-visible{outline-offset:-2px}.nfzfKW_input{box-sizing:border-box;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);align-items:center;min-width:0;height:32px;padding:0 8px;display:inline-flex}.nfzfKW_input:focus-within{border-color:var(--dsw-alias-state-business-primary)}.nfzfKW_input>input,.nfzfKW_input>textarea{min-width:0;color:var(--dsw-alias-label-primary);font:inherit;resize:none;background:0 0;border:none;outline:none;flex:1;padding:0;font-size:14px;line-height:22px}.nfzfKW_multiline{height:auto;padding:5px 8px}.nfzfKW_input>input::placeholder,.nfzfKW_input>textarea::placeholder{color:var(--dsw-alias-label-tertiary)}@media (pointer:coarse){.nfzfKW_input>input,.nfzfKW_input>textarea{font-size:16px}}.nfzfKW_switch{box-sizing:border-box;corner-shape:round;background:var(--dsw-alias-border-l3);cursor:pointer;border:0;border-radius:999px;flex:none;width:36px;height:20px;padding:2px;position:relative}.nfzfKW_switch[aria-checked=true]{background:var(--dsw-alias-brand-primary)}.nfzfKW_switch:disabled{cursor:default;opacity:.5}.nfzfKW_switch:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}.nfzfKW_thumb{corner-shape:round;background:var(--dsw-alias-label-primary-foreground);border-radius:50%;width:16px;height:16px;transition:transform .12s;display:block}.nfzfKW_switch[aria-checked=false] .nfzfKW_thumb{background:var(--dsw-alias-switch-thumb)}.nfzfKW_switch[aria-checked=true] .nfzfKW_thumb{transform:translate(16px)}.nfzfKW_segments{border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover);grid-auto-columns:1fr;grid-auto-flow:column;gap:2px;padding:4px;display:inline-grid;position:relative}.nfzfKW_indicator{width:calc((100% - 8px - 2px * (var(--citer-segment-count) - 1)) / var(--citer-segment-count));border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);height:calc(100% - 8px);box-shadow:var(--dsw-elevation-soft);transform:translateX(calc(var(--citer-segment-index) * (100% + 2px)));pointer-events:none;transition:transform .16s;position:absolute;top:4px;left:4px}.nfzfKW_segment{box-sizing:border-box;z-index:1;border-radius:var(--dsw-radius-sm);height:28px;color:var(--dsw-alias-label-secondary);font:inherit;white-space:nowrap;cursor:pointer;background:0 0;border:0;padding:0 12px;font-size:13px;font-weight:500;line-height:20px;transition:color .12s;position:relative}.nfzfKW_segment[aria-checked=true]{color:var(--dsw-alias-label-primary)}@media (hover:hover){.nfzfKW_segment:hover:not(:disabled){color:var(--dsw-alias-label-primary)}}.nfzfKW_tooltip{z-index:1100;box-sizing:border-box;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-tooltip-bg);width:max-content;max-width:min(320px,100vw - 24px);color:var(--dsw-alias-tooltip-label);overflow-wrap:break-word;pointer-events:none;padding:3px 7px;font-size:13px;line-height:20px;animation:.15s cubic-bezier(.4,0,.2,1) nfzfKW_citer-fade-in;position:fixed;transform:translate(-50%)}.nfzfKW_tooltip[data-side=top]{transform:translate(-50%,-100%)}.nfzfKW_dialogRoot{pointer-events:auto;z-index:1000;padding:max(24px, var(--dsh-frame-overlay-top,24px)) 24px;justify-content:center;align-items:center;display:flex;position:fixed;inset:0}.nfzfKW_mask{inset:var(--dsh-frame-chrome-top,0px) 0 0;backdrop-filter:var(--dsw-mask-blur);position:absolute}.nfzfKW_mask:after{content:"";background:var(--dsw-alias-bg-mask-1);animation:.2s cubic-bezier(.4,0,.2,1) nfzfKW_citer-fade-in;position:absolute;inset:0}.nfzfKW_dialog{box-sizing:border-box;z-index:1;border-radius:var(--dsw-radius-panel);background:var(--dsw-alias-bg-layer-2);width:min(380px,100%);max-height:100%;box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);flex-direction:column;gap:20px;padding:0 0 24px;animation:.2s cubic-bezier(.4,0,.2,1) nfzfKW_citer-fade-in;display:flex;position:relative;overflow:auto}.nfzfKW_dialog:focus{outline:none}.nfzfKW_dialogHeader{justify-content:space-between;align-items:center;gap:8px;padding:22px 24px 0;display:flex}.nfzfKW_dialogTitle{margin:0;font-size:16px;font-weight:500;line-height:24px}.nfzfKW_dialogBody{flex-direction:column;gap:12px;min-width:0;padding:0 24px;font-size:14px;line-height:22px;display:flex}.nfzfKW_dialogBody p{margin:0}.nfzfKW_dialogFooter{justify-content:flex-end;align-items:center;gap:8px;padding:0 24px;display:flex}@keyframes nfzfKW_citer-fade-in{0%{opacity:0}}@media (prefers-reduced-motion:reduce){.nfzfKW_thumb,.nfzfKW_indicator,.nfzfKW_segment{transition:none}.nfzfKW_tooltip,.nfzfKW_mask:after,.nfzfKW_dialog{animation:none}}` },
+  "src/client/ui/buttons.module.css": { text: (context) => `._3dN5iW_button{box-sizing:border-box;border-radius:var(--dsw-radius-md);height:36px;color:var(--dsw-alias-label-primary);font:inherit;white-space:nowrap;cursor:pointer;background:0 0;border:none;justify-content:center;align-items:center;gap:4px;padding:0 14px;font-size:14px;line-height:22px;display:inline-flex}._3dN5iW_button:disabled{cursor:not-allowed;opacity:.4}._3dN5iW_small{border-radius:var(--dsw-radius-sm);height:28px;padding:0 10px;font-size:12px;line-height:18px}._3dN5iW_primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}._3dN5iW_danger{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-primary-foreground)}._3dN5iW_outline{box-shadow:inset 0 0 0 var(--dsh-hairline-width,.5px) var(--dsw-alias-border-l3)}._3dN5iW_ghost:active:not(:disabled),._3dN5iW_outline:active:not(:disabled){background:var(--dsw-alias-interactive-bg-active)}@media (hover:hover){._3dN5iW_primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}._3dN5iW_ghost:hover:not(:disabled),._3dN5iW_outline:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}._3dN5iW_glyph{flex:none;justify-content:center;align-items:center;width:16px;height:16px;display:inline-flex}._3dN5iW_glyph>svg{width:16px;height:16px}._3dN5iW_iconButton{border-radius:var(--dsw-radius-sm);width:28px;height:28px;color:var(--dsw-alias-label-secondary);cursor:pointer;background:0 0;border:none;flex:none;justify-content:center;align-items:center;padding:0;display:inline-flex}._3dN5iW_iconButton>svg{width:15px;height:15px}._3dN5iW_iconButton:disabled{cursor:not-allowed;opacity:.4}._3dN5iW_messageAction{width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px));color:var(--dsw-alias-label-tertiary);padding:6px}._3dN5iW_messageAction>svg{width:calc(15px + var(--dsh-content-font-delta,0px));height:calc(15px + var(--dsh-content-font-delta,0px))}._3dN5iW_rowAction{border-radius:var(--dsw-radius-xs);width:24px;height:24px;color:var(--dsw-alias-label-tertiary);margin:-4px}._3dN5iW_rowAction>svg{width:14px;height:14px}@media (hover:hover){._3dN5iW_iconButton:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}._3dN5iW_rowAction:hover:not(:disabled){background:0 0}}._3dN5iW_iconButton:focus-visible{outline-offset:-2px}._3dN5iW_tooltip{z-index:1100;box-sizing:border-box;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-tooltip-bg);width:max-content;max-width:min(320px,100vw - 24px);color:var(--dsw-alias-tooltip-label);overflow-wrap:break-word;pointer-events:none;padding:3px 7px;font-size:13px;line-height:20px;animation:.15s cubic-bezier(.4,0,.2,1) _3dN5iW_citer-fade-in;position:fixed;transform:translate(-50%)}._3dN5iW_tooltip[data-side=top]{transform:translate(-50%,-100%)}@keyframes _3dN5iW_citer-fade-in{0%{opacity:0}}@media (prefers-reduced-motion:reduce){._3dN5iW_tooltip{animation:none}}` },
 } }) });
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shared-profile.js", deps: ["./client.shared-ids.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
@@ -1976,16 +1815,16 @@ Object.defineProperty(exports, 'readProfile', {
   }
 });
 return module.exports; } });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-profile-index.js", deps: ["./client.client-ui-controls.module.css.js","./client.shared-profile.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-profile-index.js", deps: ["./client.client-ui-buttons.module.css.js","./client.shared-profile.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-const require_controls = require('./client.client-ui-controls.module.css.js');
+const require_buttons = require('./client.client-ui-buttons.module.css.js');
 const require_profile = require('./client.shared-profile.js');
 let react = require("react");
 let _deepseek_ai_dsh_client_store = require("@deepseek-ai/dsh-client-store");
 let react_jsx_runtime = require("react/jsx-runtime");
 
 //#region src/client/profile/index.tsx
-function createProfile(ctx) {
+function createProfile(ctx, config) {
 	const state = (0, _deepseek_ai_dsh_client_store.createSnapshotStore)({
 		editing: false,
 		error: false
@@ -1993,6 +1832,7 @@ function createProfile(ctx) {
 	let latest = 0;
 	let folder = () => "";
 	let connect = (_path) => Promise.resolve(false);
+	let setUpdates = (_enabled) => Promise.resolve(false);
 	ctx.inject(["configForms"], (scope) => {
 		const form = scope.configForms.get("citeciter");
 		folder = () => {
@@ -2000,6 +1840,7 @@ function createProfile(ctx) {
 			return typeof value === "string" ? value : "";
 		};
 		connect = (path) => form.set("obsidianVault", path);
+		setUpdates = (enabled) => scope.configForms.get("citeciter").set("profileUpdates", enabled);
 	});
 	const read = async (name) => {
 		const result = await ctx.remote.citeciter.profileRead({ name });
@@ -2026,6 +1867,11 @@ function createProfile(ctx) {
 		state,
 		read,
 		load,
+		updates: {
+			getSnapshot: () => config.profileUpdates?.get() !== false,
+			subscribe: (listener) => config.profileUpdates?.subscribe(listener) ?? (() => {})
+		},
+		setUpdates: (enabled) => setUpdates(enabled),
 		open() {
 			state.set({
 				...state.getSnapshot(),
@@ -2070,8 +1916,9 @@ function createProfile(ctx) {
 		}
 	};
 }
-const Editor = (0, react.lazy)(() => require.async("./client.editor.js", { deps: ["./client.client-ui-controls.module.css.js","./client.shared-ids.js","./client.shared-profile.js"] }));
-function Profile({ profile, t, settings }) {
+const Editor = (0, react.lazy)(() => require.async("./client.editor.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-ui-controls.module.css.js"] }));
+function Profile({ profile, t, settings, teaching }) {
+	const [keepFirst, keep] = (0, react.useState)(false);
 	const state = (0, react.useSyncExternalStore)(profile.state.subscribe, profile.state.getSnapshot);
 	(0, react.useEffect)(() => {
 		profile.load();
@@ -2081,7 +1928,7 @@ function Profile({ profile, t, settings }) {
 		children: [
 			t("profile.loadError"),
 			" ",
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				onClick: () => {
 					profile.load();
@@ -2092,7 +1939,7 @@ function Profile({ profile, t, settings }) {
 	});
 	if (!state.main) return null;
 	const first = !settings && !state.editing;
-	if (first && require_profile.readProfile(state.main.text).focus) return null;
+	if (first && !keepFirst && require_profile.readProfile(state.main.text).focus) return null;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
 		fallback: null,
 		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Editor, {
@@ -2100,7 +1947,9 @@ function Profile({ profile, t, settings }) {
 			t,
 			main: state.main,
 			first,
-			settings
+			settings,
+			teaching,
+			keep
 		})
 	});
 }
@@ -2137,18 +1986,18 @@ Object.defineProperty(exports, 'createProfile', {
   }
 });
 return module.exports; } });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-drafts.js","./client.client-model.js","./client.client-streams.js","./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.shared-profile.js","./client.client-profile-index.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-follow-ups.js","./client.client-drafts.js","./client.client-streams.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-profile.js","./client.client-profile-index.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 const require_ids = require('./client.shared-ids.js');
 const require_model = require('./client.workspace-reader-src-model.js');
 const require_reader = require('./client.workspace-reader-src-search.js');
 const require_addresses = require('./client.shared-teacher.js');
+const require_entries = require('./client.client-follow-ups.js');
 const require_drafts = require('./client.client-drafts.js');
-const require_model$1 = require('./client.client-model.js');
 const require_streams = require('./client.client-streams.js');
 const require_icons = require('./client.client-ui-icons.js');
-const require_controls = require('./client.client-ui-controls.module.css.js');
+const require_buttons = require('./client.client-ui-buttons.module.css.js');
 const require_profile = require('./client.shared-profile.js');
 const require_profile$1 = require('./client.client-profile-index.js');
 let zod = require("zod");
@@ -2273,6 +2122,14 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 		notify(t("notice.actionFailed", { message: require_streams.failureText(error) }));
 	};
 	const workspace = createWorkspaces(ctx);
+	const handoffs = /* @__PURE__ */ new Map();
+	const enqueue = (sourceId, action) => {
+		const pending = (handoffs.get(sourceId) ?? Promise.resolve()).then(action).catch(failed);
+		handoffs.set(sourceId, pending);
+		return pending.finally(() => {
+			if (handoffs.get(sourceId) === pending) handoffs.delete(sourceId);
+		});
+	};
 	const rowOf = (sourceId, topicId) => catalog.get(sourceId).getSnapshot().topics.topics.find((row) => row.topicId === topicId);
 	const observeDraft = (sourceId, topicId, marker, edited) => {
 		const row = rowOf(sourceId, topicId);
@@ -2297,7 +2154,8 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 		}
 	};
 	const draft = async (request) => {
-		const quoted = request.quote.trim() !== "";
+		const quote = request.quote;
+		const quoted = quote.trim() !== "";
 		const prompt = request.prompt?.trim() ?? "";
 		if (!quoted && prompt === "") return {
 			ok: false,
@@ -2309,7 +2167,7 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 			reason: "unavailable"
 		};
 		const input = ctx.conversation.input.for(binding.ctx);
-		if (quoted && !input.insertQuote(request.quote, request.summary)) return {
+		if (quoted && !input.insertQuote(quote, request.summary)) return {
 			ok: false,
 			reason: "refused"
 		};
@@ -2326,20 +2184,20 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 	};
 	const prepare = async (input) => {
 		try {
-			const reuse = input.target === "new" ? require_drafts.reusableTopic(catalog.get(input.sourceId).getSnapshot().topics.topics, drafts.state.getSnapshot()) : void 0;
-			let target = input.target;
+			const reuse = input.target === "new" && input.evidence === void 0 ? require_drafts.reusableTopic(catalog.get(input.sourceId).getSnapshot().topics.topics, drafts.state.getSnapshot()) : void 0;
+			let blankCandidate;
 			if (reuse !== void 0) {
 				const binding = await bindTopic(input.sourceId, reuse);
 				if (binding === void 0) return void 0;
 				const marker = require_drafts.draftMarker(ctx.conversation.input.for(binding.ctx).state.getSnapshot());
 				const row = rowOf(input.sourceId, reuse);
 				if (marker !== null) observeDraft(input.sourceId, reuse, marker);
-				else if (row && require_drafts.reusableTopic([row], drafts.state.getSnapshot()) === reuse) target = { topicId: reuse };
+				else if (row && require_drafts.reusableTopic([row], drafts.state.getSnapshot()) === reuse) blankCandidate = reuse;
 			}
-			const result = await ctx.remote.citeciter.prepare({
+			const result = await ctx.remote.citeciter.prepare(blankCandidate ? {
 				...input,
-				target
-			});
+				blankCandidate
+			} : input);
 			if (result.ok) return result.value;
 			notify(t("notice.prepareFailed", { message: result.error.message }));
 		} catch (error) {
@@ -2400,57 +2258,65 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 		},
 		draft,
 		async ask(request) {
-			const route = require_model$1.askRoute(request.origin, request.fresh === true);
+			const text = require_entries.withoutFollowUps(request.text);
+			if (!text.trim()) return notify(t("notice.noReply"));
+			const route = require_entries.askRoute(request.origin, request.fresh === true || !request.origin.topic && config.askTarget?.get() === "new");
 			if (route === void 0) {
 				notify(t("notice.noSource"));
 				return;
 			}
-			const prepared = await prepare({
-				sourceId: route.sourceId,
-				target: route.target,
-				evidence: {
-					kind: "chat",
-					text: request.text,
-					...request.messageId === void 0 ? {} : { messageId: request.messageId }
+			return enqueue(route.sourceId, async () => {
+				const prepared = await prepare({
+					sourceId: route.sourceId,
+					target: route.target,
+					evidence: {
+						kind: "chat",
+						text,
+						...request.messageId === void 0 ? {} : { messageId: request.messageId }
+					}
+				});
+				if (prepared === void 0) return;
+				const { topicId } = prepared;
+				const preset = request.preset;
+				if (preset?.delivery === "send") {
+					workspace.show(route.sourceId, topicId);
+					try {
+						const result = await ctx.remote.citeciter.deliver({
+							topicId,
+							preset: preset.id,
+							text
+						});
+						if (!result.ok) failed(result.error);
+						else if (!result.value.accepted) notify(t("notice.deliverRefused"));
+					} catch (error) {
+						failed(error);
+					}
+					return;
 				}
+				const outcome = await draft({
+					sourceId: route.sourceId,
+					topicId,
+					quote: prepared.draft?.quote ?? text,
+					prompt: preset?.prompt
+				});
+				if (!outcome.ok) notify(t(outcome.reason === "refused" ? "notice.refused" : "notice.unavailable"));
 			});
-			if (prepared === void 0) return;
-			const { topicId } = prepared;
-			const preset = request.preset;
-			if (preset?.delivery === "send") {
-				workspace.show(route.sourceId, topicId);
-				try {
-					const result = await ctx.remote.citeciter.deliver({
-						topicId,
-						preset: preset.id,
-						text: request.text
-					});
-					if (!result.ok) failed(result.error);
-					else if (!result.value.accepted) notify(t("notice.deliverRefused"));
-				} catch (error) {
-					failed(error);
-				}
-				return;
-			}
-			const outcome = await draft({
-				sourceId: route.sourceId,
-				topicId,
-				quote: prepared.draft?.quote ?? request.text,
-				prompt: preset?.prompt
-			});
-			if (!outcome.ok) notify(t(outcome.reason === "refused" ? "notice.refused" : "notice.unavailable"));
 		},
 		async openActive(sourceId, fresh) {
-			const prepared = await prepare({
-				sourceId,
-				target: fresh ? "new" : "active"
+			return enqueue(sourceId, async () => {
+				const prepared = await prepare({
+					sourceId,
+					target: fresh || config.askTarget?.get() === "new" ? "new" : "active"
+				});
+				if (prepared === void 0) return;
+				const binding = await bindTopic(sourceId, prepared.topicId);
+				if (binding === void 0) notify(t("notice.unavailable"));
+				else ctx.conversation.input.for(binding.ctx).focus();
 			});
-			if (prepared === void 0) return;
-			const binding = await bindTopic(sourceId, prepared.topicId);
-			if (binding === void 0) notify(t("notice.unavailable"));
-			else ctx.conversation.input.for(binding.ctx).focus();
 		},
 		async sendBack(topicId, text) {
+			const clean = require_entries.withoutFollowUps(text);
+			if (!clean.trim()) return notify(t("notice.noReply"));
 			const session = ctx.sessions.list.getSnapshot().byId[topicId];
 			const sourceId = session?.parentId;
 			if (sourceId === void 0) {
@@ -2468,7 +2334,7 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 			}
 			const input = ctx.conversation.input.for(binding.ctx);
 			const title = rowOf(sourceId, topicId)?.title.trim() || session?.title?.trim() || t("topic.untitled");
-			const ok = input.insertQuote(require_model$1.attributedQuote(title, text, /* @__PURE__ */ new Date()));
+			const ok = input.insertQuote(require_entries.attributedQuote(title, clean, /* @__PURE__ */ new Date()));
 			if (held !== void 0) {
 				if (ok) releaseWhenShared(ctx, held);
 				else held.release();
@@ -2552,8 +2418,19 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 			return true;
 		},
 		presets() {
-			return require_model$1.readPresets(config.presets?.get()) ?? defaults();
+			return require_entries.readPresets(config.presets?.get()) ?? defaults();
 		}
+	};
+}
+
+//#endregion
+//#region src/client/settings/edit-queue.ts
+function editQueue(read, write) {
+	let pending = Promise.resolve();
+	return (change) => {
+		const result = pending.then(() => write(change(read())));
+		pending = result.then(() => void 0, () => void 0);
+		return result;
 	};
 }
 
@@ -2572,13 +2449,13 @@ const workspaceStore = (0, _deepseek_ai_dsh_client_store.defineStore)({
 });
 let preparing;
 let ready;
-const load = () => preparing ??= require.async("./client.home-tab.js", { deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-drafts.js","./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.shared-profile.js","./client.client-profile-index.js","./client.client-topic-icons.js"] }).then((module) => ready = module);
+const load = () => preparing ??= require.async("./client.home-tab.js", { deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-drafts.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-profile.js","./client.client-profile-index.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"] }).then((module) => ready = module);
 function preloadWorkspace() {
 	if (preparing === void 0) load().catch(() => {
 		preparing = void 0;
 	});
 }
-const Page$1 = (0, react.lazy)(() => load().then((module) => ({ default: module.HomeTab })));
+const Page = (0, react.lazy)(() => load().then((module) => ({ default: module.HomeTab })));
 const Separate = (0, react.lazy)(() => load().then((module) => ({ default: module.TopicTab })));
 const TopicDialogBody = (0, react.lazy)(() => load().then((module) => ({ default: module.TopicDialogBody })));
 const loading = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
@@ -2588,7 +2465,7 @@ const loading = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 function HomeTab(props) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
 		fallback: loading,
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Page$1, { ...props })
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Page, { ...props })
 	});
 }
 function TopicTab(props) {
@@ -2599,6 +2476,9 @@ function TopicTab(props) {
 }
 function TopicConversation(props) {
 	return ready === void 0 ? loading : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ready.TopicConversation, { ...props });
+}
+function FollowUps(props) {
+	return ready === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: props.children }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ready.FollowUps, { ...props });
 }
 function HomeTitle() {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
@@ -2633,7 +2513,7 @@ const MAX_QUOTE = 2e4;
 function useSessionFacts(props) {
 	const { sessionId, useSession, useSessions } = props;
 	const subagent = useSession((session) => session.subagent !== null);
-	const topic = useSessions((state) => require_model$1.isTopicSession(state.byId[sessionId]));
+	const topic = useSessions((state) => require_entries.isTopicSession(state.byId[sessionId]));
 	const side = useSessions((state) => state.byId[sessionId]?.origin === "side");
 	const parentId = useSessions((state) => state.byId[sessionId]?.parentId);
 	return {
@@ -2649,7 +2529,8 @@ function AskAction(props) {
 	const { readText, clearSelection, dismiss, ask, openAskMenu, t } = props;
 	const facts = useSessionFacts(props);
 	const opener = (0, react.useId)();
-	if (!facts.visible) return null;
+	const enabled = props.useEntries((value) => require_entries.entryEnabled(value, "selection"));
+	if (!facts.visible || !enabled) return null;
 	const read = () => {
 		const text = readText();
 		if (text === null || text.trim() === "") {
@@ -2705,7 +2586,7 @@ function AskAction(props) {
 }
 function SendBackSelection(props) {
 	const { readText, clearSelection, dismiss, sendBack, sessionId, useSessions, t } = props;
-	if (!useSessions((state) => require_model$1.isTopicSession(state.byId[sessionId]))) return null;
+	if (!useSessions((state) => require_entries.isTopicSession(state.byId[sessionId]))) return null;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 		type: "button",
 		className: actions_module_css_default.pillAction,
@@ -2784,13 +2665,14 @@ function ReplyAction(props) {
 	const facts = useSessionFacts(props);
 	const nodes = useChat((snapshot) => snapshot.nodes);
 	const portal = useDocumentPortal();
+	const enabled = props.useEntries((value) => require_entries.entryEnabled(value, "reply"));
 	if (!facts.visible) return null;
 	const text = () => {
-		const found = require_model$1.replyText(nodes.values(), messageId);
+		const found = require_entries.replyText(nodes.values(), messageId);
 		if (found === void 0) notify(t("notice.noReply"));
 		return found?.slice(0, MAX_QUOTE);
 	};
-	if (facts.origin.topic) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+	if (facts.origin.topic) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 		look: "message",
 		label: t("sendBack.action"),
 		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.SendBackIcon, {}),
@@ -2806,7 +2688,7 @@ function ReplyAction(props) {
 		messageId,
 		registerAnchor: props.registerAnchor,
 		t,
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+		children: enabled && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 			look: "message",
 			label: t("explain.action"),
 			icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.ExplainIcon, {}),
@@ -2826,12 +2708,13 @@ function ReplyAction(props) {
 		})
 	});
 }
-function HeaderButton({ sessionId, useSession, useSessions, useDocumentPortal, openHome, t }) {
+function HeaderButton({ sessionId, useSession, useSessions, useEntries, useDocumentPortal, openHome, t }) {
 	const subagent = useSession((session) => session.subagent !== null);
-	const topic = useSessions((state) => require_model$1.isTopicSession(state.byId[sessionId]));
+	const topic = useSessions((state) => require_entries.isTopicSession(state.byId[sessionId]));
 	const portal = useDocumentPortal();
-	if (subagent || topic) return null;
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+	const enabled = useEntries((value) => require_entries.entryEnabled(value, "header"));
+	if (subagent || topic || !enabled) return null;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 		label: t("header.open"),
 		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.CiterIcon, {}),
 		portal,
@@ -2842,10 +2725,10 @@ function HeaderButton({ sessionId, useSession, useSessions, useDocumentPortal, o
 		}
 	});
 }
-function ReadAction({ absolutePath, sessionId, useDocumentPortal, canRead, openWorkspace, t }) {
+function ReadAction({ absolutePath, sessionId, useDocumentPortal, useEntries, canRead, openWorkspace, t }) {
 	const portal = useDocumentPortal();
-	if (!canRead(absolutePath)) return null;
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.IconButton, {
+	if (!useEntries((value) => require_entries.entryEnabled(value, "file")) || !canRead(absolutePath)) return null;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 		label: t("reader.open"),
 		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.BookIcon, {}),
 		portal,
@@ -2875,7 +2758,7 @@ function sourceLinks(ctx, t) {
 			};
 			if (ctx.sidebarRight.mounted.getSnapshot() !== sourceId || binding === void 0) return unavailable();
 			const find = () => {
-				const id = quote.messageId ?? (quote.seq === void 0 ? void 0 : require_model$1.messageAt(nodes.values(), quote.seq));
+				const id = quote.messageId ?? (quote.seq === void 0 ? void 0 : require_entries.messageAt(nodes.values(), quote.seq));
 				return id === void 0 ? void 0 : anchors.get(key(sourceId, id));
 			};
 			if (find() === void 0 && quote.seq !== void 0) try {
@@ -3053,7 +2936,7 @@ const profileZh = {
 //#endregion
 //#region src/client/i18n.ts
 const LOCALE_NAMESPACE = "citeciter";
-const en$2 = {
+const en$1 = {
 	"home.title": "Citer",
 	"home.guide": "Topics of this conversation",
 	"home.loading": "Loading Topics…",
@@ -3065,6 +2948,10 @@ const en$2 = {
 	"home.emptyArchived": "No archived Topics.",
 	"home.failed": "Topics could not be loaded: {message}",
 	"home.active": "Topics",
+	"home.totalTokens": "All Topics · {count} tokens",
+	"home.knownTokens": "Known usage · {count} tokens (some Topics have no count yet)",
+	"topic.context": "Context statistics",
+	"topic.chat": "Back to chat",
 	"home.archivedTab": "Archived",
 	"home.new": "New Topic",
 	"home.library": "Library",
@@ -3119,6 +3006,7 @@ const en$2 = {
 	"sendBack.button": "Send to main",
 	"header.open": "Citer",
 	"reader.open": "Read with Citer",
+	"reader.title": "Reader",
 	"panel.title": "Citer Topics",
 	"shortcut.open": "Open Citer",
 	"shortcut.ask": "Ask Citer in the active Topic",
@@ -3148,10 +3036,63 @@ const en$2 = {
 	"dialog.deleteConfirm": "Delete",
 	"settings.title": "Citer",
 	"settings.topics": "Topics",
+	"settings.teaching": "Teaching",
+	"settings.changeStyle": "Change this anytime in Settings → Citer → Teaching.",
+	"settings.questions": "How often to ask me questions",
+	"settings.focus": "Use teaching style",
+	"settings.often": "Often",
+	"settings.few": "Rarely",
+	"settings.none": "Never",
+	"settings.lectureLength": "Lecture length",
+	"settings.lengthHint": "Longer lectures use more tokens.",
+	"settings.normal": "Standard",
+	"settings.short": "Short",
+	"settings.long": "Long",
+	"settings.askTarget": "Where to ask",
+	"settings.targetHint": "For Ask Citer and Explain in the main conversation.",
+	"settings.recent": "Latest Topic",
+	"settings.new": "New Topic",
+	"settings.placement": "Open the blackboard",
+	"settings.placementHint": "Uses a floating window when the sidebar is too narrow.",
+	"settings.auto": "Beside the Topic",
+	"settings.float": "Floating window",
+	"settings.entries": "Entry points",
+	"settings.wait": "Wait for me",
+	"settings.answersOne": "1 answer",
+	"settings.answersCount": "{count} answers",
+	"settings.graceHint": "Use 0 to release memory immediately. Keeping a Topic loaded makes it faster to reopen but uses more memory.",
+	"settings.entryTitle": "Show Citer in",
+	"settings.selection": "Text selection menu",
+	"settings.reply": "Explain under replies",
+	"settings.header": "Conversation header",
+	"settings.panel": "Topic list in the session panel",
+	"settings.file": "Read with Citer in file actions",
+	"settings.shortcutHint": "To change keyboard shortcuts, open Settings → Keyboard shortcuts and search for Citer.",
+	"settings.profile": "Profile",
+	"settings.profileUpdates": "Allow Citer to update my learning notes",
+	"settings.profileUpdatesHint": "Turning this off keeps your existing notes. You can still edit them yourself.",
+	"settings.more": "More",
+	"settings.inheritModel": "Use the main conversation’s model",
+	"settings.missingModel": "This model is unavailable. Your selection is saved until you choose another.",
+	"settings.invalidSeconds": "Enter zero or a positive number of seconds (up to 2,147,483.647).",
+	"settings.invalidName": "Enter a name with 1–40 characters.",
+	"settings.invalidPrompt": "Enter up to 2,000 characters.",
+	"settings.noCatalog": "Could not load the list of models.",
+	"starter.project": "What does this project do?",
+	"starter.concept": "Teach a concept on the blackboard",
+	"starter.library": "Open a PDF or notes",
+	"starter.projectDraft": "What does this project do? Explain its main parts and where to start reading.",
+	"starter.conceptDraft": "Use the blackboard to explain this concept: ",
 	"settings.model": "Default model",
-	"settings.modelHint": "As provider/model, such as deepseek-official/deepseek-flash. Empty uses the model selected in the main conversation.",
+	"settings.modelHint": "Applies to new Topics only.",
 	"settings.readOnly": "Start new Topics read-only",
 	"settings.readOnlyHint": "Each Topic’s composer can still change its permission.",
+	"settings.followUps": "Suggested follow-ups",
+	"settings.followUpsHint": "Starting with your next message, Citer can suggest questions. Clicking one fills the draft without sending it.",
+	"settings.workspaceChanges": "Codebase changes",
+	"settings.workspaceChangesHint": "When you send a message, include the files changed since the last turn or their diffs. The model provider receives this information.",
+	"settings.files": "Files",
+	"settings.diffs": "Diffs",
 	"settings.presets": "Selection actions",
 	"settings.presetsHint": "Listed under Ask Citer. Draft only fills the Topic’s composer; Send asks the model at once.",
 	"settings.presetLabel": "Name",
@@ -3192,7 +3133,7 @@ const en$2 = {
 	...profileEn,
 	...migrationEn
 };
-const zh$2 = {
+const zh$1 = {
 	"home.title": "Citer",
 	"home.guide": "当前对话的 Topic",
 	"home.loading": "正在加载 Topic…",
@@ -3204,6 +3145,10 @@ const zh$2 = {
 	"home.emptyArchived": "没有已归档的 Topic。",
 	"home.failed": "无法加载 Topic：{message}",
 	"home.active": "Topic",
+	"home.totalTokens": "本对话全部 Topic · {count} token",
+	"home.knownTokens": "已统计 {count} token，部分 Topic 暂无用量",
+	"topic.context": "上下文统计",
+	"topic.chat": "返回对话",
 	"home.archivedTab": "已归档",
 	"home.new": "新 Topic",
 	"home.library": "文库",
@@ -3258,6 +3203,7 @@ const zh$2 = {
 	"sendBack.button": "回传主对话",
 	"header.open": "Citer",
 	"reader.open": "用 Citer 阅读",
+	"reader.title": "阅读器",
 	"panel.title": "Citer Topic",
 	"shortcut.open": "打开 Citer",
 	"shortcut.ask": "在当前 Topic 中问 Citer",
@@ -3287,10 +3233,63 @@ const zh$2 = {
 	"dialog.deleteConfirm": "删除",
 	"settings.title": "Citer",
 	"settings.topics": "Topic",
+	"settings.teaching": "讲解",
+	"settings.changeStyle": "以后可以在「设置 → Citer → 讲解」中修改。",
+	"settings.questions": "提问频率",
+	"settings.focus": "跟随讲解方式",
+	"settings.often": "经常",
+	"settings.few": "偶尔",
+	"settings.none": "不提问",
+	"settings.lectureLength": "讲解篇幅",
+	"settings.lengthHint": "讲得越详细，消耗的 token 越多。",
+	"settings.normal": "适中",
+	"settings.short": "简短",
+	"settings.long": "详细",
+	"settings.askTarget": "提问去向",
+	"settings.targetHint": "适用于主对话中的“问 Citer”和“讲解”。",
+	"settings.recent": "最近的 Topic",
+	"settings.new": "新 Topic",
+	"settings.placement": "黑板打开方式",
+	"settings.placementHint": "侧栏太窄时改用悬浮窗。",
+	"settings.auto": "并排",
+	"settings.float": "悬浮窗",
+	"settings.entries": "入口",
+	"settings.wait": "一直等我",
+	"settings.answersOne": "1 个回答",
+	"settings.answersCount": "{count} 个回答",
+	"settings.graceHint": "0 表示关闭后立即释放。留一段时间，再次打开会更快，但多占内存。",
+	"settings.entryTitle": "显示 Citer 入口",
+	"settings.selection": "选中文字后的“问 Citer”",
+	"settings.reply": "回答下方的“讲解”",
+	"settings.header": "会话标题栏按钮",
+	"settings.panel": "会话面板中的 Topic 列表",
+	"settings.file": "文件操作中的“用 Citer 阅读”",
+	"settings.shortcutHint": "要修改快捷键，请在「设置 → 快捷键」中搜索 Citer。",
+	"settings.profile": "档案",
+	"settings.profileUpdates": "允许 Citer 更新学习笔记",
+	"settings.profileUpdatesHint": "关闭后保留已有笔记，你仍可以自己编辑。",
+	"settings.more": "更多",
+	"settings.inheritModel": "跟随主对话的模型",
+	"settings.missingModel": "这个模型暂时不可用。选择其他模型前，会保留当前设置。",
+	"settings.invalidSeconds": "请输入 0 或更大的秒数（最多 2,147,483.647）。",
+	"settings.invalidName": "请输入 1 至 40 个字符的名称。",
+	"settings.invalidPrompt": "提示词不能超过 2,000 个字符。",
+	"settings.noCatalog": "无法加载模型列表。",
+	"starter.project": "讲讲这个项目是做什么的",
+	"starter.concept": "用黑板讲一个概念",
+	"starter.library": "打开一份 PDF 或笔记",
+	"starter.projectDraft": "请介绍这个项目的用途、主要组成部分，以及从哪里开始阅读。",
+	"starter.conceptDraft": "请用黑板讲解这个概念：",
 	"settings.model": "默认模型",
-	"settings.modelHint": "格式为 provider/model，例如 deepseek-official/deepseek-flash。留空时使用主对话中选中的模型。",
+	"settings.modelHint": "仅影响之后新建的 Topic。",
 	"settings.readOnly": "新 Topic 默认只读",
 	"settings.readOnlyHint": "每个 Topic 仍可在输入框中切换权限。",
+	"settings.followUps": "建议追问",
+	"settings.followUpsHint": "从下一条消息起，Citer 可以在回答末尾建议追问。点击问题只填入草稿，不发送。",
+	"settings.workspaceChanges": "代码库感知",
+	"settings.workspaceChangesHint": "发送消息时，将自上一轮以来变动的文件清单或逐行改动发给模型服务商。",
+	"settings.files": "文件清单",
+	"settings.diffs": "逐行改动",
 	"settings.presets": "选区动作",
 	"settings.presetsHint": "显示在“问 Citer”菜单中。“草稿”只填入 Topic 输入框；“发送”会立即询问模型。",
 	"settings.presetLabel": "名称",
@@ -3332,8 +3331,8 @@ const zh$2 = {
 	...migrationZh
 };
 const DICTIONARIES = {
-	en: en$2,
-	zh: zh$2
+	en: en$1,
+	zh: zh$1
 };
 
 //#endregion
@@ -3457,18 +3456,26 @@ function registerMenus(ctx, deps) {
 				controller.openSeparate(topic.sourceId, topic.topicId);
 			}
 		}],
-		...topic.surface === "workspace" || topic.surface === "separate" ? [{
-			id: "citeciter.library",
-			label: t("home.library"),
-			separatorBefore: true,
-			run: () => {
-				reader.openLibrary(topic.sourceId);
+		...topic.surface === "workspace" || topic.surface === "separate" ? [
+			...topic.toggleContext ? [{
+				id: "citeciter.context",
+				label: t(topic.context ? "topic.chat" : "topic.context"),
+				run: topic.toggleContext
+			}] : [],
+			{
+				id: "citeciter.library",
+				label: t("home.library"),
+				separatorBefore: true,
+				run: () => {
+					reader.openLibrary(topic.sourceId);
+				}
+			},
+			{
+				id: "citeciter.profile",
+				label: t("profile.title"),
+				run: deps.openProfile
 			}
-		}, {
-			id: "citeciter.profile",
-			label: t("profile.title"),
-			run: deps.openProfile
-		}] : [],
+		] : [],
 		{
 			id: "citeciter.delete",
 			label: t("menu.delete"),
@@ -3486,7 +3493,8 @@ function registerMenus(ctx, deps) {
 		id: "citeciter.ask",
 		target: "citeciterAsk",
 		order: 0,
-		resolve: (request) => [...controller.presets().map((preset) => ({
+		observe: () => [deps.entries],
+		resolve: (request) => !require_entries.entryEnabled(deps.entries.getSnapshot(), "selection") ? [] : [...controller.presets().map((preset) => ({
 			id: `citeciter.preset.${preset.id}`,
 			label: preset.label,
 			run: () => {
@@ -3546,7 +3554,8 @@ function registerMenus(ctx, deps) {
 		id: "citeciter.read",
 		target: "file",
 		order: 60,
-		resolve: ({ sessionId, path }) => reader.canRead(path) ? [{
+		observe: () => [deps.entries],
+		resolve: ({ sessionId, path }) => require_entries.entryEnabled(deps.entries.getSnapshot(), "file") && reader.canRead(path) ? [{
 			id: "citeciter.read",
 			label: t("reader.open"),
 			run: () => {
@@ -3558,7 +3567,8 @@ function registerMenus(ctx, deps) {
 		id: "citeciter.header",
 		target: "sessionHeader",
 		order: 60,
-		resolve: ({ sessionId }) => [{
+		observe: () => [deps.entries],
+		resolve: ({ sessionId }) => !require_entries.entryEnabled(deps.entries.getSnapshot(), "header") ? [] : [{
 			id: "citeciter.open",
 			label: t("shortcut.open"),
 			run: () => {
@@ -3640,9 +3650,9 @@ var Conversion = class {
 
 //#endregion
 //#region src/client/migration/index.tsx
-const Card = (0, react.lazy)(() => require.async("./client.views.js", { deps: ["./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] }).then((module) => ({ default: module.Card })));
-const Report = (0, react.lazy)(() => require.async("./client.views.js", { deps: ["./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] }).then((module) => ({ default: module.Report })));
-const Notice = (0, react.lazy)(() => require.async("./client.views.js", { deps: ["./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] }).then((module) => ({ default: module.Notice })));
+const Card = (0, react.lazy)(() => require.async("./client.views.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] }).then((module) => ({ default: module.Card })));
+const Report = (0, react.lazy)(() => require.async("./client.views.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] }).then((module) => ({ default: module.Report })));
+const Notice = (0, react.lazy)(() => require.async("./client.views.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] }).then((module) => ({ default: module.Notice })));
 function registerMigration(ctx, host, reader) {
 	const t = ctx.locale.bind(LOCALE_NAMESPACE);
 	const service = ctx.remote.citeciter;
@@ -3703,233 +3713,11 @@ function registerMigration(ctx, host, reader) {
 }
 
 //#endregion
-//#region src/client/reader/locale.ts
-const en$1 = {
-	library: "Library",
-	title: "Reader",
-	importFile: "Import",
-	remove: "Delete",
-	cancel: "Cancel",
-	confirm: "Delete this copy? Topic citations will remain.",
-	empty: "Import a PDF, Markdown document or text file to get started.",
-	disclosure: "Importing saves a copy in the Citer library. The original stays unchanged.",
-	text: "Plain text",
-	loading: "Opening…",
-	failed: "Could not open this document. It may have changed, been deleted or be unsupported.",
-	failedAction: "This action could not be completed. Check the source and try again.",
-	retry: "Retry",
-	transient: "Workspace preview. Asking, quoting or highlighting saves this version to the library.",
-	save: "Save copy",
-	outline: "Contents",
-	find: "Find",
-	notes: "Annotations",
-	back: "Back",
-	next: "More results",
-	none: "No matches",
-	page: "Page or label",
-	line: "Block",
-	go: "Go",
-	fit: "Fit width",
-	rotate: "Rotate clockwise",
-	area: "Select area",
-	clear: "Dismiss",
-	zoomIn: "Zoom in",
-	zoomOut: "Zoom out",
-	ask: "Ask Citer",
-	quote: "Quote",
-	highlight: "Highlight",
-	note: "Note",
-	current: "Recent Topic",
-	fresh: "New Topic",
-	excerpt: "Quote: send only the selected text",
-	access: "Ask Citer: the model can read {where}",
-	areaExcerpt: "Quote: send only the selected area",
-	pageNumber: "Page {n}",
-	blockNumber: "Paragraph {n}",
-	lineNumber: "Line {n}",
-	pageCount: "{n} pages",
-	onePage: "1 page",
-	scan: "{n} pages have no text. They may be scans. Select an area to ask about it.",
-	oneScan: "1 page has no text. It may be a scan. Select an area to ask about it.",
-	readNow: "Read just now",
-	readMinutes: "Read {n} min ago",
-	readHours: "Read {n} h ago",
-	readDays: "Read {n} d ago",
-	more: "More tools",
-	to: "Send draft to",
-	actual: "Actual size",
-	previous: "Previous location",
-	noNotes: "Select text or an area to add a highlight or note.",
-	noOutline: "This document has no contents list.",
-	opening: "Opening document…",
-	indexing: "Indexing",
-	searchBooks: "Search titles",
-	searchText: "Search this document",
-	emptyTitle: "Your library is empty",
-	errorTitle: "Document unavailable",
-	uploading: "Importing",
-	addNote: "Add note",
-	saveNote: "Save note",
-	regionHint: "Drag on a page to select an area.",
-	region: "Selected region",
-	noText: "No usable text layer. Select an area instead.",
-	unavailable: "Source unavailable",
-	issue: "Could not insert a draft. Check the Topic before trying again.",
-	close: "Close"
-};
-const zh$1 = {
-	library: "文库",
-	title: "阅读器",
-	importFile: "导入",
-	remove: "删除",
-	cancel: "取消",
-	confirm: "删除这份文档？Topic 中的引用会保留。",
-	empty: "导入 PDF、Markdown 或纯文本文件，开始阅读。",
-	disclosure: "导入时会复制一份到 Citer 文库，原文件不变。",
-	text: "纯文本",
-	loading: "正在打开…",
-	failed: "无法打开文档。文档可能已变更、被删除，或格式不受支持。",
-	failedAction: "操作未完成，请检查来源后重试。",
-	retry: "重试",
-	transient: "工作区预览。提问、引用或高亮时会把当前版本保存到文档库。",
-	save: "保存副本",
-	outline: "目录",
-	find: "查找",
-	notes: "批注",
-	back: "返回",
-	next: "更多结果",
-	none: "未找到匹配内容",
-	page: "页码或标签",
-	line: "段落",
-	go: "跳转",
-	fit: "适合宽度",
-	rotate: "顺时针旋转",
-	area: "框选",
-	clear: "取消选择",
-	zoomIn: "放大",
-	zoomOut: "缩小",
-	ask: "问 Citer",
-	quote: "引用",
-	highlight: "高亮",
-	note: "笔记",
-	current: "最近的 Topic",
-	fresh: "新 Topic",
-	excerpt: "引用：只发送选中的文字",
-	access: "问 Citer：模型可以读{where}",
-	areaExcerpt: "引用：只发送框选区域",
-	pageNumber: "第 {n} 页",
-	blockNumber: "第 {n} 段",
-	lineNumber: "第 {n} 行",
-	pageCount: "{n} 页",
-	onePage: "1 页",
-	scan: "{n} 页没有文字，可能是扫描页，可用框选提问。",
-	oneScan: "1 页没有文字，可能是扫描页，可用框选提问。",
-	readNow: "刚刚读过",
-	readMinutes: "{n} 分钟前读过",
-	readHours: "{n} 小时前读过",
-	readDays: "{n} 天前读过",
-	more: "更多工具",
-	to: "草稿发送到",
-	actual: "实际大小",
-	previous: "返回上次位置",
-	noNotes: "选中文字或框选区域，即可高亮或添加笔记。",
-	noOutline: "这份文档没有目录。",
-	opening: "正在打开文档…",
-	indexing: "正在建立索引",
-	searchBooks: "搜索文档标题",
-	searchText: "在文档中查找",
-	emptyTitle: "文库还是空的",
-	errorTitle: "无法打开文档",
-	uploading: "正在导入",
-	addNote: "添加笔记",
-	saveNote: "保存笔记",
-	regionHint: "在页面上拖动以框选区域。",
-	region: "框选区域",
-	noText: "没有可用文字，请尝试框选。",
-	unavailable: "原文不可用",
-	issue: "草稿未能插入，请先核对 Topic 再重试。",
-	close: "关闭"
-};
-const dictionaries$1 = {
-	en: en$1,
-	zh: zh$1
-};
-
-//#endregion
-//#region src/client/reader/client.ts
-async function value(pending) {
-	const result = await pending;
-	if (!result.ok) throw result.error;
-	return result.value;
-}
-function makeClient(ctx, host) {
-	const service = ctx.remote.citeciter;
-	function call(method, input, signal) {
-		const invoke = service[method];
-		return value(invoke.call(service, input, signal));
-	}
-	async function follow(method, input, signal, frame) {
-		signal.throwIfAborted();
-		const stream = ctx.remote.$stream({
-			name: `citeciter ${method}`,
-			open: (signal) => {
-				return service[method].call(service, input, signal);
-			},
-			ended: () => require_streams.carrierLost("Reader stream ended")
-		});
-		const close = () => {
-			stream.dispose();
-		};
-		signal.addEventListener("abort", close, { once: true });
-		try {
-			for await (const item of stream) {
-				if (signal.aborted) break;
-				if (item.value.type === "baseline" || item.value.type === "ready") item.accept();
-				frame(item.value);
-			}
-		} finally {
-			signal.removeEventListener("abort", close);
-			await stream.dispose();
-		}
-	}
-	async function draft(sourceId, validated, intent, fresh, signal, location) {
-		const prepared = await value(service.prepare({
-			sourceId,
-			target: fresh ? "new" : "active",
-			title: validated.title,
-			evidence: {
-				kind: "document",
-				selectionId: validated.selectionId,
-				intent
-			}
-		}, signal));
-		if (!prepared.draft) throw new Error("Missing document draft");
-		const { quote } = prepared.draft;
-		if (!(await host.draft({
-			sourceId,
-			topicId: prepared.topicId,
-			quote,
-			summary: {
-				title: validated.title,
-				label: `${validated.title} · ${location}`,
-				body: validated.excerpt || location
-			}
-		})).ok) throw new Error("Draft unavailable");
-	}
-	return {
-		call,
-		follow,
-		draft
-	};
-}
-
-//#endregion
 //#region src/client/reader/index.tsx
 const prefix = `dsh-resource://${require_addresses.RESOURCE_PROTOCOL}/doc/`;
 const id = "@kirkchinese/dsh-citeciter/reader";
-const Page = (0, react.lazy)(() => require.async("./client.page.js", { deps: ["./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"] }).then((n) => n.page_exports));
 function readerTitleKey(address) {
-	return address === prefix + "library" ? "library" : "title";
+	return address === prefix + "library" ? "home.library" : "reader.title";
 }
 function ReaderTitle({ useTabInfo, t, subscribeTitle, getTitle }) {
 	const { tab } = useTabInfo();
@@ -3946,9 +3734,7 @@ function ReaderTitle({ useTabInfo, t, subscribeTitle, getTitle }) {
 	});
 }
 function registerReader(ctx, host) {
-	ctx.effect(() => ctx.locale.register("citeciterReader", dictionaries$1), "citeciter: reader dictionary");
-	const t = ctx.locale.bind("citeciterReader");
-	const client = makeClient(ctx, host);
+	const t = ctx.locale.bind(LOCALE_NAMESPACE);
 	const workspaces = /* @__PURE__ */ new Map();
 	const anchors = /* @__PURE__ */ new Map();
 	const names = /* @__PURE__ */ new Map();
@@ -4009,11 +3795,10 @@ function registerReader(ctx, host) {
 	ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({
 		name: "sidebar.right.pane.tab.title",
 		key: id,
-		locale: "citeciterReader",
+		locale: LOCALE_NAMESPACE,
 		inject: () => titles
 	}, ReaderTitle));
 	const injected = {
-		client,
 		entry,
 		isTopic: host.isTopicSession,
 		setTitle: titles.setTitle,
@@ -4038,93 +3823,64 @@ function registerReader(ctx, host) {
 			workspaces.delete(address);
 		}
 	};
+	let disposed = false;
+	ctx.effect(() => () => {
+		disposed = true;
+	}, "citeciter: reader lifetime");
+	const load = async () => {
+		const surface = await require.async("./client.surface.js", { deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-streams.js","./client.client-ui-buttons.module.css.js"] });
+		if (disposed) throw new Error("Reader was unloaded");
+		ctx.effect(() => ctx.locale.register("citeciterReader", surface.dictionaries), "citeciter: reader dictionary");
+		return {
+			surface,
+			client: surface.makeClient(ctx, host),
+			t: ctx.locale.bind("citeciterReader")
+		};
+	};
+	let loaded;
+	const reader = () => loaded ??= load();
+	const Tab = (0, react.lazy)(async () => {
+		const { surface, client, t } = await reader();
+		return { default: (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(surface.ReaderTab, {
+			...props,
+			client,
+			t
+		}) };
+	});
+	const Links = (0, react.lazy)(async () => {
+		const { surface, client, t } = await reader();
+		return { default: (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(surface.Citations, {
+			...props,
+			client,
+			t
+		}) };
+	});
+	function ReaderTab(props) {
+		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+			fallback: null,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Tab, { ...props })
+		});
+	}
+	function Citations(props) {
+		return props.useSessions((state) => props.isTopic(state.byId[props.sessionId])) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+			fallback: null,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Links, { ...props })
+		}) : null;
+	}
 	ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({
 		name: "sidebar.right.pane.tab",
 		key: id,
-		locale: "citeciterReader",
+		locale: LOCALE_NAMESPACE,
 		inject: () => injected
 	}, ReaderTab));
 	ctx.slots.inject("conversation.chat.assistant-actions", () => ctx.slots.register({
 		name: "conversation.chat.assistant-actions",
 		id: "citeciter.citations",
 		order: 32,
-		locale: "citeciterReader",
+		locale: LOCALE_NAMESPACE,
 		inject: () => injected
 	}, Citations));
 	return entry;
-}
-function ReaderTab({ useTabInfo, useDocumentPortal, sessionId, client, entry, route, destination, forget, setTitle, t }) {
-	const { tab } = useTabInfo();
-	const portal = useDocumentPortal();
-	const address = tab.contentId;
-	(0, react.useEffect)(() => {
-		const close = () => forget(address);
-		tab.signal.addEventListener("abort", close, { once: true });
-		return () => tab.signal.removeEventListener("abort", close);
-	}, [
-		address,
-		tab.signal,
-		forget
-	]);
-	if (!tab.visible) return null;
-	const isLibrary = address === prefix + "library";
-	const input = route(sessionId, address);
-	if (!isLibrary && !input) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-		role: "alert",
-		children: t("failed")
-	});
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
-		fallback: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("loading") }),
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Page, {
-			sourceId: sessionId,
-			client,
-			entry,
-			input,
-			portal,
-			title: (name) => setTitle(address, name),
-			destination: destination(address),
-			revision: tab.navigation.revision,
-			t
-		}, address)
-	});
-}
-function Citations({ sessionId, messageId, useSessions, isTopic, client, entry, t }) {
-	const topic = useSessions((state) => isTopic(state.byId[sessionId]));
-	const parent = useSessions((state) => state.byId[sessionId]?.parentId);
-	const [rows, setRows] = (0, react.useState)([]);
-	(0, react.useEffect)(() => {
-		if (!topic || !parent) return;
-		const controller = new AbortController();
-		client.call("readerCitations", {
-			topicId: sessionId,
-			messageId
-		}, controller.signal).then((result) => {
-			if (!controller.signal.aborted) setRows(result.citations);
-		}).catch((_unavailableTopic) => void 0);
-		return () => controller.abort();
-	}, [
-		client,
-		topic,
-		parent,
-		sessionId,
-		messageId
-	]);
-	if (!topic || !parent) return null;
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: rows.map(({ citationId, title, anchor }) => {
-		const part = anchor.parts[0];
-		const name = title.split(/[\\/]/u).at(-1) || title;
-		return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_controls.Button, {
-			size: "sm",
-			title: name,
-			"data-citer-citation": citationId,
-			onClick: () => entry.openDocument(parent, anchor.documentId, anchor.revision, anchor, name),
-			children: [
-				name.slice(0, 24),
-				" · ",
-				part.kind === "page" ? t("pageNumber", { n: part.page }) : t("lineNumber", { n: part.line ?? 1 })
-			]
-		}, citationId);
-	}) });
 }
 
 //#endregion
@@ -4156,8 +3912,38 @@ const captureJob = zod.z.strictObject({
 const speaker = zod.z.enum([
 	"here",
 	"elsewhere",
-	"available"
+	"available",
+	"browser"
 ]);
+const screenState = zod.z.enum([
+	"closed",
+	"opening",
+	"connected",
+	"disconnected",
+	"expired"
+]);
+const screenOptions = zod.z.strictObject({
+	language: zod.z.enum(["zh", "en"]),
+	captions: zod.z.boolean(),
+	speed: zod.z.number().min(.5).max(2),
+	motion: zod.z.enum(["full", "reduced"]),
+	countdown: zod.z.union([
+		zod.z.literal(0),
+		zod.z.literal(15),
+		zod.z.literal(30),
+		zod.z.literal(60)
+	]),
+	position: zod.z.strictObject({
+		scene: zod.z.string().max(40),
+		beat: zod.z.string().max(40),
+		fraction: zod.z.number().min(0).max(1),
+		resume: zod.z.enum([
+			"play",
+			"follow",
+			"question"
+		]).optional()
+	}).optional()
+});
 const lectureFrame = zod.z.discriminatedUnion("type", [
 	zod.z.strictObject({
 		type: zod.z.literal("baseline"),
@@ -4165,7 +3951,12 @@ const lectureFrame = zod.z.discriminatedUnion("type", [
 		legacy: zod.z.array(legacyCall).max(2e3),
 		live: zod.z.array(liveBeat).max(24),
 		writing: zod.z.boolean(),
-		speaker
+		speaker,
+		screen: screenState.optional()
+	}),
+	zod.z.strictObject({
+		type: zod.z.literal("screen"),
+		screen: screenState
 	}),
 	zod.z.strictObject({
 		type: zod.z.literal("speaker"),
@@ -4235,6 +4026,11 @@ const speechInfo = zod.z.discriminatedUnion("available", [zod.z.strictObject({
 })]);
 const BOARD_SCHEMAS = {
 	BoardTopicInput: zod.z.strictObject({ topicId: require_ids.sessionIdSchema }),
+	BoardScreenInput: zod.z.strictObject({
+		topicId: require_ids.sessionIdSchema,
+		options: screenOptions.nullable()
+	}),
+	BoardScreenResult: zod.z.strictObject({ url: zod.z.string().regex(/^http:\/\/127\.0\.0\.1:\d{1,5}\/#[-\w]{43}$/u).nullable() }),
 	BoardLectureFrame: lectureFrame,
 	BoardCaptureReply: zod.z.strictObject({
 		topicId: require_ids.sessionIdSchema,
@@ -4256,6 +4052,11 @@ const BOARD_METHODS = {
 		mode: "stream",
 		input: "BoardTopicInput",
 		result: "BoardLectureFrame"
+	},
+	boardScreen: {
+		mode: "unary",
+		input: "BoardScreenInput",
+		result: "BoardScreenResult"
 	},
 	claimVoice: {
 		mode: "unary",
@@ -4305,19 +4106,28 @@ const BOARD_TOOLS = {
 //#region src/client/board/board-client.ts
 function boardClient(ctx) {
 	let writeVoice;
+	let writeSpeed;
 	ctx.inject(["configForms"], (scope) => {
 		const form = scope.configForms.get("citeciter");
 		scope.effect(() => {
 			writeVoice = (on) => form.set("boardVoice", on);
+			writeSpeed = (rate) => form.set("boardSpeed", rate);
 			return () => {
 				writeVoice = void 0;
+				writeSpeed = void 0;
 			};
 		}, "citeciter: voice setting");
 	});
 	return {
+		async screen(input) {
+			const result = await ctx.remote.citeciter.boardScreen(input);
+			if (!result.ok) throw new Error(result.error.message);
+			return result.value.url;
+		},
 		positions: /* @__PURE__ */ new Map(),
 		played: /* @__PURE__ */ new Map(),
 		voice: (on) => writeVoice?.(on) ?? Promise.resolve(false),
+		speed: (rate) => writeSpeed?.(rate) ?? Promise.resolve(false),
 		async claimVoice(topicId) {
 			const result = await ctx.remote.citeciter.claimVoice({ topicId });
 			return result.ok && result.value.ok;
@@ -4339,6 +4149,16 @@ function boardClient(ctx) {
 //#endregion
 //#region src/client/board/board-placement.ts
 const READABLE_BOARD_WIDTH = 640;
+function openingPlacement(preference, alreadyOpen) {
+	if (!alreadyOpen && preference === "float") return {
+		destination: "float",
+		adjust: false
+	};
+	return {
+		preferNewPane: true,
+		adjust: !alreadyOpen
+	};
+}
 const CHROME_HEIGHT = 136;
 const PADDING = 24;
 const MARGIN = 16;
@@ -4364,6 +4184,23 @@ function readableFloatRect(viewport, columnLeft) {
 //#region src/client/board/locale.ts
 const en = {
 	title: "Board",
+	language: "en",
+	openScreen: "Open in browser",
+	closeScreen: "Stop sharing",
+	launching: "Waiting for the browser…",
+	launchFailed: "The browser did not connect. Allow pop-ups and make sure DSH is on this computer, not on another machine or behind a tunnel.",
+	reloading: "Browser disconnected. Reload within 30 seconds to resume.",
+	watching: "This board is open in your browser.",
+	listening: "This board is open in your browser with narration.",
+	inBrowser: "Narration is in your browser. Click to play here.",
+	voiceInDSH: "Enable narration in DSH first, then click the speaker here to take over.",
+	answerInDSH: "Answer in DSH. This window is for viewing only.",
+	captions: "Captions",
+	full: "Fullscreen",
+	exitFull: "Exit fullscreen",
+	replaced: "This board was opened in another browser window.",
+	disconnected: "Disconnected from DSH. Reload within 30 seconds, or reopen the board from DSH.",
+	closed: "This view was closed. Open the board in DSH and choose “Open in browser” again.",
 	titleOf: "Board · {title}",
 	loading: "Preparing the board…",
 	failed: "The board could not open: {message}",
@@ -4394,6 +4231,7 @@ const en = {
 	replay: "Replay",
 	seek: "Lecture position",
 	speed: "Speed",
+	speedFailed: "Could not save the playback speed. Try again.",
 	outline: "Lecture outline",
 	untitled: "Board",
 	step: "Step {number}",
@@ -4436,6 +4274,23 @@ const en = {
 };
 const zh = {
 	title: "黑板",
+	language: "zh",
+	openScreen: "在浏览器中打开",
+	closeScreen: "停止共享",
+	launching: "正在等待浏览器连接…",
+	launchFailed: "浏览器未连接。请允许弹出窗口，并确认 DSH 运行在本机，没有通过隧道连接其他电脑。",
+	reloading: "浏览器已断开，30 秒内刷新浏览器页面可恢复。",
+	watching: "黑板已在浏览器中打开。",
+	listening: "黑板已在浏览器中打开，声音在浏览器播放。",
+	inBrowser: "声音在浏览器播放，点击切换到这里",
+	voiceInDSH: "请先在 DSH 开启语音旁白，再点击这里的扬声器接管声音。",
+	answerInDSH: "这里仅供观看，请在 DSH 中作答。",
+	captions: "字幕",
+	full: "全屏",
+	exitFull: "退出全屏",
+	replaced: "黑板已在另一个浏览器窗口中打开。",
+	disconnected: "与 DSH 的连接已断开。请在 30 秒内刷新，或从 DSH 重新打开。",
+	closed: "此页面已关闭。请回到 DSH 的黑板，重新选择“在浏览器中打开”。",
 	titleOf: "黑板 · {title}",
 	loading: "正在准备黑板…",
 	failed: "黑板无法打开：{message}",
@@ -4466,6 +4321,7 @@ const zh = {
 	replay: "重播",
 	seek: "讲解进度",
 	speed: "速度",
+	speedFailed: "未能保存播放速度，请重试。",
 	outline: "讲解提纲",
 	untitled: "板书",
 	step: "第 {number} 步",
@@ -4568,8 +4424,8 @@ function boardSettings(config) {
 const BOARD_TAB_ID = "@kirkchinese/dsh-citeciter/board";
 const FLOAT_HEADER = 36;
 const AUTO_OPEN_QUIET_MS = 6e5;
-const BoardPage = (0, react.lazy)(() => require.async("./client.board-page.js", { deps: ["./client.client-streams.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js","./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-topic-icons.js","./client.page.js"] }).then((n) => n.board_page_exports));
-const LectureCard = (0, react.lazy)(() => require.async("./client.card.js", { deps: ["./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js"] }));
+const BoardPage = (0, react.lazy)(() => require.async("./client.board-page.js", { deps: ["./client.client-streams.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js","./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-topic-icons.js","./client.page.js"] }).then((n) => n.board_page_exports));
+const LectureCard = (0, react.lazy)(() => require.async("./client.card.js", { deps: ["./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js"] }));
 function BoardTitle({ useTabInfo, useSceneTitles, useSessions, t }) {
 	const id = parseBoardAddress(useTabInfo().tab.contentId);
 	const scene = useSceneTitles((titles) => id === void 0 ? void 0 : titles[id]);
@@ -4719,10 +4575,12 @@ function registerBoard(ctx, host, config) {
 			for (const listener of [...requestListeners]) listener();
 		}
 		const address = boardAddress(topicId);
-		if (!ctx.sidebarRight.openTabs.getSnapshot().some((tab) => tab.sessionId === sourceId && tab.contentId === address)) unplaced.set(`${sourceId} ${topicId}`, anchor ?? null);
+		const open = ctx.sidebarRight.openTabs.getSnapshot().some((tab) => tab.sessionId === sourceId && tab.contentId === address);
+		const { adjust, ...placement } = openingPlacement(config.boardPlacement?.get(), open);
+		if (adjust) unplaced.set(`${sourceId} ${topicId}`, anchor ?? null);
 		ctx.sidebarRight.openResourceIn(sourceId, address, {
 			kind: BOARD_TAB_KIND,
-			preferNewPane: true
+			...placement
 		});
 	} };
 	ctx.effect(() => host.routeResources("board", async function* (address) {
@@ -4891,6 +4749,7 @@ const MIGRATION_SCHEMAS = {
 	MigrationEmpty: zod.z.strictObject({}),
 	MigrationStatus: zod.z.strictObject({
 		complete: zod.z.boolean(),
+		empty: zod.z.literal(true).optional(),
 		dismissed: zod.z.literal(true).optional(),
 		interrupted: zod.z.literal(true).optional()
 	}),
@@ -5086,7 +4945,7 @@ const TYPERT_REMOTE = {
 
 //#endregion
 //#region src/client/settings/settings-section.tsx
-const SettingsPage = (0, react.lazy)(() => require.async("./client.settings-page.js", { deps: ["./client.client-model.js","./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-profile-index.js","./client.client-settings-settings.module.css.js"] }));
+const SettingsPage = (0, react.lazy)(() => require.async("./client.settings-page.js", { deps: ["./client.client-follow-ups.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-profile-index.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js","./client.client-settings-settings.module.css.js","./client.client-settings-values.js"] }));
 function SettingsSection(props) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
 		fallback: null,
@@ -5096,7 +4955,10 @@ function SettingsSection(props) {
 			defaultPresets: props.defaultPresets,
 			t: props.t,
 			MigrationSettings: props.MigrationSettings,
-			profile: props.profile
+			profile: props.profile,
+			catalog: props.catalog,
+			writeEntry: props.writeEntry,
+			editPresets: props.editPresets
 		})
 	});
 }
@@ -5108,7 +4970,7 @@ function onTeacherEnabled(settings, fallback, load, install, failed) {
 	let disposed = false;
 	const enabled = () => {
 		const form = settings.getSnapshot();
-		return form.status === "ready" ? require_model$1.readSettings(form.value).teacherMarkers : fallback();
+		return form.status === "ready" ? form.value?.teacherMarkers === true : fallback();
 	};
 	const check = () => {
 		if (disposed || loading || !enabled()) return;
@@ -5386,35 +5248,44 @@ function register(ctx, config) {
 	const host = {
 		routeResources: resources.route,
 		draft: controller.draft,
-		isTopicSession: require_model$1.isTopicSession
+		isTopicSession: require_entries.isTopicSession
 	};
 	ctx.effect(() => resources.route("topic", topicRoute(ctx)), "citeciter: Topic resources");
 	const reader = registerReader(ctx, host);
 	const board = registerBoard(ctx, host, config);
-	const profile = require_profile$1.createProfile(ctx);
+	const profile = require_profile$1.createProfile(ctx, config);
 	const links = sourceLinks(ctx, t);
 	const migration = registerMigration(ctx, host, reader);
 	const extensions = {
 		profile,
 		board,
 		links,
+		followUps: {
+			getSnapshot: () => config.followUps?.get() === true,
+			subscribe: (listener) => config.followUps?.subscribe(listener) ?? (() => {})
+		},
 		HomeCard: migration.HomeCard,
 		TopicNotice: migration.TopicNotice,
 		MigrationLifetime: migration.Lifetime
 	};
 	ctx.effect(() => ctx.resources.register(resources.provider), "citeciter: resources");
 	const stores = createMenuStores();
+	const entries = {
+		getSnapshot: () => config.entries?.get(),
+		subscribe: (listener) => config.entries?.subscribe(listener) ?? (() => {})
+	};
 	registerMenus(ctx, {
 		t,
 		controller,
 		stores,
 		feeds,
 		reader,
+		entries,
 		openProfile: profile.open,
 		openBoard: board.open
 	});
 	registerTabs(ctx, t, controller, feeds, stores.renameRequest, reader, extensions);
-	registerEntries(ctx, controller, reader, links);
+	registerEntries(ctx, controller, reader, links, entries);
 	const dialogs = {
 		hooks: { dialog: stores.dialog },
 		close: () => {
@@ -5431,7 +5302,7 @@ function register(ctx, config) {
 	}, DialogHost));
 	ctx.inject(["configForms"], (scope) => {
 		registerSettings(scope, t, controller, migration.Settings, profile);
-		scope.effect(() => onTeacherEnabled(scope.configForms.get(SETTINGS_ENTRY), () => config.teacherMarkers?.get() === true, () => require.async("./client.teacher.js", { deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-model.js","./client.client-ui-controls.module.css.js"] }), (module) => {
+		scope.effect(() => onTeacherEnabled(scope.configForms.get(SETTINGS_ENTRY), () => config.teacherMarkers?.get() === true, () => require.async("./client.teacher.js", { deps: ["./client.shared-ids.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-follow-ups.js","./client.client-settings-values.js"] }), (module) => {
 			module.registerTeacher(scope, host, config);
 		}, (error) => {
 			controller.notify(t("notice.actionFailed", { message: String(error) }));
@@ -5441,14 +5312,27 @@ function register(ctx, config) {
 		registerShortcuts(scope, t, controller);
 	});
 	ctx.inject(["sessionPanelActivities"], (scope) => {
-		registerActivity(scope, t, controller, feeds);
+		registerActivity(scope, t, controller, feeds, entries);
 	});
 }
 function registerTabs(ctx, t, controller, feeds, renameRequest, reader, extensions) {
+	const contextTopics = /* @__PURE__ */ new Set();
+	const contextView = {
+		getSnapshot: () => ctx.slots.entries("conversation.view").some((entry) => entry.options.id === "context"),
+		subscribe: (listener) => ctx.slots.subscribe("conversation.view", listener)
+	};
 	const topic = (sessionId) => ({
-		hooks: { topics: feeds.get(sessionId) },
+		hooks: {
+			topics: feeds.get(sessionId),
+			followUps: extensions.followUps,
+			contextView
+		},
+		contextTopics,
 		TopicNotice: extensions.TopicNotice,
 		profile: extensions.profile,
+		openLibrary: () => {
+			reader.openLibrary(sessionId);
+		},
 		drafts: controller.drafts,
 		observeDraft: (topicId, marker, edited) => {
 			controller.observeDraft(sessionId, topicId, marker, edited);
@@ -5494,14 +5378,13 @@ function registerTabs(ctx, t, controller, feeds, renameRequest, reader, extensio
 			...topic(sessionId),
 			hooks: {
 				topics: feeds.get(sessionId),
+				followUps: extensions.followUps,
+				contextView,
 				selection: controller.workspace.get(sessionId),
 				renameRequest
 			},
 			restoreTopic: (topicId) => {
 				controller.workspace.select(sessionId, topicId);
-			},
-			openLibrary: () => {
-				reader.openLibrary(sessionId);
 			},
 			retryDeletion: (topicId) => controller.remove({
 				sourceId: sessionId,
@@ -5513,6 +5396,11 @@ function registerTabs(ctx, t, controller, feeds, renameRequest, reader, extensio
 		})
 	}, HomeTab));
 	const conversation = (id) => ({ hooks: { tokenUsage: ctx.sessions.binding(id).session.projections.faceOf("tokenUsage") } });
+	ctx.slots.inject("conversation.chat.markdown.fence", () => ctx.slots.register({
+		name: "conversation.chat.markdown.fence",
+		key: require_entries.FOLLOW_UPS,
+		id: "citeciter.follow-ups"
+	}, FollowUps));
 	ctx.slots.inject("citeciter.workspace.conversation", () => ctx.slots.register({
 		name: "citeciter.workspace.conversation",
 		inject: conversation
@@ -5553,8 +5441,9 @@ function registerTabs(ctx, t, controller, feeds, renameRequest, reader, extensio
 		inject: (sessionId) => ({ hooks: { topics: feeds.get(sessionId) } })
 	}, TopicTitle));
 }
-function registerEntries(ctx, controller, reader, links) {
+function registerEntries(ctx, controller, reader, links, entries) {
 	const entry = {
+		hooks: { entries },
 		registerAnchor: links.register,
 		ask: (request) => {
 			controller.ask(request);
@@ -5605,9 +5494,12 @@ function registerEntries(ctx, controller, reader, links) {
 		id: "citeciter.open",
 		order: -4,
 		locale: LOCALE_NAMESPACE,
-		inject: () => ({ openHome: (sourceId) => {
-			controller.openHome(sourceId);
-		} })
+		inject: () => ({
+			hooks: { entries },
+			openHome: (sourceId) => {
+				controller.openHome(sourceId);
+			}
+		})
 	}, HeaderButton));
 	ctx.slots.inject("sidebar.right.tab.document.actions", () => ctx.slots.register({
 		name: "sidebar.right.tab.document.actions",
@@ -5615,6 +5507,7 @@ function registerEntries(ctx, controller, reader, links) {
 		order: 50,
 		locale: LOCALE_NAMESPACE,
 		inject: () => ({
+			hooks: { entries },
 			canRead: (path) => reader.canRead(path),
 			openWorkspace: (sourceId, path) => {
 				reader.openWorkspace(sourceId, path);
@@ -5624,11 +5517,40 @@ function registerEntries(ctx, controller, reader, links) {
 }
 function registerSettings(ctx, t, controller, MigrationSettings, profile) {
 	const form = ctx.configForms.get(SETTINGS_ENTRY);
+	let catalog = () => Promise.reject(/* @__PURE__ */ new Error("Model catalog unavailable"));
+	ctx.inject(["remote.models"], (scope) => {
+		const models = scope.remote.models;
+		catalog = async () => {
+			const result = await models.catalog();
+			if (!result.ok) throw new Error("Model catalog unavailable");
+			return result.value;
+		};
+	});
+	ctx.effect(() => ctx.contextMenus.register({
+		id: "citeciter.options",
+		target: "citeciterTopic",
+		order: -1,
+		observe: () => [form],
+		resolve: async (target) => target.surface === "workspace" || target.surface === "separate" ? (await require.async("./client.options.js", { deps: ["./client.client-follow-ups.js","./client.client-settings-values.js"] })).optionActions(form, t) : []
+	}), "citeciter: Topic options");
+	ctx.slots.inject("contextMenu.icon", () => ctx.slots.register({
+		name: "contextMenu.icon",
+		key: "citeciter.checked"
+	}, MenuCheck));
+	const fields = () => form.getSnapshot().value;
+	const updateEntries = editQueue(() => require_entries.readEntries(fields()?.entries), (entries) => form.set("entries", entries));
+	const editPresets = editQueue(() => require_entries.readPresets(fields()?.presets) ?? controller.presets(), (presets) => form.set("presets", presets));
 	const injected = {
 		hooks: { settings: form },
+		catalog: () => catalog(),
 		MigrationSettings,
 		profile,
 		write: (field, value) => form.set(field, value),
+		writeEntry: (key, value) => updateEntries((current) => ({
+			...current,
+			[key]: value
+		})),
+		editPresets,
 		defaultPresets: () => controller.presets()
 	};
 	ctx.slots.inject("settings.section", () => ctx.slots.register({
@@ -5643,6 +5565,18 @@ function registerSettings(ctx, t, controller, MigrationSettings, profile) {
 		name: "settings.section.icon",
 		id: SETTINGS_ENTRY
 	}, require_icons.CiterIcon));
+}
+function MenuCheck() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
+		viewBox: "0 0 16 16",
+		width: "16",
+		height: "16",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "1.3",
+		"aria-hidden": "true",
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "m2.6 8 3.5 3.5 7.2-7.2" })
+	});
 }
 function registerShortcut(ctx, command) {
 	try {
@@ -5709,7 +5643,7 @@ function registerShortcuts(ctx, t, controller) {
 		controller.openActive(sourceId, false);
 	})), "citeciter: ask shortcut");
 }
-function registerActivity(ctx, t, controller, feeds) {
+function registerActivity(ctx, t, controller, feeds, entries) {
 	const observed = /* @__PURE__ */ new Map();
 	const observe = (sourceId, feed) => {
 		let last;
@@ -5721,7 +5655,7 @@ function registerActivity(ctx, t, controller, feeds) {
 				last = snapshot;
 				items = snapshot.topics.topics.filter((topic) => !topic.archived && !topic.deletionPending).map((topic) => ({
 					id: topic.topicId,
-					status: require_model$1.topicStatus(topic),
+					status: require_entries.topicStatus(topic),
 					text: topic.title.trim() === "" ? t("topic.untitled") : topic.title,
 					time: topic.updatedAt,
 					action: {
@@ -5746,7 +5680,7 @@ function registerActivity(ctx, t, controller, feeds) {
 			subscribe: (listener) => feed.subscribe(listener)
 		};
 	};
-	ctx.effect(() => ctx.sessionPanelActivities.register({
+	const register = () => ctx.sessionPanelActivities.register({
 		id: "citeciter",
 		title: () => t("panel.title"),
 		order: 230,
@@ -5758,7 +5692,23 @@ function registerActivity(ctx, t, controller, feeds) {
 			}
 			return source;
 		}
-	}), "citeciter: session panel activity");
+	});
+	ctx.effect(() => {
+		let release;
+		const update = () => {
+			if (require_entries.entryEnabled(entries.getSnapshot(), "panel")) release ??= register();
+			else {
+				release?.();
+				release = void 0;
+			}
+		};
+		update();
+		const unsubscribe = entries.subscribe(update);
+		return () => {
+			unsubscribe();
+			release?.();
+		};
+	}, "citeciter: session panel activity");
 	ctx.slots.inject("conversation.session.panel.activity.icon", () => ctx.slots.register({
 		name: "conversation.session.panel.activity.icon",
 		key: "citeciter"

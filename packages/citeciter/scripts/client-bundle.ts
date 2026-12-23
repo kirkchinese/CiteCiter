@@ -80,6 +80,8 @@ export interface ClientBundleOptions {
   /** Output directory. */
   readonly outDir: string
   readonly tsconfig: string
+  /** A separate, self-contained viewing page, without the DSH module loader. */
+  readonly standalone?: boolean
 }
 
 /**
@@ -176,6 +178,10 @@ export function clientBundle(options: ClientBundleOptions): InlineConfig {
       return `export default ${JSON.stringify(classes)};`
     },
     generateBundle(_output, bundle) {
+      if (options.standalone) {
+        this.emitFile({ type: 'asset', fileName: 'assets/board-screen.css', source: [...stylesheets.values()].map(sheet => sheet.template).join('\n') + '\n' })
+        return
+      }
       const chunks = Object.values(bundle).filter(file => file.type === 'chunk')
       const byName = new Map(chunks.map(chunk => [chunk.fileName, chunk]))
       /** Chunks of this bundle a chunk requires synchronously; `imports` also lists external modules. */
@@ -226,6 +232,14 @@ export function clientBundle(options: ClientBundleOptions): InlineConfig {
     },
   }
 
+  if (options.standalone) return {
+    config: false, cwd: options.root, tsconfig: options.tsconfig, outDir: options.outDir,
+    entry: { 'board-screen': options.entry }, format: 'esm', platform: 'browser', target: 'es2022',
+    clean: false, dts: false, sourcemap: false, minify: true, logLevel: 'warn',
+    deps: { alwaysBundle: () => true }, plugins: [plugin],
+    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+    outputOptions: { entryFileNames: 'board-screen.js', codeSplitting: false },
+  }
   return {
     config: false,
     cwd: options.root,

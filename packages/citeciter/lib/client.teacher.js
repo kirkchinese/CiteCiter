@@ -1,8 +1,9 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.teacher.js", deps: ["./client.shared-teacher.js","./client.client-model.js","./client.client-ui-controls.module.css.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.teacher.js", deps: ["./client.shared-teacher.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-settings-values.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_addresses = require('./client.shared-teacher.js');
-const require_model = require('./client.client-model.js');
+const require_buttons = require('./client.client-ui-buttons.module.css.js');
 const require_controls = require('./client.client-ui-controls.module.css.js');
+const require_values = require('./client.client-settings-values.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
@@ -69,7 +70,7 @@ function TeacherDock(props) {
 function SourceDock(props) {
 	const { sessionId, useOpenTabs, useSettings, enabled } = props;
 	const open = useOpenTabs((tabs) => tabs.some((tab) => tab.sessionId === sessionId && TAB_KINDS.has(tab.kind)));
-	const on = useSettings((form) => form.status === "ready" ? require_model.readSettings(form.value).teacherMarkers : enabled());
+	const on = useSettings((form) => form.status === "ready" ? require_values.readSettings(form.value).teacherMarkers : enabled());
 	return open && on ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Review, { ...props }) : null;
 }
 function Review({ sessionId, useDocumentPortal, watch, draft, t }) {
@@ -127,11 +128,11 @@ function Review({ sessionId, useDocumentPortal, watch, draft, t }) {
 		onClose: () => {
 			if (!pending) choose();
 		},
-		footer: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+		footer: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 			disabled: !marker || pending,
 			onClick: dismiss,
 			children: t("teacher.dismiss")
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 			variant: "primary",
 			disabled: !marker || pending || bytes > BUDGET,
 			onClick: () => {

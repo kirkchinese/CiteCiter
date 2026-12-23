@@ -1,0 +1,113 @@
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-settings-values.js", deps: ["./client.client-follow-ups.js"], factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+const require_entries = require('./client.client-follow-ups.js');
+
+//#region src/client/settings/values.ts
+const DEFAULT_SETTINGS = Object.freeze({
+	topicModel: "",
+	topicPermission: "read-only",
+	followUps: false,
+	questions: "focus",
+	lectureLength: "normal",
+	askTarget: "recent",
+	boardPlacement: "auto",
+	entries: require_entries.readEntries(void 0),
+	profileUpdates: true,
+	workspaceChanges: "files",
+	presets: void 0,
+	boardAutoOpen: true,
+	boardCaptions: true,
+	boardVoice: false,
+	boardCheckTimeout: 30,
+	boardSpeed: 1,
+	boardMotion: "full",
+	teacherMarkers: false,
+	residencyGraceMs: 0
+});
+function retentionMs(seconds) {
+	if (!/^\d+(?:\.\d{1,3})?$/u.test(seconds.trim())) return void 0;
+	const ms = Math.round(Number(seconds) * 1e3);
+	return Number.isSafeInteger(ms) && ms <= 2147483647 ? ms : void 0;
+}
+function modelGroups(value) {
+	const groups = value?.groups;
+	if (!Array.isArray(groups)) return [];
+	return groups.flatMap((group) => {
+		if (typeof group?.id !== "string" || !Array.isArray(group.models)) return [];
+		const options = group.models.flatMap((model) => typeof model?.id === "string" ? [{
+			value: `${group.id}/${model.id}`,
+			label: typeof model.name === "string" ? model.name : model.id
+		}] : []);
+		return options.length ? [{
+			name: typeof group.name === "string" ? group.name : group.id,
+			options
+		}] : [];
+	});
+}
+function field(source, key, accept, fallback) {
+	const value = source[key];
+	return accept(value) ? value : fallback;
+}
+const isString = (value) => typeof value === "string";
+const isBoolean = (value) => typeof value === "boolean";
+const isFiniteNumber = (value) => typeof value === "number" && Number.isFinite(value);
+function readSettings(value) {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return DEFAULT_SETTINGS;
+	const source = value;
+	const speed = field(source, "boardSpeed", isFiniteNumber, DEFAULT_SETTINGS.boardSpeed);
+	const grace = field(source, "residencyGraceMs", isFiniteNumber, DEFAULT_SETTINGS.residencyGraceMs);
+	return {
+		topicModel: field(source, "topicModel", isString, DEFAULT_SETTINGS.topicModel).trim(),
+		topicPermission: source.topicPermission === "inherit" ? "inherit" : "read-only",
+		followUps: source.followUps === true,
+		questions: source.questions === "often" || source.questions === "few" || source.questions === "none" ? source.questions : "focus",
+		lectureLength: source.lectureLength === "short" || source.lectureLength === "long" ? source.lectureLength : "normal",
+		askTarget: source.askTarget === "new" ? "new" : "recent",
+		boardPlacement: source.boardPlacement === "float" ? "float" : "auto",
+		entries: require_entries.readEntries(source.entries),
+		profileUpdates: source.profileUpdates !== false,
+		workspaceChanges: source.workspaceChanges === "off" || source.workspaceChanges === "diffs" ? source.workspaceChanges : "files",
+		presets: require_entries.readPresets(source.presets),
+		boardAutoOpen: field(source, "boardAutoOpen", isBoolean, DEFAULT_SETTINGS.boardAutoOpen),
+		boardCaptions: field(source, "boardCaptions", isBoolean, DEFAULT_SETTINGS.boardCaptions),
+		boardVoice: field(source, "boardVoice", isBoolean, DEFAULT_SETTINGS.boardVoice),
+		boardCheckTimeout: source.boardCheckTimeout === 0 || source.boardCheckTimeout === 15 || source.boardCheckTimeout === 60 ? source.boardCheckTimeout : DEFAULT_SETTINGS.boardCheckTimeout,
+		boardSpeed: speed >= .5 && speed <= 2 ? speed : DEFAULT_SETTINGS.boardSpeed,
+		boardMotion: source.boardMotion === "reduced" ? "reduced" : "full",
+		teacherMarkers: field(source, "teacherMarkers", isBoolean, DEFAULT_SETTINGS.teacherMarkers),
+		residencyGraceMs: grace >= 0 ? Math.round(grace) : DEFAULT_SETTINGS.residencyGraceMs
+	};
+}
+function nextPresetId(presets) {
+	const used = new Set(presets.map((preset) => preset.id));
+	let index = presets.length + 1;
+	while (used.has(`action-${String(index)}`)) index += 1;
+	return `action-${String(index)}`;
+}
+
+//#endregion
+Object.defineProperty(exports, 'modelGroups', {
+  enumerable: true,
+  get: function () {
+    return modelGroups;
+  }
+});
+Object.defineProperty(exports, 'nextPresetId', {
+  enumerable: true,
+  get: function () {
+    return nextPresetId;
+  }
+});
+Object.defineProperty(exports, 'readSettings', {
+  enumerable: true,
+  get: function () {
+    return readSettings;
+  }
+});
+Object.defineProperty(exports, 'retentionMs', {
+  enumerable: true,
+  get: function () {
+    return retentionMs;
+  }
+});
+return module.exports; } });

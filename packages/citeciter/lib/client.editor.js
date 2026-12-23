@@ -1,10 +1,22 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.editor.js", deps: ["./client.client-ui-controls.module.css.js","./client.shared-profile.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.editor.js", deps: ["./client.client-ui-buttons.module.css.js","./client.shared-profile.js","./client.client-ui-controls.module.css.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-const require_controls = require('./client.client-ui-controls.module.css.js');
+const require_buttons = require('./client.client-ui-buttons.module.css.js');
 const require_profile = require('./client.shared-profile.js');
+const require_controls = require('./client.client-ui-controls.module.css.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
+//#region src/client/profile/preferences.ts
+function styleChange(file, focus) {
+	const { background } = require_profile.readProfile(file.text);
+	return {
+		name: file.name,
+		revision: file.revision,
+		text: require_profile.markdown("profile", "profile", background, focus)
+	};
+}
+
+//#endregion
 //#region \0citeciter-css:src/client/profile/profile.module.css.mjs
 var profile_module_css_default = {
 	"actions": "AcPjZG_actions",
@@ -27,19 +39,30 @@ var profile_module_css_default = {
 
 //#endregion
 //#region src/client/profile/editor.tsx
-function FirstUse({ profile, main, t }) {
+function answerText(text) {
+	return text.split(/(\$[^$\r\n]{1,200}\$)/gu).map((part, i) => {
+		if (i % 2 === 0) return part;
+		const formula = part.slice(1, -1);
+		const simple = /^([A-Za-z])_\{?([A-Za-z0-9]+)\}?$/u.exec(formula);
+		return simple ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [simple[1], /* @__PURE__ */ (0, react_jsx_runtime.jsx)("sub", { children: simple[2] })] }, i) : formula;
+	});
+}
+function FirstUse({ profile, main, t, keep }) {
 	const [background, change] = (0, react.useState)("");
 	const [status, setStatus] = (0, react.useState)("idle");
 	const busy = status === "busy";
-	const save = async (focus) => {
+	const current = require_profile.readProfile(main.text).focus;
+	const save = async (focus, saveText = false) => {
 		if (busy) return;
 		setStatus("busy");
 		try {
-			const text = require_profile.markdown("profile", "profile", focus ? background : "", focus ?? "balanced");
-			await profile.save({
+			if (saveText) await profile.save({
 				...main,
-				text
+				text: require_profile.markdown("profile", "profile", background, current ?? "balanced")
 			});
+			else await profile.save(styleChange(main, focus ?? current ?? "balanced"));
+			if (!focus || saveText) keep(false);
+			setStatus("idle");
 		} catch (_saveFailed) {
 			setStatus("error");
 		}
@@ -50,7 +73,7 @@ function FirstUse({ profile, main, t }) {
 		children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: profile_module_css_default.heading,
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", { children: t("profile.first") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", { children: t("profile.first") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 					size: "sm",
 					disabled: busy,
 					onClick: () => {
@@ -65,6 +88,7 @@ function FirstUse({ profile, main, t }) {
 					type: "button",
 					disabled: busy,
 					"data-focus": value,
+					"aria-pressed": current === value,
 					onClick: () => {
 						save(value);
 					},
@@ -74,13 +98,20 @@ function FirstUse({ profile, main, t }) {
 					})]
 				}, value))
 			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				className: profile_module_css_default.hint,
+				children: t("settings.changeStyle")
+			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
 				className: profile_module_css_default.extra,
 				children: [
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("summary", { children: t("profile.background") }),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.TextInput, {
 						value: background,
-						onChange: (e) => change(e.target.value),
+						onChange: (e) => {
+							change(e.target.value);
+							keep(!!e.target.value);
+						},
 						maxLength: 160,
 						disabled: busy,
 						"aria-label": t("profile.background"),
@@ -89,6 +120,15 @@ function FirstUse({ profile, main, t }) {
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 						className: profile_module_css_default.hint,
 						children: t("profile.privacy")
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+						size: "sm",
+						variant: "primary",
+						disabled: busy || !background.trim(),
+						onClick: () => {
+							save(void 0, true);
+						},
+						children: t("profile.save")
 					})
 				]
 			}),
@@ -101,7 +141,48 @@ function FirstUse({ profile, main, t }) {
 	});
 }
 function Editor(props) {
+	if (props.teaching) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Teaching, { ...props });
 	return props.first ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FirstUse, { ...props }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ProfileEditor, { ...props });
+}
+function Teaching(props) {
+	const [revision, saved] = (0, react.useState)();
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("section", {
+		className: profile_module_css_default.settings,
+		"data-citer-profile": "teaching",
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: profile_module_css_default.body,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Preferences, {
+				...props,
+				saved: revision === props.main.revision,
+				changed: (file) => saved(file.revision)
+			})
+		})
+	});
+}
+function ProfileUpdates({ profile, t }) {
+	const on = (0, react.useSyncExternalStore)(profile.updates.subscribe, profile.updates.getSnapshot);
+	const [error, failed] = (0, react.useState)(false);
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: profile_module_css_default.heading,
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("settings.profileUpdates") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Switch, {
+				checked: on,
+				label: t("settings.profileUpdates"),
+				onChange: (value) => {
+					profile.setUpdates(value).then((ok) => failed(!ok), () => failed(true));
+				}
+			})]
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: profile_module_css_default.hint,
+			children: t("settings.profileUpdatesHint")
+		}),
+		error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: profile_module_css_default.error,
+			role: "alert",
+			children: t("profile.error")
+		})
+	] });
 }
 function ProfileEditor(props) {
 	const { t, profile, main, settings } = props;
@@ -151,11 +232,11 @@ function ProfileEditor(props) {
 		"data-citer-profile": "editor",
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: profile_module_css_default.heading,
-			children: [subject ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_controls.Button, {
+			children: [subject ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_buttons.Button, {
 				size: "sm",
 				onClick: back,
 				children: ["‹ ", t("profile.back")]
-			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", { children: t("profile.title") }), !settings && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", { children: t("profile.title") }), !settings && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				onClick: profile.close,
 				children: t("profile.close")
@@ -169,7 +250,7 @@ function ProfileEditor(props) {
 			}), subject ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", {
 					className: profile_module_css_default.title,
-					children: subject.title
+					children: subject.kind === "answers" ? answerText(subject.title) : subject.title
 				}),
 				subject.kind === "answers" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 					className: profile_module_css_default.hint,
@@ -186,11 +267,15 @@ function ProfileEditor(props) {
 					className: profile_module_css_default.hint,
 					children: t("profile.about")
 				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Preferences, {
+				!settings && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Preferences, {
 					...props,
 					saved: saved === main.revision,
 					changed
-				}, main.revision),
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ProfileUpdates, {
+					profile,
+					t
+				}),
 				["subject", "answers"].map((kind) => {
 					const entries = rows.filter((row) => row.kind === kind);
 					return entries.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -204,11 +289,11 @@ function ProfileEditor(props) {
 							className: profile_module_css_default.subject,
 							onClick: () => select(row),
 							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: row.title }),
+								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: kind === "answers" ? answerText(row.title) : row.title }),
 								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 									className: profile_module_css_default.hint,
 									children: [
-										row.count === 1 ? t("profile.single") : t("profile.count", { count: row.count }),
+										kind === "answers" ? row.count === 1 ? t("settings.answersOne") : t("settings.answersCount", { count: row.count }) : row.count === 1 ? t("profile.single") : t("profile.count", { count: row.count }),
 										" · ",
 										new Date(row.updatedAt).toLocaleString(void 0, {
 											dateStyle: "short",
@@ -232,22 +317,22 @@ function ProfileEditor(props) {
 		})]
 	});
 }
-function Preferences({ profile, t, main: file, changed, saved }) {
+function Preferences({ profile, t, main: file, changed, saved, teaching }) {
 	const initial = require_profile.readProfile(file.text);
-	const [focus, choose] = (0, react.useState)(initial.focus ?? "balanced");
-	const [content, change] = (0, react.useState)(initial.background);
+	const focus = initial.focus ?? "balanced";
+	const [draft, change] = (0, react.useState)();
+	const content = draft ?? initial.background;
 	const [confirm, ask] = (0, react.useState)(false);
 	const [status, setStatus] = (0, react.useState)("idle");
 	const body = require_profile.markdown("profile", "profile", content, focus);
 	const count = new TextEncoder().encode(body).length;
 	const busy = status === "busy";
-	const unchanged = focus === initial.focus && content === initial.background;
+	const unchanged = content === initial.background;
 	const edit = (text) => {
 		change(text);
 		ask(false);
-		setStatus("idle");
 	};
-	const save = async (text) => {
+	const save = async (text, styleOnly = false) => {
 		if (busy) return;
 		setStatus("busy");
 		try {
@@ -256,6 +341,7 @@ function Preferences({ profile, t, main: file, changed, saved }) {
 				revision: file.revision,
 				text
 			}));
+			if (!styleOnly) change(void 0);
 			setStatus("idle");
 			ask(false);
 		} catch (_saveFailed) {
@@ -263,22 +349,32 @@ function Preferences({ profile, t, main: file, changed, saved }) {
 		}
 	};
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-		/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Segmented, {
-			label: t("profile.focus"),
-			disabled: busy,
-			value: focus,
-			options: require_profile.FOCUS.map((value) => ({
-				value,
-				label: t(`profile.${value}`)
-			})),
-			onChange: (value) => {
-				choose(value);
-				edit(content);
-			}
+		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: profile_module_css_default.heading,
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", {
+				className: profile_module_css_default.title,
+				children: t("profile.focus")
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Segmented, {
+				label: t("profile.focus"),
+				disabled: busy,
+				value: focus,
+				options: require_profile.FOCUS.map((value) => ({
+					value,
+					label: t(`profile.${value}`)
+				})),
+				onChange: (value) => {
+					if (value !== focus) save(styleChange(file, value).text, true);
+				}
+			})]
 		}),
 		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: profile_module_css_default.hint,
 			children: t(`profile.${focus}Hint`)
+		}),
+		teaching,
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", {
+			className: profile_module_css_default.title,
+			children: t("profile.background")
 		}),
 		/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.TextArea, {
 			value: content,
@@ -287,6 +383,10 @@ function Preferences({ profile, t, main: file, changed, saved }) {
 			placeholder: t("profile.example"),
 			rows: 2,
 			onChange: (e) => edit(e.target.value)
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: profile_module_css_default.hint,
+			children: t("profile.privacy")
 		}),
 		count > 4096 * .85 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: count > 4096 ? profile_module_css_default.error : profile_module_css_default.hint,
@@ -306,7 +406,7 @@ function Preferences({ profile, t, main: file, changed, saved }) {
 		}),
 		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: profile_module_css_default.actions,
-			children: [file.revision && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			children: [file.revision && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				disabled: busy,
 				variant: confirm ? "danger" : "ghost",
@@ -315,12 +415,12 @@ function Preferences({ profile, t, main: file, changed, saved }) {
 					else ask(true);
 				},
 				children: t(confirm ? "profile.confirm" : "profile.reset")
-			}), confirm ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			}), confirm ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				disabled: busy,
 				onClick: () => ask(false),
 				children: t("profile.cancel")
-			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				variant: "primary",
 				disabled: busy || count > 4096 || unchanged,
@@ -355,7 +455,7 @@ function Points({ profile, t, file, changed }) {
 	};
 	const deletion = (point) => {
 		const key = point?.id ?? "all";
-		if (key !== remove) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+		if (key !== remove) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 			size: "sm",
 			disabled: busy,
 			onClick: () => {
@@ -364,12 +464,12 @@ function Points({ profile, t, file, changed }) {
 			},
 			children: t(!point && !file.name.startsWith("answers-") ? "profile.removeSubject" : "profile.delete")
 		});
-		return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+		return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 			size: "sm",
 			disabled: busy,
 			onClick: () => confirm(void 0),
 			children: t("profile.cancel")
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 			size: "sm",
 			disabled: busy,
 			variant: "danger",
@@ -420,12 +520,12 @@ function Points({ profile, t, file, changed }) {
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: profile_module_css_default.actions,
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 								size: "sm",
 								disabled: busy,
 								onClick: () => edit(void 0),
 								children: t("profile.cancel")
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 								size: "sm",
 								variant: "primary",
 								disabled: busy || !editing.text.trim(),
@@ -435,9 +535,9 @@ function Points({ profile, t, file, changed }) {
 								children: t("profile.save")
 							})]
 						})
-					] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: point.text }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: point.state === "answers" ? answerText(point.text) : point.text }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: profile_module_css_default.actions,
-						children: [remove !== point.id && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+						children: [remove !== point.id && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 							size: "sm",
 							disabled: busy,
 							onClick: () => {
@@ -555,14 +655,14 @@ function Vault({ profile, t }) {
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: profile_module_css_default.actions,
-				children: [original && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+				children: [original && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 					size: "sm",
 					disabled: busy,
 					onClick: () => {
 						save("");
 					},
 					children: t("profile.disconnect")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Button, {
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 					size: "sm",
 					variant: "primary",
 					disabled: busy || original === void 0 || original === folder.trim(),
