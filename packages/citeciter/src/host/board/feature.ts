@@ -5,7 +5,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import { LECTURE_PROMPT_SECTION } from '@citeciter/lecture-engine'
-import { BOARD_TOOLS, type CaptureReplyInput, type LectureFrame, type SpeakFrame, type SpeakInput, type SpeechInfo } from '../../shared/board.ts'
+import { BOARD_TOOLS, type CaptureReplyInput, type LectureFrame, type ScreenOptions, type SpeakFrame, type SpeakInput, type SpeechInfo } from '../../shared/board.ts'
+import { BoardScreen, type ScreenTimeouts } from './screen.ts'
 import type { TopicFeature, TopicHost } from '../feature.ts'
 import { spoken, TopicLecture } from './lecture.ts'
 import { hostMath } from './math.ts'
@@ -18,11 +19,13 @@ export interface BoardHostOptions {
   readonly topicHost: TopicHost
   /** Whether narration may be spoken (the `boardVoice` setting). */
   readonly voiceEnabled: () => boolean
+  readonly screenTimeouts?: ScreenTimeouts
 }
 
 export class BoardHost {
   readonly #options: BoardHostOptions
   readonly #lectures = new Map<string, TopicLecture>()
+  readonly #screens = new Map<string, BoardScreen>()
 
   constructor(options: BoardHostOptions) {
     this.#options = options
@@ -33,7 +36,7 @@ export class BoardHost {
   }
 
   #create(topicId: string): TopicLecture {
-    this.#lectures.get(topicId)?.dispose()
+    this.#drop(topicId)
     const lecture = new TopicLecture({
       math: () => hostMath(this.#warn),
       counted: (counts) => {
@@ -47,6 +50,7 @@ export class BoardHost {
   }
 
   #drop(topicId: string): void {
+    this.#screens.get(topicId)?.close('released')
     this.#lectures.get(topicId)?.dispose()
     this.#lectures.delete(topicId)
   }
@@ -104,6 +108,39 @@ export class BoardHost {
 
   claimVoice(topicId: string, peer: string): boolean { return this.#lectures.get(topicId)?.claimVoice(peer) ?? false }
 
+  /** Explicit launch only. The screen, not the originating DSH tab, owns the second lease. */
+  async openScreen(topicId: string, peer: string, options: ScreenOptions, signal: AbortSignal): Promise<string> {
+    const lecture = this.lecture(topicId)
+    if (!lecture?.follows(peer)) throw new Error('Open the board first')
+    const lease = await this.#options.topicHost.lease(topicId, signal)
+    const screen = new BoardScreen({
+      lecture, options, enabled: this.#options.voiceEnabled,
+      speak: (text, id, lifetime) => this.speak({ topicId, text }, lifetime, id),
+      release: expired => {
+        if (this.#screens.get(topicId) === screen) {
+          this.#screens.delete(topicId)
+          lecture.screen(expired ? 'expired' : 'closed')
+        }
+        lease.release()
+      },
+    }, this.#options.screenTimeouts)
+    try {
+      signal.throwIfAborted()
+      if (lecture !== this.lecture(topicId) || !lecture.follows(peer)) throw new Error('This board is closed')
+      this.#screens.get(topicId)?.close('replaced')
+      this.#screens.set(topicId, screen)
+      lecture.screen('opening')
+      const url = await screen.listen()
+      signal.throwIfAborted()
+      return url
+    } catch (error) { screen.close('closed'); throw error }
+  }
+
+  closeScreen(topicId: string, peer: string): void {
+    if (!this.lecture(topicId)?.follows(peer)) throw new Error('Open the board first')
+    this.#screens.get(topicId)?.close('closed')
+  }
+
   /**
    * Deliver frames a board rendered for an inspection.
    * @param input - the reply.
@@ -139,7 +176,7 @@ export class BoardHost {
       yield { type: 'failed', code: 'other-window', message: 'another window holds narration' }
       return
     }
-    const transferred = () => lecture.speaker(peer) === 'elsewhere'
+    const transferred = () => ['elsewhere', 'browser'].includes(lecture.speaker(peer))
     for await (const frame of lecture.audio.read(this.#options.ctx, spoken(input.text), input.voice, signal, transferred)) {
       if (lecture.speaker(peer) !== 'here' || !this.#options.voiceEnabled()) return
       yield frame

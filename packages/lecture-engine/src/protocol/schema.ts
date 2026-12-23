@@ -326,7 +326,8 @@ function normalizeBeat(value: unknown, warnings: string[]): unknown {
 /** Check one beat's shape. @returns the parsed beat or the first issue. */
 export function parseBeat(value: unknown, prefix: string, replay = false): { readonly beat: BeatSpec; readonly warnings: string[] } | { readonly issue: ShapeIssue } {
   // The action limit counts what the model wrote; an expanded multi-target mark counts once.
-  if (plainObject(value) && Array.isArray(value['do']) && value['do'].length > LIMITS.actionsPerBeat) {
+  // A validated replay may already contain the expanded marks. The schema still enforces the expanded upper bound.
+  if (!replay && plainObject(value) && Array.isArray(value['do']) && value['do'].length > LIMITS.actionsPerBeat) {
     return { issue: { path: `${prefix}.do`, message: `at most ${LIMITS.actionsPerBeat} actions per beat; split it into two beats` } }
   }
   const warnings: string[] = []

@@ -33,7 +33,14 @@ const captureJob = z.strictObject({
   height: z.int().min(180).max(1080),
 })
 
-const speaker = z.enum(['here', 'elsewhere', 'available'])
+const speaker = z.enum(['here', 'elsewhere', 'available', 'browser'])
+const screenState = z.enum(['closed', 'opening', 'connected', 'disconnected', 'expired'])
+const screenOptions = z.strictObject({
+  language: z.enum(['zh', 'en']), captions: z.boolean(), speed: z.number().min(0.5).max(2),
+  motion: z.enum(['full', 'reduced']), countdown: z.union([z.literal(0), z.literal(15), z.literal(30), z.literal(60)]),
+  position: z.strictObject({ scene: z.string().max(40), beat: z.string().max(40), fraction: z.number().min(0).max(1),
+    resume: z.enum(['play', 'follow', 'question']).optional() }).optional(),
+})
 
 /** `lecture` frames: one baseline per stream generation, then deltas. */
 const lectureFrame = z.discriminatedUnion('type', [
@@ -45,7 +52,9 @@ const lectureFrame = z.discriminatedUnion('type', [
     /** The model is writing a `board_lecture` call right now. */
     writing: z.boolean(),
     speaker,
+    screen: screenState.optional(),
   }),
+  z.strictObject({ type: z.literal('screen'), screen: screenState }),
   z.strictObject({ type: z.literal('speaker'), speaker }),
   z.strictObject({ type: z.literal('commit'), call: feedCall }),
   z.strictObject({ type: z.literal('live'), beat: liveBeat }),
@@ -76,6 +85,8 @@ const speechInfo = z.discriminatedUnion('available', [
 
 export const BOARD_SCHEMAS = {
   BoardTopicInput: z.strictObject({ topicId: sessionId }),
+  BoardScreenInput: z.strictObject({ topicId: sessionId, options: screenOptions.nullable() }),
+  BoardScreenResult: z.strictObject({ url: z.string().regex(/^http:\/\/127\.0\.0\.1:\d{1,5}\/#[-\w]{43}$/u).nullable() }),
   BoardLectureFrame: lectureFrame,
   BoardCaptureReply: z.strictObject({
     topicId: sessionId,
@@ -93,6 +104,7 @@ export const BOARD_SCHEMAS = {
 
 export const BOARD_METHODS = {
   lecture: { mode: 'stream', input: 'BoardTopicInput', result: 'BoardLectureFrame' },
+  boardScreen: { mode: 'unary', input: 'BoardScreenInput', result: 'BoardScreenResult' },
   claimVoice: { mode: 'unary', input: 'BoardTopicInput', result: 'BoardCaptureResult' },
   captureReply: { mode: 'unary', input: 'BoardCaptureReply', result: 'BoardCaptureResult' },
   speak: { mode: 'stream', input: 'BoardSpeakInput', result: 'BoardSpeakFrame' },
@@ -101,6 +113,10 @@ export const BOARD_METHODS = {
 
 export type LectureFrame = z.infer<typeof lectureFrame>
 export type Speaker = z.infer<typeof speaker>
+export type ScreenState = z.infer<typeof screenState>
+export type ScreenOptions = z.infer<typeof screenOptions>
+export type BoardScreenInput = z.infer<typeof BOARD_SCHEMAS.BoardScreenInput>
+export type ScreenEnd = 'closed' | 'released' | 'replaced'
 export type WireFeedCall = z.infer<typeof feedCall>
 export type WireLegacyCall = z.infer<typeof legacyCall>
 export type WireLiveBeat = z.infer<typeof liveBeat>

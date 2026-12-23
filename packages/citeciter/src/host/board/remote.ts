@@ -1,6 +1,6 @@
 /** Board methods of the `citeciter` namespace, added to the Topic core as a mixin. */
 import { Remote } from '@deepseek-ai/dsh-typert-protocol'
-import type { CaptureReplyInput, LectureFrame, SpeakFrame, SpeakInput, SpeechInfo } from '../../shared/board.ts'
+import type { BoardScreenInput, CaptureReplyInput, LectureFrame, SpeakFrame, SpeakInput, SpeechInfo } from '../../shared/board.ts'
 import type { TopicRemoteClass } from '../remote.ts'
 import { BoardHost } from './feature.ts'
 
@@ -40,6 +40,19 @@ export function withBoard<B extends TopicRemoteClass>(Base: B) {
       signal.throwIfAborted()
       const peer = this.ctx.invocation?.peer
       return { ok: !!peer && !peer.signal.aborted && this.board.claimVoice(input.topicId, peer.id) }
+    }
+
+    /** Only the owner of an open board can launch or revoke its separate viewing page. */
+    @Remote('boardScreen')
+    async boardScreen(input: BoardScreenInput, signal: AbortSignal): Promise<{ url: string | null }> {
+      const peer = this.ctx.invocation?.peer
+      if (peer?.principal.kind !== 'owner' || peer.signal.aborted) throw new Error('Board access denied')
+      signal.throwIfAborted()
+      if (input.options === null) {
+        this.board.closeScreen(input.topicId, peer.id)
+        return { url: null }
+      }
+      return { url: await this.board.openScreen(input.topicId, peer.id, input.options, AbortSignal.any([signal, peer.signal])) }
     }
 
     /** Frames an open board rendered for `board_inspect`. */

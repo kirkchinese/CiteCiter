@@ -3,6 +3,12 @@
 /** Narrowest board pane that keeps board text readable, CSS pixels. */
 export const READABLE_BOARD_WIDTH = 640
 
+/** A saved preference applies only to new boards; a board the user already positioned is revealed in place. */
+export function openingPlacement(preference: unknown, alreadyOpen: boolean) {
+  if (!alreadyOpen && preference === 'float') return { destination: 'float' as const, adjust: false }
+  return { preferNewPane: true, adjust: !alreadyOpen }
+}
+
 /**
  * Height around the 16:9 canvas: panel header and border (38), page padding (32), caption (22), transport (28)
  * and two gaps (16). Extra lines and questions take space from the canvas only while visible.

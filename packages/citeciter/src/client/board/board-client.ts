@@ -1,7 +1,7 @@
 /** The board's Remote calls as the lazy board page uses them; built once from `ctx.remote` by `index.tsx`. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { LecturePosition } from '@citeciter/lecture-engine/player'
-import type { CaptureReplyInput, LectureFrame, SpeakFrame, SpeakInput } from '../../shared/board.ts'
+import type { BoardScreenInput, CaptureReplyInput, LectureFrame, SpeakFrame, SpeakInput } from '../../shared/board.ts'
 import type { ProfileAnswer } from '../../shared/profile.ts'
 import { carrierLost } from '../streams.ts'
 
@@ -25,14 +25,18 @@ export interface BoardClient {
   /** Follow a Topic's lecture; reconnects after a carrier loss or a Host restart. */
   lecture(topicId: string): LectureStream
   /** Hand rendered frames to a waiting `board_inspect`. */
-  captureReply(input: CaptureReplyInput, signal: AbortSignal): Promise<void>
+  captureReply?(input: CaptureReplyInput, signal: AbortSignal): Promise<void>
+  /** Only a DSH page on the Host machine may open or close an external view. */
+  screen?(input: BoardScreenInput): Promise<string | null>
   /** Narration audio of one beat; iteration ends after the last frame or a `failed` frame. */
   speak(input: SpeakInput, signal: AbortSignal): AsyncIterable<SpeakFrame>
   /** Persist the same volatile setting as the settings page. */
   voice(on: boolean): Promise<boolean>
+  /** Absent in the isolated viewer: its speed belongs to that window alone. */
+  speed?(rate: number): Promise<boolean>
   claimVoice(topicId: string): Promise<boolean>
   /** A local learning record; this never starts a model turn. */
-  answer(input: ProfileAnswer): Promise<boolean>
+  answer?(input: ProfileAnswer): Promise<boolean>
 }
 
 /**
@@ -42,17 +46,25 @@ export interface BoardClient {
  */
 export function boardClient(ctx: Context): BoardClient {
   let writeVoice: ((on: boolean) => Promise<boolean>) | undefined
+  let writeSpeed: ((rate: number) => Promise<boolean>) | undefined
   ctx.inject(['configForms'], scope => {
     const form = scope.configForms.get<unknown>('citeciter')
     scope.effect(() => {
       writeVoice = on => form.set('boardVoice', on)
-      return () => { writeVoice = undefined }
+      writeSpeed = rate => form.set('boardSpeed', rate)
+      return () => { writeVoice = undefined; writeSpeed = undefined }
     }, 'citeciter: voice setting')
   })
   return {
+    async screen(input) {
+      const result = await ctx.remote.citeciter.boardScreen(input)
+      if (!result.ok) throw new Error(result.error.message)
+      return result.value.url
+    },
     positions: new Map(),
     played: new Map(),
     voice: on => writeVoice?.(on) ?? Promise.resolve(false),
+    speed: rate => writeSpeed?.(rate) ?? Promise.resolve(false),
     async claimVoice(topicId) {
       const result = await ctx.remote.citeciter.claimVoice({ topicId })
       return result.ok && result.value.ok

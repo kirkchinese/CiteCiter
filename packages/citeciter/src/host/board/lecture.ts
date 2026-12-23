@@ -9,7 +9,7 @@ import {
 } from '@citeciter/lecture-engine'
 import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { BOARD_TOOLS, LEGACY_BOARD_TOOLS, type CaptureJob, type LectureFrame, type Speaker, type WireFeedCall, type WireLiveBeat } from '../../shared/board.ts'
+import { BOARD_TOOLS, LEGACY_BOARD_TOOLS, type CaptureJob, type LectureFrame, type ScreenState, type Speaker, type WireFeedCall, type WireLiveBeat } from '../../shared/board.ts'
 import { SpeechPool } from './speech.ts'
 
 /** A committed call as followers receive it: arguments plus the normalized pinned resolution. */
@@ -103,6 +103,8 @@ export class TopicLecture {
   #backlog: (() => void)[] | null = null
   readonly #followers = new Map<Follower, string>()
   #speaker: string | undefined
+  #screen: ScreenState = 'closed'
+  #browserPeer: string | undefined
   readonly audio = new SpeechPool()
   #turnOpen = false
   #teaching = false
@@ -283,7 +285,7 @@ export class TopicLecture {
 
   /** Whether any follower (an open board) could render a capture. */
   get watched(): boolean {
-    return this.#followers.size > 0
+    return [...this.#followers.values()].some(peer => peer !== this.#browserPeer)
   }
 
   /**
@@ -294,7 +296,7 @@ export class TopicLecture {
    * @returns PNG frames as base64, or a failure text.
    */
   capture(at: readonly number[], signal: AbortSignal, size: { readonly width: number; readonly height: number } = { width: 1280, height: 720 }, timeoutMs = 10_000): Promise<{ frames: { at: number; png: string }[]; failure?: string }> {
-    if (this.#followers.size === 0) return Promise.resolve({ frames: [], failure: 'no board is open' })
+    if (!this.watched) return Promise.resolve({ frames: [], failure: 'no board is open' })
     const job: CaptureJob = { jobId: crypto.randomUUID(), at: at.slice(0, 4), width: size.width, height: size.height }
     return new Promise((resolve) => {
       const finish = (reply: { frames: { at: number; png: string }[]; failure?: string }): void => {
@@ -469,8 +471,18 @@ export class TopicLecture {
   // ---------------------------------------------------------------- followers
 
   speaker(peer: string): Speaker {
-    return this.#speaker === peer ? 'here' : this.#speaker === undefined ? 'available' : 'elsewhere'
+    return this.#speaker === peer ? 'here' : this.#speaker === undefined ? 'available' : this.#speaker === this.#browserPeer ? 'browser' : 'elsewhere'
   }
+
+  /** A screen is an independent reader, never an authority to open another page. */
+  follows(peer: string): boolean { return peer !== this.#browserPeer && [...this.#followers.values()].includes(peer) }
+
+  screen(state: ScreenState): void {
+    this.#screen = state
+    this.#emit({ type: 'screen', screen: state })
+  }
+
+  releaseVoice(peer: string): void { if (this.#speaker === peer) this.#transfer(undefined) }
 
   #transfer(peer: string | undefined): void {
     if (this.#speaker === peer) return
@@ -490,23 +502,25 @@ export class TopicLecture {
    * @param signal - stream lifetime.
    * @yields lecture frames.
    */
-  async *follow(signal: AbortSignal, peer: string = crypto.randomUUID()): AsyncGenerator<LectureFrame> {
+  async *follow(signal: AbortSignal, peer: string = crypto.randomUUID(), browser = false): AsyncGenerator<LectureFrame> {
     await this.ready()
     if (signal.aborted || this.#disposed) return
     const queue: LectureFrame[] = []
     let wake: (() => void) | null = null
     const follower: Follower = (frame) => { queue.push(frame); wake?.() }
-    if (this.#speaker === undefined) this.#transfer(peer)
+    if (browser) this.#browserPeer = peer
+    else if (this.#speaker === undefined) this.#transfer(peer)
     this.#followers.set(follower, peer)
     const stop = (): void => {
       wake?.()
       if (this.#followers.delete(follower) && this.#speaker === peer && ![...this.#followers.values()].includes(peer)) this.#transfer(undefined)
-      if (this.#followers.size === 0) this.audio.dispose()
+      if (this.#browserPeer === peer) this.#browserPeer = undefined
+      if (this.#followers.size === 0) this.audio.cancelPending()
     }
     signal.addEventListener('abort', stop, { once: true })
     try {
       const live = this.#activeCalls().flatMap(call => call.sent)
-      yield { type: 'baseline', calls: this.#committed.map(wireCall), legacy: this.#legacy, live, writing: this.#writing(), speaker: this.speaker(peer) }
+      yield { type: 'baseline', calls: this.#committed.map(wireCall), legacy: this.#legacy, live, writing: this.#writing(), speaker: this.speaker(peer), screen: this.#screen }
       while (!signal.aborted && !this.#disposed) {
         if (queue.length === 0) await new Promise<void>((resolve) => { wake = resolve })
         wake = null

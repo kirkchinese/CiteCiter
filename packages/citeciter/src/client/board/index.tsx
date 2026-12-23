@@ -16,7 +16,7 @@ import type { CiterClientHost, TopicDraftResult, TopicQuoteSummary } from '../ho
 import { resourceFailure } from '../resources.ts'
 import type { LectureCardInjected } from './card.tsx'
 import { boardClient, type BoardClient } from './board-client.ts'
-import { READABLE_BOARD_WIDTH, readableFloatRect, type BoardAnchor, type PanelRect } from './board-placement.ts'
+import { openingPlacement, READABLE_BOARD_WIDTH, readableFloatRect, type BoardAnchor, type PanelRect } from './board-placement.ts'
 import { BOARD_LOCALE, dictionaries } from './locale.ts'
 import { boardSettings, type BoardSettings } from './board-settings.ts'
 
@@ -228,9 +228,10 @@ export function registerBoard(ctx: Context, host: CiterClientHost, config: Synce
       const address = boardAddress(topicId)
       // A board already open stays where the student put it; a new one may still float when its pane is too narrow.
       const open = ctx.sidebarRight.openTabs.getSnapshot().some(tab => tab.sessionId === sourceId && tab.contentId === address)
-      if (!open) unplaced.set(`${sourceId} ${topicId}`, anchor ?? null)
+      const { adjust, ...placement } = openingPlacement(config.boardPlacement?.get(), open)
+      if (adjust) unplaced.set(`${sourceId} ${topicId}`, anchor ?? null)
       // Beside the Topic when the column has room, otherwise as a tab of the same pane (DSH splits only sideways).
-      ctx.sidebarRight.openResourceIn(sourceId as SessionId, address, { kind: BOARD_TAB_KIND, preferNewPane: true })
+      ctx.sidebarRight.openResourceIn(sourceId as SessionId, address, { kind: BOARD_TAB_KIND, ...placement })
     },
   }
 

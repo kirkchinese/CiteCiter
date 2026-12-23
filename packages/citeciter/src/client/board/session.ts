@@ -7,7 +7,7 @@ import { checkMeta, parseBeat, parseScene, textMathProvider, type LegacyBoardCal
 import { LecturePlayer, type FeedCall, type LiveBeat } from '@citeciter/lecture-engine/player'
 import { createRenderer, type RendererChannel } from '@citeciter/lecture-engine/worker'
 import workerSource from '@citeciter/lecture-engine/worker-bundle?raw'
-import type { CaptureJob, LectureFrame, Speaker, WireFeedCall, WireLiveBeat } from '../../shared/board.ts'
+import type { CaptureJob, LectureFrame, ScreenState, Speaker, WireFeedCall, WireLiveBeat } from '../../shared/board.ts'
 import { failureText } from '../streams.ts'
 import type { BoardClient, LectureStream } from './board-client.ts'
 import type { PlayRequest } from './index.tsx'
@@ -25,9 +25,10 @@ export interface BoardView {
   readonly held: string | null
   readonly voice: VoiceStatus
   readonly speaker: Speaker
+  readonly screen: ScreenState
 }
 
-const INITIAL: BoardView = { status: 'connecting', failure: '', empty: true, writing: false, held: null, voice: { state: 'off' }, speaker: 'available' }
+const INITIAL: BoardView = { status: 'connecting', failure: '', empty: true, writing: false, held: null, voice: { state: 'off' }, speaker: 'available', screen: 'closed' }
 
 /** Largest PNG a capture reply carries (the wire limit). */
 const MAX_PNG_BYTES = 2 * 1024 * 1024
@@ -169,7 +170,7 @@ export class BoardSession {
         this.#calls = frame.calls.flatMap(call => feedCall(call) ?? [])
         const legacy = frame.legacy as LegacyBoardCall[]
         this.player.load(this.#calls, legacy, { reconnect: this.#loaded })
-        this.#set({ speaker: frame.speaker })
+        this.#set({ speaker: frame.speaker, screen: frame.screen ?? 'closed' })
         this.setVoice(this.#voiceOn)
         if (frame.writing) this.player.streamStarted()
         let live = 0
@@ -216,6 +217,9 @@ export class BoardSession {
       case 'speaker':
         this.#set({ speaker: frame.speaker })
         this.setVoice(this.#voiceOn)
+        return
+      case 'screen':
+        this.#set({ screen: frame.screen })
         return
       case 'capture':
         void this.#capture(frame.job)
@@ -351,6 +355,7 @@ export class BoardSession {
   }
 
   async #capture(job: CaptureJob): Promise<void> {
+    if (this.#client.captureReply === undefined) return
     const signal = this.#lifetime.signal
     try {
       const blobs = await this.player.capture(job.at, job.width, job.height)

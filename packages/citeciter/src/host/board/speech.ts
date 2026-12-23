@@ -9,10 +9,14 @@ import type { SpeakFrame, SpeechInfo } from '../../shared/board.ts'
 
 /** Milliseconds of audio per `audio` frame. */
 const FRAME_MS = 250
+const MAX_SECONDS = 6 * 60
+const MAX_PCM_BYTES = MAX_SECONDS * 96_000 * 2
+const MAX_BEAT_BYTES = 8 * 1024 * 1024
+type AudioFrame = Exclude<SpeakFrame, { type: 'audio' }> | { type: 'audio'; data: Buffer }
 
 interface Synthesis {
   readonly controller: AbortController
-  readonly frames: SpeakFrame[]
+  readonly frames: AudioFrame[]
   readonly listeners: Set<() => void>
   done: boolean
 }
@@ -20,18 +24,38 @@ interface Synthesis {
 /** One producer per spoken text in this resident Topic. Replay recent frames across takeovers and reconnects. */
 export class SpeechPool {
   readonly #jobs = new Map<string, Synthesis>()
+  readonly #cache = new Map<string, { job: Synthesis; bytes: number; seconds: number }>()
+  #seconds = 0
+  #bytes = 0
+
+  /** PCM payload only; the wire encoding is generated on demand. */
+  get cachedBytes(): number { return this.#bytes }
+
+  #remember(key: string, job: Synthesis, bytes: number, sampleRate: number): void {
+    const seconds = bytes / (2 * sampleRate)
+    if (!(seconds > 0 && seconds <= MAX_SECONDS)) return
+    this.#cache.set(key, { job, bytes, seconds })
+    this.#bytes += bytes
+    this.#seconds += seconds
+    for (const [oldest, clip] of this.#cache) {
+      if (this.#seconds <= MAX_SECONDS + 1e-8 && this.#bytes <= MAX_PCM_BYTES) break
+      this.#cache.delete(oldest)
+      this.#seconds -= clip.seconds
+      this.#bytes -= clip.bytes
+    }
+  }
 
   async *read(ctx: Context, text: string, voice: string | undefined, signal: AbortSignal, transferred: () => boolean): AsyncGenerator<SpeakFrame> {
     if (signal.aborted) return
-    const key = JSON.stringify([ctx.get('textToSpeech')?.snapshot().selected, voice, text])
-    let job = this.#jobs.get(key)
+    const settings = ctx.get('textToSpeech')?.snapshot()
+    const selected = settings?.providers.find(p => p.id === settings.selected)
+    const key = JSON.stringify([settings?.selected, voice ?? selected?.voice, text])
+    const hit = this.#cache.get(key)
+    if (hit) { this.#cache.delete(key); this.#cache.set(key, hit) }
+    let job = hit?.job ?? this.#jobs.get(key)
     if (!job) {
-      // Two playing/prefetched beats plus two recent ones. Never let a slow consumer grow an unbounded queue.
-      if (this.#jobs.size >= 4) {
-        const oldest = [...this.#jobs].find(([, other]) => other.done)
-        if (!oldest) { yield { type: 'failed', code: 'rate-limited', message: 'too many pending beats' }; return }
-        this.#jobs.delete(oldest[0])
-      }
+      // Limit work, not completed beats: five short sentences must not exhaust a six-minute replay budget.
+      if (this.#jobs.size >= 4) { yield { type: 'failed', code: 'rate-limited', message: 'too many pending beats' }; return }
       job = { controller: new AbortController(), frames: [], listeners: new Set(), done: false }
       this.#jobs.set(key, job)
       void this.#produce(key, job, ctx, text, voice)
@@ -52,7 +76,7 @@ export class SpeechPool {
       let cursor = 0
       while (!signal.aborted && !current.controller.signal.aborted) {
         const frame = current.frames[cursor]
-        if (frame) { cursor++; yield frame }
+        if (frame) { cursor++; yield frame.type === 'audio' ? { type: 'audio', data: frame.data.toString('base64') } : frame }
         else if (current.done) break
         else await new Promise<void>(resolve => { wake = resolve })
       }
@@ -61,11 +85,13 @@ export class SpeechPool {
 
   async #produce(key: string, job: Synthesis, ctx: Context, text: string, voice: string | undefined): Promise<void> {
     let bytes = 0
+    let sampleRate = 0
     try {
       for await (const frame of speak(ctx, text, voice, job.controller.signal)) {
         if (job.controller.signal.aborted) break
+        if (frame.type === 'format') sampleRate = frame.sampleRate
         if (frame.type === 'audio') bytes += frame.data.length
-        if (bytes > 12 * 1024 * 1024) throw new Error('audio exceeds the per-beat limit')
+        if (bytes > MAX_BEAT_BYTES) throw new Error('audio exceeds the per-beat limit')
         job.frames.push(frame)
         for (const notify of job.listeners) notify()
       }
@@ -73,17 +99,27 @@ export class SpeechPool {
       job.frames.push({ type: 'failed', code: 'service-error', message: String(error).slice(0, 500) })
     } finally {
       job.done = true
-      if ((!bytes || job.frames.at(-1)?.type === 'failed') && this.#jobs.get(key) === job) this.#jobs.delete(key)
+      if (this.#jobs.get(key) === job) {
+        this.#jobs.delete(key)
+        if (!job.controller.signal.aborted && bytes && job.frames.at(-1)?.type !== 'failed') this.#remember(key, job, bytes, sampleRate)
+      }
       for (const notify of job.listeners) notify()
     }
   }
 
-  dispose(): void {
+  cancelPending(): void {
     for (const job of this.#jobs.values()) {
       job.controller.abort()
       for (const notify of job.listeners) notify()
     }
     this.#jobs.clear()
+  }
+
+  dispose(): void {
+    this.cancelPending()
+    for (const { job } of this.#cache.values()) job.controller.abort()
+    this.#cache.clear()
+    this.#bytes = this.#seconds = 0
   }
 }
 
@@ -121,7 +157,7 @@ function failureCode(error: unknown): string {
  * @param signal - stops synthesis when the board stops listening.
  * @yields the audio format, then PCM frames; a failure ends the stream with one `failed` frame.
  */
-export async function* speak(ctx: Context, text: string, voice: string | undefined, signal: AbortSignal): AsyncGenerator<SpeakFrame> {
+async function* speak(ctx: Context, text: string, voice: string | undefined, signal: AbortSignal): AsyncGenerator<AudioFrame> {
   const tts = ctx.get('textToSpeech')
   if (tts === undefined) {
     yield { type: 'failed', code: 'service-unavailable', message: 'this DSH has no speech synthesis' }
@@ -141,20 +177,33 @@ export async function* speak(ctx: Context, text: string, voice: string | undefin
     return
   }
   const { sampleRate } = spec.provider.info.audio
+  if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 96_000) throw new Error('Unsupported audio sample rate')
   yield { type: 'format', encoding: 'pcm-s16le', sampleRate }
   // Whole 16-bit samples per frame, so a frame never splits a sample.
   const frameBytes = Math.max(2, Math.round(sampleRate * FRAME_MS / 1000) * 2)
-  let pending = Buffer.alloc(0)
+  let pending = Buffer.alloc(frameBytes)
+  let used = 0
   try {
     for await (const chunk of tts.synthesize(spec, signal)) {
-      pending = pending.length === 0 ? Buffer.from(chunk) : Buffer.concat([pending, chunk])
-      while (pending.length >= frameBytes) {
-        yield { type: 'audio', data: pending.subarray(0, frameBytes).toString('base64') }
-        pending = pending.subarray(frameBytes)
+      for (let offset = 0; offset < chunk.byteLength;) {
+        const size = Math.min(frameBytes - used, chunk.byteLength - offset)
+        pending.set(chunk.subarray(offset, offset + size), used)
+        used += size
+        offset += size
+        if (used === frameBytes) {
+          yield { type: 'audio', data: pending }
+          pending = Buffer.alloc(frameBytes)
+          used = 0
+        }
       }
     }
-    const whole = pending.length - (pending.length % 2)
-    if (whole > 0) yield { type: 'audio', data: pending.subarray(0, whole).toString('base64') }
+    const whole = used - (used % 2)
+    if (whole > 0) {
+      // An exact-size allocation avoids retaining an entire producer chunk or backing slab for a short final frame.
+      const tail = Buffer.alloc(whole)
+      pending.copy(tail, 0, 0, whole)
+      yield { type: 'audio', data: tail }
+    }
   } catch (error: unknown) {
     if (signal.aborted) return
     yield { type: 'failed', code: failureCode(error), message: (error instanceof Error ? error.message : String(error)).slice(0, 500) }

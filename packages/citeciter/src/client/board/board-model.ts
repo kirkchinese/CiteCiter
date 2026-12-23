@@ -1,5 +1,8 @@
 /** Pure board view logic for the lazy board chunks: the lecture card's view model and time labels. No DOM, no Cordis. */
 
+/** One set of choices for the DSH transport, its settings and the isolated second-screen transport. */
+export const BOARD_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const
+
 /** The engine's implicit title also occurs in old pinned lectures. It is not a teacher-authored title. */
 export function sceneTitle(raw: string | undefined): string | undefined {
   const title = raw?.trim()

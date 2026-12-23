@@ -1,0 +1,37 @@
+/* Only loaded in the isolated viewer. Supply the DSW roles used by the shared controls in both system themes. */
+:root {
+  color-scheme: light dark;
+  --dsw-alias-bg-layer-1: light-dark(#fff, #252526);
+  --dsw-alias-bg-layer-2: light-dark(#f6f6f7, #303031);
+  --dsw-alias-label-primary: light-dark(#19191b, #f2f2f3);
+  --dsw-alias-label-secondary: light-dark(#565760, #c1c1c6);
+  --dsw-alias-label-caption: light-dark(#6c6e73, #aaaab0);
+  --dsw-alias-label-tertiary: var(--dsw-alias-label-caption);
+  --dsw-alias-border-l1: light-dark(#e8e8eb, #414144);
+  --dsw-alias-border-l2: light-dark(#d9dade, #515154);
+  --dsw-alias-border-l3: light-dark(#c7c8cc, #626264);
+  --dsw-alias-tooltip-bg: light-dark(#292a2d, #efeff0);
+  --dsw-alias-tooltip-label: var(--dsw-alias-bg-layer-1);
+  --dsw-alias-state-business-primary: light-dark(#3769dd, #91afff);
+  --dsw-focus-ring-width: 2px;
+  --dsw-focus-ring-color: var(--dsw-alias-state-business-primary);
+  --dsw-alias-state-error-primary: light-dark(#b93125, #ff9688);
+  --dsw-alias-state-warn-label: light-dark(#945309, #ffbc70);
+  --dsw-alias-interactive-bg-hover: light-dark(#f0f1f3, #3a3b3f);
+  --dsw-alias-interactive-bg-pressed: var(--dsw-alias-border-l1);
+  --dsw-alias-interactive-bg-active: var(--dsw-alias-border-l1);
+  --dsw-radius-sm: 8px;
+  --dsw-radius-md: 12px;
+  --dsw-radius-lg: 16px;
+  --dsh-content-font-size: clamp(14px, 1.05vw, 21px);
+  --dsh-content-font-size-secondary: clamp(13px, 0.9vw, 18px);
+  --dsh-content-font-delta: calc(var(--dsh-content-font-size) - 14px);
+  font: 14px/1.5 system-ui, sans-serif;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+
+* { box-sizing: border-box; }
+html, body, :global(#board) { height: 100%; margin: 0; }
+button, input, select { font: inherit; color: inherit; }
+:global(#board) > p { display: grid; place-items: center; height: 100%; margin: 0; padding: 24px; text-align: center; }
