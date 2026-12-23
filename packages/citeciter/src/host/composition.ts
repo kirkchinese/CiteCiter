@@ -58,7 +58,7 @@ function optionNotice(followUps: boolean, teaching?: TeachingOptions): UserMessa
       long: 'Give a detailed lecture with worked examples and a recap.',
     }
     lines.push('Current teaching preferences replace prior options. Explicit user requests override teaching style and length.', questions[teaching.questions], length[teaching.lectureLength],
-      teaching.profileUpdates ? 'Profile updates are allowed.' : 'The profile is read-only. Do not call citer_profile with note.')
+      teaching.profileUpdates ? 'Profile updates are allowed.' : 'The profile is read-only. Do not call citer_profile with note or remove.')
   }
   if (followUps) lines.push(
     'For this user request only, finish your answer with ONE fenced ```citer-next block containing 2–3 specific questions the user could ask next about this answer, in their language.',
@@ -158,6 +158,9 @@ export function topicAgentOptions(ctx: Context, model: TopicModel | undefined): 
 
 /** Everything one Topic agent setup needs. */
 export interface TopicSetupOptions {
+  /** Notes use just paper tools. Code comparisons may also read and search the workspace. */
+  readonly paperKind?: 'notes' | 'code' | undefined
+  readonly codeLecture?: boolean
   readonly topicId: string
   readonly sourceId: string
   readonly sourceCwd: string
@@ -197,7 +200,8 @@ export function topicAgentSetup(options: TopicSetupOptions): AgentSetup {
         } as Parameters<Agent['model']['select']>[0])
       }
     }
-    const allowed = new Set([...options.citerTools, ...HOST_TOOLS])
+    const hostTools = options.paperKind === 'code' || options.codeLecture ? ['read', 'glob', 'grep'] : options.paperKind ? [] : HOST_TOOLS
+    const allowed = new Set([...options.citerTools, ...hostTools])
     const writes = new Set(WRITE_TOOLS)
     const admits = (name: string): boolean => allowed.has(name) || options.features.some(feature => feature.tools?.includes(name)) || (writes.has(name) && options.writable(agent))
     const root = new NativeToolRegistry()
@@ -207,10 +211,14 @@ export function topicAgentSetup(options: TopicSetupOptions): AgentSetup {
       get: (name, scope) => (admits(name) ? root.get(name, scope) : undefined),
       getAll: scope => root.getAll(scope).filter(tool => admits(tool.name)),
     })
-    agentCtx.plugin(ToolFs)
-    agentCtx.plugin(ToolFsSearch, { sampleOverCapGlobResults: false })
-    agentCtx.plugin(ToolWeb, { fetch: true })
-    agentCtx.plugin(ToolAskUser)
+    if (options.paperKind !== 'notes') {
+      agentCtx.plugin(ToolFs)
+      agentCtx.plugin(ToolFsSearch, { sampleOverCapGlobResults: false })
+    }
+    if (!options.paperKind && !options.codeLecture) {
+      agentCtx.plugin(ToolWeb, { fetch: true })
+      agentCtx.plugin(ToolAskUser)
+    }
     installPersona(agentCtx.systemPrompt, options.features)
     agentCtx.systemPrompt.suppressRuntimeContext()
     agentCtx.isolate('compaction').plugin(BasicCompactionEngine)

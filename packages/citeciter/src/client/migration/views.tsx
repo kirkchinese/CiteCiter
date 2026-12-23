@@ -9,7 +9,9 @@ import settings from '../settings/settings.module.css'
 import css from './views.module.css'
 import type { Conversion } from './run.ts'
 
-type T = TranslateNS<'citeciter'>
+export { dictionaries } from './locale.ts'
+
+type T = TranslateNS<'citeciterMigration' | 'citeciter'>
 type API = CiteciterRemoteNamespace
 interface Props {
   t: T

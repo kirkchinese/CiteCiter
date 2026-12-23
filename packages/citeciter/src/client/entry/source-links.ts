@@ -6,20 +6,21 @@ import { messageAt } from '../model.ts'
 
 /** A Citer action can scroll its own anchor. The host exposes no chat-message focus request. */
 export function sourceLinks(ctx: Context, t: TranslateNS<'citeciter'>) {
-  const anchors = new Map<string, () => void>()
+  const anchors = new Map<string, (reason: boolean) => void>()
   const key = (sessionId: string, id: string): string => `${sessionId}\n${id}`
   return {
-    register(sessionId: string, id: string, reveal: () => void): () => void {
+    register(sessionId: string, id: string, reveal: (reason: boolean) => void): () => void {
       const address = key(sessionId, id)
       anchors.set(address, reveal)
       return () => { if (anchors.get(address) === reveal) anchors.delete(address) }
     },
-    async jump(sourceId: SessionId, quote: NonNullable<TopicSummary['quote']>, nodes: { values(): Iterable<unknown> }): Promise<void> {
+    async jump(sourceId: SessionId, quote: Pick<NonNullable<TopicSummary['quote']>, 'messageId' | 'seq'>, reason = false): Promise<void> {
       const binding = ctx.sessions.binding(sourceId)
       const unavailable = (): void => { ctx.contextMenus.notify(t('notice.missingMessage'), false) }
       if (ctx.sidebarRight.mounted.getSnapshot() !== sourceId || binding === undefined) return unavailable()
-      const find = (): (() => void) | undefined => {
-        const id = quote.messageId ?? (quote.seq === undefined ? undefined : messageAt(nodes.values(), quote.seq))
+      const find = (): ((reason: boolean) => void) | undefined => {
+        const id = quote.messageId ?? (quote.seq === undefined ? undefined
+          : messageAt(ctx.uiConversation.binding(binding).target('chat').getSnapshot()?.nodes.values() ?? [], quote.seq))
         return id === undefined ? undefined : anchors.get(key(sourceId, id))
       }
       if (find() === undefined && quote.seq !== undefined) {
@@ -35,7 +36,7 @@ export function sourceLinks(ctx: Context, t: TranslateNS<'citeciter'>) {
       requestAnimationFrame(() => {
         const reveal = find()
         if (reveal === undefined || ctx.sidebarRight.mounted.getSnapshot() !== sourceId) unavailable()
-        else reveal()
+        else reveal(reason)
       })
     },
   }

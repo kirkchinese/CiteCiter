@@ -1,7 +1,9 @@
 /** Citer's settings page entry: the page itself loads in its own chunk when Settings first shows it. */
 import { lazy, Suspense, type ComponentType } from 'react'
+import type { Context } from '@deepseek-ai/cordis'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ProfileClient } from '../profile/index.tsx'
+import { lazyLocale } from '../locale-loader.ts'
 import type { EntryKey } from '../entries.ts'
 import type { CiterPreset } from '../model.ts'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -23,18 +25,15 @@ export interface SettingsInjected {
 /** Full props of the settings section. */
 export type SettingsSectionProps = PropsRuntime<'settings.section'> & InjectFace<SettingsInjected> & PropsLocale<'citeciter'>
 
-const SettingsPage = lazy(() => import('./settings-page.tsx'))
-
-/**
- * Settings section body.
- * @param props - the form hook, the write verb and the translator.
- * @returns the page once its chunk loaded.
- */
-export function SettingsSection(props: SettingsSectionProps) {
-  return (
-    <Suspense fallback={null}>
-      <SettingsPage useSettings={props.useSettings} write={props.write} defaultPresets={props.defaultPresets} t={props.t}
-        MigrationSettings={props.MigrationSettings} profile={props.profile} catalog={props.catalog} writeEntry={props.writeEntry} editPresets={props.editPresets} />
-    </Suspense>
-  )
+/** Register the page's dictionary before the first render, once per plugin lifetime. */
+export function settingsSection(ctx: Context) {
+  const register = lazyLocale(ctx, 'citeciterSettings')
+  const Page = lazy(async () => {
+    const page = await import('./settings-page.tsx')
+    const t = register(page.dictionaries)
+    return { default: (props: SettingsSectionProps) => <page.default {...props} t={t} /> }
+  })
+  return function SettingsSection(props: SettingsSectionProps) {
+    return <Suspense fallback={null}><Page {...props} /></Suspense>
+  }
 }

@@ -15,9 +15,11 @@ test('older settings keep defaults for all new controls including a partial entr
   assert.equal(config.questions.get(), 'focus')
   assert.equal(config.lectureLength.get(), 'normal')
   assert.equal(config.profileUpdates.get(), true)
+  assert.equal(config.profileMemory.get(), false)
   assert.equal(config.askTarget.get(), 'recent')
   assert.equal(config.boardPlacement.get(), 'auto')
-  assert.deepEqual(config.entries.get(), { selection: true, reply: true, header: true, panel: false, file: true })
+  assert.equal(config.codeView.get(), 'board')
+  assert.deepEqual(config.entries.get(), { selection: true, reply: true, header: true, panel: false, file: true, changes: true })
 })
 
 test('teaching changes and follow-ups share one notice; restore, compaction and reset respect the latest visible instruction', async () => {

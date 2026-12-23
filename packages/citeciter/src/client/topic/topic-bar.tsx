@@ -148,7 +148,9 @@ export function Starters({ view }: { view: TopicView }) {
       <h3>{t('topic.purpose')}</h3>
       <p>{t('topic.source', { title: view.source })}</p>
       <div className={css.suggestions}>
-        {view.hasAnswer ? starters.map(([key, Icon]) => <button type="button" key={key} onClick={() => { view.starter(t(`topic.prompt.${key}`)) }}>
+        {view.row?.code ? <button type="button" onClick={() => view.starter(t('changes.draft'))}>
+          <BoardIcon /><span>{t('changes.explain')}</span><InsertIcon />
+        </button> : view.hasAnswer ? starters.map(([key, Icon]) => <button type="button" key={key} onClick={() => { view.starter(t(`topic.prompt.${key}`)) }}>
           <Icon /><span>{t(`topic.starter.${key}`)}</span><InsertIcon />
         </button>) : <>
           <button type="button" onClick={() => view.starter(t('starter.projectDraft'))}><ExplainIcon /><span>{t('starter.project')}</span><InsertIcon /></button>

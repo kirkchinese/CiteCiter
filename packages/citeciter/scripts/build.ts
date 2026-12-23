@@ -81,7 +81,10 @@ function hostBundle(): InlineConfig {
     config: false,
     cwd: root,
     plugins: [mathjaxFont],
-    entry: { index: join(intermediate, 'host', 'host', 'index.js'), typert: join(intermediate, 'host', 'host', 'typert.js') },
+    entry: {
+      index: join(intermediate, 'host', 'host', 'index.js'), typert: join(intermediate, 'host', 'host', 'typert.js'),
+      'host-highlight': join(intermediate, 'host', 'host', 'code', 'highlight-worker.js'),
+    },
     tsconfig: false,
     outDir: 'lib',
     format: 'esm',

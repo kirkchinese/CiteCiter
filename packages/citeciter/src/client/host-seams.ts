@@ -3,6 +3,8 @@
  * receives a {@link CiterClientHost} and returns its entry points; it never reaches into the root's internals.
  */
 import type { CiteciterResources } from './resources.ts'
+import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import type { ModelDirectorySnapshot } from './model.ts'
 
 /** Readable form of a quote in the composer; mirrors `QuoteSummary` of the host primitives. */
 export interface TopicQuoteSummary {
@@ -59,6 +61,16 @@ export interface CiterClientHost {
    * @returns whether the composer took the quote.
    */
   draft(request: TopicDraftRequest): Promise<TopicDraftResult>
+  /** Insert an attributed quote into the source composer. Never sends. */
+  sendBack(topicId: string, text: string): Promise<void>
+  /** Reveal the source message behind a checked reason. */
+  openReason(sourceId: string, seq: number): Promise<void>
+  /** Open the current workspace file in DSH's sidebar at a one-based line. */
+  openFile(sourceId: string, path: string, line: number): void
+  /** Called before either code surface renders. Both share one registration per lifetime. */
+  registerCode(dictionaries: typeof import('./code/locale.ts').dictionaries): void
+  /** Cached labels and the source composer's current selection. Never requests models. */
+  modelGroups(sourceId: string): ObservableSnapshot<ModelDirectorySnapshot | undefined>
   /**
    * Whether a Session is a Citer Topic: Topic tabs retain their Session under the `citeciter` source.
    * @param summary - the Session's list row, from `useSessions(state => state.byId[id])`.

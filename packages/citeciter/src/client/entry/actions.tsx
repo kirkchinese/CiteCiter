@@ -156,13 +156,13 @@ export function SourceAnchor({ sessionId, messageId, registerAnchor, children, t
       remove?.()
       fade?.cancel()
       if (node === null) return
-      remove = registerAnchor(sessionId, messageId, () => {
+      remove = registerAnchor(sessionId, messageId, reason => {
         node.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
         node.focus({ preventScroll: true })
         const status = label.current
         if (status === null) return
         fade?.cancel()
-        status.textContent = t(user ? 'source.question' : 'source.answer')
+        status.textContent = t(reason ? 'source.reason' : user ? 'source.question' : 'source.answer')
         const reduced = node.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches === true
         fade = status.animate([{ opacity: 1 }, { opacity: 1, offset: .94 }, { opacity: reduced ? 1 : 0 }], { duration: 3000 })
         fade.onfinish = () => { status.textContent = '' }

@@ -2,6 +2,21 @@
 import type { TopicSummary } from '../shared/protocol.ts'
 import { withoutFollowUps } from './follow-ups.ts'
 
+/** Read-only subset of DSH's shared composer model directory, when available. */
+export interface ModelDirectorySnapshot {
+  current: { provider: string; model: string } | null
+  groups: readonly { id: string; name: string; models: readonly { id: string; name: string }[] }[]
+}
+
+/** Prefer a known model name. Disambiguate the same model on different providers without fetching a catalog. */
+export function modelLabel(model: { provider: string; model: string }, groups?: ModelDirectorySnapshot['groups']): string {
+  const group = groups?.find(entry => entry.id === model.provider)
+  const name = group?.models.find(entry => entry.id === model.model)?.name
+  if (!name || !group) return `${model.provider}/${model.model}`
+  const ambiguous = groups?.some(entry => entry.id !== model.provider && entry.models.some(other => other.name === name || other.id === model.model))
+  return ambiguous ? `${name} (${group.name || group.id})` : name
+}
+
 /** How a selection preset delivers: `draft` fills the Topic composer, `send` runs the model at once (product rule 1). */
 export type PresetDelivery = 'draft' | 'send'
 

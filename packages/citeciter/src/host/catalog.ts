@@ -8,6 +8,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, open, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { codeOriginSchema } from '../shared/code.ts'
+import { paperRecordSchema } from '../shared/paper.ts'
 import { sessionIdSchema, titleSourceSchema, topicFacts, type TopicsFrame, type TopicsInput, type TopicSummary } from '../shared/protocol.ts'
 import { movePath } from './move-path.ts'
 
@@ -22,6 +24,8 @@ export const topicRecordSchema = z.object({
   archivedAt: z.number().int().nonnegative().nullable(),
   title: z.object({ text: z.string().max(500), source: titleSourceSchema }),
   ...topicFacts,
+  code: z.object({ origin: codeOriginSchema, requestId: z.uuid() }).optional(),
+  paper: paperRecordSchema.optional(),
   model: z.object({ provider: z.string().min(1).max(200), model: z.string().min(1).max(200), reasoningEffort: z.string().min(1).max(64).optional() }).optional(),
   /** The document a Topic reads; `revision` is a reader edition number or a SHA-256 content digest. */
   document: z.object({

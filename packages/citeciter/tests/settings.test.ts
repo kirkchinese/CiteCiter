@@ -8,7 +8,16 @@ import { BOARD_SPEEDS, DEFAULT_SETTINGS, modelGroups, readSettings, retentionMs 
 import { BOARD_SPEEDS as TRANSPORT_SPEEDS } from '../src/client/board/board-model.ts'
 import { styleChange } from '../src/client/profile/preferences.ts'
 import { editQueue } from '../src/client/settings/edit-queue.ts'
-import { markdown, readProfile } from '../src/shared/profile.ts'
+import { DICTIONARIES } from '../src/client/i18n.ts'
+import { dictionaries as settings } from '../src/client/settings/locale.ts'
+import { dictionaries as profile } from '../src/client/profile/locale.ts'
+import { dictionaries as migration } from '../src/client/migration/locale.ts'
+import { dictionaries as code } from '../src/client/code/locale.ts'
+import { lazyLocale } from '../src/client/locale-loader.ts'
+import type { Context } from '@deepseek-ai/cordis'
+import type { LocaleDictOf, LocaleNamespaceMap } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { markdown } from '../src/shared/profile-points.ts'
+import { readProfile } from '../src/shared/profile.ts'
 import { openingPlacement } from '../src/client/board/board-placement.ts'
 
 test('a profile row saved by Citer 0.9 still resolves the data root', () => {
@@ -39,13 +48,86 @@ test('every user-facing Host field has a write path in the Citer settings page',
 test('upgrading keeps all entry points enabled and the existing placement, learning and destination defaults', () => {
   const value = readSettings({ questions: 'bad', lectureLength: 'bad', askTarget: false, boardPlacement: 3, profileUpdates: 'false' })
   assert.deepEqual(value, DEFAULT_SETTINGS)
-  assert.deepEqual(ENTRY_KEYS, ['selection', 'reply', 'header', 'panel', 'file'])
-  assert.deepEqual(readEntries({ reply: false, file: 'no' }), { selection: true, reply: false, header: true, panel: true, file: true })
+  assert.deepEqual(ENTRY_KEYS, ['selection', 'reply', 'changes', 'header', 'panel', 'file'])
+  assert.deepEqual(readEntries({ reply: false, file: 'no' }), { selection: true, reply: false, changes: true, header: true, panel: true, file: true })
   const options = { questions: 'none', lectureLength: 'short', askTarget: 'new', boardPlacement: 'float', profileUpdates: false }
   assert.deepEqual(readSettings(options), { ...DEFAULT_SETTINGS, ...options })
   assert.deepEqual(openingPlacement('auto', false), { preferNewPane: true, adjust: true })
   assert.deepEqual(openingPlacement('float', false), { destination: 'float', adjust: false })
   assert.equal(openingPlacement('float', true).destination, undefined)
+})
+
+test('profile memory requires explicit opt-in independently of profile updates', () => {
+  assert.equal(DEFAULT_SETTINGS.profileMemory, false)
+  assert.equal(readSettings({ profileUpdates: true }).profileMemory, false)
+  assert.equal(readSettings({ profileMemory: 'true' }).profileMemory, false)
+  const settings = readSettings({ profileMemory: true, profileUpdates: false })
+  assert.equal(settings.profileMemory, true)
+  assert.equal(settings.profileUpdates, false)
+})
+
+test('code lectures start on the board and their entry can be hidden independently', () => {
+  assert.equal(readSettings({ codeView: 'bad' }).codeView, 'board')
+  assert.equal(readSettings({ entries: { changes: 'false' } }).entries.changes, true)
+  const settings = readSettings({ codeView: 'editor', entries: { changes: false } })
+  assert.equal(settings.codeView, 'editor')
+  assert.equal(settings.entries.changes, false)
+  assert.equal(settings.entries.reply, true)
+})
+
+test('saving to Obsidian is opt-in and a malformed note path never becomes the displayed destination', () => {
+  assert.equal(DEFAULT_SETTINGS.notesEnabled, false)
+  assert.equal(DEFAULT_SETTINGS.notesFolder, 'Citer')
+  const configured = { obsidianVault: 'D:\\Vault', notesEnabled: true, notesFolder: 'Reading/Algorithms' }
+  assert.deepEqual(readSettings(configured), { ...DEFAULT_SETTINGS, ...configured })
+  for (const notesFolder of ['', '../backup', 'C:/other', '/tmp', '.obsidian', 'Citer\\..\\s', 'x'.repeat(201)]) {
+    assert.equal(readSettings({ notesFolder }).notesFolder, 'Citer')
+  }
+})
+
+test('lazy dictionaries register once, route every key in both languages and never outlive the plugin', () => {
+  let lang: 'zh' | 'en' = 'zh'
+  const cleanup: (() => void)[] = []
+  const registry = new Map<string, Record<'zh' | 'en', Record<string, string>>>([['citeciter', DICTIONARIES]])
+  const ctx = {
+    effect(start: () => () => void) { cleanup.push(start()) },
+    locale: {
+      register(name: string, page: typeof DICTIONARIES) {
+        assert.ok(!registry.has(name))
+        registry.set(name, page)
+        return () => registry.delete(name)
+      },
+      bind: (name: string) => (key: string) => registry.get(name)?.[lang][key] ?? key,
+    },
+  } as unknown as Context
+  function check<N extends keyof LocaleNamespaceMap & string>(name: N, dictionaries: Record<'en' | 'zh', LocaleDictOf<N>>) {
+    assert.deepEqual(Object.keys(dictionaries.en).sort(), Object.keys(dictionaries.zh).sort())
+    const load = lazyLocale(ctx, name)
+    assert.ok(!registry.has(name))
+    const t = load(dictionaries)
+    assert.equal(load(dictionaries), t)
+    for (lang of ['en', 'zh'] as const) {
+      const common = DICTIONARIES[lang]
+      const page = dictionaries[lang]
+      assert.deepEqual(Object.keys(page).filter(key => Object.hasOwn(common, key)), [])
+      for (const key of ['settings.title', 'settings.followUps', 'settings.questions', 'settings.workspaceChanges', 'profile.title'] as const) {
+        assert.equal(t(key as Parameters<typeof t>[0]), common[key])
+      }
+      for (const [key, value] of Object.entries<string>(page)) {
+        assert.ok(value.trim())
+        assert.notEqual(key, value)
+        assert.equal(t(key as Parameters<typeof t>[0]), value)
+      }
+    }
+  }
+  check('citeciterSettings', settings)
+  check('citeciterProfile', profile)
+  check('citeciterMigration', migration)
+  check('citeciterCode', code)
+  const late = lazyLocale(ctx, 'citeciterSettings')
+  cleanup.reverse().forEach(dispose => dispose())
+  assert.deepEqual([...registry.keys()], ['citeciter'])
+  assert.throws(() => late(settings), /unloaded/)
 })
 
 test('two entry toggles before the first acknowledgement retain both changes', async () => {

@@ -1,18 +1,24 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { lazy, Suspense, useEffect } from 'react'
 import type { CiterClientHost } from '../host-seams.ts'
-import { LOCALE_NAMESPACE } from '../i18n.ts'
+import { lazyLocale } from '../locale-loader.ts'
 import type { ReaderEntry } from '../reader/index.tsx'
 import type {} from '../remote.ts'
 import { Conversion } from './run.ts'
 
-const Card = lazy(() => import('./views.tsx').then(module => ({ default: module.Card })))
-const Report = lazy(() => import('./views.tsx').then(module => ({ default: module.Report })))
-const Notice = lazy(() => import('./views.tsx').then(module => ({ default: module.Notice })))
-
 /** Direct, one-shot RPCs only. A reconnect must never retry a copy on the user's behalf. */
 export function registerMigration(ctx: Context, host: CiterClientHost, reader: ReaderEntry) {
-  const t = ctx.locale.bind(LOCALE_NAMESPACE)
+  const register = lazyLocale(ctx, 'citeciterMigration')
+  let translate: ReturnType<typeof register>
+  const t: ReturnType<typeof register> = (key, params) => translate(key, params)
+  const views = async () => {
+    const module = await import('./views.tsx')
+    translate = register(module.dictionaries)
+    return module
+  }
+  const Card = lazy(() => views().then(module => ({ default: module.Card })))
+  const Report = lazy(() => views().then(module => ({ default: module.Report })))
+  const Notice = lazy(() => views().then(module => ({ default: module.Notice })))
   const service = ctx.remote.citeciter
   const listeners = new Set<() => void>()
   const changed = () => { for (const listener of listeners) listener() }

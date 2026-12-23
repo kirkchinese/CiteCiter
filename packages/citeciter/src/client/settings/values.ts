@@ -1,5 +1,6 @@
 import { readPresets, type CiterPreset } from '../model.ts'
 import { readEntries, type EntryFlags } from '../entries.ts'
+import { validNotesFolder } from '../../shared/notes.ts'
 
 /** Citer's Host settings as the settings page edits them. Field names are the Host Config fields. */
 export interface CiterSettings {
@@ -11,8 +12,13 @@ export interface CiterSettings {
   readonly lectureLength: 'normal' | 'short' | 'long'
   readonly askTarget: 'recent' | 'new'
   readonly boardPlacement: 'auto' | 'float'
+  readonly codeView: 'board' | 'editor'
   readonly entries: EntryFlags
   readonly profileUpdates: boolean
+  readonly profileMemory: boolean
+  readonly obsidianVault: string
+  readonly notesEnabled: boolean
+  readonly notesFolder: string
   readonly workspaceChanges: 'off' | 'files' | 'diffs'
   /** Selection presets; `undefined` until the user saves a list, which leaves the localized defaults in force. */
   readonly presets: readonly CiterPreset[] | undefined
@@ -35,8 +41,13 @@ export const DEFAULT_SETTINGS: CiterSettings = Object.freeze({
   lectureLength: 'normal',
   askTarget: 'recent',
   boardPlacement: 'auto',
+  codeView: 'board',
   entries: readEntries(undefined),
   profileUpdates: true,
+  profileMemory: false,
+  obsidianVault: '',
+  notesEnabled: false,
+  notesFolder: 'Citer',
   workspaceChanges: 'files',
   presets: undefined,
   boardAutoOpen: true,
@@ -96,8 +107,13 @@ export function readSettings(value: unknown): CiterSettings {
     lectureLength: source.lectureLength === 'short' || source.lectureLength === 'long' ? source.lectureLength : 'normal',
     askTarget: source.askTarget === 'new' ? 'new' : 'recent',
     boardPlacement: source.boardPlacement === 'float' ? 'float' : 'auto',
+    codeView: source.codeView === 'editor' ? 'editor' : 'board',
     entries: readEntries(source.entries),
     profileUpdates: source.profileUpdates !== false,
+    profileMemory: source.profileMemory === true,
+    obsidianVault: field(source, 'obsidianVault', isString, '').trim(),
+    notesEnabled: source.notesEnabled === true,
+    notesFolder: typeof source.notesFolder === 'string' && validNotesFolder(source.notesFolder) ? source.notesFolder : DEFAULT_SETTINGS.notesFolder,
     workspaceChanges: source.workspaceChanges === 'off' || source.workspaceChanges === 'diffs' ? source.workspaceChanges : 'files',
     presets: readPresets(source.presets),
     boardAutoOpen: field(source, 'boardAutoOpen', isBoolean, DEFAULT_SETTINGS.boardAutoOpen),

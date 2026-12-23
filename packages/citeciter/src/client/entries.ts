@@ -1,5 +1,5 @@
 /** Every surface defaults on independently, including in partially upgraded settings. */
-export const ENTRY_KEYS = ['selection', 'reply', 'header', 'panel', 'file'] as const
+export const ENTRY_KEYS = ['selection', 'reply', 'changes', 'header', 'panel', 'file'] as const
 export type EntryKey = typeof ENTRY_KEYS[number]
 export type EntryFlags = Record<EntryKey, boolean>
 

@@ -31,7 +31,8 @@ export const MODULE_TABLE: readonly string[] = [
 ]
 
 /** Browser-safe DSH layers with no runtime identity to share, which the bundle may inline (as shipped bundles do). */
-const INLINE_SAFE = /^@deepseek-ai\/(?:dsh-(?:typert-protocol|error|util-[a-z0-9-]+)|cosmokit)(?:\/|$)/u
+// The directories subpath exports pure session selectors with type-only imports, not the controller runtime.
+const INLINE_SAFE = /^@deepseek-ai\/(?:(?:dsh-(?:typert-protocol|error|util-[a-z0-9-]+)|cosmokit)(?:\/|$)|dsh-api-session-controller\/client\/directories$)/u
 
 /** Files the DSH asset route serves. */
 const ASSET_EXTENSIONS = new Set(['.svg', '.png', '.webp', '.jpg', '.jpeg', '.woff2', '.woff', '.ttf', '.otf'])

@@ -9,6 +9,9 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
+import type { CodeSource } from '@citeciter/lecture-engine'
+import type { CodeMaterial, CodeFileBody, ExplainResult } from '../shared/code.ts'
+import type { PaperRecord } from '../shared/paper.ts'
 import type { TopicSummary } from '../shared/protocol.ts'
 import type { TopicRecord } from './catalog.ts'
 
@@ -105,6 +108,8 @@ export interface TopicLogFold {
 
 /** One feature's contribution to every Topic. Every field is optional except `name`. */
 export interface TopicFeature {
+  /** Filter tool registration, prompt sections and folds by Topic kind. */
+  readonly applies?: (record: TopicRecord) => boolean
   /** Short name for logs and errors. */
   readonly name: string
   /** Names of the tools `setup` registers; the Topic's tool root admits exactly Citer's, these, and its host tools. */
@@ -136,6 +141,19 @@ export type TopicDecoration = Partial<Pick<TopicSummary, 'document' | 'lecture'>
 
 /** The Topic runtime as features use it. */
 export interface TopicHost {
+  /** Await the single catalog load before requesting cold Topic lists. */
+  ready(): Promise<void>
+  /** A new scoped paper Topic; finish its private assets before making it visible or sending anything. */
+  createSpecial(input: { sourceId: string; title: string; message: string; paper: PaperRecord; initialize(topicId: string): Promise<void> }, signal: AbortSignal): Promise<ExplainResult>
+  paperTopics(sourceId: string): readonly { topicId: string; paper: PaperRecord }[]
+  paperTopic(topicId: string): PaperRecord | undefined
+  /** Model a fresh Topic would inherit now, without creating the Topic. */
+  topicModel(sourceId: string, signal: AbortSignal): Promise<{ provider: string; model: string } | undefined>
+  /** Read only Citer's frozen material and its authorized file keys, never a path supplied by a client. */
+  codeMaterial(topicId: string): Promise<CodeMaterial | undefined>
+  codeFile(topicId: string, key: string): Promise<CodeFileBody>
+  codeSource(topicId: string): CodeSource | undefined
+  onCodeMaterial(topicId: string, callback: (material: CodeMaterial) => void): () => void
   /** Citer's data root, `$DSH_HOME/citeciter/v1`. */
   readonly root: string
   /**

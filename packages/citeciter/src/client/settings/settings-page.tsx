@@ -4,16 +4,21 @@
  */
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import type { CiterPreset, PresetDelivery } from '../model.ts'
+import { validNotesFolder } from '../../shared/notes.ts'
 import { BOARD_SPEEDS, modelGroups, nextPresetId, readSettings, retentionMs } from './values.ts'
 import { ENTRY_KEYS } from '../entries.ts'
 import { Button, IconButton, Segmented, Switch, TextArea, TextInput } from '../ui/controls.tsx'
 import { PlusIcon } from '../ui/icons.tsx'
 import { ProfileSettings } from '../profile/index.tsx'
 import type { SettingsSectionProps } from './settings-section.tsx'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './settings.module.css'
 
+export { dictionaries } from './locale.ts'
+
 /** What the section entry hands the page. */
-export type SettingsPageProps = Pick<SettingsSectionProps, 'useSettings' | 'write' | 'writeEntry' | 'editPresets' | 'defaultPresets' | 't' | 'MigrationSettings' | 'profile' | 'catalog'>
+export type SettingsPageProps = Pick<SettingsSectionProps, 'useSettings' | 'write' | 'writeEntry' | 'editPresets' | 'defaultPresets' | 'MigrationSettings' | 'profile' | 'catalog'>
+  & { t: TranslateNS<'citeciter' | 'citeciterSettings'> }
 
 type T = SettingsPageProps['t']
 
@@ -149,7 +154,8 @@ export default function SettingsPage({ useSettings, write, writeEntry, editPrese
   const writable = useSettings(form => form.writable)
   const value = useSettings(form => form.value)
   const [error, setError] = useState<string | undefined>(undefined)
-  const hintIds = { readOnly: useId(), voice: useId(), teacher: useId(), followUps: useId() }
+  const hintIds = { readOnly: useId(), voice: useId(), teacher: useId(), followUps: useId(), changes: useId() }
+  const notesHintId = useId()
   if (status === 'loading') return <p className={css.status}>{t('settings.loading')}</p>
   if (status === 'unavailable') return <p className={css.status}>{t('settings.unavailable')}</p>
   const settings = readSettings(value)
@@ -201,11 +207,23 @@ export default function SettingsPage({ useSettings, write, writeEntry, editPrese
             onChange={mode => { set('workspaceChanges', mode) }} />
         </Row>
       </Group>}
-      {pane === 'profile' && <ProfileSettings profile={profile} t={t} />}
+      {pane === 'profile' && <ProfileSettings profile={profile} t={t} notes={<div className={css.lesson}>
+        <Row label={t('notes.save')} id={notesHintId} hint={settings.obsidianVault
+          ? t('settings.notesHint', { folder: settings.notesFolder }) : t('settings.notesDisconnected')}>
+          <Switch label={t('notes.save')} describedBy={notesHintId} disabled={disabled || !settings.obsidianVault}
+            checked={!!settings.obsidianVault && settings.notesEnabled} onChange={on => { set('notesEnabled', on) }} />
+        </Row>
+        <Row label={t('settings.notesFolder')}>
+          <BlurField className={css.field} value={settings.notesFolder} label={t('settings.notesFolder')}
+            disabled={disabled || !settings.obsidianVault} invalid={t('settings.notesInvalid')}
+            commit={folder => validNotesFolder(folder) ? set('notesFolder', folder) : undefined} />
+        </Row>
+      </div>} />}
       {pane === 'entries' && <>
       <Group title={t('settings.entryTitle')}>
-        {ENTRY_KEYS.map(key => <Row key={key} label={t(`settings.${key}`)}>
-          <Switch label={t(`settings.${key}`)} disabled={disabled} checked={settings.entries[key]}
+        {ENTRY_KEYS.map(key => <Row key={key} label={t(`settings.${key}`)}
+          hint={key === 'changes' ? t('settings.changesHint') : undefined} id={hintIds.changes}>
+          <Switch label={t(`settings.${key}`)} disabled={disabled} checked={settings.entries[key]} describedBy={key === 'changes' ? hintIds.changes : undefined}
             onChange={enabled => {
               setError(undefined)
               void writeEntry(key, enabled).catch(() => false).then(ok => { if (!ok) setError(t('settings.saveFailed', { message: t(`settings.${key}`) })) })
@@ -234,6 +252,11 @@ export default function SettingsPage({ useSettings, write, writeEntry, editPrese
         </Row>
         <Row label={t('settings.autoOpen')}>
           <Switch label={t('settings.autoOpen')} disabled={disabled} checked={settings.boardAutoOpen} onChange={(on) => { set('boardAutoOpen', on) }} />
+        </Row>
+        <Row label={t('settings.codeView')}>
+          <Segmented label={t('settings.codeView')} disabled={disabled} value={settings.codeView}
+            options={(['board', 'editor'] as const).map(mode => ({ value: mode, label: t(`settings.${mode}`) }))}
+            onChange={mode => { set('codeView', mode) }} />
         </Row>
         <Row label={t('settings.captions')}>
           <Switch label={t('settings.captions')} disabled={disabled} checked={settings.boardCaptions} onChange={(on) => { set('boardCaptions', on) }} />

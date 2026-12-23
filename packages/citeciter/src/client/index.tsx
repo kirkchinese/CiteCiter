@@ -3,6 +3,7 @@
  * settings page and session panel activity as effects of the plugin context.
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { lazy, Suspense } from 'react'
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type { ShortcutBinding, ShortcutCommand, ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
@@ -17,25 +18,29 @@ import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { HOME_TAB_KIND, parseTopicAddress, TOPIC_ADDRESS_PATTERN, TOPIC_TAB_KIND } from '../shared/addresses.ts'
 import type { TopicsFrame } from '../shared/protocol.ts'
+import type { ExplainInput } from '../shared/code.ts'
 import { createController, type CiterController, type SyncedFields } from './controller.ts'
 import { createDraftIndex } from './drafts.ts'
+import { lazyLocale } from './locale-loader.ts'
 import { FOLLOW_UPS } from './follow-ups.ts'
 import { entryEnabled, readEntries } from './entries.ts'
 import { editQueue } from './settings/edit-queue.ts'
 import { AskAction, HeaderButton, ReadAction, ReplyAction, SendBackSelection, SourceAnchor, type EntryInjected } from './entry/actions.tsx'
+import type { ChangeInjected, ChangeProps } from './entry/change-row.tsx'
 import { sourceLinks, type SourceLinks } from './entry/source-links.ts'
 import type { HomeTabInjected } from './home/home-tab.tsx'
 import type { CiterClientHost } from './host-seams.ts'
 import { DICTIONARIES, LOCALE_NAMESPACE } from './i18n.ts'
 import { createMenuStores, DialogHost, registerMenus, type DialogHostInjected } from './menus.tsx'
 import { registerMigration } from './migration/index.tsx'
+import { registerNotes } from './notes/index.tsx'
 import { createProfile, type ProfileClient } from './profile/index.tsx'
 import { isTopicSession, readPresets, topicStatus } from './model.ts'
 import { registerReader } from './reader/index.tsx'
 import { registerBoard, type BoardEntry } from './board/index.tsx'
 import { TYPERT_REMOTE } from './remote.ts'
 import { createCiteciterResources } from './resources.ts'
-import { SettingsSection, type SettingsInjected } from './settings/settings-section.tsx'
+import { settingsSection, type SettingsInjected } from './settings/settings-section.tsx'
 import { carrierLost } from './streams.ts'
 import { onTeacherEnabled } from './teacher-loader.ts'
 import { createTopicFeeds, type TopicFeed, type TopicFeeds, type TopicListSnapshot } from './topic-feed.ts'
@@ -66,7 +71,7 @@ const SETTINGS_ENTRY = 'citeciter'
 type ShortcutDefaults = ShortcutCommand['defaults']
 
 /** Client services Citer needs; settings, shortcuts and the session panel are optional. */
-export const inject = ['remote', 'sessions', 'resources', 'sidebarRight', 'sidebarRightTabs', 'slots', 'locale', 'conversation', 'contextMenus']
+export const inject = ['remote', 'sessions', 'resources', 'sidebarRight', 'sidebarRightTabs', 'slots', 'locale', 'conversation', 'uiConversation', 'contextMenus']
 
 /**
  * Mount the Remote namespace, then register everything that calls it.
@@ -103,13 +108,25 @@ function register(ctx: Context, config: SyncedFields): void {
 
   const controller = createController(ctx, t, config, feeds, drafts)
   const resources = createCiteciterResources()
-  const host: CiterClientHost = { routeResources: resources.route, draft: controller.draft, isTopicSession }
+  const links = sourceLinks(ctx, t)
+  // The optional model selector owns this cache. Never call its load() or issue a catalog request from Chat.
+  const models = ctx.get('modelDirectories') as { directoryFor(id: SessionId): { store: ChangeInjected['hooks']['models'] } } | undefined
+  const absent = { getSnapshot: () => undefined, subscribe: () => () => {} }
+  const host: CiterClientHost = {
+    routeResources: resources.route, draft: controller.draft, isTopicSession, sendBack: controller.sendBack,
+    modelGroups: id => models?.directoryFor(id as SessionId).store ?? absent,
+    registerCode: lazyLocale(ctx, 'citeciterCode'),
+    openReason: (source, seq) => links.jump(source as SessionId, { seq }, true),
+    openFile(source, path, line) {
+      void import('./entry/open-file.ts').then(module => module.openFile(ctx, source, path, line))
+        .catch(error => controller.notify(t('notice.actionFailed', { message: String(error) })))
+    },
+  }
   // Routes register before the provider, so a restored tab never opens against an empty route table.
   ctx.effect(() => resources.route('topic', topicRoute(ctx)), 'citeciter: Topic resources')
   const reader = registerReader(ctx, host)
-  const board = registerBoard(ctx, host, config)
-  const profile = createProfile(ctx, config)
-  const links = sourceLinks(ctx, t)
+  const board = registerBoard(ctx, host, config, registerNotes(ctx, config))
+  const profile = createProfile(ctx, config, controller.draft)
   const migration = registerMigration(ctx, host, reader)
   const followUps: ObservableSnapshot<boolean> = {
     getSnapshot: () => config.followUps?.get() === true,
@@ -119,13 +136,14 @@ function register(ctx: Context, config: SyncedFields): void {
   ctx.effect(() => ctx.resources.register(resources.provider), 'citeciter: resources')
 
   const stores = createMenuStores()
-  const entries: ObservableSnapshot<unknown> = {
-    getSnapshot: () => config.entries?.get(),
-    subscribe: listener => config.entries?.subscribe(listener) ?? (() => {}),
-  }
+  const field = (key: string): ObservableSnapshot<unknown> => ({
+    getSnapshot: () => config[key]?.get(),
+    subscribe: listener => config[key]?.subscribe(listener) ?? (() => {}),
+  })
+  const entries = field('entries')
   registerMenus(ctx, { t, controller, stores, feeds, reader, entries, openProfile: profile.open, openBoard: board.open })
   registerTabs(ctx, t, controller, feeds, stores.renameRequest, reader, extensions)
-  registerEntries(ctx, controller, reader, links, entries)
+  registerEntries(ctx, controller, reader, links, entries, feeds, field('topicModel'), host.modelGroups)
 
   const dialogs: DialogHostInjected = {
     hooks: { dialog: stores.dialog },
@@ -229,9 +247,33 @@ function registerTabs(ctx: Context, t: TranslateNS<'citeciter'>, controller: Cit
   }, TopicTitle))
 }
 
+// The optional deliverables plugin publishes a sequence, not any file contents or counts.
+declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
+  interface ConversationTurnDataMap { deliverables: { readonly changes?: { readonly seq: number } } }
+}
+
+const ChangeRow = lazy(() => import('./entry/change-row.tsx'))
+
+function ChangeEntry(props: ChangeProps) {
+  const change = props.turn.data.get('deliverables')?.changes
+  return change ? <ChangeSource {...props} changeSeq={change.seq} /> : null
+}
+
+function ChangeSource(props: ChangeProps & { changeSeq: number }) {
+  const enabled = props.useEntries(value => entryEnabled(value, 'changes'))
+  const main = props.useSessions(snapshot => {
+    const row = snapshot.byId[props.sessionId]
+    return row && row.origin !== 'side' && row.origin !== 'subagent' && !isTopicSession(row)
+  })
+  const subagent = props.useSession(session => session.subagent !== null)
+  return enabled && main && !subagent ? <Suspense fallback={null}>
+    <ChangeRow key={`${props.sessionId}:${props.changeSeq}`} {...props} />
+  </Suspense> : null
+}
+
 function registerEntries(ctx: Context, controller: CiterController,
   reader: { canRead(path: string): boolean; openWorkspace(sourceId: string, path: string): void }, links: SourceLinks,
-  entries: ObservableSnapshot<unknown>): void {
+  entries: ObservableSnapshot<unknown>, feeds: TopicFeeds, topicModel: ObservableSnapshot<unknown>, modelGroups: CiterClientHost['modelGroups']): void {
   const entry: EntryInjected = {
     hooks: { entries },
     registerAnchor: links.register,
@@ -250,6 +292,24 @@ function registerEntries(ctx: Context, controller: CiterController,
   ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
     name: 'conversation.chat.assistant-actions', id: 'citeciter.reply', order: 30, locale: LOCALE_NAMESPACE, inject: () => entry,
   }, ReplyAction))
+  const uncertain = new Map<string, ExplainInput>()
+  ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+    name: 'conversation.chat.turnTail', id: 'citeciter.changes', order: 10, locale: LOCALE_NAMESPACE,
+    inject: (source: SessionId): ChangeInjected => ({
+      hooks: { topics: feeds.get(source), entries, topicModel, models: modelGroups(source) }, uncertain,
+      async summary(input) {
+        const result = await ctx.remote.citeciter.codeChanges(input)
+        if (!result.ok) throw result.error
+        return result.value
+      },
+      async explain(input) {
+        const result = await ctx.remote.citeciter.explainChanges(input)
+        if (!result.ok) throw result.error
+        return result.value
+      },
+      open: topic => controller.openTopic(source, topic),
+    }),
+  }, ChangeEntry))
   ctx.slots.inject('conversation.chat.user-actions', () => ctx.slots.register({
     name: 'conversation.chat.user-actions', id: 'citeciter.source', locale: LOCALE_NAMESPACE, inject: () => ({ registerAnchor: links.register }),
   }, SourceAnchor))
@@ -295,6 +355,7 @@ function registerSettings(ctx: Context, t: TranslateNS<'citeciter'>, controller:
     editPresets,
     defaultPresets: () => controller.presets(),
   }
+  const SettingsSection = settingsSection(ctx)
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: SETTINGS_ENTRY, order: 900, label: () => t('settings.title'), locale: LOCALE_NAMESPACE,
     inject: () => injected,

@@ -4,6 +4,7 @@
  */
 import { z } from 'zod'
 import { sessionIdSchema } from './ids.ts'
+import { codeOriginSchema } from './code.ts'
 import { documentEvidenceSchema } from './reader.ts'
 import { teacherEvidenceSchema } from './teacher.ts'
 
@@ -45,6 +46,7 @@ export const topicSummarySchema = z.object({
   attention: z.boolean(),
   /** The Topic's model is unavailable; the user must pick one before sending. */
   modelSelectionRequired: z.boolean().optional(),
+  code: codeOriginSchema.optional(),
   document: z.object({ documentId: z.string().min(1).max(200), title: titleSchema }).optional(),
   ...topicFacts,
 })

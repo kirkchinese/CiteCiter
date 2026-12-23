@@ -48,6 +48,8 @@ export interface Config {
   readonly boardCheckTimeout: Volatile<0 | 15 | 30 | 60>
   /** Absolute path of the selected read-only notes folder. Empty means disconnected. */
   readonly obsidianVault: Volatile<string>
+  readonly notesEnabled: Volatile<boolean>
+  readonly notesFolder: Volatile<string>
   /** Local teacher markers (product rule 3). */
   readonly teacherMarkers: Volatile<boolean>
   /** Workspace context on explicit Topic messages only; individual comparisons are always on demand. */
@@ -58,9 +60,11 @@ export interface Config {
   readonly questions: Volatile<'focus' | 'often' | 'few' | 'none'>
   readonly lectureLength: Volatile<'normal' | 'short' | 'long'>
   readonly profileUpdates: Volatile<boolean>
+  readonly profileMemory: Volatile<boolean>
   readonly askTarget: Volatile<'recent' | 'new'>
   readonly boardPlacement: Volatile<'auto' | 'float'>
-  readonly entries: Volatile<{ selection: boolean; reply: boolean; header: boolean; panel: boolean; file: boolean }>
+  readonly codeView: Volatile<'board' | 'editor'>
+  readonly entries: Volatile<{ selection: boolean; reply: boolean; header: boolean; panel: boolean; file: boolean; changes: boolean }>
   /** How long a Topic stays resident after its last tab closed and no turn runs; 0 releases it at once (rule 26). */
   readonly residencyGraceMs: Volatile<number>
 }
@@ -87,18 +91,22 @@ export const Config = z.object({
   boardMotion: z.union(['full', 'reduced'] as const).default('full').volatile().description('Board motion.'),
   boardCheckTimeout: z.union([0, 15, 30, 60] as const).default(30).volatile().description('Seconds before continuing past an unanswered question; 0 waits.'),
   obsidianVault: z.string().max(1024).pattern(/^[^\r\n\u0000]*$/u).default('').volatile().description('Read-only Obsidian vault; empty disconnects it.'),
+  notesEnabled: z.boolean().default(false).volatile().description('Allow saving notes to Obsidian on click.'),
+  notesFolder: z.string().min(1).max(200).default('Citer').volatile().description('Relative notes folder in the Obsidian vault.'),
   teacherMarkers: z.boolean().default(false).volatile().description('Mark reviewable evidence in source conversations.'),
   workspaceChanges: z.union(['off', 'files', 'diffs'] as const).default('files').volatile().description('Include changed files or bounded diffs at Topic submission.'),
   followUps: z.boolean().default(false).volatile().description('Suggest follow-up questions at the end of Topic answers.'),
   questions: z.union(['focus', 'often', 'few', 'none'] as const).default('focus').volatile().description('How often to ask the learner questions.'),
   lectureLength: z.union(['normal', 'short', 'long'] as const).default('normal').volatile().description('Preferred lecture length.'),
   profileUpdates: z.boolean().default(true).volatile().description('Allow model updates to learning notes in user-started Topic turns.'),
+  profileMemory: z.boolean().default(false).volatile().description('Also send matching user and feedback notes from the main agent to the Topic model.'),
   askTarget: z.union(['recent', 'new'] as const).default('recent').volatile().description('Ask in the recent Topic or always start a new one.'),
   boardPlacement: z.union(['auto', 'float'] as const).default('auto').volatile().description('Where to open a board.'),
+  codeView: z.union(['board', 'editor'] as const).default('board').volatile().description('Initial view of code lectures.'),
   entries: z.object({
     selection: z.boolean().default(true), reply: z.boolean().default(true), header: z.boolean().default(true),
-    panel: z.boolean().default(true), file: z.boolean().default(true),
-  }).default({ selection: true, reply: true, header: true, panel: true, file: true }).volatile().description('Visible Citer entry points.'),
+    panel: z.boolean().default(true), file: z.boolean().default(true), changes: z.boolean().default(true),
+  }).default({ selection: true, reply: true, header: true, panel: true, file: true, changes: true }).volatile().description('Visible Citer entry points.'),
   residencyGraceMs: z.natural().default(0).volatile()
     .description('Milliseconds a Topic stays resident after its last tab closed.'),
 })

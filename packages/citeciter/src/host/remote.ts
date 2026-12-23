@@ -13,11 +13,14 @@ import {
   type TopicsInput,
 } from '../shared/protocol.ts'
 import { withBoard } from './board/remote.ts'
+import type { CodeChangesInput, ExplainInput } from '../shared/code.ts'
+import { CODE_PROMPT } from './code/notice.ts'
 import { optionFeature } from './composition.ts'
 import { excludeTopics } from './exclusions.ts'
 import type { TopicFeature, TopicHost } from './feature.ts'
 import { withMigration } from './migration/remote.ts'
 import { withProfile } from './profile/remote.ts'
+import { withNotes } from './notes/remote.ts'
 import { withReader } from './reader/remote.ts'
 import type { Config } from './settings.ts'
 import { withTeacher } from './teacher/remote.ts'
@@ -61,6 +64,30 @@ export class TopicRemote extends TypertRemoteService {
     excludeTopics(ctx, sessionId => runtime.isTopic(sessionId))
     this.feature(optionFeature(config))
     this.feature(workspaceFeature(ctx, config))
+    this.feature({ name: 'code', prompt: CODE_PROMPT, applies: record => record.code !== undefined })
+  }
+
+  private codeOwner(signal: AbortSignal): void {
+    signal.throwIfAborted()
+    if (this.ctx.invocation?.peer?.principal.kind !== 'owner') throw new Error('Code lecture access denied')
+  }
+
+  @Remote('codeChanges')
+  codeChanges(input: CodeChangesInput, signal: AbortSignal) {
+    this.codeOwner(signal)
+    return this.runtime.codeChanges(input, signal)
+  }
+
+  @Remote('explainChanges')
+  explainChanges(input: ExplainInput, signal: AbortSignal) {
+    this.codeOwner(signal)
+    return this.runtime.explainChanges(input, signal)
+  }
+
+  @Remote('codeFile')
+  codeFile(input: { topicId: string; file: string }, signal: AbortSignal) {
+    this.codeOwner(signal)
+    return this.runtime.codeFile(input.topicId, input.file)
   }
 
   /**
@@ -140,4 +167,4 @@ export class TopicRemote extends TypertRemoteService {
 export type TopicRemoteClass = (new (...args: any[]) => TopicRemote) & { readonly inject: readonly string[] }
 
 /** The served class: the Topic core plus one mixin per feature. */
-export const CiteciterRemote = withProfile(withTeacher(withBoard(withMigration(withReader(TopicRemote)))))
+export const CiteciterRemote = withNotes(withProfile(withTeacher(withBoard(withMigration(withReader(TopicRemote))))))

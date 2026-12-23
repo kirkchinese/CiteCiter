@@ -1,4 +1,6 @@
-export const migrationEn = {
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
+
+const migrationEn = {
   'migration.offer': 'Copy earlier Topics, boards and documents.',
   'migration.title': 'Earlier Citer data',
   'migration.dismiss': 'Dismiss. Conversion stays available in Citer settings.',
@@ -27,7 +29,7 @@ export const migrationEn = {
   'migration.draftFailed': 'Could not restore the draft. Check the composer.',
   'migration.open': 'Open earlier citation',
 }
-export const migrationZh: Record<keyof typeof migrationEn, string> = {
+const migrationZh: Record<keyof typeof migrationEn, string> = {
   'migration.offer': '复制旧版 Topic、黑板和文档',
   'migration.title': '旧版 Citer 数据',
   'migration.dismiss': '关闭提示，仍可在 Citer 设置中转换',
@@ -55,4 +57,10 @@ export const migrationZh: Record<keyof typeof migrationEn, string> = {
   'migration.draft': '恢复草稿文本',
   'migration.draftFailed': '未能恢复草稿，请检查输入框。',
   'migration.open': '打开旧版引用',
+}
+
+export const dictionaries = { en: migrationEn, zh: migrationZh }
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface LocaleNamespaceMap { citeciterMigration: keyof typeof migrationEn }
 }

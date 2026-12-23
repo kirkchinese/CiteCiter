@@ -67,7 +67,6 @@ export function TopicPanel(props: PanelProps & Pick<TopicTabProps, 'SessionProvi
   const { sessionId, topicId, SessionProvider, TopicNotice, t, children, profile } = props
   const resource = props.useResource<'citeciter'>(topicAddress(topicId))
   const source = props.useSessions(state => state.byId[sessionId]?.title)?.trim() || t('topic.main')
-  const nodes = props.useChat(snapshot => snapshot.nodes)
   const hasAnswer = props.useChat(snapshot => snapshot.navigation.items().some(turn => turn.response.trim() !== ''))
   const catalog = props.useTopics(snapshot => snapshot)
   const followUps = props.useFollowUps(enabled => enabled)
@@ -102,7 +101,7 @@ export function TopicPanel(props: PanelProps & Pick<TopicTabProps, 'SessionProvi
     observeDraft: props.observeDraft,
     newTopic: props.newTopic, starter: prompt => { props.starter(topicId, prompt) },
     board: anchor => { props.openBoard(topicId, anchor) },
-    jump: quote?.messageId === undefined && quote?.seq === undefined ? undefined : () => { void props.jump(sessionId, quote, nodes) },
+    jump: quote?.messageId === undefined && quote?.seq === undefined ? undefined : () => { void props.jump(sessionId, quote) },
     menu: props.renderFactorySlot('contextMenu.button', {
       target: { kind: 'citeciterTopic', value: { topicId, sourceId: sessionId, title, archived: row?.archived ?? false,
         surface: props.separate ? 'separate' : 'workspace', context, toggleContext } },
