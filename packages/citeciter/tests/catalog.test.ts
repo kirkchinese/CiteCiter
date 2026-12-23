@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +11,7 @@ import { FirstQuote, restoreCatalogFacts, sameTopicDefaults, withTokenUsage } fr
 import { catalogTokens, totalTokens } from '../src/client/topic/presentation.ts'
 import { evidenceNotice } from '../src/host/evidence.ts'
 import { TopicDeletionError, TopicRuntime } from '../src/host/topics.ts'
+import { recoverKinds } from '../src/host/topic-kind.ts'
 import { ProfileStore } from '../src/host/profile/store.ts'
 import { profileFeature } from '../src/host/profile/feature.ts'
 import type { Config } from '../src/host/settings.ts'
@@ -396,4 +398,100 @@ test('file stems keep host ids and encode anything else', () => {
   assert.equal(fileStem('session-0b6f'), 'session-0b6f')
   assert.equal(fileStem('a:b'), '~a%3Ab')
   assert.equal(fileStem('.hidden'), '~.hidden')
+})
+
+test('a missing or invalid special scope is quarantined without changing assets or overriding a typed catalog', async () => {
+  const root = await tempRoot()
+  try {
+    const store = new TopicStore(root), warnings: string[] = []
+    const runtime = runtimeFor(root, warnings)
+    const code = { origin: { kind: 'turn' as const, turn: 1, seq: 2 }, requestId: randomUUID() }
+    const paper = { kind: 'code' as const, requestId: randomUUID(), documentId: randomUUID(), revision: 'a'.repeat(64), pages: [1, 20] as [number, number] }
+    const add = async (name: string, file: string, body: string, patch: Partial<TopicRecord> = {}) => {
+      const item = record(`session-${name}`, patch), dir = runtime.assetsDir(item.topicId)
+      await store.write(item)
+      await mkdir(dir, { recursive: true })
+      if (file === 'code') await mkdir(join(dir, file))
+      else await writeFile(join(dir, file), body)
+      return item.topicId
+    }
+    const rejected = [
+      await add('broken', 'kind.json', '{'),
+      await add('unknown', 'kind.json', JSON.stringify({ version: 2, code })),
+      await add('mixed', 'kind.json', JSON.stringify({ version: 1, code, paper })),
+      await add('extra', 'kind.json', JSON.stringify({ version: 1, code, other: true })),
+      await add('empty', 'kind.json', JSON.stringify({ version: 1 })),
+      await add('bad-range', 'kind.json', JSON.stringify({ version: 1, paper: { ...paper, pages: [20, 1] } })),
+      await add('legacy-paper', 'paper.json', '{}'), await add('legacy-code', 'code', ''),
+      await add('legacy-picks', 'paper-context.json', '{}'),
+    ]
+    const mixed = JSON.stringify({ version: 1, paper })
+    const authoritative = await add('typed', 'kind.json', mixed, { code })
+    const corrupt = await add('typed-bad', 'kind.json', '{', { paper })
+    const intact = await add('typed-legacy', 'paper.json', '{}', { paper })
+    const regular = await add('notes-only', 'notes.json', '{}')
+    const stale = await add('deleted', 'kind.json', JSON.stringify({ version: 1, code }))
+    await store.finishDeleting(record(stale), 13)
+    await store.write(record(stale)) // Even a copied-back old catalog row cannot defeat its deletion receipt.
+    rejected.push(stale)
+    await runtime.ready()
+    const quarantined = await readdir(join(root, 'catalog', 'quarantine'))
+    for (const id of rejected) {
+      assert.equal(runtime.topic(id), undefined)
+      assert.ok(quarantined.some(name => name.endsWith(`${id}.json`)))
+      assert.equal((await readdir(runtime.assetsDir(id))).length, 1)
+    }
+    assert.equal(warnings.length, rejected.length + 2)
+    assert.deepEqual(runtime.topic(authoritative)?.code, code.origin)
+    assert.equal(await readFile(join(runtime.assetsDir(authoritative), 'kind.json'), 'utf8'), mixed)
+    assert.deepEqual(runtime.paperTopic(corrupt), paper)
+    assert.deepEqual(runtime.paperTopic(intact), paper)
+    assert.deepEqual(await readdir(runtime.assetsDir(intact)), ['paper.json'])
+    assert.ok(runtime.topic(regular))
+    await runtime.close()
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('an unreadable asset folder withholds a Topic for this start but never moves its row', async () => {
+  const root = await tempRoot()
+  try {
+    const rows = Array.from({ length: 17 }, (_, i) => record(`session-${String(i).padStart(2, '0')}`))
+    const [broken, vanishing] = [rows[0]!, rows[16]!]
+    const folder = (row: TopicRecord) => join(root, 'assets', row.topicId)
+    for (const row of rows) await mkdir(folder(row), { recursive: true })
+    await writeFile(join(folder(broken), 'kind.json'), '{')
+    // Rows are checked in batches of sixteen: the folder of the second batch disappears while the first one is handled.
+    const store = new class extends TopicStore {
+      override async quarantineKind(topicId: string): Promise<void> {
+        await rm(folder(vanishing), { recursive: true })
+        await super.quarantineKind(topicId)
+      }
+    }(root)
+    for (const row of rows) await store.write(row)
+    const events: string[] = []
+    const kept = await recoverKinds(root, store, rows, (topicId, event) => events.push(`${topicId} ${event}`))
+    assert.deepEqual(events, [`${broken.topicId} quarantined`, `${vanishing.topicId} unreadable`])
+    assert.equal(kept.length, 15)
+    assert.equal((await store.load()).records.length, 16, 'only the broken row was moved')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('a special Topic is never published or sent if its kind cannot be committed', async () => {
+  const root = await tempRoot()
+  try {
+    const runtime = new TopicRuntime({ on() {}, logger: { warn() {} }, sessions: { get: () => ({ header: { cwd: root }, requestHeader() {} }) },
+      agents: { get() {} }, llm: { isModelInCatalog: () => true } } as unknown as Context,
+    { root, topicPermission: { get: () => 'read-only' }, topicModel: { get: () => 'test/model' } } as Config)
+    let id = ''
+    const result = await runtime.createSpecial({ sourceId: 'session-source', title: 'Paper', message: 'Read it', cwd: root,
+      paper: { kind: 'notes', requestId: randomUUID(), documentId: randomUUID(), revision: 'a'.repeat(64), pages: [1, 1] },
+      async initialize(topicId) { id = topicId; await mkdir(join(runtime.assetsDir(id), 'kind.json'), { recursive: true }) },
+    }, new AbortController().signal)
+    assert.ok(id)
+    assert.deepEqual(result, { accepted: false, reason: 'failed' })
+    assert.equal(runtime.topic(id), undefined)
+    assert.deepEqual(await readdir(join(root, 'catalog')), [])
+    await assert.rejects(readdir(runtime.assetsDir(id)), { code: 'ENOENT' })
+    await runtime.close()
+  } finally { await rm(root, { recursive: true, force: true }) }
 })

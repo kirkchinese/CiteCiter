@@ -45,6 +45,7 @@ import { TOPIC_FEATURES, type EvidenceClaim, type TopicDecoration, type TopicFea
 import { TopicResidency } from './residency.ts'
 import { parseTopicModel, topicsRoot, type Config } from './settings.ts'
 import { createTopicData, openTopicData, type TopicSessionData } from './topic-session-data.ts'
+import { recoverKinds, saveKind } from './topic-kind.ts'
 import { excerptTitle } from './topic-title.ts'
 import { READ_SOURCE_TOOL, readSourceTool, type OpenedSource } from './tools/read-source.ts'
 
@@ -529,7 +530,11 @@ export class TopicRuntime implements TopicHost {
     const loaded = await this.#store.load()
     for (const quarantined of loaded.quarantined) this.#ctx.logger.warn('quarantined unreadable Topic record %s: %s', quarantined.file, quarantined.reason)
     for (const file of loaded.newer) this.#ctx.logger.warn('skipped Topic record %s written by a newer Citer', file)
-    for (const record of loaded.records) {
+    const records = await recoverKinds(this.root, this.#store, loaded.records, (topicId, event) => {
+      if (event === 'code' || event === 'paper') this.#ctx.logger.info('Restored Topic %s: %s', topicId, event)
+      else this.#ctx.logger.warn('Topic %s kind backup: %s', topicId, event)
+    })
+    for (const record of records) {
       this.#records.set(record.topicId, record)
       this.#publish(record.topicId)
     }
@@ -660,6 +665,7 @@ export class TopicRuntime implements TopicHost {
       title: { text: title, source: 'excerpt' }, turns: 0, usedAt: this.#nextUse(sourceId),
       ...model === undefined ? {} : { model: { provider: model.provider, model: model.model, ...model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort } } },
     }
+    if (special) await saveKind(this.root, record)
     await this.#store.write(record)
     this.#records.set(topicId, record)
     this.#live.set(topicId, { running: false, attention: false, modelSelectionRequired: !available })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
@@ -16,6 +16,8 @@ import { codeNotice, conversation, installCodeNotice } from '../src/host/code/no
 import { FrozenCode, reasonSentence } from '../src/host/code/source.ts'
 import { MaterialStore } from '../src/host/code/store.ts'
 import { TOPIC_FEATURES, type TopicFeature } from '../src/host/feature.ts'
+import { PaperRun } from '../src/host/paper/run.ts'
+import { PaperSets } from '../src/host/paper/sets.ts'
 import type { Config } from '../src/host/settings.ts'
 import { TopicRuntime } from '../src/host/topics.ts'
 
@@ -350,8 +352,10 @@ test('pin the local cwd, turn root or paper picker root at creation, not the nex
   const { service } = live(turnRoot, [change('file.ts')])
   const headers = new Map<string, { id: string; cwd: string }>()
   const reads = new Map<string, (file: string) => Promise<unknown>>()
+  const recovered: string[] = []
+  let downgraded = false
   const ctx = {
-    on() {}, logger: { warn: (...args: unknown[]) => assert.fail(args.join(' ')) },
+    on() {}, logger: { info: (_message: string, id: string) => recovered.push(id), warn: (...args: unknown[]) => assert.fail(args.join(' ')) },
     get(name: string) {
       if (name === 'workingDirectory' && mode !== 'missing') return working
       if (name === 'workspaceChanges') return service
@@ -361,13 +365,15 @@ test('pin the local cwd, turn root or paper picker root at creation, not the nex
     },
     sessions: { get: () => mode === 'offline' ? undefined : source }, llm: { isModelInCatalog: () => true },
     sessionQuery: { observeSession: () => ({ header: source.header, [Symbol.dispose]() {} }) },
-    sessionData: {}, sessionProjections: { getProjections: () => ({ values: {} }) },
+    sessionData: {}, sessionProjections: { getProjections: () => ({ values: downgraded ? {
+      tokenUsage: { uncachedInputTokens: 50, cacheReadTokens: 10, cacheWriteTokens: 2, outputTokens: 8 },
+    } : {} }) },
     sessionPersistence: {
       stat: (id: string) => headers.get(id),
       create(header: { id: string; cwd: string }) { headers.set(header.id, header); return { close() {} } },
       open: (id: string) => ({ header: headers.get(id), inheritedEventCount: 0, read: () => ({ events: [], eventState: 'snapshot' }), close() {} }),
     },
-    agents: { get() {}, turnBoundaryOf: () => ({ lastTurn: 0, openTurnStartSeq: null }),
+    agents: { get() {}, turnBoundaryOf: () => ({ lastTurn: downgraded ? 3 : 0, openTurnStartSeq: null }),
       async createFromData(data: { header: { id: string; cwd: string }; close(): Promise<void> }, options: { setup: (...args: any[]) => Promise<void> }) {
         const { id } = data.header
         const agent = { session: { id, header: data.header, append() {} }, status: 'idle', followup() {}, model: { current: () => model, select() {} } }
@@ -401,10 +407,17 @@ test('pin the local cwd, turn root or paper picker root at creation, not the nex
     assert.equal(headers.get(fallback)?.cwd, initial, mode)
   }
   mode = 'local'
-  const code = await runtime.explainChanges({ sourceId, origin, requestId: randomUUID() }, signal)
-  const paper = await runtime.createSpecial({ sourceId, cwd: picker, title: 'Compare', message: 'Compare', initialize: async () => {},
-    paper: { requestId: randomUUID(), kind: 'code', documentId: randomUUID(), revision: 'a'.repeat(64), pages: [1, 1] } }, signal)
-  assert(code.accepted && paper.accepted)
+  const request = { sourceId, origin, requestId: randomUUID() }
+  const code = await runtime.explainChanges(request, signal)
+  const sets = new PaperSets(runtime)
+  const doc = { documentId: randomUUID(), revision: 'a'.repeat(64) }
+  const startPaper = (kind: 'notes' | 'code') => {
+    const paper = { ...doc, requestId: randomUUID(), kind, estimatedTokens: 42000, limit: 126000,
+      pages: [2, kind === 'notes' ? 4 : 28] as [number, number], ...(kind === 'code' && { selectedPages: [2, 28], folder: 'src' }) }
+    return runtime.createSpecial({ sourceId, cwd: picker, title: 'Paper', message: 'Read', paper, initialize: id => sets.initialize(id, paper) }, signal)
+  }
+  const paper = await startPaper('code'), notes = await startPaper('notes')
+  assert(code.accepted && paper.accepted && notes.accepted)
   await runtime.close()
   current = later
   reads.clear()
@@ -419,4 +432,67 @@ test('pin the local cwd, turn root or paper picker root at creation, not the nex
     await reads.get(id)!(join(dir, 'caller.ts'))
     await assert.rejects(reads.get(id)!(join(later, 'caller.ts')), /Only files inside this workspace/u)
   }
+  await reopened.close()
+  await t.test('restore all three scopes after an older release rewrites the catalog and adds turns', async () => {
+    const ids = [code.topicId, paper.topicId, notes.topicId]
+    const store = new TopicStore(config.root)
+    assert.deepEqual(recovered, [])
+    for (const id of ids) {
+      const record = records.find(item => item.topicId === id)!
+      const { code, paper, tokens: _tokens, ...old } = record
+      assert.deepEqual(JSON.parse(await readFile(join(runtime.assetsDir(id), 'kind.json'), 'utf8')), { version: 1, ...(code ? { code } : { paper }) })
+      await store.write({ ...old, title: { text: 'Changed in the older release', source: 'excerpt' }, turns: 3 })
+    }
+    downgraded = true
+    reads.clear()
+    const updated = new TopicRuntime(ctx, config)
+    const activated = new Map<string, string[]>()
+    for (const name of Object.keys(TOPIC_FEATURES) as TopicFeature['name'][]) {
+      updated.register({ name, fold: { appended() {}, restored(id) { activated.set(id, [...activated.get(id) ?? [], name]) } } })
+    }
+    await updated.ready()
+    assert.deepEqual(recovered.sort(), ids.slice().sort())
+    assert.deepEqual(updated.topic(code.topicId)?.code, { ...origin, turn: 1 })
+    assert.deepEqual(await updated.explainChanges(request, signal), code)
+    assert.deepEqual(updated.paperTopics(sourceId).map(item => item.topicId).sort(), [paper.topicId, notes.topicId].sort())
+    const stream = new PaperSets(updated).follow(sourceId, doc as never, signal)
+    const baseline = (await stream.next()).value
+    assert(baseline && baseline.type === 'baseline' && baseline.sets.length === 2)
+    await stream.return(undefined)
+    const restored = (await store.load()).records
+    for (const id of ids) {
+      const original = records.find(item => item.topicId === id)!, item = restored.find(item => item.topicId === id)!
+      assert.deepEqual(item.code, original.code)
+      assert.deepEqual(item.paper, original.paper)
+      assert.equal(item.turns, 3)
+      assert.equal(item.title.text, 'Changed in the older release')
+      assert.equal(updated.topic(id)?.tokens, undefined)
+      await open(updated, id)
+      assert(activated.get(id)?.includes(id === code.topicId ? 'code-board' : 'paper'))
+      assert(!activated.get(id)?.includes('board'))
+      if (id !== notes.topicId) await assert.rejects(reads.get(id)!(join(later, 'caller.ts')), /Only files inside this workspace/u)
+      else assert(!reads.has(id))
+      if (item.paper) {
+        const run = new PaperRun(item.paper, {} as never)
+        run.fold({ type: 'turn/start', data: { turn: 1 } } as never)
+        run.fold({ type: 'user/message', data: { source: { kind: 'citeciter-paper', requestId: item.paper.requestId } } } as never)
+        const answer = await run.execute(ctx, { topicId: id } as never, 'read', { page: 15 }, id, signal)
+        assert.match(JSON.parse(answer).body.error, /^DENIED/u)
+      }
+      await updated.archive({ topicId: id, archived: true })
+      assert.equal(updated.topic(id)?.tokens, 70)
+    }
+    await updated.close()
+    const again = new TopicRuntime(ctx, config)
+    await again.ready()
+    assert.equal(recovered.length, 3, 'the repaired catalog requires no repeat restoration')
+    await again.delete({ topicId: code.topicId, confirm: code.topicId })
+    assert.ok(await store.receipt(code.topicId))
+    await assert.rejects(readdir(again.assetsDir(code.topicId)), { code: 'ENOENT' })
+    await again.close()
+    const afterDelete = new TopicRuntime(ctx, config)
+    assert.deepEqual(await afterDelete.explainChanges(request, signal), { accepted: false, reason: 'gone' })
+    assert.equal(afterDelete.topic(code.topicId), undefined)
+    await afterDelete.close()
+  })
 })

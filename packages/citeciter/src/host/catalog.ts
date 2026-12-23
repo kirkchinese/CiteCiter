@@ -209,6 +209,11 @@ export class TopicStore {
     }
   }
 
+  /** A stripped record with an unreadable scope must not be loaded as a general-purpose Topic. */
+  async quarantineKind(topicId: string): Promise<void> {
+    await this.#quarantine(this.#recordFile(topicId), 'Cannot recover the Topic kind')
+  }
+
   /** Create the catalog folder once per store. */
   #ensureDir(): Promise<unknown> {
     return this.#dir ??= mkdir(this.#catalogDir, { recursive: true })
