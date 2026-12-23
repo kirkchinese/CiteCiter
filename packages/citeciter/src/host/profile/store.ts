@@ -31,9 +31,28 @@ export class PointReads {
   }
 }
 
-/** Defensive rejection of common secrets. Model notes are single, short paraphrases, not copied material. */
-export function sensitive(text: string): boolean {
-  return /(?:-----BEGIN [^\n]*PRIVATE KEY|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[a-z0-9_-]{12,}|\bbearer\s+\S{8,}|(?:password|passphrase|access[_ -]?token|api[_ -]?key|secret|密码|密钥|令牌)\s*[=:：]\s*\S|:\/\/[^\s/:]+:[^\s/]+@)/iu.test(text)
+// Match keys, not the word "token" in prose. Handle quoted mapping keys, XML attributes, type annotations and
+// common compound names without trying to parse potentially malformed or executable configuration files.
+const secretKey = /(?:password|passwd|pwd|passphrase|secret|token|api[_ -]?key|private[_ -]?key|connection[_ -]?string|credentials?|密码|口令|密钥|令牌|凭据|连接字符串)["'`]?\s*(?:\??:\s*(?:string|str|String|bytes)\s*)?(?:=(?!=|>)|:|：)\s*/giu
+const codeFile = /\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|swift|cpp|c|h|cs|rb|php|scala)$/iu
+
+/** Reject credential-shaped data on either side of a patch. A nonliteral code reference is not a credential. */
+export function sensitive(text: string, path = ''): boolean {
+  if (/(?:-----BEGIN [^\n]*PRIVATE KEY|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[a-z0-9_-]{12,}|\bbearer\s+\S{8,}|:\/\/[^\s/:]+:[^\s/]+@)/iu.test(text)) return true
+  if (/<(?:password|passwd|pwd|passphrase|secret|client[_-]?secret|(?:access[_-]?|refresh[_-]?)?token|api[_-]?key|private[_-]?key|connection[_-]?string|credentials?)\b[^>]*>\s*[^\s<]|\b(?:name|key)\s*=\s*["'][^"'\n]*(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|private[_-]?key|connection[_-]?string|credentials?)["'][^>\n]*\bvalue\s*=/iu.test(text)) return true
+  for (const match of text.matchAll(secretKey)) {
+    const start = match.index + match[0].length
+    const value = text.slice(start, start + 256)
+    if (!value || /^[,;)}\]]/u.test(value)) continue
+    const prefix = text.slice(Math.max(0, match.index - 48), match.index)
+    if (/\btype\s+[\w$]*$/u.test(prefix) && value.startsWith('{')) continue
+    if (/^["'`\d]|^\[\s*["'`]|^\{\s*["'`]/u.test(value)) return true
+    if (/^(?:string|str|boolean|number|object|any|unknown|undefined|null|void|never|Token|[A-Z][\w]*Token)(?:\s*[|;,)}=\[\]]|\s*$)/u.test(value)) continue
+    if ((codeFile.test(path) || /(?:const|let|var|readonly|private|public)\s+[\w$]*$/u.test(prefix))
+      && /^(?:await\s+)?[a-z_$][\w$]*(?:\.|\?\.|\(|\s*[,;)}]|\s*$)/iu.test(value)) continue
+    return true
+  }
+  return false
 }
 
 function checked(text: string, limit: number): string {

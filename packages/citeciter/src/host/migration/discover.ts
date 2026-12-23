@@ -1,4 +1,4 @@
-import { lstat, readdir } from 'node:fs/promises'
+import { lstat, opendir, readdir } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { MAX_FLOW_BYTES } from '@citeciter/reader'
 import { z } from 'zod'
@@ -7,12 +7,15 @@ import { topicRecordSchema } from '../catalog.ts'
 import { absent, fileSize, readJson } from '../reader/files.ts'
 
 const date = z.int().nonnegative()
-const topicId = z.string().regex(/^citeciter-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu)
+const topicNumber = /^[1-9]\d*$/u
+const isProject = (name: string) => name.startsWith('--') || name === '_no-cwd'
+const topicName = /^citeciter-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu
+const topicId = z.string().regex(topicName)
 const owner = z.object({ kind: z.literal('citeciter-source'), version: z.literal(1), sourceSessionId: sessionIdSchema })
 const document = z.object({ schemaVersion: z.literal(1), documentId: z.uuid(), title: z.string().min(1).max(512),
   size: z.int().positive().max(MAX_FLOW_BYTES), format: z.enum(['text', 'markdown']), importedAt: date })
 const topic = z.object({
-  schemaVersion: z.literal([1, 2]), topicId: z.union([z.int().positive(), z.string().regex(/^[1-9]\d*$/u)]),
+  schemaVersion: z.literal([1, 2]), topicId: z.union([z.int().positive(), z.string().regex(topicNumber)]),
   sessionId: topicId, sourceSessionId: sessionIdSchema, sourceCwd: z.string().max(4096).refine(isAbsolute),
   hosted: z.boolean().optional(), documentId: z.uuid().nullish(), citation: z.json().nullish(),
   modelConfig: topicRecordSchema.shape.model, temporaryTitle: z.string().optional(), cachedTitle: z.string().nullish(),
@@ -34,9 +37,17 @@ export async function folder(path: string): Promise<boolean> {
   return true
 }
 
+async function* directoryNames(path: string) {
+  if (!await folder(path)) return
+  for await (const entry of await opendir(path)) {
+    if (entry.isDirectory() && !entry.isSymbolicLink()) yield entry.name
+  }
+}
+
 async function subdirectories(path: string) {
-  if (!await folder(path)) return []
-  return (await readdir(path, { withFileTypes: true })).filter(d => d.isDirectory() && !d.isSymbolicLink()).map(d => d.name).sort()
+  const names = []
+  for await (const name of directoryNames(path)) names.push(name)
+  return names.sort()
 }
 
 /** A broken or newer generation must never cause fallback to a stale predecessor. DSH validates the version. */
@@ -69,6 +80,59 @@ export async function legacyRoot(root: string) {
   return central
 }
 
+async function marker(path: string) {
+  try { await lstat(path); return true } catch (error) { if (!absent(error)) throw error; return false }
+}
+
+/** A lazy, names-only probe for the home offer. Owner markers and orphaned private logs can survive deletion;
+ * only an indexed Topic or document is a candidate. Do not hide old data when a directory cannot be inspected. */
+export async function hasLegacyData(root: string, signal: AbortSignal): Promise<boolean> {
+  async function hasTopic(base: string, local: boolean) {
+    const deleted = join(base, 'deleted')
+    let checkReceipts: boolean | undefined
+    for await (const name of directoryNames(base)) {
+      signal.throwIfAborted()
+      if (!topicNumber.test(name)) continue
+      const path = join(base, name)
+      if (!await marker(join(path, 'topic.json')) || await marker(join(path, 'deleting.json'))) continue
+      if (!local || !(checkReceipts ??= await folder(deleted))) return true
+      // Numeric slots were reusable. Match the log's directory id, not the slot number, to its deletion receipt.
+      const logs = join(path, 'sessions')
+      for await (const project of directoryNames(logs)) {
+        for await (const id of directoryNames(join(logs, project))) {
+          signal.throwIfAborted()
+          if (topicName.test(id) && !await marker(join(deleted, `${id}.json`))) return true
+        }
+      }
+    }
+    return false
+  }
+  try {
+    const central = await legacyRoot(root)
+    const documents = join(central, 'documents')
+    for await (const id of directoryNames(documents)) {
+      signal.throwIfAborted()
+      if (await marker(join(documents, id, 'document.json'))) return true
+    }
+    const workspaces = join(central, 'workspaces')
+    for await (const name of directoryNames(workspaces)) {
+      signal.throwIfAborted()
+      if (await hasTopic(join(workspaces, name), false)) return true
+    }
+    const sessions = join(dirname(central), 'sessions')
+    for await (const key of directoryNames(sessions)) {
+      signal.throwIfAborted()
+      if (!isProject(key)) continue
+      const project = join(sessions, key)
+      for await (const name of directoryNames(project)) {
+        signal.throwIfAborted()
+        if (!topicName.test(name) && await hasTopic(join(project, name, 'citeciter'), true)) return true
+      }
+    }
+    return false
+  } catch (_unreadable) { signal.throwIfAborted(); return true }
+}
+
 /** Enumerate directory names and Citer markers only, never open source conversations or recurse into their assets. */
 export async function discover(root: string, signal: AbortSignal): Promise<LegacyItem[]> {
   const central = await legacyRoot(root), sessions = join(dirname(central), 'sessions')
@@ -95,7 +159,7 @@ export async function discover(root: string, signal: AbortSignal): Promise<Legac
   }
   async function topics(base: string, sourceId: string, local: boolean) {
     for (const name of await dirs(base, 'topic')) {
-      if (!/^[1-9]\d*$/u.test(name)) continue
+      if (!topicNumber.test(name)) continue
       signal.throwIfAborted()
       const path = join(base, name)
       try {
@@ -104,7 +168,7 @@ export async function discover(root: string, signal: AbortSignal): Promise<Legac
         if (meta.sourceSessionId !== sourceId || String(meta.topicId) !== name || id === sourceId) throw new Error('Owner mismatch')
         if (known.has(id)) continue
         known.add(id)
-        if (await lstat(join(path, 'deleting.json')).catch((error: unknown) => { if (!absent(error)) throw error })) continue
+        if (await marker(join(path, 'deleting.json'))) continue
         const storage = local ? 'source' : meta.hosted ? 'hosted' : 'central'
         const matches = (storage === 'hosted' ? hosted : privateLogs).get(id) ?? []
         const logs = local ? await localLogs(join(path, 'sessions')) : await Promise.all(matches.map(generation))
@@ -116,12 +180,12 @@ export async function discover(root: string, signal: AbortSignal): Promise<Legac
   }
   for (const [base, logs] of [[sessions, hosted], [join(central, 'sessions'), privateLogs]] as const) {
     for (const key of await dirs(base, 'source')) {
-      if (!key.startsWith('--') && key !== '_no-cwd') continue
+      if (!isProject(key)) continue
       const project = join(base, key)
       for (const name of await dirs(project, 'source')) {
         signal.throwIfAborted()
         const path = join(project, name)
-        if (topicId.safeParse(name).success) { logs.set(name, [...logs.get(name) ?? [], path]); continue }
+        if (topicName.test(name)) { logs.set(name, [...logs.get(name) ?? [], path]); continue }
         if (base !== sessions) continue
         const marker = join(path, 'citeciter')
         try {

@@ -2,8 +2,24 @@
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { TopicRecord } from './catalog.ts'
 import { EVIDENCE_SOURCE, evidenceRecordsOf, messageText, quotesOf } from './evidence.ts'
+import { tokenTotal } from '../shared/usage.ts'
+
+/** Both normal and cancelled turns use the same Host projection that the native header reads. */
+export function withTokenUsage(record: TopicRecord, projection: { values: object; error?: unknown }, unchangedTurns = false): TopicRecord {
+  const tokens = projection.error == null ? tokenTotal((projection.values as { tokenUsage?: unknown }).tokenUsage) : undefined
+  if (tokens === undefined && unchangedTurns) return record
+  return tokens === record.tokens ? record : { ...record, tokens }
+}
 
 type Quote = NonNullable<TopicRecord['quote']>
+
+/** A blank composer is not proof of the current route. Never silently reset an existing model or sandbox. */
+export function sameTopicDefaults(expected: TopicRecord['model'], sandbox: string,
+  actual: { provider?: string | undefined; model?: string | undefined; reasoningEffort?: string | undefined } | undefined,
+  actualSandbox: string | undefined): boolean {
+  return expected !== undefined && actual !== undefined && expected.provider === actual.provider && expected.model === actual.model
+    && expected.reasoningEffort === actual.reasoningEffort && sandbox === actualSandbox
+}
 
 /** The first quoted message and its matching evidence notice can be separated by other user inputs. */
 export class FirstQuote {

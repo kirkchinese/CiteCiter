@@ -10,7 +10,7 @@ import { movePath } from '../move-path.ts'
 import { absent, directory, readJson } from '../reader/files.ts'
 import type { ReaderLibrary } from '../reader/library.ts'
 import { detailsFor, migrateAssets } from './assets.ts'
-import { discover, folder, legacyRoot, type LegacyItem, type TopicItem } from './discover.ts'
+import { discover, folder, hasLegacyData, legacyRoot, type LegacyItem, type TopicItem } from './discover.ts'
 import { copyLog } from './log.ts'
 
 const receiptSchema = z.discriminatedUnion('kind', [
@@ -39,6 +39,7 @@ export class Migration {
   readonly #shutdown = new AbortController()
   #busy = false
   #step: Promise<unknown> | undefined
+  #legacy: Promise<boolean> | undefined
 
   constructor(ctx: Context, host: Host, library: ReaderLibrary) {
     this.#ctx = ctx; this.#host = host; this.#library = library
@@ -47,10 +48,10 @@ export class Migration {
 
   async close() {
     this.#shutdown.abort()
-    if (this.#step) await Promise.allSettled([this.#step])
+    await Promise.allSettled([this.#step, this.#legacy])
   }
 
-  /** alpha.0 omitted the completion marker when it quarantined an item. Never rediscover sources on a status read. */
+  /** Check completion before the one per-host offer probe. Alpha.0 omitted the marker if an item was quarantined. */
   async status() {
     if (await exists(join(this.#root, 'complete.json'))) return { complete: true }
     const started = await exists(join(this.#root, 'started.json'))
@@ -63,6 +64,10 @@ export class Migration {
       }
     }
     const dismissed = await exists(join(this.#root, 'dismissed.json'))
+    if (!started && !dismissed && !this.#busy) {
+      this.#legacy ??= hasLegacyData(this.#host.root, this.#shutdown.signal)
+      if (!await this.#legacy) return { complete: false, empty: true as const }
+    }
     return { complete: false, ...(dismissed && { dismissed: true as const }), ...(started && !this.#busy && { interrupted: true as const }) }
   }
 

@@ -12,7 +12,7 @@ export function withProfile<B extends TopicRemoteClass>(Base: B) {
 
     constructor(...args: ConstructorParameters<TopicRemoteClass>) {
       super(...args)
-      this.feature(profileFeature(this.profiles, () => this.config.obsidianVault.get()))
+      this.feature(profileFeature(this.profiles, () => this.config.obsidianVault.get(), () => this.config.profileUpdates.get()))
       this.ctx.effect(() => () => this.profiles.settle(), 'citeciter: profile writes')
     }
 

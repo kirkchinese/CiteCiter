@@ -19,6 +19,8 @@ export const titleSourceSchema = z.enum(['excerpt', 'provider', 'user'])
 export const topicFacts = {
   /** User intent, separate from background completion time. Older v1 rows fall back to `updatedAt`. */
   usedAt: z.number().int().nonnegative().optional(),
+  /** Last committed DSH tokenUsage projection, absent until the first restore on older v1 Topics. */
+  tokens: z.number().int().nonnegative().optional(),
   turns: z.number().int().nonnegative().optional(),
   quote: z.object({
     excerpt: z.string().max(200),
@@ -80,6 +82,8 @@ export type EvidenceInput = z.infer<typeof evidenceInputSchema>
 export const prepareInputSchema = z.object({
   sourceId: sessionIdSchema,
   target: z.union([z.literal('active'), z.literal('new'), z.object({ topicId: sessionIdSchema })]),
+  /** Only for a manual empty New Topic. The Host verifies the live model, permissions and source again. */
+  blankCandidate: sessionIdSchema.optional(),
   evidence: evidenceInputSchema.optional(),
   title: titleSchema.optional(),
 })

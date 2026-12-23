@@ -22,7 +22,7 @@ async function json(path: string, value: unknown) {
   await writeFile(path, JSON.stringify(value) + '\n')
 }
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, withOwner = true) {
   const home = await mkdtemp(join(tmpdir(), 'citer-migration-test-'))
   const base = join(home, 'citeciter'), root = join(base, 'v1')
   const ctx = new Context()
@@ -43,7 +43,7 @@ async function fixture(t: TestContext) {
   })
   const sourceSessionId = `session-${randomUUID()}`
   const owner = join(home, 'sessions', '--project--', sourceSessionId, 'citeciter')
-  await json(join(owner, 'owner.json'), { kind: 'citeciter-source', version: 1, sourceSessionId })
+  if (withOwner) await json(join(owner, 'owner.json'), { kind: 'citeciter-source', version: 1, sourceSessionId })
   async function addDocument(text: string, documentId = randomUUID()) {
     const path = join(base, 'documents', documentId)
     await json(join(path, 'document.json'), { schemaVersion: 1, documentId, title: 'Chapter 1', size: Buffer.byteLength(text), importedAt: 234, format: 'markdown' })
@@ -89,6 +89,74 @@ async function fixture(t: TestContext) {
   }
   return { home, root, base, owner, sourceSessionId, addTopic, addDocument, migration, run, library, records, ctx, store, host }
 }
+
+test('a fresh home suppresses the offer without writing files; the negative probe is shared for the host lifetime', async t => {
+  const f = await fixture(t, false)
+  const empty = { complete: false, empty: true }
+  const status = () => f.migration.status().then(reply => MIGRATION_SCHEMAS.MigrationStatus.parse(reply))
+  assert.deepEqual(await Promise.all([status(), status()]), [empty, empty])
+  assert.deepEqual(await readdir(f.home), [])
+  await f.addDocument('Added after the first check')
+  assert.deepEqual(await status(), empty)
+  // Settings can always initiate a fresh, explicit discovery, even after a cached negative result.
+  assert.deepEqual((await f.run()).at(-1), { type: 'done', pending: 0, copied: 1, already: 0, quarantined: 0 })
+  assert.deepEqual(await status(), { complete: true })
+})
+
+test('empty legacy roots, owner markers, tombstones and unindexed logs alone do not offer conversion', async t => {
+  const f = await fixture(t)
+  await mkdir(join(f.base, 'documents'), { recursive: true })
+  await mkdir(join(f.base, 'workspaces'), { recursive: true })
+  await json(join(f.owner, 'deleted', 'old.json'), {})
+  const legacy = await f.addTopic(1)
+  await json(join(legacy.path, 'deleting.json'), {})
+  await json(join(f.base, 'sessions', '--project--', `citeciter-${randomUUID()}`, 'session.v4.jsonl'), {})
+  assert.deepEqual(await f.migration.status(), { complete: false, empty: true })
+})
+
+test('a surviving Topic index with a deletion receipt never offers conversion or hides another live Topic', async t => {
+  for (const live of [false, true]) {
+    const f = await fixture(t)
+    const removed = await f.addTopic(1)
+    await json(join(f.owner, 'deleted', `${removed.id}.json`), {})
+    const id = `citeciter-${randomUUID()}`
+    await json(join(f.owner, '2', 'topic.json'), { schemaVersion: 2, topicId: 2, sessionId: id,
+      sourceSessionId: f.sourceSessionId, sourceCwd: process.cwd(), createdAt: 1, updatedAt: 1 })
+    await json(join(f.owner, 'deleted', `${id}.json`), {})
+    if (live) await f.addTopic(3)
+    assert.deepEqual(await f.migration.status(), live ? { complete: false } : { complete: false, empty: true })
+    assert.deepEqual((await f.run('plan')).at(-1), { type: 'done', pending: live ? 1 : 0, copied: 0, already: 0, quarantined: 0 })
+  }
+})
+
+test('a single source-scoped or centralized Topic is enough to offer conversion without opening its log', async t => {
+  for (const storage of ['source', 'central'] as const) {
+    const f = await fixture(t, storage === 'source')
+    const item = await f.addTopic(1, storage === 'source' ? {} : { storage })
+    await writeFile(item.file, 'not a valid session log')
+    assert.deepEqual(await f.migration.status(), { complete: false })
+    assert.equal(f.records.length, 0)
+    await assert.rejects(readdir(f.root), { code: 'ENOENT' })
+  }
+})
+
+test('documents alone offer conversion without reading the document metadata or body', async t => {
+  const f = await fixture(t, false)
+  const id = await f.addDocument('Sample')
+  await writeFile(join(f.base, 'documents', id, 'document.json'), 'bad metadata')
+  assert.deepEqual(await f.migration.status(), { complete: false })
+  await assert.rejects(readdir(f.root), { code: 'ENOENT' })
+})
+
+test('an unreadable legacy directory leaves the offer available; completion still takes precedence', async t => {
+  const f = await fixture(t, false)
+  await mkdir(f.base, { recursive: true })
+  // A regular file at the directory boundary fails on Windows and under privileged POSIX test runners alike.
+  await writeFile(join(f.base, 'documents'), 'not a readable directory')
+  assert.deepEqual(await f.migration.status(), { complete: false })
+  await json(join(f.root, 'migration', 'complete.json'), { version: 1, completedAt: 123 })
+  assert.deepEqual(await f.migration.status(), { complete: true })
+})
 
 test('copy verifies the DSH log, restores old board calls, pinned title, document range and draft without changing originals', async t => {
   const f = await fixture(t)

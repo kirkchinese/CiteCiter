@@ -4,7 +4,10 @@
  * prompt without runtime context snapshots, model selection, the sandbox of a new Topic and compaction, as the
  * presets do for ordinary conversations.
  */
+import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
+import type { ContextFormed, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
@@ -18,6 +21,7 @@ import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
 import type {} from '@deepseek-ai/dsh-tools'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type { TopicAgentInfo, TopicFeature } from './feature.ts'
+import type { Config } from './settings.ts'
 
 /**
  * Host tools a Topic offers besides Citer's: file reading and search, the web and questions to the user. The Topic
@@ -27,6 +31,81 @@ export const HOST_TOOLS: readonly string[] = ['read', 'read_image', 'glob', 'gre
 
 /** File-changing tools, offered only while the user has switched the Topic out of read-only (product rule 8). */
 export const WRITE_TOOLS: readonly string[] = ['write', 'edit', 'apply_patch']
+
+type OptionConfig = Pick<Config, 'followUps' | 'questions' | 'lectureLength' | 'profileUpdates'>
+interface TeachingOptions {
+  questions: ReturnType<Config['questions']['get']>
+  lectureLength: ReturnType<Config['lectureLength']['get']>
+  profileUpdates: boolean
+}
+const defaults: TeachingOptions = { questions: 'focus', lectureLength: 'normal', profileUpdates: true }
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    'citeciter-options': { kind: 'citeciter-options'; followUps?: true; teaching?: TeachingOptions } & ContextFormed
+  }
+}
+
+function optionNotice(followUps: boolean, teaching?: TeachingOptions): UserMessage {
+  const lines: string[] = []
+  if (teaching) {
+    const questions = {
+      focus: 'Use the teaching style for question frequency.', often: 'Check understanding frequently.',
+      few: 'Ask only an occasional question at a key transition.', none: 'No teaching questions, quizzes, check or wait beats. Clarifying questions are allowed.',
+    }
+    const length = {
+      normal: 'Use normal lecture length.', short: 'Keep lectures short: one concise scene on the essential point.',
+      long: 'Give a detailed lecture with worked examples and a recap.',
+    }
+    lines.push('Current teaching preferences replace prior options. Explicit user requests override teaching style and length.', questions[teaching.questions], length[teaching.lectureLength],
+      teaching.profileUpdates ? 'Profile updates are allowed.' : 'The profile is read-only. Do not call citer_profile with note.')
+  }
+  if (followUps) lines.push(
+    'For this user request only, finish your answer with ONE fenced ```citer-next block containing 2–3 specific questions the user could ask next about this answer, in their language.',
+    'One question per line, plain text, at most 80 characters each. No numbering, markup or escapes. Omit the block for an exact format, a bare result or no meaningful follow-up. Do not repeat this behavior on later requests without a new notice.',
+  )
+  return {
+    id: randomUUID() as MessageId, role: 'user',
+    source: { kind: 'citeciter-options', form: 'notice', summary: 'Citer options', ...(followUps ? { followUps: true } : {}), ...(teaching ? { teaching } : {}) },
+    content: [{ type: 'text', text: lines.join(' ') }],
+  }
+}
+
+/** Teaching preferences last until changed or compacted. Follow-ups belong only to the current request. */
+export function optionFeature(config: OptionConfig): TopicFeature {
+  const committed = new Map<string, { seq: number; value: TeachingOptions }>()
+  function fold(topicId: string, event: SessionEvent) {
+    const op = event.surfaceOp
+    const seq = committed.get(topicId)?.seq
+    if (op && op !== 'append' && seq !== undefined && op.startSeq <= seq && seq <= op.endSeq) committed.delete(topicId)
+    if (event.type === 'user/message' && event.data.source.kind === 'citeciter-options' && event.data.source.teaching) {
+      committed.set(topicId, { seq: event.seq, value: event.data.source.teaching })
+    }
+  }
+  return {
+    name: 'options',
+    fold: {
+      restored(topicId, events) { committed.delete(topicId); for (const event of events) fold(topicId, event) },
+      appended: fold,
+      released(topicId) { committed.delete(topicId) },
+    },
+    setup(ctx, { topicId }) {
+      ctx.on('agent/pre-step', async ({ signal }, next) => {
+        const decision = await next()
+        if (signal.aborted || decision.kind === 'reject' || !decision.messages.some(message => message.source.kind === 'user')) return decision
+        const previous = committed.get(topicId)?.value ?? defaults
+        const questions = config.questions.get(), lectureLength = config.lectureLength.get(), profileUpdates = config.profileUpdates.get()
+        const changed = questions !== previous.questions || lectureLength !== previous.lectureLength || profileUpdates !== previous.profileUpdates
+        const followUps = config.followUps.get()
+        if (!changed && !followUps) return decision
+        const messages = [...decision.messages]
+        const snapshot = messages.findIndex(message => 'form' in message.source && message.source.form === 'snapshot')
+        messages.splice(snapshot < 0 ? messages.length : snapshot, 0, optionNotice(followUps, changed ? { questions, lectureLength, profileUpdates } : undefined))
+        return { ...decision, messages }
+      })
+    },
+  }
+}
 
 /** The Topic persona; feature guidance follows it. Model-facing, so it is not translated (product rule 24). */
 export const CITER_PERSONA = [
@@ -118,9 +197,9 @@ export function topicAgentSetup(options: TopicSetupOptions): AgentSetup {
         } as Parameters<Agent['model']['select']>[0])
       }
     }
-    const allowed = new Set([...options.citerTools, ...HOST_TOOLS, ...options.features.flatMap(feature => feature.tools ?? [])])
+    const allowed = new Set([...options.citerTools, ...HOST_TOOLS])
     const writes = new Set(WRITE_TOOLS)
-    const admits = (name: string): boolean => allowed.has(name) || (writes.has(name) && options.writable(agent))
+    const admits = (name: string): boolean => allowed.has(name) || options.features.some(feature => feature.tools?.includes(name)) || (writes.has(name) && options.writable(agent))
     const root = new NativeToolRegistry()
     agentCtx.tools.setRoot({
       register: root.register.bind(root),

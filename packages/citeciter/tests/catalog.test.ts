@@ -6,7 +6,8 @@ import { test } from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { fileStem, TopicRows, TopicStore, type TopicRecord } from '../src/host/catalog.ts'
-import { FirstQuote, restoreCatalogFacts } from '../src/host/catalog-facts.ts'
+import { FirstQuote, restoreCatalogFacts, sameTopicDefaults, withTokenUsage } from '../src/host/catalog-facts.ts'
+import { catalogTokens, totalTokens } from '../src/client/topic/presentation.ts'
 import { evidenceNotice } from '../src/host/evidence.ts'
 import { TopicDeletionError, TopicRuntime } from '../src/host/topics.ts'
 import { ProfileStore } from '../src/host/profile/store.ts'
@@ -184,6 +185,43 @@ test('restore repairs stale counters from the committed Session projection, not 
   const repaired = restoreCatalogFacts(old, events, { lastTurn: 1, openTurnStartSeq: null })
   assert.equal(repaired.turns, 1)
   assert.equal(restoreCatalogFacts(repaired, events, { lastTurn: 2, openTurnStartSeq: 10 }), repaired)
+})
+
+test('manual New needs positive evidence of the same provider, model, effort and current permission', () => {
+  const expected = { provider: 'first', model: 'one', reasoningEffort: 'high' }
+  assert.equal(sameTopicDefaults(expected, 'read-only', expected, 'read-only'), true)
+  assert.equal(sameTopicDefaults(expected, 'read-only', { ...expected, model: 'two' }, 'read-only'), false)
+  assert.equal(sameTopicDefaults(expected, 'read-only', expected, 'workspace-write'), false)
+  assert.equal(sameTopicDefaults({ ...expected, provider: 'second' }, 'read-only', expected, 'read-only'), false)
+  assert.equal(sameTopicDefaults(expected, 'read-only', { ...expected, reasoningEffort: 'low' }, 'read-only'), false)
+  assert.equal(sameTopicDefaults(expected, 'read-only', undefined, 'read-only'), false)
+  assert.equal(sameTopicDefaults(expected, 'read-only', expected, undefined), false)
+})
+
+test('cold usage matches the Topic header after both completed and cancelled turns without double counting', async () => {
+  const root = await tempRoot()
+  try {
+    const store = new TopicStore(root)
+    let current = record('session-usage')
+    for (const [reason, usage] of [
+      ['completed', { uncachedInputTokens: 120, cacheReadTokens: 8, cacheWriteTokens: 2, outputTokens: 10 }],
+      ['aborted', { uncachedInputTokens: 140, cacheReadTokens: 30, cacheWriteTokens: 2, outputTokens: 17 }],
+    ] as const) {
+      // DSH owns the cumulative fold over assistant/message, retry and assistant/attempt. Both sides read its wire value.
+      current = withTokenUsage(current, { values: { tokenUsage: usage } })
+      await store.write(current)
+      const cold = (await store.load()).records[0]!
+      assert.equal(cold.tokens, totalTokens(usage), reason)
+      assert.equal(withTokenUsage(cold, { values: { tokenUsage: usage } }), cold)
+    }
+    assert.equal(current.tokens, 189)
+    assert.equal(withTokenUsage(current, { values: {} }, true), current)
+    assert.equal(withTokenUsage(current, { values: {} }).tokens, undefined)
+    assert.equal(withTokenUsage(current, { values: {}, error: 'missing projection' }).tokens, undefined)
+    const rows = [topic('old', 's'), topic('new', 's', { tokens: 189 }), topic('archived', 's', { tokens: 11, archived: true })]
+    assert.deepEqual(catalogTokens(rows), { total: 200, partial: true })
+    assert.equal(catalogTokens(rows.slice(0, 1)), undefined)
+  } finally { await rm(root, { recursive: true, force: true }) }
 })
 
 test('a background answer can lead the list but cannot steal the next Ask from the last explicit open', async () => {

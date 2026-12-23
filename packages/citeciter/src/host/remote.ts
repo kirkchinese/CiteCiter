@@ -13,6 +13,7 @@ import {
   type TopicsInput,
 } from '../shared/protocol.ts'
 import { withBoard } from './board/remote.ts'
+import { optionFeature } from './composition.ts'
 import { excludeTopics } from './exclusions.ts'
 import type { TopicFeature, TopicHost } from './feature.ts'
 import { withMigration } from './migration/remote.ts'
@@ -21,6 +22,7 @@ import { withReader } from './reader/remote.ts'
 import type { Config } from './settings.ts'
 import { withTeacher } from './teacher/remote.ts'
 import { TopicDeletionError, TopicRuntime } from './topics.ts'
+import { workspaceFeature } from './workspace/feature.ts'
 
 /**
  * Resolve when `signal` aborts.
@@ -36,7 +38,7 @@ function aborted(signal: AbortSignal): Promise<void> {
 
 /** The Topic core of the Remote service; features extend it with mixins. */
 export class TopicRemote extends TypertRemoteService {
-  static inject = ['agents', 'sessions', 'sessionData', 'sessionPersistence', 'sessionQuery', 'sessionTitle', 'agentDefaultModel', 'llm']
+  static inject = ['agents', 'sessions', 'sessionData', 'sessionPersistence', 'sessionQuery', 'sessionTitle', 'sessionProjections', 'agentDefaultModel', 'llm']
 
   /** The Topic runtime as features use it. */
   protected readonly topicHost: TopicHost
@@ -57,6 +59,8 @@ export class TopicRemote extends TypertRemoteService {
     ctx.effect(() => () => this.runtime.close(), 'citeciter: resident Topics')
     const runtime = this.runtime
     excludeTopics(ctx, sessionId => runtime.isTopic(sessionId))
+    this.feature(optionFeature(config))
+    this.feature(workspaceFeature(ctx, config))
   }
 
   /**

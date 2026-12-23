@@ -25,7 +25,7 @@ import type {
   RenameInput, TopicResult, TopicSummary,
 } from '../shared/protocol.ts'
 import { fileStem, TopicRows, TopicStore, type TopicRecord } from './catalog.ts'
-import { FirstQuote, restoreCatalogFacts } from './catalog-facts.ts'
+import { FirstQuote, restoreCatalogFacts, sameTopicDefaults, withTokenUsage } from './catalog-facts.ts'
 import { topicAgentOptions, topicAgentSetup, type TopicModel } from './composition.ts'
 import {
   chatLocation, evidenceNotice, messageText, project, quotesOf, resolveChatEvidence, type ChatEvidence, type SourceLog,
@@ -227,6 +227,16 @@ export class TopicRuntime implements TopicHost {
       topicId = record.topicId
     } else if (input.target === 'active') {
       topicId = this.rows.active(input.sourceId)
+    } else if (input.blankCandidate && input.evidence === undefined && input.title === undefined) {
+      const source = await this.#source(input.sourceId, signal)
+      const model = parseTopicModel(this.#config.topicModel.get()) ?? source.model ?? this.#hostModel()
+      const candidate = this.#records.get(input.blankCandidate)
+      const agent = this.resident(input.blankCandidate)
+      if (candidate && agent && agent.status !== 'running' && !this.#deleting.has(candidate.topicId)
+        && candidate.sourceId === input.sourceId && candidate.sourceCwd === source.cwd && candidate.archivedAt === null
+        && !candidate.migratedFrom && !candidate.document && !candidate.lecture && !candidate.quote && candidate.turns === 0
+        && candidate.title.source === 'excerpt' && !candidate.title.text.trim() && !this.rows.get(candidate.topicId)?.attention
+        && sameTopicDefaults(model, source.sandbox, agent.model.current(), this.#sandboxMode(agent.session))) topicId = candidate.topicId
     }
     const created = topicId === undefined
     const id = topicId ?? `session-${randomUUID()}`
@@ -407,6 +417,7 @@ export class TopicRuntime implements TopicHost {
       updatedAt: record.updatedAt,
       ...record.usedAt === undefined ? {} : { usedAt: record.usedAt },
       ...record.turns === undefined ? {} : { turns: record.turns },
+      ...record.tokens === undefined ? {} : { tokens: record.tokens },
       ...record.quote === undefined ? {} : { quote: record.quote },
       ...record.lecture === undefined ? {} : { lecture: record.lecture },
       running: live?.running ?? false,
@@ -577,7 +588,8 @@ export class TopicRuntime implements TopicHost {
       this.#sandboxes.delete(topicId)
       const currentRecord = this.#records.get(topicId)
       if (currentRecord !== undefined && !this.#deleting.has(topicId)) {
-        const restored = restoreCatalogFacts(currentRecord, events, this.#ctx.agents.turnBoundaryOf(handle.agent.session))
+        const facts = restoreCatalogFacts(currentRecord, events, this.#ctx.agents.turnBoundaryOf(handle.agent.session))
+        const restored = this.#withUsage(facts, handle.agent.session, currentRecord.turns === facts.turns)
         if (restored.quote !== undefined) this.#firstQuote.delete(topicId)
         if (restored !== currentRecord) this.#background(this.#write(restored), topicId)
       }
@@ -737,6 +749,13 @@ export class TopicRuntime implements TopicHost {
     return { log, release: () => { observation[Symbol.dispose]() } }
   }
 
+  /** `tokenUsage` is an optional plugin's projection, not a static dependency of this bundle. */
+  #withUsage(record: TopicRecord, session: Session, unchangedTurns = false): TopicRecord {
+    const projections = this.#ctx.sessionProjections
+    const keys = ['tokenUsage'] as unknown as Parameters<typeof projections.getProjections>[1]
+    return withTokenUsage(record, projections.getProjections(session, keys), unchangedTurns)
+  }
+
   /** Fold one appended event of a resident Topic into its row and the features. */
   #appended(session: Session, event: SessionEvent): void {
     const topicId = session.id as string
@@ -771,7 +790,7 @@ export class TopicRuntime implements TopicHost {
         return
       case 'turn/end': {
         const reason = event.data.reason.kind
-        this.#background(this.#write({ ...record, turns: event.data.turn, usedAt: record.usedAt ?? record.updatedAt,
+        this.#background(this.#write({ ...this.#withUsage(record, session), turns: event.data.turn, usedAt: record.usedAt ?? record.updatedAt,
           updatedAt: Math.max(Date.now(), record.updatedAt) }), topicId)
         this.#setLive(topicId, { attention: reason !== 'completed' && reason !== 'aborted' })
         return

@@ -32,7 +32,8 @@ export type MigrationIssue = z.infer<typeof entry>
 /** No paths, event payloads or document contents in the discovery or progress stream. */
 export const MIGRATION_SCHEMAS = {
   MigrationInput: input, MigrationFrame: frame,
-  MigrationEmpty: z.strictObject({}), MigrationStatus: z.strictObject({ complete: z.boolean(), dismissed: z.literal(true).optional(), interrupted: z.literal(true).optional() }),
+  MigrationEmpty: z.strictObject({}), MigrationStatus: z.strictObject({ complete: z.boolean(), empty: z.literal(true).optional(),
+    dismissed: z.literal(true).optional(), interrupted: z.literal(true).optional() }),
   MigrationIssues: z.strictObject({ issues: z.array(entry) }),
   MigrationTopic: z.strictObject({ topicId: sessionIdSchema }), MigrationDetails: migrationDetailsSchema,
 } as const

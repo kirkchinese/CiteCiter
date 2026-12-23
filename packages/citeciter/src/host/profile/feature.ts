@@ -25,7 +25,7 @@ export function answerNotice(text: string, revision: string): UserMessage {
 
 const masteryRule = 'Use knows only when the learner explicitly said or demonstrated it, never because you explained it or found it in a vault.'
 
-function profileTool(store: ProfileStore, topicId: string, started: () => boolean) {
+function profileTool(store: ProfileStore, topicId: string, started: () => boolean, updates: () => boolean) {
   const reads = new PointReads()
   return defineTool({
     name: 'citer_profile', host: 'independent',
@@ -60,6 +60,7 @@ function profileTool(store: ProfileStore, topicId: string, started: () => boolea
         if (sensitive(text)) throw new Error('Remove credentials before using this file')
         return `${reads.remember(name, text) || 'No points recorded yet.'}\n${masteryRule}`
       }
+      if (!updates()) throw new Error('The user disabled profile updates. Reading is allowed; do not retry the note.')
       if (!started() || !exec.toolStep) throw new Error('Only a user-started Topic turn can update the profile')
       if (!args.state || !args.text) throw new Error('Supply state and text for a note')
       if (args.state === 'knows' && !args.basis) throw new Error(`${masteryRule} Supply basis or do not save this point.`)
@@ -90,7 +91,7 @@ function applyNotice(state: Admission, event: SessionEvent): void {
   if (source.kind === 'citeciter-answers') state.answers = { revision: source.revision, characters: source.characters }
 }
 
-export function profileFeature(store: ProfileStore, vault: () => string): TopicFeature {
+export function profileFeature(store: ProfileStore, vault: () => string, updates = () => true): TopicFeature {
   const restored = new Map<string, Admission>()
   return {
     name: 'profile', tools: ['citer_profile'],
@@ -113,7 +114,7 @@ export function profileFeature(store: ProfileStore, vault: () => string): TopicF
       if (state.answers) await acknowledge(state.answers)
       const protectedFolders = new Set([store.dir, state.vault?.folder ?? ''])
       protectFiles(ctx, topicId, () => [...protectedFolders, vaultPath(vault())])
-      ctx.tools.register(profileTool(store, topicId, () => started))
+      ctx.tools.register(profileTool(store, topicId, () => started, updates))
       ctx.on('agent/pre-step', async ({ signal }, next) => {
         const decision = await next()
         if (decision.kind === 'reject' || signal.aborted || !decision.messages.some(item => item.source.kind === 'user')) return decision
