@@ -106,12 +106,27 @@ export interface TopicLogFold {
   readonly released?: (topicId: string) => void
 }
 
+/** Every registration must choose its residency scope. Deletion hooks run independently of residency. */
+export const TOPIC_FEATURES = {
+  options:      { ordinary: true,  code: true,  paper: false },
+  workspace:    { ordinary: true,  code: false, paper: false },
+  code:         { ordinary: false, code: true,  paper: false },
+  board:        { ordinary: true,  code: false, paper: false },
+  'code-board': { ordinary: false, code: true,  paper: false },
+  teacher:      { ordinary: true,  code: false, paper: false },
+  profile:      { ordinary: true,  code: true,  paper: true },
+  reader:       { ordinary: true,  code: false, paper: true },
+  paper:        { ordinary: false, code: false, paper: true },
+  migration:    { ordinary: true,  code: false, paper: false },
+  notes:        { ordinary: true,  code: true,  paper: true },
+} as const satisfies Record<string, Record<'ordinary' | 'code' | 'paper', boolean>>
+
 /** One feature's contribution to every Topic. Every field is optional except `name`. */
 export interface TopicFeature {
   /** Filter tool registration, prompt sections and folds by Topic kind. */
   readonly applies?: (record: TopicRecord) => boolean
   /** Short name for logs and errors. */
-  readonly name: string
+  readonly name: keyof typeof TOPIC_FEATURES
   /** Names of the tools `setup` registers; the Topic's tool root admits exactly Citer's, these, and its host tools. */
   readonly tools?: readonly string[]
   /**
@@ -143,8 +158,8 @@ export type TopicDecoration = Partial<Pick<TopicSummary, 'document' | 'lecture'>
 export interface TopicHost {
   /** Await the single catalog load before requesting cold Topic lists. */
   ready(): Promise<void>
-  /** A new scoped paper Topic; finish its private assets before making it visible or sending anything. */
-  createSpecial(input: { sourceId: string; title: string; message: string; paper: PaperRecord; initialize(topicId: string): Promise<void> }, signal: AbortSignal): Promise<ExplainResult>
+  /** Pin the folder picker's workspace before sending. Notes without a local workspace may pass an empty cwd. */
+  createSpecial(input: { sourceId: string; cwd: string; title: string; message: string; paper: PaperRecord; initialize(topicId: string): Promise<void> }, signal: AbortSignal): Promise<ExplainResult>
   paperTopics(sourceId: string): readonly { topicId: string; paper: PaperRecord }[]
   paperTopic(topicId: string): PaperRecord | undefined
   /** Model a fresh Topic would inherit now, without creating the Topic. */

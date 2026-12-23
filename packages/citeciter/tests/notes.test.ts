@@ -203,6 +203,23 @@ test('only human messages and final answers survive the log fold; the latest pen
   await assert.rejects(log.read(note.topicId, note.scenes, '', 'en', async () => [], new AbortController().signal))
 })
 
+test('an unexpected snapshot failure logs its cause without exposing note text', async t => {
+  const { target, ctrl } = await fixture(t)
+  const warnings: string[] = []
+  let message = 'Topic is no longer resident'
+  const service = new NoteSaves({ target: () => target, snapshot: async () => { throw new Error(message) },
+    assets: () => target.home, exists: () => true, warn: value => warnings.push(value) })
+  const peer = { id: 'owner', signal: ctrl.signal } as PeerScope
+  for (const error of ['Topic is no longer resident', 'SECRET note content']) {
+    message = error
+    assert.deepEqual(await service.begin(peer, { topicId: 'session-1', language: 'en', offset: 0 }, ctrl.signal), { refused: 'failed' })
+  }
+  assert.equal(warnings.length, 2)
+  assert.match(warnings[0]!, /session-1: Topic is no longer resident/u)
+  assert.doesNotMatch(warnings[1]!, /SECRET/u)
+  await service.close()
+})
+
 test('owner and connection scoping, disabled setting, local dates, previous receipt, disconnect and replay', async t => {
   const { target, ctrl, dir } = await fixture(t)
   const signal = ctrl.signal

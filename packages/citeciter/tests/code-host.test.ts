@@ -8,12 +8,14 @@ import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { WorkspaceChanges, WorkspaceFileDiff } from '@deepseek-ai/dsh-workspace-changes'
 import { TOKEN_CLASSES } from '@citeciter/lecture-engine'
 import { BoardHost } from '../src/host/board/feature.ts'
+import { TopicStore } from '../src/host/catalog.ts'
 import { protectCodeReads } from '../src/host/code/guard.ts'
 import { createHighlight } from '../src/host/code/highlight.ts'
 import { changesForPicker, freeze, generated, turnSet, type Row, type TextDiff } from '../src/host/code/material.ts'
 import { codeNotice, conversation, installCodeNotice } from '../src/host/code/notice.ts'
 import { FrozenCode, reasonSentence } from '../src/host/code/source.ts'
 import { MaterialStore } from '../src/host/code/store.ts'
+import { TOPIC_FEATURES, type TopicFeature } from '../src/host/feature.ts'
 import type { Config } from '../src/host/settings.ts'
 import { TopicRuntime } from '../src/host/topics.ts'
 
@@ -209,12 +211,12 @@ test('paper and lecture tools respect the workspace, exact changed files and pri
   const external = join(sibling, 'file.ts')
   frozen.material.files[0]!.path = external
   let execute!: (...args: any[]) => Promise<any>
-  const ctx = { on: (_name: string, fn: typeof execute) => { execute = fn }, get: () => undefined } as unknown as Context
+  const ctx = { on: (_name: string, fn: typeof execute) => { execute = fn }, get: () => ({ get: () => cwd }) } as unknown as Context
   let reached = 0
   const run = (name: string, path: string, value: object = {}, pattern = '**/*.ts', id = 'lecture') => execute({ name, signal,
     arguments: name.startsWith('read') ? { file_path: path } : { path, pattern }, agent: { session: { id } } },
   async () => { reached++; return { isError: false, value: name.startsWith('read') ? { path, offset: 1, totalLines: 0, lines: [], ...value } : value } })
-  protectCodeReads(ctx, 'lecture', cwd, undefined, workspace, [home, data])
+  protectCodeReads(ctx, 'lecture', workspace, undefined, [home, data])
   for (const name of ['read', 'read_image', 'grep', 'glob']) {
     await assert.rejects(run(name, external), /Only files inside this workspace/u)
     await assert.rejects(run(name, join(data, 'library', 'page.json')), /protected/u)
@@ -232,12 +234,12 @@ test('paper and lecture tools respect the workspace, exact changed files and pri
   const matches = paths.map(path => ({ path, line: 'sample', lineNumber: 1 }))
   assert.deepEqual((await run('grep', '.', { matches })).value.matches, matches.slice(0, 2))
   assert.equal((await run('read', external, {}, '', 'ordinary')).value.path, external)
-  protectCodeReads(ctx, 'lecture', cwd, frozen.material, workspace, [home, data])
+  protectCodeReads(ctx, 'lecture', workspace, frozen.material, [home, data])
   await run('read', external)
   await assert.rejects(run('read', join(sibling, 'other.ts')), /Only files inside this workspace/u)
   const moved = join(root, 'moved-home')
   await symlink(home, moved, process.platform === 'win32' ? 'junction' : 'dir')
-  protectCodeReads(ctx, 'lecture', cwd, undefined, workspace, [moved, data])
+  protectCodeReads(ctx, 'lecture', workspace, undefined, [moved, data])
   await assert.rejects(run('read', 'profile/file.ts'), /protected/u, 'a Host home behind a link is protected at its real place')
 })
 
@@ -292,9 +294,11 @@ test('one click sends once across concurrency and restore, rejects stale picker 
   const runtime = new TopicRuntime(ctx, config)
   t.after(() => runtime.close())
   const board = new BoardHost({ ctx, topicHost: runtime, voiceEnabled: () => false })
-  const tools: string[] = []
-  for (const feature of [board.feature(), board.codeFeature(), { name: 'paper', tools: ['paper_page'], applies: (record: { paper?: unknown }) => !!record.paper }]) {
-    runtime.register({ ...feature, fold: { appended() {}, restored() { tools.push(...feature.tools!) } } })
+  const tools: string[] = [], restored: string[] = []
+  const features: TopicFeature[] = [board.feature(), board.codeFeature(), { name: 'paper', tools: ['paper_page'], applies: record => !!record.paper }]
+  for (const name of Object.keys(TOPIC_FEATURES) as TopicFeature['name'][]) {
+    const feature = features.find(feature => feature.name === name) ?? { name }
+    runtime.register({ ...feature, fold: { appended() {}, restored() { restored.push(name); tools.push(...feature.tools ?? []) } } })
   }
   const request = { sourceId, origin, requestId: randomUUID(), files: [0] }
   assert.deepEqual(await runtime.explainChanges({ ...request, rebuilt: true }, signal), { accepted: false, reason: 'changed' })
@@ -303,6 +307,7 @@ test('one click sends once across concurrency and restore, rejects stale picker 
   const result = await start
   assert(result.accepted)
   assert.deepEqual(tools, ['code_lecture', 'board_inspect'])
+  assert.deepEqual(restored.splice(0), ['options', 'code', 'code-board', 'profile', 'notes'])
   assert.equal(messages.length, 1)
   const other = new TopicRuntime(ctx, config)
   t.after(() => other.close())
@@ -313,8 +318,105 @@ test('one click sends once across concurrency and restore, rejects stale picker 
   const lease = await runtime.acquire(blank.topicId, signal)
   lease.release()
   assert.deepEqual(tools, ['board_lecture', 'board_inspect'])
+  assert.deepEqual(restored.splice(0), ['options', 'workspace', 'board', 'teacher', 'profile', 'reader', 'migration', 'notes'])
   tools.length = 0
-  await runtime.createSpecial({ sourceId, title: 'Paper', message: 'Notes', initialize: async () => {},
+  await runtime.createSpecial({ sourceId, cwd: '', title: 'Paper', message: 'Notes', initialize: async () => {},
     paper: { requestId: randomUUID(), kind: 'notes', documentId: randomUUID(), revision: 'a'.repeat(64), pages: [1, 1] } }, signal)
   assert.deepEqual(tools, ['paper_page'])
+  assert.deepEqual(restored.splice(0), ['profile', 'reader', 'paper', 'notes'])
+})
+
+test('pin the local cwd, turn root or paper picker root at creation, not the next source checkout', async t => {
+  const { root } = await fixture(t)
+  const initial = join(root, 'Original Case'), moved = join(root, 'worktree'), later = join(root, 'later')
+  const turnRoot = join(root, 'turn'), picker = join(root, 'paper')
+  for (const dir of [initial, moved, later, turnRoot, picker]) {
+    await mkdir(dir)
+    await writeFile(join(dir, 'caller.ts'), 'caller()')
+  }
+  // The installed guards canonicalize private paths. Use a private home inside this test's temporary tree.
+  const prior = process.env.DSH_HOME
+  process.env.DSH_HOME = join(root, 'isolated')
+  t.after(() => { if (prior === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prior })
+  const config = { root: join(root, 'isolated', 'citer'), topicPermission: { get: () => 'read-only' },
+    topicModel: { get: () => 'provider/model' }, residencyGraceMs: { get: () => 1000 } } as Config
+  const model = { provider: 'provider', model: 'model' }
+  const source = { header: { cwd: initial }, seq: log.length, readEvents: log.read, requestHeader: () => ({ config: model }) }
+  let current = initial, mode = 'local'
+  const working = {
+    host: () => mode === 'remote' ? { id: 'remote', cwd: '/foreign' } : undefined,
+    get(session: typeof source) { if (session !== source) return session.header.cwd; assert.equal(mode, 'local'); return current },
+  }
+  const { service } = live(turnRoot, [change('file.ts')])
+  const headers = new Map<string, { id: string; cwd: string }>()
+  const reads = new Map<string, (file: string) => Promise<unknown>>()
+  const ctx = {
+    on() {}, logger: { warn: (...args: unknown[]) => assert.fail(args.join(' ')) },
+    get(name: string) {
+      if (name === 'workingDirectory' && mode !== 'missing') return working
+      if (name === 'workspaceChanges') return service
+      if (name === 'workspaceFiles') throw new Error('A Topic must not follow the source when it reopens')
+      if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'read-only' }) }
+      return undefined
+    },
+    sessions: { get: () => mode === 'offline' ? undefined : source }, llm: { isModelInCatalog: () => true },
+    sessionQuery: { observeSession: () => ({ header: source.header, [Symbol.dispose]() {} }) },
+    sessionData: {}, sessionProjections: { getProjections: () => ({ values: {} }) },
+    sessionPersistence: {
+      stat: (id: string) => headers.get(id),
+      create(header: { id: string; cwd: string }) { headers.set(header.id, header); return { close() {} } },
+      open: (id: string) => ({ header: headers.get(id), inheritedEventCount: 0, read: () => ({ events: [], eventState: 'snapshot' }), close() {} }),
+    },
+    agents: { get() {}, turnBoundaryOf: () => ({ lastTurn: 0, openTurnStartSeq: null }),
+      async createFromData(data: { header: { id: string; cwd: string }; close(): Promise<void> }, options: { setup: (...args: any[]) => Promise<void> }) {
+        const { id } = data.header
+        const agent = { session: { id, header: data.header, append() {} }, status: 'idle', followup() {}, model: { current: () => model, select() {} } }
+        await options.setup({
+          on(name: string, handler: (...args: any[]) => Promise<unknown>) {
+            if (name === 'tools/execute') reads.set(id, file => handler({ agent, name: 'read', arguments: { file_path: file }, signal },
+              async () => ({ isError: false, value: { path: file, offset: 1, totalLines: 0, lines: [] } })))
+          },
+          get: ctx.get, plugin() {}, isolate() { return this }, tools: { setRoot() {}, register() {} },
+          systemPrompt: { section() {}, getSectionOrder: () => 0, suppressRuntimeContext() {} },
+        }, agent)
+        return { agent, dispose: () => data.close() }
+      },
+    },
+  } as unknown as Context
+  const runtime = new TopicRuntime(ctx, config)
+  const blank = async (blankCandidate?: string) => (await runtime.prepare({ sourceId, target: 'new', ...(blankCandidate ? { blankCandidate } : {}) }, undefined, signal)).topicId
+  const open = async (runtime: TopicRuntime, id: string) => (await runtime.acquire(id, signal)).release()
+  const old = await blank()
+  await open(runtime, old)
+  assert.equal(headers.get(old)?.cwd, initial)
+  assert.equal(await blank(old), old)
+  current = moved
+  const fresh = await blank(old)
+  assert.notEqual(fresh, old)
+  await open(runtime, fresh)
+  assert.equal(headers.get(fresh)?.cwd, moved)
+  for (mode of ['remote', 'offline', 'missing']) {
+    const fallback = await blank()
+    await open(runtime, fallback)
+    assert.equal(headers.get(fallback)?.cwd, initial, mode)
+  }
+  mode = 'local'
+  const code = await runtime.explainChanges({ sourceId, origin, requestId: randomUUID() }, signal)
+  const paper = await runtime.createSpecial({ sourceId, cwd: picker, title: 'Compare', message: 'Compare', initialize: async () => {},
+    paper: { requestId: randomUUID(), kind: 'code', documentId: randomUUID(), revision: 'a'.repeat(64), pages: [1, 1] } }, signal)
+  assert(code.accepted && paper.accepted)
+  await runtime.close()
+  current = later
+  reads.clear()
+  const reopened = new TopicRuntime(ctx, config)
+  t.after(() => reopened.close())
+  const { records } = await new TopicStore(config.root).load()
+  for (const [id, dir] of [[fresh, moved], [code.topicId, turnRoot], [paper.topicId, picker]] as const) {
+    assert.equal(records.find(record => record.topicId === id)?.sourceCwd, dir)
+    assert.equal(headers.get(id)?.cwd, dir)
+    await open(reopened, id)
+    if (id === fresh) { assert(!reads.has(id)); continue }
+    await reads.get(id)!(join(dir, 'caller.ts'))
+    await assert.rejects(reads.get(id)!(join(later, 'caller.ts')), /Only files inside this workspace/u)
+  }
 })

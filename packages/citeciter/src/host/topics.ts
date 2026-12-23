@@ -41,7 +41,7 @@ import { topicAgentOptions, topicAgentSetup, type TopicModel } from './compositi
 import {
   chatLocation, evidenceNotice, messageText, project, quotesOf, resolveChatEvidence, type ChatEvidence, type SourceLog,
 } from './evidence.ts'
-import type { EvidenceClaim, TopicDecoration, TopicFeature, TopicHost, TopicLease } from './feature.ts'
+import { TOPIC_FEATURES, type EvidenceClaim, type TopicDecoration, type TopicFeature, type TopicHost, type TopicLease } from './feature.ts'
 import { TopicResidency } from './residency.ts'
 import { parseTopicModel, topicsRoot, type Config } from './settings.ts'
 import { createTopicData, openTopicData, type TopicSessionData } from './topic-session-data.ts'
@@ -89,7 +89,7 @@ const PENDING_TOPICS = 16
 interface SpecialStart {
   title: string
   message: string
-  cwd?: string
+  cwd: string
   record: Pick<TopicRecord, 'code' | 'paper'>
 }
 
@@ -195,7 +195,7 @@ export class TopicRuntime implements TopicHost {
   createSpecial(input: Parameters<TopicHost['createSpecial']>[0], signal: AbortSignal): Promise<ExplainResult> {
     return this.#startSpecial('paper', input.sourceId, input.paper.requestId, signal, async topicId => {
       await input.initialize(topicId)
-      return { title: input.title, message: input.message, record: { paper: input.paper } }
+      return { title: input.title, message: input.message, cwd: input.cwd, record: { paper: input.paper } }
     })
   }
 
@@ -655,7 +655,7 @@ export class TopicRuntime implements TopicHost {
     signal.throwIfAborted()
     const now = Date.now()
     const record: TopicRecord = {
-      version: 1, topicId, sourceId, sourceCwd: cwd ?? source.cwd, createdAt: now, updatedAt: now, archivedAt: null,
+      version: 1, topicId, sourceId, sourceCwd: cwd || source.cwd, createdAt: now, updatedAt: now, archivedAt: null,
       ...special,
       title: { text: title, source: 'excerpt' }, turns: 0, usedAt: this.#nextUse(sourceId),
       ...model === undefined ? {} : { model: { provider: model.provider, model: model.model, ...model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort } } },
@@ -671,7 +671,8 @@ export class TopicRuntime implements TopicHost {
   async #source(sourceId: string, signal: AbortSignal): Promise<{ cwd: string; model: TopicModel | undefined; sandbox: 'read-only' | 'workspace-write' | 'danger-full-access' }> {
     const id = SessionId(sourceId)
     const live = this.#ctx.sessions.get(id)
-    let cwd = live?.header.cwd
+    const working = live && this.#ctx.get('workingDirectory')
+    let cwd = live && working && !working.host(live) ? working.get(live) : live?.header.cwd
     if (cwd === undefined) {
       using observation = await this.#ctx.sessionQuery.observeSession(id, { signal, projectionMode: 'none' })
       cwd = observation.header.cwd
@@ -735,14 +736,12 @@ export class TopicRuntime implements TopicHost {
       ({ data, events } = await openTopicData(persistence, this.#ctx.sessionData, id, signal))
     }
     const fresh = events.length === 0
-    const scope = record.paper ? ['reader', 'paper', 'profile'] : record.code ? ['code', 'code-board', 'options', 'profile'] : undefined
-    const features = [...this.#features].filter(feature => (!scope || scope.includes(feature.name)) && feature.applies?.(record) !== false)
+    const scope = record.paper ? 'paper' : record.code ? 'code' : 'ordinary'
+    const features = [...this.#features].filter(feature => TOPIC_FEATURES[feature.name][scope] && feature.applies?.(record) !== false)
       .map(feature => record.paper && feature.name === 'profile' ? { ...feature, tools: [] } : feature)
     this.#activeFeatures.set(topicId, features)
     this.#resident.add(topicId)
     try {
-      const workspace = record.code || record.paper?.kind === 'code'
-        ? await this.#ctx.get('workspaceFiles')?.scopeOf(SessionId(record.sourceId), signal) : undefined
       if (record.code) {
         const files = new MaterialStore(this.assetsDir(topicId))
         const source = new FrozenCode(files, await files.load(), record.sourceCwd, signal => this.#openSource(record.sourceId, signal),
@@ -769,8 +768,7 @@ export class TopicRuntime implements TopicHost {
           writable: agent => !record.paper && this.#writable(agent.session),
           core: (agentCtx, agent) => {
             const source = this.codeSource(topicId)
-            if (source || record.paper?.kind === 'code') protectCodeReads(agentCtx, topicId, record.sourceCwd, source?.material,
-              workspace?.workspaceRoot, [resolveDshHome(), this.root])
+            if (source || record.paper?.kind === 'code') protectCodeReads(agentCtx, topicId, record.sourceCwd, source?.material, [resolveDshHome(), this.root])
             if (record.paper) return
             this.#core(agentCtx, agent, record)
             if (source) installCodeNotice(agentCtx, events, source.material.id, source.notice, topicId)

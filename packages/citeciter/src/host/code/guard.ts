@@ -15,9 +15,9 @@ const redaction = '[protected line]'
 const key = (root: string, path: string) => pathKey(resolve(root, path).replaceAll('\\', '/'))
 
 /** DSH renders content and presentation meta from the returned structured value, not the earlier display text. */
-export function protectCodeReads(ctx: Context, topicId: string, root: string, material?: CodeMaterial, workspace = root, privateRoots: string[] = []): void {
-  const outside = `Only files inside this workspace can be read here: ${workspace}`
-  const base = key(root, workspace), privateDirs = privateRoots.flatMap(rootForms).map(dir => key(root, dir))
+export function protectCodeReads(ctx: Context, topicId: string, root: string, material?: CodeMaterial, privateRoots: string[] = []): void {
+  const outside = `Only files inside this workspace can be read here: ${root}`
+  const base = key(root, '.'), privateDirs = privateRoots.flatMap(rootForms).map(dir => key(root, dir))
   const changed = new Set(material?.files.filter(file => file.status !== 'unchanged').map(file => key(root, file.path)))
   const protectedFiles = new Set(material?.files.filter(file => file.omitted === 'protected').map(file => key(root, file.path)))
   const allowed = (path: string) => within(base, path) || changed.has(path)

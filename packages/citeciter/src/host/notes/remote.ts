@@ -30,9 +30,10 @@ export function withNotes<B extends TopicRemoteClass & (new (...args: any[]) => 
           try {
             const topic = this.topicHost.topic(topicId)
             const lecture = this.board.lecture(topicId)
-            if (!topic || !lecture) throw new Error('Unknown Topic')
+            if (!topic || (!lecture && !this.topicHost.paperTopic(topicId))) throw new Error('Unknown Topic')
             const source = this.ctx.sessions.get(SessionId(topic.sourceId))
-            const { scenes } = await lecture.committedState()
+            // Papers have a conversation and citations but no resident blackboard.
+            const scenes = lecture ? (await lecture.committedState()).scenes : []
             const material = topic.code ? await this.topicHost.codeMaterial(topicId) : undefined
             const pending = scenes.length ? (await this.profiles.pending(topicId)).text : ''
             const conversation = await fold.read(topicId, scenes, pending, language, id => this.readerEvidence.answer(topicId, id), signal)

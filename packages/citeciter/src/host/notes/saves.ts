@@ -78,7 +78,17 @@ export class NoteSaves {
       pending.ready = { note, root, target, receipt, time: local.slice(11, 16).replace(':', '') }
       const scenes = note.scenes.slice(0, PICTURE_COUNT).map(scene => ({ key: scene.id, title: scene.spec.title.slice(0, 512) }))
       return { saveId: pending.saveId, scenes, ...(last?.destination === receipt && { earlier: last.date }) }
-    } catch (error) { return request.aborted ? expired : refusal(error) }
+    } catch (error) {
+      if (request.aborted) return expired
+      const result = refusal(error)
+      if (result.refused === 'failed') {
+        // Never pass arbitrary exception messages to the logger: they may quote a note or a file path.
+        const cause = error instanceof Error && ['Unknown Topic', 'Topic is no longer resident'].includes(error.message)
+          ? error.message : error instanceof Error ? error.constructor.name : 'unknown error'
+        this.#options.warn(`Could not prepare note for ${topicId}: ${cause}`)
+      }
+      return result
+    }
     finally { if (!pending.ready) cancel.abort() }
   }
 

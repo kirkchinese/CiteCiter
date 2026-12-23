@@ -264,7 +264,7 @@ test('crash recovery removes pending answers before signing a receipt, even if a
     const warnings: string[] = []
     const runtime = runtimeFor(root, warnings)
     runtime.register(profileFeature(profiles, () => ''))
-    runtime.register({ name: 'interrupted', deleting: () => { throw new Error('interrupt before receipt') } })
+    runtime.register({ name: 'migration', deleting: () => { throw new Error('interrupt before receipt') } })
     await runtime.ready()
     assert.equal(warnings.length, 1)
     assert.equal(runtime.rows.get(doomed.topicId)?.deletionPending, true)
@@ -289,7 +289,7 @@ test('failure before a marker does not remove, alter or partially clean a Topic'
     await store.write(existing)
     const runtime = runtimeFor(root)
     let hooks = 0
-    runtime.register({ name: 'data', deleting: () => { hooks++ } })
+    runtime.register({ name: 'migration', deleting: () => { hooks++ } })
     await runtime.ready()
     const original = runtime.topic(existing.topicId)
     // The atomic marker rename cannot overwrite a directory.
@@ -315,7 +315,7 @@ test('a failed feature hook leaves a retryable deletion, never an editable Topic
     const { topicId, sourceId } = doomed
     await store.write(doomed)
     const runtime = runtimeFor(root)
-    const release = runtime.register({ name: 'busy', deleting: () => { throw new Error('sharing violation') } })
+    const release = runtime.register({ name: 'migration', deleting: () => { throw new Error('sharing violation') } })
     const request = { topicId, confirm: topicId }
     await assert.rejects(runtime.delete(request), error => error instanceof TopicDeletionError && error.state === 'pending')
     assert.equal(runtime.topic(topicId), undefined)
