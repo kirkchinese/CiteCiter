@@ -48,7 +48,8 @@ function* tokens(text: string): Generator<Token> {
 
 /** Build one posting list at a time; prefer sentence boundaries and never cross a unit. */
 export function indexShard(shard: Shard): Lexicon {
-  const { text: folded } = normalize(shard.text)
+  // A scan can carry a selectable copyright line; never index that line as the body.
+  const { text: folded } = normalize('page' in shard && shard.quality === 'no-text' ? '' : shard.text)
   const groups: Group[] = []
   let start = 0, terms = new Map<string, [string, number, number]>(), length = 0
   function finish(end: number) {
@@ -85,21 +86,40 @@ export interface IndexStore {
 
 /** Small in-memory implementation for tests and local documents. A host can back the same API with disk shards. */
 export class MemoryIndex implements IndexStore {
-  #entries = new Map<Unit, { lex: Lexicon; shard: Shard }>()
+  #entries = new Map<Unit, { lex: Lexicon; shard?: Shard }>()
   #terms = new Map<string, Map<Unit, Posting[]>>()
+  #lookup?: IndexStore['shard']
   #snapshot = 'empty'
   get snapshot() { return this.#snapshot }
 
   put(shard: Shard, lex = indexShard(shard)): void {
     const { unit } = lex
     if (unit !== ('page' in shard ? shard.page : shard.unit) || lex.textHash !== shard.textHash) throw new Error('Stale lexicon')
+    this.#put(lex, shard)
+  }
+
+  /** Build one query's postings while walking disk shards. Never retain a book's runs or irrelevant terms.
+   * Keep original group sizes for ranking. The caller supplies an edition-pinned shard lookup to find(). */
+  static forQuery(query: Query, lookup: IndexStore['shard']) {
+    const index = new MemoryIndex()
+    const { text } = normalize(query.query.trim())
+    const wanted = query.mode === 'terms' ? new Set([...tokens(text)].map(t => t.value)) : new Set<string>()
+    index.#lookup = lookup
+    return { index, add(lex: Lexicon) {
+      index.#put({ ...lex, folded: lex.folded.includes(text) ? lex.folded : '',
+        groups: lex.groups.map(group => ({ ...group, terms: wanted.size ? group.terms.filter(([key]) => wanted.has(key)) : [] })) })
+    } }
+  }
+
+  #put(lex: Lexicon, shard?: Shard) {
+    const { unit } = lex
     const old = this.#entries.get(unit)
     if (old) for (const group of old.lex.groups) for (const [term] of group.terms) {
       const map = this.#terms.get(term)
       map?.delete(unit)
       if (!map?.size) this.#terms.delete(term)
     }
-    this.#entries.set(unit, { lex, shard })
+    this.#entries.set(unit, { lex, ...(shard && { shard }) })
     this.#snapshot = textHash(JSON.stringify([this.#snapshot, unit, lex.textHash, lex.quality]))
     if (lex.quality === 'failed' || lex.quality === 'no-text') return
     lex.groups.forEach(({ terms, length }, group) => {
@@ -146,8 +166,11 @@ export class MemoryIndex implements IndexStore {
   }
   async shard(unit: Unit): Promise<Shard> {
     const value = this.#entries.get(unit)
-    if (!value) throw new Error('Missing shard')
-    return value.shard
+    if (value?.shard) return value.shard
+    if (!value || !this.#lookup) throw new Error('Missing shard')
+    const shard = await this.#lookup(unit)
+    if (shard.textHash !== value.lex.textHash) throw new Error('Stale lexicon')
+    return shard
   }
 }
 

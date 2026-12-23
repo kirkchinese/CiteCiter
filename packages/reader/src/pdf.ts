@@ -1,6 +1,7 @@
 import type { PDFDocumentProxy, PDFPageProxy, TextContent, TextItem, TextStyle } from 'pdfjs-dist/types/src/display/api.d.ts'
 import { MAX_PAGES, MAX_RUNS, MAX_TEXT, PDFJS_VERSION, PDF_ASSET_VERSION, PageShardSchema, PdfInfoSchema, type Box, type OutlineNode, type PageShard, type PdfInfo, type PdfView, type Run } from './model.ts'
 import { boundary, textHash } from './text.ts'
+import { checkGlyphs } from './glyphs.ts'
 
 /** Keep extraction options in lockstep with PDF_PROJECTION and the offline resources. Never use system fonts. */
 export const pdfOptions = {
@@ -18,9 +19,11 @@ function truncate(text: string, max: number): string {
 }
 
 export class CopyRestrictedError extends Error {}
+export class PageLimitError extends Error {}
 
 export async function checkPdf(doc: PDFDocumentProxy, copyPermission: number): Promise<void> {
-  if (doc.numPages > MAX_PAGES || doc.numPages < 1) throw new Error('Invalid page count')
+  if (doc.numPages > MAX_PAGES) throw new PageLimitError(`PDF_PAGE_LIMIT: maximum ${MAX_PAGES} pages`)
+  if (doc.numPages < 1) throw new Error('Invalid page count')
   const permissions = await doc.getPermissions()
   if (permissions && !permissions.has(copyPermission)) throw new CopyRestrictedError('PDF copying is restricted')
 }
@@ -75,7 +78,7 @@ function runBox(item: TextItem, style: TextStyle | undefined, [l, b, r, t]: PdfV
 }
 
 /** One bounded text stream shared by Node and the browser text layer. */
-export async function projectPage(page: PDFPageProxy, signal?: AbortSignal): Promise<{ shard: PageShard; content: TextContent }> {
+export async function projectPage(page: PDFPageProxy, signal?: AbortSignal, measure = false): Promise<{ shard: PageShard; content: TextContent }> {
   const view = page.view as PdfView
   const reader = (page.streamTextContent({ disableNormalization: true, includeMarkedContent: false }) as ReadableStream<TextContent>).getReader()
   const content: TextContent = { items: [], styles: Object.create(null), lang: null }
@@ -101,7 +104,10 @@ export async function projectPage(page: PDFPageProxy, signal?: AbortSignal): Pro
           if (box) {
             const previous = runs.at(-1)
             if (previous && (previous.box[1] - box[1] > 0.08 || box[0] - previous.box[2] > 0.2)) suspect = true
-            runs.push({ start, end: text.length, item: index, box, dir: item.dir as Run['dir'], eol: item.hasEOL })
+            const unreliable = /[\p{Co}\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F]/u.test(item.str)
+            if (unreliable) suspect = true
+            runs.push({ start, end: text.length, item: index, box, dir: item.dir as Run['dir'], eol: item.hasEOL,
+              ...(unreliable && { unreliable: true as const }) })
           } else suspect = true
         }
         if (item.hasEOL) text += '\n'
@@ -112,10 +118,13 @@ export async function projectPage(page: PDFPageProxy, signal?: AbortSignal): Pro
     cancel()
     throw error
   } finally { signal?.removeEventListener('abort', cancel) }
-  suspect ||= text.trim().length < 12 || /[\u0000\uFFFD\p{Co}]/u.test(text) || !text.isWellFormed()
+  const audit = await checkGlyphs(page, content, runs, text, measure)
+  signal?.throwIfAborted()
+  text = audit.text
+  suspect ||= audit.suspect || text.trim().length < 12 || /[\u0000\uFFFD\p{Co}]/u.test(text) || !text.isWellFormed()
   const shard = PageShardSchema.parse({
     page: page.pageNumber, view, userUnit: page.userUnit, rotate: page.rotate, text, textHash: textHash(text), runs,
-    quality: !text.trim() ? 'no-text' : suspect ? 'suspect' : 'text',
+    quality: !text.trim() || audit.scan ? 'no-text' : suspect ? 'suspect' : 'text',
   })
   return { shard, content }
 }

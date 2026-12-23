@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { parentPort, Worker, workerData, type MessagePort } from 'node:worker_threads'
 import { extractLimits, OpenRequestSchema, PageRequestSchema, type ExtractCode, type OpenRequest, type Reply } from './extract-ipc.ts'
 import { MAX_PDF_BYTES, PDF_PROJECTION } from './model.ts'
-import { checkPdf, checkPdfVersion, CopyRestrictedError, pdfInfo, pdfOptions, projectPage } from './pdf.ts'
+import { checkPdf, checkPdfVersion, CopyRestrictedError, PageLimitError, pdfInfo, pdfOptions, projectPage } from './pdf.ts'
 
 /** Only the plugin resolves immutable private paths. Recheck the opened handle before allocating. */
 async function read(source: string | Uint8Array): Promise<Uint8Array> {
@@ -56,12 +56,16 @@ async function extract(port: MessagePort, request: OpenRequest) {
   await checkPdf(doc, pdf.PermissionFlag.COPY)
   const info = await pdfInfo(doc)
   port.postMessage({ type: 'ready', info, projectionId: PDF_PROJECTION } satisfies Reply)
+  let pulls = 0
   port.on('message', async (value: unknown) => {
     try {
       const request = PageRequestSchema.parse(value)
+      // Page cleanup alone retains shared PDF.js fonts and image resources across an entire book.
+      // Pulls are serialized; trim between them, never concurrently with the next page.
+      if (++pulls % 256 === 0) await doc.cleanup()
       const page = await doc.getPage(request.page)
       try {
-        const { shard } = await projectPage(page)
+        const { shard } = await projectPage(page, undefined, request.measure)
         port.postMessage({ type: 'page', shard } satisfies Reply)
       } finally { page.cleanup() }
     } catch (pageError) {
@@ -108,7 +112,8 @@ function supervise() {
 if (parentPort) {
   const port = parentPort
   void extract(port, OpenRequestSchema.parse(workerData)).catch((error: unknown) => {
-    port.postMessage(error instanceof CopyRestrictedError ? failure('COPY_RESTRICTED', error.message)
+    port.postMessage(error instanceof PageLimitError ? failure('PAGE_LIMIT', error.message)
+      : error instanceof CopyRestrictedError ? failure('COPY_RESTRICTED', error.message)
       : failure('OPEN_FAILED', 'PDF could not be opened'))
   })
 } else if (process.send) supervise()

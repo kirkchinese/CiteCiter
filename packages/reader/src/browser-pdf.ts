@@ -142,7 +142,7 @@ export async function paint({ doc, page, surface, scale, rotation, priority, sig
 }
 
 /** Rasterize only the selected UV region in intrinsic orientation. */
-export async function crop(doc: PDFDocumentProxy, page: PDFPageProxy, box: Box, signal: AbortSignal, detail: 'overview' | 'detail' = 'detail') {
+export async function crop(doc: PDFDocumentProxy, page: PDFPageProxy, box: Box, signal: AbortSignal, detail: 'overview' | 'detail' | 'paper' = 'detail') {
   const view = page.getViewport({ scale: 1 })
   const { width, height, transform, toPage } = planCrop(box, view.width, view.height, view.rotation, detail)
   return rasters.schedule(1, signal, async () => {

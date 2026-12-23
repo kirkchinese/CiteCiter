@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { anchor, pagePart } from './anchor.ts'
 import type { ByteSource } from './bytes.ts'
 import { PDF_PROJECTION, type Affine, type Anchor, type Box, type Fixed, type PageShard, type PdfInfo, type ReadingPlace } from './model.ts'
 import { clamp, pdfInfo, type projectPage } from './pdf.ts'
+import { pageLayout } from './passages.ts'
 import { rasters, rotateBox } from './raster.ts'
 import { asError, destination, useRows, useSelectionEmitter, type ReaderProps } from './window.ts'
 
@@ -12,16 +13,37 @@ interface OpenBook { runtime: Runtime; doc: PDFDocumentProxy }
 /** PNG in intrinsic orientation. `toPage` maps image UV to unrotated page UV. */
 export interface Crop { anchor: Anchor; blob: Blob; width: number; height: number; toPage: Affine }
 /** One explicitly requested crop, in original page UV. The owner must authorize the request before calling. */
-export type PdfRenderer = (page: number, box: Box, detail: 'overview' | 'detail', signal: AbortSignal) => Promise<Crop>
+export type PdfRenderer = (page: number, box: Box, detail: 'overview' | 'detail' | 'paper', signal: AbortSignal) => Promise<Crop>
 /** Trusted offline distribution, not book-provided data. The host chooses how to load each resource. */
 export interface BrowserPdfAssets {
   version: string
   workerSource: string | ((signal: AbortSignal) => Promise<string>)
   fetchBinary(kind: 'cmaps' | 'standard_fonts' | 'wasm', filename: string, signal: AbortSignal): Promise<Uint8Array>
 }
+/** Display dimensions in CSS pixels; angle includes intrinsic page rotation. */
+export interface PageLayer {
+  number: number; angle: number; width: number; height: number; text?: Box; columns?: Box[]
+  /** Offset of the untrimmed raster relative to the visible paper, in CSS pixels. */
+  origin: [number, number]; visible: number; visibleHeight: number
+}
+
+function textBounds(shard: PageShard): Box | undefined {
+  if (!shard.runs.length || shard.quality === 'no-text') return
+  let l = 1, t = 1, r = 0, b = 0
+  for (const { box } of shard.runs) {
+    l = Math.min(l, box[0]); t = Math.min(t, box[1]); r = Math.max(r, box[2]); b = Math.max(b, box[3])
+  }
+  return [l, t, r, b]
+}
 export interface PdfViewerProps extends ReaderProps {
   source: ByteSource
   assets: BrowserPdfAssets
+  /** Reserve a right margin without changing the scroll viewport or allocating additional rasters. */
+  gutter?: number
+  /** Fit the indicated interval of unrotated page x-coordinates, expanded to include all page text. */
+  trim?: { left: number; right: number }
+  /** Sibling of the disposable text surface. Rendered only for mounted pages. */
+  renderPage?(layer: PageLayer): ReactNode
   /** Set false on an inactive tab to destroy the document and worker. */
   active?: boolean
   zoom?: ReadingPlace['zoom']
@@ -134,6 +156,8 @@ interface PageProps {
 function Page(args: PageProps) {
   const { open, props, number, top, width, height, zoom, rotation, surfaces, measure, highlight, priority } = args
   const [page, setPage] = useState<PDFPageProxy>()
+  const [layout, setLayout] = useState<Pick<PageLayer, 'text' | 'columns'>>()
+  const measured = useRef<PageShard | undefined>(undefined)
   const [error, setError] = useState<Error>()
   const [generation, setGeneration] = useState(0)
   const evicted = useRef(false)
@@ -150,7 +174,11 @@ function Page(args: PageProps) {
   }, [open, number])
   const angle = ((page?.rotate ?? 0) + rotation) % 360
   const size = page?.getViewport({ scale: 1, rotation: angle })
-  const requested = zoom === 'fit' ? Math.max(1, width - 24) / (size?.width ?? 612) : zoom * 96 / 72
+  const trim = zoom === 'fit' && layout?.text && props.trim && props.trim.right > props.trim.left
+    ? rotateBox([clamp(Math.min(props.trim.left, layout.text[0] - .01)), 0,
+      clamp(Math.max(props.trim.right, layout.text[2] + .01)), 1], angle) : undefined
+  const visibleX = trim ? trim[2] - trim[0] : 1, visibleY = trim ? trim[3] - trim[1] : 1
+  const requested = zoom === 'fit' ? Math.max(1, width - 24) / ((size?.width ?? 612) * visibleX) : zoom * 96 / 72
   const scale = Math.min(requested, 12_000 / Math.max(size?.width ?? 612, size?.height ?? 792))
   const [fitted, setFitted] = useState<number>()
   useEffect(() => {
@@ -163,9 +191,12 @@ function Page(args: PageProps) {
   const paintedScale = zoom === 'fit' && fitted ? fitted : scale
   const ratio = scale / paintedScale
   const w = size ? size.width * scale : Math.max(1, width - 24), h = size ? size.height * scale : height - 12
+  const shown = w * visibleX, shownHeight = h * visibleY
+  const origin: [number, number] = trim ? [-w * trim[0], -h * trim[1]] : [0, 0]
+  const whole: CSSProperties = { position: 'absolute', left: origin[0], top: origin[1], width: w, height: h }
   useLayoutEffect(() => {
-    if (page && width && h > 0) measure(number - 1, h + 12)
-  }, [page, number, width, h, measure])
+    if (page && width && shownHeight > 0) measure(number - 1, shownHeight + 12)
+  }, [page, number, width, shownHeight, measure])
   useEffect(() => {
     if (priority === 0 && evicted.current) setGeneration(g => g + 1)
   }, [priority])
@@ -179,7 +210,14 @@ function Page(args: PageProps) {
       doc: open.doc, page, surface: root.current!, scale: paintedScale, rotation: angle, cache, signal,
       priority: () => current.current.priority,
       onPaint: () => current.current.props.onPaint?.(number),
-      onText: shard => surfaces.set(number, { root: root.current!, shard, rotation: angle }),
+      onText: shard => {
+        surfaces.set(number, { root: root.current!, shard, rotation: angle })
+        if (measured.current !== shard) {
+          measured.current = shard
+          const text = textBounds(shard)
+          setLayout(text ? { text, ...(current.current.props.renderPage && { columns: pageLayout(shard).columns }) } : undefined)
+        }
+      },
       onTextError: () => current.current.props.onTextError?.(number),
       onEvict: () => { evicted.current = true; surfaces.delete(number); controller.abort() },
     })).catch(error => {
@@ -201,12 +239,15 @@ function Page(args: PageProps) {
     }).catch(error => { if (!controller.signal.aborted) current.current.props.onError?.(asError(error)) })
   }
   return <div data-page={number} role="group" aria-label={String(number)} className="cr-page"
-    onPointerDown={() => args.pin(number - 1)} style={{ top, width: w, height: h, left: Math.max(12, (width - w) / 2) }}>
-    <div ref={root} className="cr-surface" style={ratio === 1 ? undefined : {
-      width: w / ratio, height: h / ratio, transformOrigin: '0 0', transform: `scale(${ratio})`,
-    }} />
-    {highlight.map((box, i) => <div key={i} className="cr-box" style={boxStyle(rotateBox(box, angle))} />)}
-    {props.region && <Region submit={region} />}
+    onPointerDown={() => args.pin(number - 1)} style={{ top, width: shown, height: shownHeight, left: Math.max(12, (width - shown) / 2) }}>
+    <div className="cr-clip"><div style={whole}>
+      <div ref={root} className="cr-surface" style={ratio === 1 ? undefined : {
+        width: w / ratio, height: h / ratio, transformOrigin: '0 0', transform: `scale(${ratio})`,
+      }} />
+      {highlight.map((box, i) => <div key={i} className="cr-box" style={boxStyle(rotateBox(box, angle))} />)}
+    </div></div>
+    {page && props.renderPage?.({ number, angle, width: w, height: h, origin, visible: shown, visibleHeight: shownHeight, ...layout })}
+    {props.region && <div className="cr-clip"><div style={whole}><Region submit={region} /></div></div>}
     {error && <span role="alert" className="cr-error">{error.message}</span>}
   </div>
 }
@@ -278,7 +319,7 @@ function Pages({ open, props }: { open: OpenBook; props: PdfViewerProps }) {
       {state.width > 0 && state.rows.map(i => <Page key={i} number={i + 1} props={props} open={open}
         highlight={highlight?.parts.flatMap(p => p.kind === 'page' && p.page === i + 1 ? p.boxes : []) ?? []}
         priority={overview && i !== state.current ? 3 : i >= state.first && i <= state.last ? 0 : 2}
-        width={state.width} height={state.heights.height(i)}
+        width={Math.max(1, state.width - Math.max(0, props.gutter ?? 0))} height={state.heights.height(i)}
         top={state.heights.top(i) + 12} zoom={zoom} rotation={rotation} pin={state.setPin} surfaces={surfaces} measure={state.measure} />)}
     </div>
   </div>

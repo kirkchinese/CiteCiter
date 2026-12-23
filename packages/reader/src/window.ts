@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Heights } from './layout.ts'
-import { sameRevision } from './anchor.ts'
+import { canUpgradeSigns, sameRevision } from './anchor.ts'
 import type { Anchor, Edition, ReadingPlace, Unit } from './model.ts'
 
 export type ReaderTarget = { revision: number } & ({ anchor: Anchor } | { place: ReadingPlace } | { unit: Unit; yFraction?: number })
@@ -32,7 +32,7 @@ export function destination({ edition, target }: ReaderProps) {
   if (!target) return
   if ('anchor' in target) {
     const a = target.anchor
-    if (!sameRevision(a, edition) || a.projectionId !== edition.projectionId) return
+    if (!sameRevision(a, edition) || (a.projectionId !== edition.projectionId && !canUpgradeSigns(a, edition))) return
     const p = a.parts[0]!
     return { unit: p.kind === 'page' ? p.page : p.unit, anchor: a, yFraction: 0 }
   }

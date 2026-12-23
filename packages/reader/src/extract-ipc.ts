@@ -3,7 +3,7 @@ import { MAX_PAGES, MAX_PDF_BYTES, PageShardSchema, PdfInfoSchema } from './mode
 
 export const extractLimits = { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16 }
 export const ExtractCodeSchema = z.enum([
-  'INVALID_INPUT', 'INCOMPATIBLE_RUNTIME', 'OPEN_FAILED', 'PAGE_FAILED', 'PASSWORD_REQUIRED', 'COPY_RESTRICTED',
+  'INVALID_INPUT', 'INCOMPATIBLE_RUNTIME', 'OPEN_FAILED', 'PAGE_FAILED', 'PAGE_LIMIT', 'PASSWORD_REQUIRED', 'COPY_RESTRICTED',
   'ABORTED', 'TIMED_OUT', 'MEMORY_LIMIT', 'BUSY', 'CLOSED', 'WORKER_EXIT', 'BAD_REPLY',
 ])
 export type ExtractCode = z.infer<typeof ExtractCodeSchema>
@@ -14,7 +14,7 @@ export const OpenRequestSchema = z.strictObject({
   assets: path, pdfUrl: path, pdfWorkerUrl: path, rssLimitMb: z.int().min(64).max(2048),
 })
 export type OpenRequest = z.infer<typeof OpenRequestSchema>
-export const PageRequestSchema = z.strictObject({ page })
+export const PageRequestSchema = z.strictObject({ page, measure: z.literal(true).optional() })
 export const ReplySchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('ready'), info: PdfInfoSchema, projectionId: z.string().max(160) }),
   z.strictObject({ type: z.literal('page'), shard: PageShardSchema }),

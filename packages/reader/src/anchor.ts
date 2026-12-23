@@ -1,8 +1,13 @@
-import { AnchorSchema, type Anchor, type Box, type Edition, type Fixed, type Flow, type FlowShard, type PageShard, type Rev, type Run, type Shard, type Span, type Unit } from './model.ts'
+import { AnchorSchema, PDF_PROJECTION, PRIOR_PDF_PROJECTION, type Anchor, type Box, type Edition, type Fixed, type Flow, type FlowShard, type PageShard, type Rev, type Run, type Shard, type Span, type Unit } from './model.ts'
 import { quote, textHash } from './text.ts'
 
 export function sameRevision(a: Rev, b: Rev): boolean {
   return a.documentId === b.documentId && a.revision === b.revision && a.rendition === b.rendition
+}
+
+/** This upgrade changes a few single glyphs, never geometry or character offsets. */
+export function canUpgradeSigns(value: Anchor, edition: Edition): boolean {
+  return value.projectionId === PRIOR_PDF_PROJECTION && edition.projectionId === PDF_PROJECTION && edition.format === 'pdf'
 }
 
 export function anchor(edition: Edition, parts: Anchor['parts']): Anchor {
@@ -33,12 +38,21 @@ function covered(page: PageShard, span: Span): Run[] {
   return page.runs.filter(r => r.end > span.start && r.start < span.end && page.text.slice(r.start, r.end).trim())
 }
 
-/** For index hits, fallback boxes describe entire runs; only the quote is character-exact. */
+/** An on-demand measured shard can clip a partial run. Plain index hits retain the run envelope. */
+function measuredBox(run: Run, span: Span): Box {
+  const a = run.advances
+  if (!a) return run.box
+  const [l, t, r, b] = run.box
+  const start = span.start > run.start ? a[span.start - run.start - 1]! : 0
+  const end = span.end < run.end ? a[span.end - run.start - 1]! : 1
+  return start < end ? [l + (r - l) * start, t, l + (r - l) * end, b] : run.box
+}
+
 export function pagePart(page: PageShard, span: Span, boxes?: Box[], label?: string): Fixed {
   const runs = covered(page, span)
   return {
     kind: 'page', page: page.page, items: runs.map(r => r.item), quote: quote(page, span.start, span.end),
-    boxes: lineBoxes(boxes ?? runs.map(r => r.box)), ...(label !== undefined && { label }),
+    boxes: lineBoxes(boxes ?? runs.map(r => measuredBox(r, span))), ...(label !== undefined && { label }),
   }
 }
 
@@ -89,7 +103,9 @@ async function resolve(lookup: Lookup, part: Fixed | Flow): Promise<Shard> {
 /** Reject widened selections. Client labels and CFIs are untrusted; resolve display metadata from the edition. */
 export async function validateAnchor(value: unknown, edition: Edition, lookup: Lookup, allowWholePage = false): Promise<Anchor> {
   const result = AnchorSchema.parse(value)
-  if (!sameRevision(result, edition) || result.projectionId !== edition.projectionId) throw new Error('Stale edition or projection')
+  const upgrade = canUpgradeSigns(result, edition)
+  if (!sameRevision(result, edition) || (!upgrade && result.projectionId !== edition.projectionId)) throw new Error('Stale edition or projection')
+  result.projectionId = edition.projectionId
   let priorPage = 0, priorEnd = 0
   const cache = new Map<Unit, Shard>()
   for (const p of result.parts) {
@@ -108,9 +124,19 @@ export async function validateAnchor(value: unknown, edition: Edition, lookup: L
     const s = cache.get(unit) ?? await resolve(lookup, p)
     cache.set(unit, s)
     const q = p.quote!
-    const expected = quote(s, q.start, q.end)
-    if (q.textHash !== s.textHash || q.exact !== expected.exact || q.prefix !== expected.prefix || q.suffix !== expected.suffix)
+    // Only the sign projection preserves all item IDs and offsets. Authenticate the entire old page,
+    // selection and hidden context before upgrading a stored quote; never trust caller-supplied edits.
+    let original = s
+    if (upgrade && 'page' in s && s.runs.some(r => r.original)) {
+      const chars = s.text.split('')
+      for (const run of s.runs) if (run.original && run.end === run.start + 1) chars[run.start] = run.original
+      const text = chars.join('')
+      original = { ...s, text, textHash: textHash(text) }
+    }
+    const expected = quote(original, q.start, q.end)
+    if (q.textHash !== original.textHash || q.exact !== expected.exact || q.prefix !== expected.prefix || q.suffix !== expected.suffix)
       throw new Error('Quote mismatch')
+    if (upgrade && 'page' in s && p.kind === 'page') p.quote = quote(s, q.start, q.end)
     if (p.kind === 'page' && 'page' in s) {
       const items = covered(s, q)
       if (q.start < priorEnd || !geometry(items, p.boxes) || !p.items || p.items.length !== items.length ||
@@ -130,6 +156,8 @@ export async function validateAnchor(value: unknown, edition: Edition, lookup: L
 export async function reanchor(value: unknown, edition: Edition, lookup: Lookup, allowWholePage = false): Promise<Anchor | null> {
   const old = AnchorSchema.parse(value)
   if (!sameRevision(old, edition)) return null
+  if (canUpgradeSigns(old, edition))
+    return validateAnchor(old, edition, lookup, allowWholePage).catch((_invalid: unknown) => null)
   const parts: Anchor['parts'] = []
   for (const p of old.parts) {
     const q = p.quote

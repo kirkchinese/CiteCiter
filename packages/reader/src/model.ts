@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export const MAX_PAGES = 2_000
+export const MAX_PAGES = 5_000
 export const MAX_PDF_BYTES = 128 * 1024 * 1024
 export const MAX_FLOW_BYTES = 16 * 1024 * 1024
 export const MAX_TEXT = 262_144
@@ -10,7 +10,8 @@ export const MAX_QUOTE = 32_000
 export const PDFJS_VERSION = '6.3.289'
 /** Pinned digest prefix of the sorted offline binary tree; the packaging test verifies it. */
 export const PDF_ASSET_VERSION = 'cmaps-fonts-wasm-f12ee329a6bace00'
-export const PDF_PROJECTION = `pdfjs-${PDFJS_VERSION}/${PDF_ASSET_VERSION}/packed-strict-no-system-fonts/raw-eol-v1/fold-v1`
+export const PRIOR_PDF_PROJECTION = `pdfjs-${PDFJS_VERSION}/${PDF_ASSET_VERSION}/packed-strict-no-system-fonts/raw-eol-v1/fold-v1`
+export const PDF_PROJECTION = `${PRIOR_PDF_PROJECTION}/signs-scan-v1`
 export const FLOW_PROJECTION = 'utf16-bom-stripped/gfm-math-v1/fold-v1'
 
 const offset = z.int().nonnegative()
@@ -82,8 +83,12 @@ export const QualitySchema = z.enum(['text', 'suspect', 'no-text', 'ocr', 'faile
 export const PageShardSchema = z.strictObject({
   page, view: PdfViewSchema, userUnit: z.number().positive().max(75_000), rotate: rotation,
   text: z.string().max(MAX_TEXT), textHash: digest, quality: QualitySchema,
-  runs: z.array(z.strictObject({ ...span, item: offset, box: BoxSchema, dir: z.enum(['ltr', 'rtl', 'ttb']), eol: z.boolean() })).max(MAX_RUNS),
+  runs: z.array(z.strictObject({ ...span, item: offset, box: BoxSchema, dir: z.enum(['ltr', 'rtl', 'ttb']), eol: z.boolean(),
+    /** Normalized interior UTF-16 boundaries, only requested when locating passages. */
+    advances: z.array(fraction).max(MAX_TEXT).optional(),
+    unreliable: z.literal(true).optional(), original: z.string().length(1).optional() })).max(MAX_RUNS),
 }).refine(s => s.runs.every((r, i) => r.start < r.end && r.end <= s.text.length && (!r.eol || s.text[r.end] === '\n') &&
+  (!r.advances || (r.advances.length === r.end - r.start - 1 && r.advances.every((x, i, a) => !i || x >= a[i - 1]!))) &&
   (i === 0 || (r.start >= s.runs[i - 1]!.end && r.item > s.runs[i - 1]!.item))))
 export type PageShard = z.infer<typeof PageShardSchema>
 export type Run = PageShard['runs'][number]

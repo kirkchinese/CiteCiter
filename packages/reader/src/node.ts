@@ -44,7 +44,7 @@ export interface PdfExtractor {
   info: PdfInfo
   projectionId: string
   /** One request at a time. A timeout terminates this extractor; reopen to retry or skip. */
-  page(number: number): Promise<PageShard>
+  page(number: number, measure?: boolean): Promise<PageShard>
   close(): Promise<void>
 }
 
@@ -96,8 +96,8 @@ function start(workerUrl: URL, options: ExtractOptions, request: OpenRequest,
     child.on('message', receive).on('error', exited).on('exit', exited)
     let initial: OpenRequest | undefined = request
     return {
-      send(page?: number) {
-        child.send(page === undefined ? initial! : { page }, error => { if (error) exited() })
+      send(page?: number, measure?: boolean) {
+        child.send(page === undefined ? initial! : { page, ...(measure && { measure }) }, error => { if (error) exited() })
         initial = undefined
       },
       async terminate() { if (child.pid && child.exitCode === null && !child.signalCode) child.kill('SIGKILL'); await closed },
@@ -112,7 +112,7 @@ function start(workerUrl: URL, options: ExtractOptions, request: OpenRequest,
     else exited()
   })
   return {
-    send(page?: number) { if (page !== undefined) worker.postMessage({ page }) },
+    send(page?: number, measure?: boolean) { if (page !== undefined) worker.postMessage({ page, ...(measure && { measure }) }) },
     async terminate() { await worker.terminate() },
   }
 }
@@ -143,14 +143,14 @@ export async function openPdf(source: string | Uint8Array, options: ExtractOptio
   try { transport = start(workerUrl, options, config, receive, error => { void close(error) }) }
   catch (startupError) { throw new PdfExtractError('WORKER_EXIT', 'Could not start PDF extractor') }
   signal?.addEventListener('abort', abort, { once: true })
-  async function request(page?: number): Promise<Exclude<Reply, { type: 'error' }>> {
+  async function request(page?: number, measure?: boolean): Promise<Exclude<Reply, { type: 'error' }>> {
     if (signal?.aborted) throw aborted()
     if (stopping) throw new PdfExtractError('CLOSED', 'PDF extractor closed', page)
     if (pending) throw new PdfExtractError('BUSY', 'PDF extractor busy', page)
     pending = Promise.withResolvers<Reply>()
     const timer = setTimeout(() => { void close(new PdfExtractError('TIMED_OUT', 'PDF extraction timed out', page)) }, timeoutMs)
     try {
-      transport.send(page)
+      transport.send(page, measure)
       const result = await pending.promise
       if (result.type === 'error') {
         const error = new PdfExtractError(result.code, result.message, page)
@@ -164,10 +164,10 @@ export async function openPdf(source: string | Uint8Array, options: ExtractOptio
     const result = await request()
     if (result.type !== 'ready' || result.projectionId !== PDF_PROJECTION)
       throw new PdfExtractError('INCOMPATIBLE_RUNTIME', 'Incompatible PDF worker')
-    return { info: result.info, projectionId: result.projectionId, close: () => close(), async page(number) {
+    return { info: result.info, projectionId: result.projectionId, close: () => close(), async page(number, measure) {
       if (!Number.isInteger(number) || number < 1 || number > result.info.pageCount)
         throw new PdfExtractError('INVALID_INPUT', 'Invalid page', number)
-      const reply = await request(number)
+      const reply = await request(number, measure)
       if (reply.type !== 'page' || reply.shard.page !== number) throw new PdfExtractError('BAD_REPLY', 'Unexpected page', number)
       return reply.shard
     } }

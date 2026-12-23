@@ -12,7 +12,7 @@ export function rotateBox([l, t, r, b]: Box, degrees: number): Box {
 }
 
 /** Crop in intrinsic orientation only. Never allocate a full page at crop resolution. */
-export function planCrop(box: Box, width: number, height: number, rotation: number, detail: 'overview' | 'detail' = 'detail') {
+export function planCrop(box: Box, width: number, height: number, rotation: number, detail: 'overview' | 'detail' | 'paper' = 'detail') {
   const [l, t, r, b] = BoxSchema.parse(box)
   const w = r - l, h = b - t
   const toPage: Affine = rotation === 90 ? [0, -h, w, 0, l, b] : rotation === 180 ? [-w, 0, 0, -h, r, b] :
@@ -20,7 +20,7 @@ export function planCrop(box: Box, width: number, height: number, rotation: numb
   const [x, y, right, bottom] = rotateBox(box, rotation)
   const cw = (right - x) * width, ch = (bottom - y) * height
   if (!(cw >= 0.1 && ch >= 0.1) || !Number.isFinite(cw + ch)) throw new RangeError('Crop too small')
-  const edge = detail === 'detail' ? 1600 : 1024
+  const edge = detail === 'detail' ? 1600 : detail === 'paper' ? 1568 : 1024
   const scale = Math.min(edge / Math.max(cw, ch), Math.sqrt(2_000_000 / (cw * ch)))
   const pixels = { width: Math.max(1, Math.floor(cw * scale)), height: Math.max(1, Math.floor(ch * scale)) }
   const sx = pixels.width / cw, sy = pixels.height / ch
