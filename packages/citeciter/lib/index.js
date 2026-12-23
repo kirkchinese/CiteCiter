@@ -3676,6 +3676,10 @@ var TopicStore = class {
 			return;
 		}
 	}
+	/** A stripped record with an unreadable scope must not be loaded as a general-purpose Topic. */
+	async quarantineKind(topicId) {
+		await this.#quarantine(this.#recordFile(topicId), "Cannot recover the Topic kind");
+	}
 	/** Create the catalog folder once per store. */
 	#ensureDir() {
 		return this.#dir ??= mkdir(this.#catalogDir, { recursive: true });
@@ -28927,6 +28931,99 @@ async function openTopicData(persistence, service, id, signal) {
 }
 
 //#endregion
+//#region .build/host/host/topic-kind.js
+/** Old releases rewrite the catalog without newer fields. Keep immutable tool scopes with the Topic's assets. */
+const paper = paperRecordSchema.refine((record) => {
+	const [first, last] = record.pages;
+	const selected = record.selectedPages;
+	return selected ? record.kind === "code" && selected[0] === first && selected.at(-1) === last && selected.every((n, i) => !i || n > selected[i - 1]) : first <= last && last - first < 40;
+});
+const kindSchema = z.union([z.strictObject({
+	version: z.literal(1),
+	code: topicRecordSchema.shape.code.unwrap().strict()
+}), z.strictObject({
+	version: z.literal(1),
+	paper
+})]);
+function kindOf({ code, paper }) {
+	return {
+		version: 1,
+		...code && { code },
+		...paper && { paper }
+	};
+}
+/** Must be durable before publishing a special Topic. A failure leaves no catalog row. */
+async function saveKind(root, record) {
+	const assets = await directory$2(join(root, "assets"));
+	const folder = await directory$2(join(assets, fileStem(record.topicId)));
+	await writeFileAtomic(join(folder, "kind.json"), `${JSON.stringify(kindSchema.parse(kindOf(record)))}\n`);
+}
+/** Inspect only catalog-owned asset folders. Orphans and deletion markers can never become new Topics. */
+async function recoverKinds(root, store, records, report) {
+	const assets = join(root, "assets");
+	const names = /* @__PURE__ */ new Map();
+	const key = (name) => process.platform === "linux" ? name : name.toLowerCase();
+	try {
+		if (!(await lstat(assets)).isDirectory()) throw new Error("Unsafe Topic assets root");
+		for (const entry of await readdir(assets, { withFileTypes: true })) names.set(key(entry.name), entry.isDirectory() && !entry.isSymbolicLink());
+	} catch (error) {
+		if (!absent(error)) throw error;
+	}
+	const recover = async (record) => {
+		const { topicId } = record;
+		const stem = fileStem(topicId), folder = join(assets, stem);
+		const present = names.get(key(stem));
+		if (present === void 0) return record;
+		let backup;
+		try {
+			if (!present) throw new Error("Unsafe Topic assets directory");
+			const files = new Set((await readdir(folder)).map(key));
+			if (!files.has("kind.json")) {
+				if (record.code || record.paper || ![
+					"code",
+					"paper.json",
+					"paper-context.json"
+				].some((name) => files.has(name))) return record;
+				throw new Error("Missing Topic kind");
+			}
+			backup = await readJson(join(folder, "kind.json"), kindSchema, 65536);
+			if (!record.code && !record.paper && await store.receipt(topicId)) throw new Error("Deleted Topic");
+		} catch (error) {
+			if (record.code || record.paper) {
+				report(topicId, "invalid");
+				return record;
+			}
+			if (typeof error.code === "string") {
+				report(topicId, "unreadable");
+				return;
+			}
+			await store.quarantineKind(topicId);
+			report(topicId, "quarantined");
+			return;
+		}
+		if (record.code || record.paper) {
+			if (!isDeepStrictEqual(backup, kindOf(record))) report(topicId, "conflict");
+			return record;
+		}
+		const recovered = {
+			...record,
+			...backup
+		};
+		try {
+			await store.write(recovered);
+		} catch (_writeFailed) {
+			report(topicId, "write");
+			return recovered;
+		}
+		report(topicId, "code" in backup ? "code" : "paper");
+		return recovered;
+	};
+	const result = [];
+	for (let i = 0; i < records.length; i += 16) for (const record of await Promise.all(records.slice(i, i + 16).map(recover))) if (record) result.push(record);
+	return result;
+}
+
+//#endregion
 //#region .build/host/host/topic-title.js
 /** Titles of new Topics, taken from their excerpt (product rule 11). */
 /** Longest excerpt title, in display columns (a wide CJK character counts two). */
@@ -29767,7 +29864,11 @@ var TopicRuntime = class {
 		const loaded = await this.#store.load();
 		for (const quarantined of loaded.quarantined) this.#ctx.logger.warn("quarantined unreadable Topic record %s: %s", quarantined.file, quarantined.reason);
 		for (const file of loaded.newer) this.#ctx.logger.warn("skipped Topic record %s written by a newer Citer", file);
-		for (const record of loaded.records) {
+		const records = await recoverKinds(this.root, this.#store, loaded.records, (topicId, event) => {
+			if (event === "code" || event === "paper") this.#ctx.logger.info("Restored Topic %s: %s", topicId, event);
+			else this.#ctx.logger.warn("Topic %s kind backup: %s", topicId, event);
+		});
+		for (const record of records) {
 			this.#records.set(record.topicId, record);
 			this.#publish(record.topicId);
 		}
@@ -29921,6 +30022,7 @@ var TopicRuntime = class {
 				...model.reasoningEffort === void 0 ? {} : { reasoningEffort: model.reasoningEffort }
 			} }
 		};
+		if (special) await saveKind(this.root, record);
 		await this.#store.write(record);
 		this.#records.set(topicId, record);
 		this.#live.set(topicId, {

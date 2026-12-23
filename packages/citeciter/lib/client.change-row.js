@@ -68,28 +68,61 @@ var change_row_module_css_default = {
 
 //#endregion
 //#region src/client/entry/change-row.tsx
-function Picker({ summary, again, t, start, id, initial, groups }) {
+function Picker({ summary, again, t, start, id, initial, groups, remember, escape }) {
 	const [selected, setSelected] = (0, react.useState)(() => new Set(initial ?? initialSelection(summary)));
+	const [active, setActive] = (0, react.useState)(0);
 	const { files, model, total } = summary;
 	const limited = total > 40 || summary.added + summary.deleted > 1500;
+	const navigate = (event) => {
+		if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		const index = event.key === "ArrowDown" ? Math.min(active + 1, files.length - 1) : event.key === "ArrowUp" ? Math.max(active - 1, 0) : event.key === "Home" ? 0 : event.key === "End" ? files.length - 1 : void 0;
+		if (index === void 0) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const row = event.currentTarget.children[index];
+		if (index === active) row?.scrollIntoView({
+			block: "nearest",
+			inline: "nearest",
+			behavior: "instant"
+		});
+		else row?.querySelector("input")?.focus({ preventScroll: true });
+	};
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: change_row_module_css_default.picker,
 		id,
+		onKeyDown: escape,
 		children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 				className: change_row_module_css_default.files,
-				children: files.map((file) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+				role: "group",
+				"aria-label": t("changes.pick"),
+				onKeyDown: navigate,
+				children: files.map((file, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
 					className: change_row_module_css_default.file,
 					children: [
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
 							type: "checkbox",
+							tabIndex: index === active ? 0 : -1,
+							onFocus: (event) => {
+								setActive(index);
+								event.currentTarget.labels?.[0]?.scrollIntoView({
+									block: "nearest",
+									inline: "nearest",
+									behavior: "instant"
+								});
+							},
 							checked: selected.has(file.index),
-							disabled: !selectable(file),
+							"aria-disabled": !selectable(file),
+							onClick: (event) => {
+								if (!selectable(file)) event.preventDefault();
+							},
 							onChange: (event) => {
+								if (!selectable(file)) return;
 								const next = new Set(selected);
 								if (event.target.checked) next.add(file.index);
 								else next.delete(file.index);
 								setSelected(next);
+								remember([...next]);
 							}
 						}),
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
@@ -135,6 +168,8 @@ function Picker({ summary, again, t, start, id, initial, groups }) {
 }
 function ChangeRow({ sessionId, changeSeq, summary, explain, uncertain, useTopics, useTopicModel, useProjection, useModels, useDocumentPortal, t, open }) {
 	const id = (0, react.useId)();
+	const trigger = (0, react.useRef)(null);
+	const saved = (0, react.useRef)(void 0);
 	const portal = useDocumentPortal();
 	const directory = useModels((state) => state);
 	const model = recipient(useTopicModel((value) => value), useProjection("modelSelection"), directory);
@@ -147,6 +182,16 @@ function ChangeRow({ sessionId, changeSeq, summary, explain, uncertain, useTopic
 	} : { phase: "ready" });
 	const busy = state.phase === "loading" || state.phase === "starting";
 	const expanded = state.phase === "picker";
+	const close = () => {
+		set({ phase: "ready" });
+		trigger.current?.focus();
+	};
+	const escape = (event) => {
+		if (!expanded || event.key !== "Escape" || event.nativeEvent.isComposing) return;
+		event.preventDefault();
+		event.stopPropagation();
+		close();
+	};
 	const origin = {
 		kind: "turn",
 		seq: changeSeq
@@ -182,6 +227,7 @@ function ChangeRow({ sessionId, changeSeq, summary, explain, uncertain, useTopic
 			});
 			return;
 		}
+		saved.current = void 0;
 		set({ phase: "ready" });
 		open(result.topicId);
 	};
@@ -205,17 +251,18 @@ function ChangeRow({ sessionId, changeSeq, summary, explain, uncertain, useTopic
 				sourceId: sessionId,
 				origin
 			});
+			const paths = preserve ?? saved.current;
 			if (changes.state === "gone") set({ phase: "gone" });
 			else if (changes.origin.kind !== "turn" || changes.origin.seq !== changeSeq) set({
 				phase: "failed",
 				message: t("changes.failed"),
 				pick
 			});
-			else if (preserve) set({
+			else if (paths) set({
 				phase: "picker",
 				summary: changes,
-				message: t("changes.changed"),
-				initial: changes.files.filter((file) => selectable(file) && preserve.has(file.path)).map((file) => file.index)
+				...preserve ? { message: t("changes.changed") } : {},
+				initial: changes.files.filter((file) => selectable(file) && paths.has(file.path)).map((file) => file.index)
 			});
 			else if (pick || needsPicker(changes)) set({
 				phase: "picker",
@@ -278,10 +325,17 @@ function ChangeRow({ sessionId, changeSeq, summary, explain, uncertain, useTopic
 				}) : button, /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 					type: "button",
 					className: change_row_module_css_default.pick,
+					ref: trigger,
 					"aria-expanded": expanded,
 					"aria-controls": expanded ? id : void 0,
-					disabled: busy || uncertain.has(key),
-					onClick: () => expanded ? set({ phase: "ready" }) : void load(true),
+					disabled: uncertain.has(key),
+					"aria-disabled": busy,
+					onKeyDown: escape,
+					onClick: () => {
+						if (busy) return;
+						if (expanded) close();
+						else load(true);
+					},
 					children: [t("changes.pick"), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.ChevronDownIcon, {})]
 				})]
 			}),
@@ -297,6 +351,10 @@ function ChangeRow({ sessionId, changeSeq, summary, explain, uncertain, useTopic
 				initial: state.initial,
 				again: !!previous,
 				t,
+				escape,
+				remember: (indexes) => {
+					saved.current = selectedPaths(state.summary, indexes);
+				},
 				start: (files) => start(state.summary, files)
 			})
 		]
@@ -307,5 +365,5 @@ function ChangeRow({ sessionId, changeSeq, summary, explain, uncertain, useTopic
 exports.default = ChangeRow;
 return module.exports; },
 meta: () => ({ stylesheets: {
-  "src/client/entry/change-row.module.css": { text: (context) => `.eHgLqa_card{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-1);min-width:0;color:var(--dsw-alias-label-primary);font:13px/20px var(--dsw-font-family);overflow:hidden;container-type:inline-size}.eHgLqa_row,.eHgLqa_footer,.eHgLqa_go,.eHgLqa_pick,.eHgLqa_counts{align-items:center;display:flex}.eHgLqa_row{box-sizing:border-box;gap:6px;min-height:44px;padding:5px 7px}.eHgLqa_go,.eHgLqa_pick{min-width:0;min-height:32px;color:inherit;font:inherit;cursor:pointer;text-align:start;background:0 0;border:none;border-radius:8px;padding:4px 7px}.eHgLqa_go{flex:1;gap:9px;padding-inline-start:5px;font-weight:500}.eHgLqa_go svg,.eHgLqa_pick svg{flex:none}.eHgLqa_pick{color:var(--dsw-alias-label-secondary);gap:3px;font-size:12px}.eHgLqa_pick[aria-expanded=true] svg{transform:rotate(180deg)}.eHgLqa_go:disabled,.eHgLqa_pick:disabled{cursor:default}.eHgLqa_card[aria-busy=true] button{cursor:progress}.eHgLqa_go:focus-visible,.eHgLqa_pick:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.eHgLqa_error{color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere;padding:0 14px 10px}.eHgLqa_gone{color:var(--dsw-alias-label-secondary);padding:10px 14px}.eHgLqa_files{overscroll-behavior:contain;border-block:.5px solid var(--dsw-alias-border-l2);max-height:min(42vh,320px);overflow:auto}.eHgLqa_file{cursor:pointer;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:0 8px;padding:7px 14px;font-size:12px;display:grid}.eHgLqa_file input{accent-color:var(--dsw-alias-state-business-primary);margin:0}.eHgLqa_file:has(:disabled){cursor:default;color:var(--dsw-alias-label-tertiary)}.eHgLqa_path{overflow-wrap:anywhere}.eHgLqa_reason{color:var(--dsw-alias-label-secondary);font-size:11px}.eHgLqa_counts{font:11px/18px var(--ds-font-family-code);grid-column:4;gap:6px}.eHgLqa_counts span:first-child{color:var(--dsw-alias-state-success-primary)}.eHgLqa_counts span:last-child{color:var(--dsw-alias-state-error-primary)}.eHgLqa_detail{color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere;font-size:12px;line-height:18px}.eHgLqa_picker{gap:10px;padding-bottom:12px;display:grid}.eHgLqa_detail,.eHgLqa_footer{min-width:0;margin-inline:14px}.eHgLqa_footer{flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:12px}@media (hover:hover){.eHgLqa_go:hover:enabled,.eHgLqa_pick:hover:enabled,.eHgLqa_file:has(:enabled):hover{background:var(--dsw-alias-interactive-bg-hover)}}@media (pointer:coarse){.eHgLqa_go,.eHgLqa_pick,.eHgLqa_file{box-sizing:border-box;min-height:44px}}@container (width<=380px){.eHgLqa_file{grid-template-columns:auto minmax(0,1fr) auto}.eHgLqa_reason{grid-area:2/2}.eHgLqa_counts{grid-area:1/3}.eHgLqa_go{gap:5px}.eHgLqa_row{gap:2px}.eHgLqa_pick{max-width:39%}}` },
+  "src/client/entry/change-row.module.css": { text: (context) => `.eHgLqa_card{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-1);min-width:0;color:var(--dsw-alias-label-primary);font:13px/20px var(--dsw-font-family);overflow:hidden;container-type:inline-size}.eHgLqa_row,.eHgLqa_footer,.eHgLqa_go,.eHgLqa_pick,.eHgLqa_counts{align-items:center;display:flex}.eHgLqa_row{box-sizing:border-box;gap:6px;min-height:44px;padding:5px 7px}.eHgLqa_go,.eHgLqa_pick{min-width:0;min-height:32px;color:inherit;font:inherit;cursor:pointer;text-align:start;background:0 0;border:none;border-radius:8px;padding:4px 7px}.eHgLqa_go{flex:1;gap:9px;padding-inline-start:5px;font-weight:500}.eHgLqa_go svg,.eHgLqa_pick svg{flex:none}.eHgLqa_pick{color:var(--dsw-alias-label-secondary);gap:3px;font-size:12px}.eHgLqa_pick[aria-expanded=true] svg{transform:rotate(180deg)}.eHgLqa_go:disabled,.eHgLqa_pick:disabled{cursor:default}.eHgLqa_card[aria-busy=true] button{cursor:progress}.eHgLqa_go:focus-visible,.eHgLqa_pick:focus-visible,.eHgLqa_file:has(:focus-visible){outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.eHgLqa_error{color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere;padding:0 14px 10px}.eHgLqa_gone{color:var(--dsw-alias-label-secondary);padding:10px 14px}.eHgLqa_files{overscroll-behavior:contain;border-block:.5px solid var(--dsw-alias-border-l2);max-height:min(42vh,320px);overflow:auto}.eHgLqa_file{cursor:pointer;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:0 8px;padding:7px 14px;font-size:12px;display:grid}.eHgLqa_file input{accent-color:var(--dsw-alias-state-business-primary);margin:0}.eHgLqa_file input:focus-visible{outline:none}.eHgLqa_file:has([aria-disabled=true]){cursor:default;color:var(--dsw-alias-label-tertiary)}.eHgLqa_file input[aria-disabled=true]{opacity:.55}.eHgLqa_path{overflow-wrap:anywhere}.eHgLqa_reason{color:var(--dsw-alias-label-secondary);font-size:11px}.eHgLqa_counts{font:11px/18px var(--ds-font-family-code);grid-column:4;gap:6px}.eHgLqa_counts span:first-child{color:var(--dsw-alias-state-success-primary)}.eHgLqa_counts span:last-child{color:var(--dsw-alias-state-error-primary)}.eHgLqa_detail{color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere;font-size:12px;line-height:18px}.eHgLqa_picker{gap:10px;padding-bottom:12px;display:grid}.eHgLqa_detail,.eHgLqa_footer{min-width:0;margin-inline:14px}.eHgLqa_footer{flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:12px}@media (hover:hover){.eHgLqa_go:hover:enabled,.eHgLqa_pick:hover:enabled,.eHgLqa_file:has([aria-disabled=false]):hover{background:var(--dsw-alias-interactive-bg-hover)}}@media (pointer:coarse){.eHgLqa_go,.eHgLqa_pick,.eHgLqa_file{box-sizing:border-box;min-height:44px}}@container (width<=380px){.eHgLqa_file{grid-template-columns:auto minmax(0,1fr) auto}.eHgLqa_reason{grid-area:2/2}.eHgLqa_counts{grid-area:1/3}.eHgLqa_go{gap:5px}.eHgLqa_row{gap:2px}.eHgLqa_pick{max-width:39%}}` },
 } }) });
