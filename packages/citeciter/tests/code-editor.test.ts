@@ -33,6 +33,9 @@ test('unified rows retain source order and both numberings on context', () => {
   assert.equal(diff.index.old.get(7), diff.index.new.get(6))
   assert.deepEqual(shotRows(diff, { file: 'f1', side: 'new', from: 5, to: 7, state: 'diff', look: { side: 'old', from: 5, to: 6 } }),
     { lit: { first: 0, last: 4 }, look: { first: 0, last: 1 }, target: { first: 0, last: 1 }, side: 'old' })
+  // Without a look the card points at the version on show, not at the side that numbers the range.
+  assert.deepEqual((['old', 'diff', 'new'] as const).map(state => shotRows(diff, { file: 'f1', side: 'new', from: 5, to: 7, state }).side), ['old', 'new', 'new'])
+  assert.equal(shotRows(diff, { file: 'f1', side: 'old', from: 5, to: 7, state: 'diff' }).side, 'old')
 })
 
 test('line labels localize the old side once and keep current and legacy single lines unambiguous', () => {

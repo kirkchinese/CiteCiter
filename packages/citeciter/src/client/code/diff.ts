@@ -85,12 +85,13 @@ export function selectionOf(diff: Diff, file: Pick<CodeFile, 'path' | 'from' | '
   }
 }
 
-/** The look can be on the removed side outside the new slice. Keep it bright as well. */
+/** The look can be on the removed side outside the new slice. Keep it bright as well. Without a look the shot is about
+ * the version on show: its range counts lines of the new file even while the board shows the old one. */
 export function shotRows(diff: Diff, shot: CodeShot) {
   const slice = rangeOf(diff, shot)
   const look = shot.look && rangeOf(diff, shot.look)
   const lit = !slice ? look : !look ? slice : { first: Math.min(slice.first, look.first), last: Math.max(slice.last, look.last) }
-  return { lit, look, target: look ?? slice, side: shot.look?.side ?? shot.side }
+  return { lit, look, target: look ?? slice, side: shot.look?.side ?? (shot.state === 'old' ? 'old' : shot.side) }
 }
 
 interface Span {

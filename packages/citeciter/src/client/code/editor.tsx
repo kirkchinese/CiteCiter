@@ -68,7 +68,8 @@ export default function Editor(player: CodeEditorProps) {
   const overview = effects || (!!intro && (visit ? visit.key === 'overview' : part?.kind === 'overview' || !part))
   const key = visit?.key ?? moment?.shot?.file ?? part?.place?.file
   const file = material.files.find(f => f.key === key) ?? material.files.find(f => f.body !== 'none') ?? material.files[0]
-  const target = moment?.shot?.look ?? moment?.shot
+  // The range of a shot counts lines of the new file; next to the old version it would name the wrong ones.
+  const target = moment?.shot?.look ?? (moment?.shot?.state === 'old' ? undefined : moment?.shot)
   const line = visit ? visit.line : target?.from
   const old = (visit ? visit.side : target?.side) === 'old' || file?.status === 'deleted'
   const label = line !== undefined && lineLabel(t, old, line, visit ? undefined : target?.to)
