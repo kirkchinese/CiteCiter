@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { locatePassage, pageLines, validateAnchor, type Edition, type PageLine, type PageShard } from '@citeciter/reader'
 import { z } from 'zod'
 import { NOTE_KINDS, type PaperNote, type PaperRecord } from '../../shared/paper.ts'
+import { sentenceAnchor } from './sentences.ts'
 
 export const MAX_RUN_PAGES = 40
 export const usageLimit = (estimate: number) => Math.max(60_000, 3 * estimate)
@@ -98,8 +99,11 @@ export async function checkNotes(edition: Edition, page: PageShard, rows: PageLi
     const { lines, quote, kind, title, text, weight } = parsed.data
     try {
       const located = locatePassage(edition, page, rows, lines, quote)
-      const anchor = await validateAnchor(located.anchor, edition, () => page)
-      const verify = located.unreliable || verifyNumbers(title, text, rows.slice(lines[0]! - 1, lines.at(-1)), picture)
+      const original = await validateAnchor(located.anchor, edition, () => page)
+      const anchor = await sentenceAnchor(edition, page, rows, original)
+      const included = rows.filter(row => anchor.parts.some(p => p.quote && p.quote.start < row.end && p.quote.end > row.start))
+      const verify = located.unreliable || page.runs.some(run => run.unreliable && anchor.parts.some(p =>
+        p.quote && run.start < p.quote.end && run.end > p.quote.start)) || verifyNumbers(title, text, included, picture)
       notes.push({ id: randomUUID(), kind, title, text, weight,
         place: { anchor, certainty: located.estimated ? 'estimated' : 'text' }, ...(verify && { verify: true }) })
     } catch (error) {

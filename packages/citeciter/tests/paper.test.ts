@@ -184,7 +184,8 @@ test('paper code resolves real lines, rejects traversal, fabricated files and ma
     assert.equal(repaired.pairs.length, 4); assert.equal(repaired.refused.length, 2)
     for (const i of [0, 1, 3]) {
       const recovered = repaired.pairs[i]!, source = recovered.place!.anchor.parts[0]!
-      assert(source.kind === 'page'); assert.deepEqual(recovered.parts[0]?.boxes, source.boxes)
+      assert(source.kind === 'page'); assert.equal(source.quote?.exact, p.text)
+      assert.deepEqual(recovered.parts[0]?.boxes, pagePart(p, { start: 0, end: match.quote.length }).boxes)
       assert.equal(recovered.code[0]?.marks[0]?.part, 0)
     }
     assert.deepEqual(repaired.pairs[2]!.code[0]!.marks, [
@@ -215,6 +216,43 @@ test('paper code resolves real lines, rejects traversal, fabricated files and ma
   } finally {
     assert.equal(dirname(resolve(root)), resolve(cache)); await rm(root, { recursive: true, force: true })
   }
+})
+
+test('paper marks finish sentences but not abbreviations, statistics, hyphens or neighboring paragraphs', async () => {
+  const build = (lines: string[], indent = 0): PageShard => {
+    const text = lines.join('\n'), p = page(3, text)
+    let pos = 0
+    p.runs = lines.map((line, item) => {
+      const start = pos, end = start + line.length, left = item ? .08 + indent : .08
+      pos = end + 1
+      return { start, end, item, dir: 'ltr', eol: item + 1 < lines.length, box: [left, .2 + item * .015, left + .38, .212 + item * .015],
+        advances: Array.from({ length: line.length - 1 }, (_, i) => (i + 1) / line.length) }
+    })
+    return p
+  }
+  const mark = async (p: PageShard, quote: string, number = 1, count = Infinity) => {
+    const result = await checkNotes(edition, p, pageLines(p).slice(0, count), true, [{ ...good, lines: [number], quote, text: '0.25' }])
+    assert.equal(result.refused.length, 0)
+    const n = result.notes[0]!
+    await validateAnchor(n.place.anchor, edition, () => p)
+    return { text: n.place.anchor.parts[0]!.quote!.exact, verify: n.verify }
+  }
+  const stats = 'A. Smith et al. compare Fig. 1 vs. Fig. 2, i.e. the statistic in Eq. (3), e.g. p = .02.'
+  assert.equal((await mark(build([`Prior. ${stats} Next.`]), 'the statistic')).text, stats)
+  assert.equal((await mark(build([`Prior. ${stats} Next.`]), 'A. Smith et al.')).text, stats)
+  const text = ['In this condition the esti-', 'mate was 0.25. A new paragraph follows.']
+  assert.deepEqual(await mark(build(text), 'this condition'), { text: 'In this condition the esti-\nmate was 0.25.', verify: undefined })
+  assert.equal((await mark(build(text), text[0]!, 1, 1)).text, text[0])
+  for (const gap of [.02, .45]) assert.equal((await mark(build(text, gap), text[0]!)).text, text[0])
+  for (const separator of ['Results', 'Table 1. Summary', 'Figure 1. Chart', '0.1 0.2 0.3'])
+    assert.equal((await mark(build([text[0]!, separator, text[1]!]), text[0]!)).text, text[0])
+  const bridge = ['social interaction for Facebook use. In contrast to Facebook use,', 'direct contact did not predict a decrease.']
+  assert.equal((await mark(build(bridge), bridge[0]!)).text, 'In contrast to Facebook use,\ndirect contact did not predict a decrease.')
+  const whole = 'The comparison is complete.'
+  assert.equal((await mark(build([`Note. ${whole} Another point.`]), whole)).text, whole)
+  assert.equal((await mark(build(['首先求和；再除以样本数。最后比较！']), '除以')).text, '再除以样本数。')
+  assert.equal((await mark(build(['原文' + '长'.repeat(170) + '结束。']), '原文')).text, '原文')
+  assert.equal((await mark(build(['Model ' + 'long '.repeat(100) + 'ends.']), 'Model')).text, 'Model')
 })
 
 test('picked pages are a sparse grant, not the supplied range; no gap read, estimate, search, citation or forged cross-page selection', async () => {

@@ -10,6 +10,7 @@ import { atomic, readJson } from '../reader/files.ts'
 import type { ReaderViews } from '../reader/views.ts'
 import { privatePath, validPath } from '../workspace/git.ts'
 import { pageNumber, passage, within } from './notes.ts'
+import { sentenceAnchor } from './sentences.ts'
 
 const path = z.string().min(1).max(4096).refine(p => validPath(p) && !privatePath(p))
 
@@ -178,6 +179,7 @@ export async function checkPairs(root: string, context: CodeOptions, files: File
     const p = parsed.data
     try {
       let place: PaperPair['place']
+      let originalPlace: PaperPair['place']
       if (p.selection !== undefined) {
         const selected = context.selections[p.selection - 1]
         if (!selected || selected.parts[0]?.kind !== 'page' || selected.parts[0].page !== page.page || p.lines || p.quote ||
@@ -188,13 +190,16 @@ export async function checkPairs(root: string, context: CodeOptions, files: File
         place = { anchor: verified, certainty: selected.parts.every(part => part.quote) ? 'text' : 'estimated' }
       } else if (p.lines && p.quote) {
         const found = locatePassage(edition, page, rows, p.lines, p.quote)
-        place = { anchor: await validateAnchor(found.anchor, edition, () => page), certainty: found.estimated ? 'estimated' : 'text' }
+        const original = await validateAnchor(found.anchor, edition, () => page)
+        originalPlace = { anchor: original, certainty: found.estimated ? 'estimated' : 'text' }
+        place = { ...originalPlace, anchor: await sentenceAnchor(edition, page, rows, original, !p.parts.length && !p.code.some(c => c.marks.some(m => m.part !== undefined))) }
       } else if (p.verdict !== 'extra') throw new Error('Name a passage or picked selection')
       if (p.verdict === 'missing') {
         searched ??= await files.verified(root, signal)
         if (!searched.length || p.code.length) throw new Error('Read or search files before reporting missing')
       } else if (!p.code.length) throw new Error('Name a real file and its lines')
-      const { parts, index: partIndex } = locateParts(edition, page, rows, p, place)
+      // The model associated code with the original words, not the explanatory context.
+      const { parts, index: partIndex } = locateParts(edition, page, rows, p, originalPlace ?? place)
       const code = []
       for (const spec of p.code) code.push(await block(root, spec, partIndex, signal, highlight))
       const value = paperSetSchema.shape.pairs.element.parse({ id: randomUUID(), page: page.page, title: p.title, text: p.text,
