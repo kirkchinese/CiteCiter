@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { OutlineNode } from '@citeciter/reader'
-import { applyFrame, byPage, columnEdge, defaultRange, displayBoxes, dotOffsets, lineSpan, markPort, newest, numbering, outlineDots, outlineRows,
-  pageMarks, pairMarks, pairOrder, partTone, rowAt, sectionPages, stack, stepMark, toneOf, wire } from '../src/client/reader/paper/layout.ts'
+import { applyFrame, badgeSpots, byPage, columnEdge, defaultRange, displayBoxes, dotOffsets, lineSpan, markPort, newest, numbering, outlineDots, outlineRows,
+  ownPaint, pageMarks, pairMarks, pairOrder, partTone, rowAt, sectionPages, stack, stepMark, subtractBox, toneOf, wire } from '../src/client/reader/paper/layout.ts'
 import type { PaperNote, PaperPair, PaperSet } from '../src/shared/paper.ts'
 
 const rev = { documentId: '6f1d3c1e-8a52-4c8e-9a43-1706037620a1', revision: 'a'.repeat(64), rendition: 'a'.repeat(64), projectionId: 'p' }
@@ -115,4 +115,29 @@ test('pairs color each part the same on the page and in the code', () => {
   assert.equal(partTone(5), 'orange')
   assert.equal(lineSpan([{ new: 5 }, { old: 3 }, { new: 16 }]), '3-16')
   assert.equal(lineSpan([{ new: 7 }]), '7')
+})
+
+test('overlapping marks paint each place once: the open one, else the smaller passage', () => {
+  assert.deepEqual(subtractBox([0, 0, 100, 10], [40, 0, 60, 10]), [[0, 0, 40, 10], [60, 0, 100, 10]])
+  assert.deepEqual(subtractBox([0, 0, 100, 10], [0, 9.5, 100, 20]), [[0, 0, 100, 9.5]])
+  assert.deepEqual(subtractBox([0, 0, 100, 10], [200, 0, 300, 10]), [[0, 0, 100, 10]])
+  const outer = { id: 'outer', marks: [{ boxes: [[0, 0, 100, 10], [0, 12, 100, 22]] as [number, number, number, number][] }] }
+  const inner = { id: 'inner', marks: [{ boxes: [[50, 0, 100, 10], [0, 12, 100, 22]] as [number, number, number, number][] }] }
+  const idle = ownPaint([outer, inner], [])
+  assert.deepEqual(idle.get('inner'), [[[50, 0, 100, 10], [0, 12, 100, 22]]])
+  assert.deepEqual(idle.get('outer'), [[[0, 0, 50, 10]]])
+  const open = ownPaint([outer, inner], ['outer', undefined])
+  assert.deepEqual(open.get('outer'), [[[0, 0, 100, 10], [0, 12, 100, 22]]])
+  assert.deepEqual(open.get('inner'), [[]])
+})
+
+test('numbers of marks ending on one line never cover each other', () => {
+  // Room for both right of the column: side by side on the line.
+  assert.deepEqual(badgeSpots([{ edge: 300, room: 100, y: 50 }, { edge: 300, room: 100, y: 50 }], 600), [[306, 41], [326, 41]])
+  // A narrow gap between columns: one column centred on the line.
+  assert.deepEqual(badgeSpots([{ edge: 300, room: 24, y: 50 }, { edge: 300, room: 24, y: 50 }], 600), [[304, 31], [304, 51]])
+  // Neighbouring lines move apart just enough.
+  assert.deepEqual(badgeSpots([{ edge: 300, room: 24, y: 50 }, { edge: 300, room: 24, y: 62 }], 600), [[304, 41], [304, 61]])
+  // One number keeps its old place.
+  assert.deepEqual(badgeSpots([{ edge: 300, room: 100, y: 50 }], 600), [[306, 41]])
 })

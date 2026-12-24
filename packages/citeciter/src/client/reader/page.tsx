@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent,
   type PointerEvent } from 'react'
-import { FenceMathBlock, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { FenceMathBlock } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { anchor, buildFlow, decodeFlow, PDF_ASSET_VERSION, resolvePage, type Anchor, type Box, type FlowBook, type ReadingPlace,
   type Unit } from '@citeciter/reader'
 import { FlowViewer, PdfViewer, type BrowserPdfAssets, type Crop, type PageLayer, type PdfRenderer, type ReaderTarget } from '@citeciter/reader/react'
@@ -17,6 +17,7 @@ import { modelLabel, type ModelDirectorySnapshot } from '../model.ts'
 import type { ReaderT } from './locale.ts'
 import { lastRead, pdfLimit, selectionLabel, snippetParts, unitLabel, type PdfLimit } from './presentation.ts'
 import { PaperBar, runInHeader } from './paper/bar.tsx'
+import { CardText } from './paper/card-text.tsx'
 import { Contents } from './paper/contents.tsx'
 import { notePage, numbering, outlineDots, outlineRows, pairOrder, rowAt, stepMark, toneOf } from './paper/layout.ts'
 import { CodeEmpty, CodePage, PairBody, verdictTone, type CodeContext } from './paper/code-view.tsx'
@@ -378,7 +379,7 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
   const latest = useRef({ paperDraft, keep, askPair }); latest.current = { paperDraft, keep, askPair }
   const labels = useMemo(() => ({ code: { copyLabel: t('copy'), copiedLabel: t('copied') }, footnotes: t('footnotes') }), [t])
   const context = useMemo<CardContext>(() => ({ t, kept, busy: working,
-    render: text => <MarkdownText text={text} labels={labels} variant="compact" />,
+    render: text => <CardText text={text} labels={labels} />,
     actions: {
       activate: setActive,
       ask: note => void latest.current.paperDraft(note, false),
@@ -386,7 +387,7 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
       explain: note => void latest.current.paperDraft(note, true),
     } }), [t, kept, working, labels])
   const codeContext = useMemo<CodeContext>(() => ({ t, busy: working, activate: setActive,
-    render: text => <MarkdownText text={text} labels={labels} variant="compact" />,
+    render: text => <CardText text={text} labels={labels} />,
     open: (path, line) => props.openFile?.(sourceId, path, line),
     ask: pair => void latest.current.askPair(pair) }), [t, working, labels, props.openFile, sourceId])
   const more = useCallback((ids: string[]) => setActive(ids[0]), [])
@@ -441,12 +442,12 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
   function point(event: PointerEvent) {
     if (!(marking || coding) || event.pointerType === 'touch') return
     const card = (event.target as Element).closest<HTMLElement>('[data-card]')
-    const id = card ? card.dataset.card : markAt(event.target, event.clientX, event.clientY)
+    const id = card ? card.dataset.card : markAt(event.target, event.clientX, event.clientY, hovered)
     if (id !== hovered) setHovered(id)
   }
   function click(event: MouseEvent) {
     if (!(marking || coding) || !window.getSelection()?.isCollapsed) return
-    const id = markAt(event.target, event.clientX, event.clientY)
+    const id = markAt(event.target, event.clientX, event.clientY, active, true)
     if (id) setActive(id)
   }
   const go = (unit: Unit) => { remember(); setTarget({ revision: ++nav.current, unit }) }

@@ -9,7 +9,9 @@ import type { LecturePlayer, PlayerSnapshot } from '@citeciter/lecture-engine/pl
 import type { CiterClientHost, TopicDraftResult, TopicQuoteSummary } from '../host-seams.ts'
 import { lazy, Suspense, type ComponentType } from 'react'
 import type { CodeActions, CodeSurfaceProps, CodeMoment } from '../code/contract.ts'
+import { lineLabel } from '../code/location.ts'
 import { Button, IconButton, TextInput, Tooltip, type Portal } from '../ui/controls.tsx'
+import { CLOSING, OPENING, touching } from '../ui/glue.ts'
 import type { BoardClient } from './board-client.ts'
 import type { PlayRequest } from './index.tsx'
 import { BOARD_SPEEDS, clock, sceneNames, sceneTitle } from './board-model.ts'
@@ -112,8 +114,36 @@ function Formula({ tex }: { tex: string }) {
 }
 
 function Rich({ text }: { text: string }) {
-  return <>{parseRich(text).lines.map((line, i) => <span key={i}>{i > 0 && <br />}{line.map((segment, j) => segment.t === 'math'
-    ? <Formula key={`${j}:${segment.tex}`} tex={segment.tex} /> : segment.bold ? <strong key={j}>{segment.s}</strong> : segment.s)}</span>)}</>
+  return <>{parseRich(text).lines.map((line, i) => <span key={i}>{i > 0 && <br />}{richLine(line)}</span>)}</>
+}
+
+type RichLine = ReturnType<typeof parseRich>['lines'][number]
+
+/** A formula is an atomic box a line may break after; punctuation touching it shares one no-wrap group with it. */
+function richLine(line: RichLine): ReactNode[] {
+  const head = line.map(() => 0), tail = line.map(() => 0)
+  line.forEach((segment, j) => {
+    if (segment.t !== 'math') return
+    const before = line[j - 1], after = line[j + 1]
+    if (before?.t === 'text') tail[j - 1] = touching(before.s, OPENING, true)
+    if (after?.t === 'text') head[j + 1] = touching(after.s, CLOSING, false)
+  })
+  const piece = (j: number, from: number, to: number, key: string): ReactNode => {
+    const segment = line[j]
+    if (segment?.t !== 'text' || from >= to) return null
+    const s = segment.s.slice(from, to)
+    return segment.bold ? <strong key={key}>{s}</strong> : s
+  }
+  return line.map((segment, j) => {
+    if (segment.t === 'text') return piece(j, head[j]!, segment.s.length - tail[j]!, `${j}`)
+    const formula = <Formula key={`${j}:${segment.tex}`} tex={segment.tex} />
+    const before = tail[j - 1] ?? 0, after = head[j + 1] ?? 0
+    if (!before && !after) return formula
+    const prev = line[j - 1]
+    return <span key={`${j}:${segment.tex}`} className={css.glue}>
+      {piece(j - 1, prev?.t === 'text' ? prev.s.length - before : 0, prev?.t === 'text' ? prev.s.length : 0, 'before')}
+      <Formula tex={segment.tex} />{piece(j + 1, 0, after, 'after')}</span>
+  })
 }
 
 /** Animate only a change of seats, never each resize or karaoke tick. The canvas takes the remaining height. */
@@ -194,11 +224,12 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
   const active = moment && outline.parts[moment.part]
   const lectureTitle = props.topicTitle ?? outline.parts.find(p => p.kind === 'overview')?.title ?? props.tCode?.('changes')
   const file = moment?.shot && material?.files.find(f => f.key === moment.shot?.file)
-  const line = moment?.shot?.look?.from ?? moment?.shot?.from
-  const old = file?.status === 'deleted' || (moment?.shot?.look?.side ?? moment?.shot?.side) === 'old'
+  const locationRange = moment?.shot?.look ?? moment?.shot
+  const line = locationRange?.from
+  const old = file?.status === 'deleted' || locationRange?.side === 'old'
   const path = old ? file?.from ?? file?.path : file?.path
-  const locationLabel = path && line ? `${path.split(/[/\\]/u).at(-1)}:${old ? 'old' : ''}${line}` : undefined
   const { ask: askDraft, openFile, openReason, sendBack, sourceId, topicId, tCode } = props
+  const locationLabel = path && line ? `${path.split(/[/\\]/u).at(-1)}:${lineLabel(tCode, old, line, locationRange.to)}` : undefined
   const actions = useMemo<CodeActions>(() => ({
     seekPart(index) {
       const scene = outline.parts[index]?.scene
@@ -208,9 +239,9 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
     },
     ...(openFile ? { openFile(path, line) { player.pause(); openFile(sourceId, path, line) } } : {}),
     ...(openReason ? { openReason(seq) { player.pause(); void openReason(sourceId, seq).catch(() => setNotice(t('backFailed'))) } } : {}),
-    ...(askDraft ? { ask({ path, line, code, side }) {
+    ...(askDraft ? { ask({ path, line, to, code, side }) {
       player.pause()
-      const detail = side === 'old' ? `old${line}` : String(line)
+      const detail = lineLabel(tCode, side === 'old', line, to)
       const label = `${path}:${detail}`
       void askDraft(sourceId, topicId, `${label}\n${code}`, { label, title: path, detail, body: code })
         .then(result => setNotice(result.ok ? t('asked') : t('askFailed')), () => setNotice(t('askFailed')))

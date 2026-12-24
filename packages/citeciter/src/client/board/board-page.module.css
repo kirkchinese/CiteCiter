@@ -384,3 +384,5 @@
 .step:hover { background: var(--dsw-alias-bg-layer-1); }
 .step[aria-current] { color: var(--dsw-alias-label-primary); font-weight: 500; background: var(--dsw-alias-bg-layer-1); }
 .step[aria-current] > :first-child { color: var(--dsw-alias-state-business-primary); }
+/* A formula and the punctuation touching it break as one. */
+.glue { white-space: nowrap; }

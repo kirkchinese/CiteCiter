@@ -9,7 +9,7 @@ import { IconButton } from '../../ui/buttons.tsx'
 import { Glyph } from '../../ui/icons.tsx'
 import type { PaperNote } from '../../../shared/paper.ts'
 import type { ReaderT } from '../locale.ts'
-import { columnEdge, displayBoxes, dotOffsets, markPort, pageMarks, stack, toneOf, wire } from './layout.ts'
+import { badgeSpots, columnEdge, displayBoxes, dotOffsets, markPort, ownPaint, pageMarks, stack, toneOf, wire } from './layout.ts'
 import css from './paper.module.css'
 
 export interface CardActions {
@@ -38,15 +38,22 @@ export function reveal(from: Element, id: string) {
   mark?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: still ? 'instant' : 'smooth' })
 }
 
-/** The note under a point of a page, found among this layer's own mark boxes. */
-export function markAt(target: EventTarget | null, x: number, y: number): string | undefined {
+/**
+ * The note under a point of a page, found among this layer's own mark boxes. Where marks overlap, `current` stays
+ * while it is under the point; with `cycle` the next one comes back instead, so repeated clicks reach each of them.
+ */
+export function markAt(target: EventTarget | null, x: number, y: number, current?: string, cycle = false): string | undefined {
   const page = target instanceof Element ? target.closest('[data-page]') : null
   if (!page) return undefined
-  for (const box of page.querySelectorAll<HTMLElement>('[data-paper-layer] [data-note]')) {
+  const hits: string[] = []
+  // The mark that paints the point comes first, then the others whose place covers it.
+  for (const box of ['[data-paint]', '[data-note]'].flatMap(name => [...page.querySelectorAll<HTMLElement>(`[data-paper-layer] ${name}`)])) {
     const r = box.getBoundingClientRect()
-    if (x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 2 && y <= r.bottom + 3) return box.dataset.note
+    const id = box.dataset.paint ?? box.dataset.note
+    if (id && !hits.includes(id) && x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 2 && y <= r.bottom + 3) hits.push(id)
   }
-  return undefined
+  const at = current === undefined ? -1 : hits.indexOf(current)
+  return at < 0 ? hits[0] : hits[cycle ? (at + 1) % hits.length : at]
 }
 
 export function CardBody({ note, context }: { note: PaperNote; context: CardContext }) {
@@ -162,7 +169,7 @@ export function Margin({ angle, width, height, origin, visible, onText, text, co
   useEffect(() => { if (text) onText?.(text, width) }, [text, width, onText])
   // Layer coordinates stay those of the full page; `right` is where the shown paper ends.
   const right = visible === undefined ? width : visible - (origin?.[0] ?? 0)
-  // A transform would isolate the layer and break multiply, so every element is shifted by the origin instead.
+  // A transform would isolate the layer and break the blend, so every element is shifted by the origin instead.
   const ox = origin?.[0] ?? 0, oy = origin?.[1] ?? 0
   const [sizes, setSizes] = useState<Record<string, number>>({})
   const size = useMemo(() => (id: string, value: number) => setSizes(old => old[id] === value ? old : { ...old, [id]: value }), [])
@@ -179,17 +186,22 @@ export function Margin({ angle, width, height, origin, visible, onText, text, co
   const places = owned.map(item => columnEdge(item.port, blocks, edge - 8, width))
   const offsets = dotOffsets(owned.map((item, i) => [places[i]!.edge, item.port[1]]), compact ? 20 : 7, compact ? 12 : 4)
   // A number beside the mark stands where no wire can run: narrow readers, or a column with another one to its right.
-  const badges = owned.flatMap((item, i) => compact || !places[i]!.wire ? [{ ...item, x: Math.min(width - 19,
-    places[i]!.edge + Math.max(2, Math.min(places[i]!.room - 20, 6 + offsets[i]!))) }] : [])
+  const numbered = owned.flatMap((item, i) => compact || !places[i]!.wire ? [{ item, place: places[i]! }] : [])
+  const spots = badgeSpots(numbered.map(({ item, place }) => ({ edge: place.edge, room: place.room, y: item.port[1] })), width)
+  const badges = numbered.map(({ item }, i) => ({ ...item, x: spots[i]![0], y: spots[i]![1] }))
   const state = (id: string) => id === active ? 'active' : id === hovered ? 'hot' : undefined
+  const paint = useMemo(() => ownPaint(items, [active, hovered]), [items, active, hovered])
+  const at = (box: Box) => ({ left: box[0] + ox, top: box[1] + oy, width: box[2] - box[0], height: box[3] - box[1] })
   return <div className={css.layer} data-paper-layer="" data-angle={angle}>
     {pending && <span className={css.pending} data-on-page={compact} style={compact ? { right: 8, top: 8 } : { left: left + ox + 12, top: 12 }} role="status">
       {t(pending === 'waiting' ? 'pageWaiting' : 'pageSkipped')}</span>}
-    {items.map(item => item.marks.map((mark, m) => mark.boxes.map((box, i) => <i key={`${item.id}:${m}:${i}`} className={css.mark} data-note={item.id}
-      data-mark={m === 0 && i === 0 ? item.id : undefined} data-tone={mark.tone} data-estimated={mark.estimated || undefined} data-state={state(item.id)}
-      style={{ left: box[0] + ox, top: box[1] + oy, width: box[2] - box[0], height: box[3] - box[1] }} />)))}
-    {badges.map(({ id, number, port, x, tone }) => <span key={id} className={css.badge} data-note={id} data-tone={tone}
-      data-state={state(id)} style={{ left: x + ox, top: port[1] - 9 + oy }}>{number}</span>)}
+    {/* Where marks overlap, each keeps its whole place for pointing and scrolling, and only one of them paints. */}
+    {items.map(item => item.marks.map((mark, m) => mark.boxes.map((box, i) => <i key={`${item.id}:${m}:${i}`} className={css.hit} data-note={item.id}
+      data-mark={m === 0 && i === 0 ? item.id : undefined} style={at(box)} />)))}
+    {items.map(item => paint.get(item.id)!.map((boxes, m) => boxes.map((box, i) => <i key={`${item.id}:${m}:${i}:paint`} className={css.mark} data-paint={item.id}
+      data-tone={item.marks[m]!.tone} data-estimated={item.marks[m]!.estimated || undefined} data-state={state(item.id)} style={at(box)} />)))}
+    {badges.map(({ id, number, x, y, tone }) => <span key={id} className={css.badge} data-note={id} data-tone={tone}
+      data-state={state(id)} style={{ left: x + ox, top: y + oy }}>{number}</span>)}
     {layout && <>
       <svg className={css.wires} width={right + gutter} height={height} style={{ left: ox, top: oy }} aria-hidden="true">
         {layout.placed.map(({ id, y }) => {

@@ -157,6 +157,13 @@ function splitAtom(atom: Atom, maxWidth: number): Atom[] {
   return out
 }
 
+/** Whether a line may not break between `a` and `b`: a formula and the punctuation touching it stay together. */
+function glued(a: Atom, b: Atom): boolean {
+  if (a.kind === 'math' && b.kind === 'chars') return NO_START.has(b.chars![0]!.ch)
+  if (a.kind === 'chars' && b.kind === 'math') return NO_END.has(a.chars!.at(-1)!.ch)
+  return false
+}
+
 /** Lay out rich text. @throws for invalid inline TeX (the message starts with "TeX:"). */
 export function typeset(source: string, opts: TypesetOptions): TypesetResult {
   const { lines: richLines, plain } = parseRich(source)
@@ -171,6 +178,12 @@ export function typeset(source: string, opts: TypesetOptions): TypesetResult {
   const laid: { atoms: Atom[]; width: number }[] = []
   for (const segments of richLines) {
     const atoms = atomsOf(segments, opts).flatMap(a => a.width > opts.maxWidth ? splitAtom(a, opts.maxWidth) : [a])
+    const groups: Atom[][] = []
+    atoms.forEach((atom, i) => { if (i > 0 && glued(atoms[i - 1]!, atom)) groups.at(-1)!.push(atom); else groups.push([atom]) })
+    // A group wider than a line breaks inside after all, as its atoms did alone.
+    for (let g = groups.length - 1; g >= 0; g--) {
+      if (groups[g]!.length > 1 && groups[g]!.reduce((sum, atom) => sum + atom.width, 0) > opts.maxWidth + 0.01) groups.splice(g, 1, ...groups[g]!.map(atom => [atom]))
+    }
     let line: Atom[] = []
     let width = 0
     const push = () => {
@@ -179,12 +192,12 @@ export function typeset(source: string, opts: TypesetOptions): TypesetResult {
       line = []
       width = 0
     }
-    for (const atom of atoms) {
-      if (atom.kind === 'space' && line.length === 0) continue
-      if (line.length > 0 && width + atom.width > opts.maxWidth + 0.01 && atom.kind !== 'space') push()
-      if (atom.width > opts.maxWidth + 0.01) overflow = true
-      line.push(atom)
-      width += atom.width
+    for (const group of groups) {
+      const first = group[0]!, total = group.reduce((sum, atom) => sum + atom.width, 0)
+      if (first.kind === 'space' && line.length === 0) continue
+      if (line.length > 0 && width + total > opts.maxWidth + 0.01 && first.kind !== 'space') push()
+      if (total > opts.maxWidth + 0.01) overflow = true
+      for (const atom of group) { line.push(atom); width += atom.width }
     }
     push()
   }

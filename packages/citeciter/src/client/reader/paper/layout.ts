@@ -124,6 +124,69 @@ export function columnEdge(port: [number, number], columns: readonly Box[], fall
   return { edge: own[2], wire: !next, room: (next ? next[0] : pageWidth) - own[2] }
 }
 
+/** Parts of `box` outside `cut`, dropping slivers under a pixel. */
+export function subtractBox(box: Box, cut: Box): Box[] {
+  const [l, t, r, b] = box, [cl, ct, cr, cb] = cut
+  if (cl >= r || cr <= l || ct >= b || cb <= t) return [box]
+  const top = Math.max(t, ct), bottom = Math.min(b, cb)
+  const out: Box[] = [[l, t, r, top], [l, bottom, r, b], [l, top, Math.min(r, cl), bottom], [Math.max(l, cr), top, r, bottom]]
+  return out.filter(([x0, y0, x1, y1]) => x1 - x0 >= 1 && y1 - y0 >= 1)
+}
+
+/**
+ * What each mark paints, in display pixels, when marks of different notes overlap: the shared part belongs to one of
+ * them only, so it shows one tint, never a third color from blending two. The open and the pointed mark own their
+ * whole place, then the smaller mark, being the more specific passage, then reading order. Boxes of one note still
+ * overlap each other, and the blend keeps those from deepening. Returns pieces per item id and per mark.
+ */
+export function ownPaint(items: readonly { id: string; marks: readonly { boxes: readonly Box[] }[] }[], first: readonly (string | undefined)[]): Map<string, Box[][]> {
+  const area = (item: (typeof items)[number]) => item.marks.reduce((sum, mark) => sum + mark.boxes.reduce((s, [l, t, r, b]) => s + (r - l) * (b - t), 0), 0)
+  const rank = (item: (typeof items)[number]) => { const at = first.indexOf(item.id); return at < 0 ? first.length : at }
+  const order = items.map((item, i) => ({ item, i, rank: rank(item), area: area(item) }))
+    .sort((a, b) => a.rank - b.rank || a.area - b.area || a.i - b.i)
+  const painted: Box[] = []
+  const paint = new Map<string, Box[][]>()
+  for (const { item } of order) {
+    const own = item.marks.map(mark => mark.boxes.flatMap(box => painted.reduce<Box[]>((pieces, cut) => pieces.flatMap(piece => subtractBox(piece, cut)), [box])))
+    paint.set(item.id, own)
+    for (const mark of item.marks) painted.push(...mark.boxes)
+  }
+  return paint
+}
+
+/** A mark's number in display pixels: `edge` and `room` from {@link columnEdge}, `y` the middle of its last line. */
+export interface BadgeWant { edge: number; room: number; y: number }
+
+/**
+ * Where numbers go so none covers another. Marks that end on one line put theirs side by side right of the column
+ * when the room there holds them all; otherwise they stand in a column centred on that line, because a number over
+ * the print would hide words. Numbers of neighbouring lines then move down just enough to clear each other.
+ * Returns top-left corners of `size` squares, in input order.
+ */
+export function badgeSpots(wants: readonly BadgeWant[], pageWidth: number, size = 18, gap = 2): [number, number][] {
+  const step = size + gap
+  const groups: number[][] = []
+  wants.forEach((want, i) => {
+    const group = groups.find(list => Math.abs(wants[list[0]!]!.edge - want.edge) <= 2 && Math.abs(wants[list[0]!]!.y - want.y) <= 4)
+    if (group) group.push(i); else groups.push([i])
+  })
+  const spots: [number, number][] = wants.map(() => [0, 0])
+  for (const group of groups) {
+    const { edge, room, y } = wants[group[0]!]!
+    const n = group.length, fits = room - step * n + gap >= 2
+    const left = Math.min(pageWidth - 1 - (fits ? step * n - gap : size), edge + Math.max(2, Math.min(room - (fits ? step * n - gap : size) - 2, 6)))
+    group.forEach((index, k) => { spots[index] = fits ? [left + k * step, y - size / 2] : [left, y - size / 2 + (k - (n - 1) / 2) * step] })
+  }
+  const order = spots.map((_, i) => i).sort((a, b) => spots[a]![1] - spots[b]![1] || spots[a]![0] - spots[b]![0])
+  order.forEach((index, k) => {
+    for (const other of order.slice(0, k)) {
+      const [x, y] = spots[index]!, [ox, oy] = spots[other]!
+      if (Math.abs(x - ox) < size && y < oy + step && y > oy - step) spots[index] = [x, oy + step]
+    }
+  })
+  return spots
+}
+
 /** Straight along the line to `edge`, then a soft S to the card; flat at both ends. */
 export function wire([x1, y1]: [number, number], [x2, y2]: [number, number], edge = x1): string {
   const start = Math.max(x1, Math.min(edge, x2))
