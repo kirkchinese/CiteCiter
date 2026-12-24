@@ -250,6 +250,9 @@ test('paper marks finish sentences but not abbreviations, statistics, hyphens or
   assert.equal((await mark(build(bridge), bridge[0]!)).text, 'In contrast to Facebook use,\ndirect contact did not predict a decrease.')
   const whole = 'The comparison is complete.'
   assert.equal((await mark(build([`Note. ${whole} Another point.`]), whole)).text, whole)
+  const number = ['The content evolved. At over', '3,000 pages, the book outgrew one volume.']
+  assert.equal((await mark(build(number), number[1]!, 2)).text, `At over\n${number[1]}`)
+  assert.equal((await mark(build(['It took weeks. 168 minutes were enough.']), '168 minutes were enough.')).text, '168 minutes were enough.')
   assert.equal((await mark(build(['首先求和；再除以样本数。最后比较！']), '除以')).text, '再除以样本数。')
   assert.equal((await mark(build(['原文' + '长'.repeat(170) + '结束。']), '原文')).text, '原文')
   assert.equal((await mark(build(['Model ' + 'long '.repeat(100) + 'ends.']), 'Model')).text, 'Model')

@@ -74,8 +74,8 @@ export function estimateTokens(pages: readonly string[], visual: boolean, code?:
   const retry = Math.min(1, 4 / pages.length) + (visual ? 2.5 : 5) * dense / pages.length +
     (!visual && fragmented > pages.length / 2 ? 1 : 0)
   // Code spends its extra steps on workspace searches/reads, not a second set of paper
-  // retries. The four calibration runs averaged ~32k tokens above the one-pass paper cost.
-  const overhead = code ? 26_000 + 4_200 * Math.max(pages.length, code.selections) : final * retry
+  // retries. Sixteen lab runs spent 19k to 81k tokens above the one-pass paper cost, 43k on average.
+  const overhead = code ? 36_000 + 4_200 * Math.max(pages.length, code.selections) : final * retry
   const accumulated = total + history + previous * 400 + final + overhead + 50
   const longText = !visual && pages.length > 5 ? Math.min(.25, (pages.length - 5) * .025) : 0
   return Math.ceil(accumulated * (1 + longText) / 100) * 100

@@ -82,7 +82,8 @@ export async function sentenceAnchor(edition: Edition, page: PageShard, visible:
   if (!q || original.parts.length !== 1 || part.kind !== 'page' || part.page !== page.page) return original
   const closed = complete.test(q.exact.trim()) && !abbreviation(q.exact.trim()) &&
     !(q.exact.endsWith('.') && /[.\d]/u.test(page.text[q.end] ?? ''))
-  if (closed && capital.test(q.exact) && !/^\p{Script=Han}/u.test(q.exact)) return original
+  // A digit or a Chinese character may open a sentence or sit inside one; only the text before it can tell.
+  if (closed && capital.test(q.exact) && !/^[\d\p{Script=Han}]/u.test(q.exact)) return original
   const rows = physicalLines(visible, page)
   let first = rows.findIndex(row => row.start <= q.start && q.start < row.end)
   let last = rows.findIndex(row => row.start < q.end && q.end <= row.end)
