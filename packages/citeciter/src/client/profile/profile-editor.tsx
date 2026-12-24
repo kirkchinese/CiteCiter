@@ -78,7 +78,7 @@ function Teaching(props: Props) {
 function ProfileUpdates({ profile, t }: ProfileProps) {
   const on = useSyncExternalStore(profile.updates.subscribe, profile.updates.getSnapshot)
   const memory = useSyncExternalStore(profile.memory.subscribe, profile.memory.getSnapshot)
-  const [available, found] = useState<boolean>()
+  const [available, found] = useState<boolean | 'error'>()
   const [offer, suggest] = useState(false)
   const [error, failed] = useState(false)
   useEffect(() => {
@@ -92,7 +92,7 @@ function ProfileUpdates({ profile, t }: ProfileProps) {
           if (!window.localStorage.getItem(key)) { window.localStorage.setItem(key, '1'); suggest(true) }
         } catch (_storageBlocked) { /* The switch and disclosure are always present. */ }
       }
-    }, () => { if (active) failed(true) })
+    }, () => { if (active) found('error') })
     return () => { active = false }
   }, [profile])
   return <>
@@ -105,12 +105,14 @@ function ProfileUpdates({ profile, t }: ProfileProps) {
     <p className={css.hint}>{t('settings.profileUpdatesHint')}</p>
     <div className={css.heading}>
       <span>{t('profile.memory')}</span>
-      <Switch disabled={!available} checked={memory} label={t('profile.memory')} onChange={value => {
+      {/* It costs tokens, so it can always be turned off, even where nothing can be read. */}
+      <Switch disabled={available !== true && !memory} checked={memory} label={t('profile.memory')} onChange={value => {
         suggest(false)
         void profile.setMemory(value).then(ok => failed(!ok), () => failed(true))
       }} />
     </div>
     {available === false ? <p className={css.hint}>{t('profile.noMemory')}</p>
+      : available === 'error' ? <p className={css.error} role="alert">{t('profile.memoryError')}</p>
       : <p className={css.hint}>{offer && t('profile.memoryFound')}{t('profile.memoryHint')}</p>}
     {error && <p className={css.error} role="alert">{t('profile.error')}</p>}
   </>

@@ -12,13 +12,14 @@ import { validateVault, vaultChoices } from './vault.ts'
 export function withProfile<B extends TopicRemoteClass>(Base: B) {
   return class ProfileRemote extends Base {
     readonly profiles = new ProfileStore(this.config.root)
-    readonly #memory = new MainMemory(resolveDshHome())
+    private readonly mainMemory = new MainMemory(resolveDshHome())
 
     constructor(...args: ConstructorParameters<TopicRemoteClass>) {
       super(...args)
+      const memory = this.mainMemory
       this.feature(profileFeature(this.profiles, () => this.config.obsidianVault.get(), () => this.config.profileUpdates.get(),
-        { index: this.#memory, enabled: () => this.config.profileMemory.get() }))
-      this.ctx.effect(() => () => this.#memory.close(), 'citeciter: project memory')
+        { index: memory, enabled: () => this.config.profileMemory.get() }))
+      this.ctx.effect(() => () => memory.close(), 'citeciter: project memory')
       this.ctx.effect(() => () => this.profiles.settle(), 'citeciter: profile writes')
     }
 
@@ -43,7 +44,7 @@ export function withProfile<B extends TopicRemoteClass>(Base: B) {
       const session = this.ctx.sessions.get(SessionId(sourceId))
       if (!session || this.ctx.get('workingDirectory')?.host(session)) return { available: false }
       const cwd = this.ctx.get('workingDirectory')?.get(session) ?? session.header.cwd
-      return { available: !!cwd && !!await memoryFolder(this.#memory.home, cwd) }
+      return { available: !!cwd && !!await memoryFolder(this.mainMemory.home, cwd) }
     }
     @Remote('profileValidateVault')
     async profileValidateVault({ folder }: { folder: string }, signal: AbortSignal) {
