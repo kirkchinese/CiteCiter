@@ -140,6 +140,7 @@ const profileEn = {
 	"profile.me": "About me",
 	"profile.memory": "Also use the main agent’s memory",
 	"profile.noMemory": "No main agent memory found for this project.",
+	"profile.memoryError": "Could not check for the main agent’s memory. Reopen this page to try again.",
 	"profile.memoryFound": "Found the main agent’s memory for this project. Want to use it? ",
 	"profile.memoryHint": "When on, matching user and feedback notes from each project go to its Topic model. This uses extra tokens. Citer cannot edit them.",
 	"profile.tidy": "Review profile",
@@ -201,6 +202,7 @@ const profileZh = {
 	"profile.me": "关于我",
 	"profile.memory": "也参考主 Agent 的记忆",
 	"profile.noMemory": "这个项目没有找到主 Agent 的记忆。",
+	"profile.memoryError": "暂时无法检查主 Agent 的记忆，请重新打开这一页再试。",
 	"profile.memoryFound": "找到了主 Agent 的记忆，要一起参考吗？",
 	"profile.memoryHint": "开启后，每个项目中与问题相关的用户背景和反馈会发给该项目的 Topic 模型，额外消耗 token。Citer 只读，不修改。",
 	"profile.tidy": "整理档案",
@@ -403,7 +405,7 @@ function ProfileUpdates({ profile, t }) {
 				}
 			} catch (_storageBlocked) {}
 		}, () => {
-			if (active) failed(true);
+			if (active) found("error");
 		});
 		return () => {
 			active = false;
@@ -427,7 +429,7 @@ function ProfileUpdates({ profile, t }) {
 		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: profile_module_css_default.heading,
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("profile.memory") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Switch, {
-				disabled: !available,
+				disabled: available !== true && !memory,
 				checked: memory,
 				label: t("profile.memory"),
 				onChange: (value) => {
@@ -439,6 +441,10 @@ function ProfileUpdates({ profile, t }) {
 		available === false ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: profile_module_css_default.hint,
 			children: t("profile.noMemory")
+		}) : available === "error" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: profile_module_css_default.error,
+			role: "alert",
+			children: t("profile.memoryError")
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
 			className: profile_module_css_default.hint,
 			children: [offer && t("profile.memoryFound"), t("profile.memoryHint")]

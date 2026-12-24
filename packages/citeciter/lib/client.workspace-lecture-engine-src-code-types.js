@@ -164,7 +164,7 @@ function shotRows(diff, shot) {
 		},
 		look,
 		target: look ?? slice,
-		side: shot.look?.side ?? shot.side
+		side: shot.look?.side ?? (shot.state === "old" ? "old" : shot.side)
 	};
 }
 function lineSpans({ text, tokens = [], marks = [] }, cols) {

@@ -22357,14 +22357,15 @@ function withProfile(Base) {
 				});
 			}
 			profiles = (__runInitializers$4(this, _instanceExtraInitializers), new ProfileStore(this.config.root));
-			#memory = new MainMemory(resolveDshHome());
+			mainMemory = new MainMemory(resolveDshHome());
 			constructor(...args) {
 				super(...args);
+				const memory = this.mainMemory;
 				this.feature(profileFeature(this.profiles, () => this.config.obsidianVault.get(), () => this.config.profileUpdates.get(), {
-					index: this.#memory,
+					index: memory,
 					enabled: () => this.config.profileMemory.get()
 				}));
-				this.ctx.effect(() => () => this.#memory.close(), "citeciter: project memory");
+				this.ctx.effect(() => () => memory.close(), "citeciter: project memory");
 				this.ctx.effect(() => () => this.profiles.settle(), "citeciter: profile writes");
 			}
 			profileOwner(signal) {
@@ -22384,7 +22385,7 @@ function withProfile(Base) {
 				const session = this.ctx.sessions.get(SessionId(sourceId));
 				if (!session || this.ctx.get("workingDirectory")?.host(session)) return { available: false };
 				const cwd = this.ctx.get("workingDirectory")?.get(session) ?? session.header.cwd;
-				return { available: !!cwd && !!await memoryFolder(this.#memory.home, cwd) };
+				return { available: !!cwd && !!await memoryFolder(this.mainMemory.home, cwd) };
 			}
 			async profileValidateVault({ folder }, signal) {
 				this.profileOwner(signal);
@@ -23179,7 +23180,7 @@ async function sentenceAnchor(edition, page, visible, original, trimTail = true)
 	const part = original.parts[0], q = part?.quote;
 	if (!q || original.parts.length !== 1 || part.kind !== "page" || part.page !== page.page) return original;
 	const closed = complete.test(q.exact.trim()) && !abbreviation(q.exact.trim()) && !(q.exact.endsWith(".") && /[.\d]/u.test(page.text[q.end] ?? ""));
-	if (closed && capital.test(q.exact) && !/^\p{Script=Han}/u.test(q.exact)) return original;
+	if (closed && capital.test(q.exact) && !/^[\d\p{Script=Han}]/u.test(q.exact)) return original;
 	const rows = physicalLines(visible, page);
 	let first = rows.findIndex((row) => row.start <= q.start && q.start < row.end);
 	let last = rows.findIndex((row) => row.start < q.end && q.end <= row.end);
@@ -23292,7 +23293,7 @@ function estimateTokens(pages, visual, code) {
 	}
 	const final = history + previous * 455;
 	const retry = Math.min(1, 4 / pages.length) + (visual ? 2.5 : 5) * dense / pages.length + (!visual && fragmented > pages.length / 2 ? 1 : 0);
-	const overhead = code ? 26e3 + 4200 * Math.max(pages.length, code.selections) : final * retry;
+	const overhead = code ? 36e3 + 4200 * Math.max(pages.length, code.selections) : final * retry;
 	const accumulated = total + history + previous * 400 + final + overhead + 50;
 	const longText = !visual && pages.length > 5 ? Math.min(.25, (pages.length - 5) * .025) : 0;
 	return Math.ceil(accumulated * (1 + longText) / 100) * 100;

@@ -695,7 +695,7 @@ function Editor(player) {
 	const overview = effects || !!intro && (visit ? visit.key === "overview" : part?.kind === "overview" || !part);
 	const key = visit?.key ?? moment?.shot?.file ?? part?.place?.file;
 	const file = material.files.find((f) => f.key === key) ?? material.files.find((f) => f.body !== "none") ?? material.files[0];
-	const target = moment?.shot?.look ?? moment?.shot;
+	const target = moment?.shot?.look ?? (moment?.shot?.state === "old" ? void 0 : moment?.shot);
 	const line = visit ? visit.line : target?.from;
 	const old = (visit ? visit.side : target?.side) === "old" || file?.status === "deleted";
 	const label = line !== void 0 && require_board_page.lineLabel(t, old, line, visit ? void 0 : target?.to);
