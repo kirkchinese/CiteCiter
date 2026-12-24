@@ -36,7 +36,7 @@ export function Overview({ player, title, follow, seek, browse, explore }: {
             return <button type="button" key={i} disabled={part.state === 'planned'} onClick={() => { seek(i) }}>
               <span>{part.n ?? '→'}</span>
               <span>{part.title}</span>
-              <PartLocation place={part.place} file={file} />
+              <PartLocation t={t} place={part.place} file={file} />
               {part.state !== 'ready' && <small>{t(part.state)}</small>}
             </button>
           })}

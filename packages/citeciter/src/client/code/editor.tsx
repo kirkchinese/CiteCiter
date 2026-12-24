@@ -7,6 +7,7 @@ import { Explanation, LineActions } from './card.tsx'
 import { useSize } from './size.ts'
 import { Viewport, type ViewProps, type Visit } from './viewport.tsx'
 import { Overview } from './overview.tsx'
+import { lineLabel } from './location.ts'
 import css from './editor.module.css'
 
 const LETTER = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R', unchanged: '' }
@@ -67,8 +68,10 @@ export default function Editor(player: CodeEditorProps) {
   const overview = effects || (!!intro && (visit ? visit.key === 'overview' : part?.kind === 'overview' || !part))
   const key = visit?.key ?? moment?.shot?.file ?? part?.place?.file
   const file = material.files.find(f => f.key === key) ?? material.files.find(f => f.body !== 'none') ?? material.files[0]
-  const line = visit ? visit.line : moment?.shot?.look?.from
-  const side = visit ? visit.side : moment?.shot?.look?.side
+  const target = moment?.shot?.look ?? moment?.shot
+  const line = visit ? visit.line : target?.from
+  const old = (visit ? visit.side : target?.side) === 'old' || file?.status === 'deleted'
+  const label = line !== undefined && lineLabel(t, old, line, visit ? undefined : target?.to)
   const changed = material.files.filter(f => f.status !== 'unchanged')
   const related = material.files.filter(f => f.status === 'unchanged' && !outline.effects.some(effect => effect.file === f.key))
   const tabs = changed.slice(0, 8)
@@ -162,7 +165,7 @@ export default function Editor(player: CodeEditorProps) {
           <div className={css.status}>
             {part?.n && <span>{t('part', { n: part.n, count: outline.parts.filter(p => p.kind === 'change').length })}</span>}
             {file.body === 'hunks' && <span>{t('hunks')}</span>}
-            {line !== undefined && <span>{side === 'old' ? `old${line}` : t('line', { line })}</span>}
+            {label && <span>{old ? label : t('line', { line: label })}</span>}
             <span>{language(file)}</span>
           </div>
         </> : <div role="status">{t('unavailable')}</div>}

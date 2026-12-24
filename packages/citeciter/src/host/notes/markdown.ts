@@ -88,9 +88,10 @@ function sceneBody(scene: NoteScene, note: Note): string[] {
     if (say) paragraph += (paragraph && !zh ? ' ' : '') + say
     if (spec.code) {
       const { file, look, note: caption } = spec.code
-      const { from, to } = look ?? spec.code
+      const { from, to, side } = look ?? spec.code
       const path = (note.paths.get(file) ?? file).replace(/[\r\n`]/gu, ' ')
-      places.add(`- \`${path}:${from}${to > from ? `–${to}` : ''}\`${caption ? ` ${line(caption)}` : ''}`)
+      const before = side === 'old' ? (zh ? '（改前）' : ' (before)') : ''
+      places.add(`- \`${path}:${from}${to > from ? `–${to}` : ''}${before}\`${caption ? ` ${line(caption)}` : ''}`)
     }
     if (typeof spec.then === 'object') {
       const { ask, explain, choices, answer } = spec.then.check

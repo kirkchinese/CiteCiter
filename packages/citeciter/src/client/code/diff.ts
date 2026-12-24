@@ -80,7 +80,7 @@ export function selectionOf(diff: Diff, file: Pick<CodeFile, 'path' | 'from' | '
   const path = side === 'old' ? file.from ?? file.path : file.path
   const target = diff.rows[first]?.[side]?.new
   return {
-    quote: { path, line, side, code },
+    quote: { path, line, ...(look.to > line ? { to: look.to } : {}), side, code },
     current: file.status !== 'deleted' && target !== undefined ? { path: file.path, line: target } : undefined,
   }
 }

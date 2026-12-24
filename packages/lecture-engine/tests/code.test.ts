@@ -57,6 +57,8 @@ test('a plan arrives with the overview before all the changes are written', asyn
   const outline = codeOutline(current.state.scenes, true)
   assert.deepEqual(outline.parts.map(p => p.state), ['ready', 'writing', 'planned'])
   assert.deepEqual(outline.parts[1]!.place, { file: 'f1', line: 32, side: 'old' })
+  const range = await acceptCodeCall(EMPTY_LECTURE, { part, beats: [{ ...first, look: 'old32-old33' }] }, {}, source)
+  assert.deepEqual(codeOutline(range.state.scenes, false).parts[0]?.place, { file: 'f1', line: 32, to: 33, side: 'old' })
 })
 
 test('async resolution precedes compilation; very long deletions can start anywhere', async () => {

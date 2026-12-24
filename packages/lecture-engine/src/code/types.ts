@@ -185,8 +185,8 @@ export interface CodePartRow {
   /** Index of its scene in the timeline; absent while the part is only planned. */
   readonly scene?: number | undefined
   readonly state: 'planned' | 'writing' | 'ready'
-  /** First code it shows. */
-  readonly place?: { readonly file: string; readonly line: number; readonly side?: CodeSide } | undefined
+  /** First code it shows. Only a multi-line location needs an inclusive end in the outline. */
+  readonly place?: { readonly file: string; readonly line: number; readonly to?: number; readonly side?: CodeSide } | undefined
   readonly reason?: CodeReason | undefined
 }
 

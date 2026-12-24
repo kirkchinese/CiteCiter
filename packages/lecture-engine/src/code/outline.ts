@@ -22,10 +22,12 @@ export function codeOutline(scenes: readonly Part[], writing: boolean): CodeOutl
     if (code.kind === 'change') count = code.n ?? count + 1
     if (code.kind === 'effect') { planned(); effects.push(...(code.effects ?? [])) }
     const first = beats.find(b => b.spec.code)?.spec.code
+    const location = first?.look ?? first
     parts.push({ kind: code.kind, title: spec.title, scene, state: writing && scene === scenes.length - 1 ? 'writing' : 'ready',
       ...(code.n ? { n: code.n } : {}), ...(code.reason ? { reason: code.reason } : {}),
-      ...(first ? { place: { file: first.file, line: first.look?.from ?? first.from,
-        ...((first.look?.side ?? first.side) === 'old' ? { side: 'old' as const } : {}) } } : {}) })
+      ...(first && location ? { place: { file: first.file, line: location.from,
+        ...(location.to > location.from ? { to: location.to } : {}),
+        ...(location.side === 'old' ? { side: 'old' as const } : {}) } } : {}) })
   }
   planned()
   return { parts, effects, ...(overview ? { overview } : {}) }

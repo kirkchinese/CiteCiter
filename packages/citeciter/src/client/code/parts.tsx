@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import type { CodeEffect, CodePartRow } from '@citeciter/lecture-engine'
 import type { CodeFile } from '../../shared/code.ts'
 import type { CodeSurfaceProps } from './contract.ts'
+import { lineLabel } from './location.ts'
 import css from './parts.module.css'
 
 export function basename(path: string) {
@@ -13,7 +14,8 @@ export function Counts({ added, deleted }: { added: number; deleted: number }) {
 }
 
 /** A part can start in removed code. Its location describes the snapshot, not a jump into today's file. */
-export function PartLocation({ place, file, className }: {
+export function PartLocation({ t, place, file, className }: {
+  t: CodeSurfaceProps['t']
   place: CodePartRow['place']
   file: CodeFile | undefined
   className?: string | undefined
@@ -21,7 +23,7 @@ export function PartLocation({ place, file, className }: {
   if (!place || !file) return null
   const old = place.side === 'old' || file.status === 'deleted'
   const path = old ? file.from ?? file.path : file.path
-  return <span className={className} title={path}>{basename(path)}:{old ? 'old' : ''}{place.line}</span>
+  return <span className={className} title={path}>{basename(path)}:{lineLabel(t, old, place.line, place.to)}</span>
 }
 
 /** The same outline in the board sidebar and the editor explorer. Planned entries have no beat to seek to yet. */
@@ -39,7 +41,7 @@ export function Outline({ outline, moment, material, actions, t, explore }: Code
         aria-current={i === current ? 'step' : undefined} disabled={part.state === 'planned'} onClick={() => { actions.seekPart(i) }}>
         <span className={css.marker} data-done={done || undefined} aria-hidden="true">{done ? '✓' : part.n ?? (part.kind === 'overview' ? '◎' : '→')}</span>
         <span className={css.label}>{part.title}
-          <PartLocation className={css.path} place={part.place} file={part.place && files.get(part.place.file)} />
+          <PartLocation t={t} className={css.path} place={part.place} file={part.place && files.get(part.place.file)} />
         </span>
         {part.state !== 'ready' && <span className={css.tag}>{t(part.state)}</span>}
       </button>

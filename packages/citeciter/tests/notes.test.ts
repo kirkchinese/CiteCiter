@@ -58,6 +58,21 @@ test('lesson, question callout, actual code place and Q&A in both languages', ()
   assert.deepEqual(code.text.match(/^## .+$/gmu), ['## Overview', '## 1. Autosave', '## Effects', '## Q&A'])
 })
 
+test('export distinguishes before and after at the same line, and uses the focused side for ranges', () => {
+  const shot = { file: 'f1', side: 'new', from: 8, to: 8, state: 'diff' } as const
+  for (const language of ['zh', 'en'] as const) {
+    const note = example(language)
+    const { text } = markdown({ ...note, scenes: [{ ...note.scenes[0]!, beats: [
+      { id: 'a', spec: { code: { ...shot, side: 'old' } } },
+      { id: 'b', spec: { code: shot } },
+      { id: 'c', spec: { code: { ...shot, look: { side: 'old', from: 36, to: 40 } } } },
+    ] }] }, new Map())
+    const suffix = language === 'zh' ? '（改前）' : ' (before)'
+    assert.deepEqual(text.match(/^- `src\/editor\/autosave.ts:.*`$/gmu),
+      [`- \`src/editor/autosave.ts:8${suffix}\``, '- `src/editor/autosave.ts:8`', `- \`src/editor/autosave.ts:36–40${suffix}\``])
+  }
+})
+
 test('conversation without a lecture quotes metadata and contains Markdown headings, interrupted fences and HTML', () => {
   const { text } = markdown({ ...example('en'), topicId: 'abc"\n---', scenes: [], messages: [
     { role: 'user', text: 'What happened?' },

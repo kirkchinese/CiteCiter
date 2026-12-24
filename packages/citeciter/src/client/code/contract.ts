@@ -24,6 +24,7 @@ export interface CodeQuote {
   readonly path: string
   readonly side: CodeSide
   readonly line: number
+  readonly to?: number
   readonly code: string
 }
 

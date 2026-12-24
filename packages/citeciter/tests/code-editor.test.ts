@@ -3,6 +3,8 @@ import test from 'node:test'
 import type { CodeLine } from '@citeciter/lecture-engine'
 import { diffRows, lineSpans, rangeOf, selectionOf, shotRows } from '../src/client/code/diff.ts'
 import { mapBands, placeCard } from '../src/client/code/geometry.ts'
+import { lineLabel } from '../src/client/code/location.ts'
+import { dictionaries } from '../src/client/code/locale.ts'
 
 const lines: CodeLine[] = [
   { kind: 'remove', old: 5, text: 'a' },
@@ -33,18 +35,32 @@ test('unified rows retain source order and both numberings on context', () => {
     { lit: { first: 0, last: 4 }, look: { first: 0, last: 1 }, target: { first: 0, last: 1 }, side: 'old' })
 })
 
+test('line labels localize the old side once and keep current and legacy single lines unambiguous', () => {
+  for (const language of ['zh', 'en'] as const) {
+    const suffix = language === 'zh' ? '（改前）' : ' (before)'
+    const t: NonNullable<Parameters<typeof lineLabel>[0]> = (key, params) => {
+      assert.equal(key, 'beforeLines')
+      return dictionaries[language].beforeLines.replace('{lines}', String(params?.lines))
+    }
+    assert.equal(lineLabel(t, true, 8), `8${suffix}`)
+    assert.equal(lineLabel(t, true, 36, 40), `36–40${suffix}`)
+    assert.equal(lineLabel(t, false, 8, 8), '8')
+    assert.equal(lineLabel(t, false, 36, 40), '36–40')
+  }
+})
+
 test('old quotes keep the old path and numbers; opening uses only actual current lines, never a paired replacement', () => {
   const file = { path: 'new.ts', from: 'old.ts', status: 'renamed' } as const
   for (const split of [false, true]) {
     const diff = diffRows(lines, split)
     assert.deepEqual(selectionOf(diff, file, { side: 'old', from: 5, to: 6 }), {
-      quote: { path: 'old.ts', line: 5, side: 'old', code: 'a\nb' }, current: undefined,
+      quote: { path: 'old.ts', line: 5, to: 6, side: 'old', code: 'a\nb' }, current: undefined,
     })
     assert.deepEqual(selectionOf(diff, file, { side: 'old', from: 7, to: 7 }), {
       quote: { path: 'old.ts', line: 7, side: 'old', code: '\tcode' }, current: { path: 'new.ts', line: 6 },
     })
     assert.deepEqual(selectionOf(diff, file, { side: 'new', from: 5, to: 6 }), {
-      quote: { path: 'new.ts', line: 5, side: 'new', code: 'c\n\tcode' }, current: { path: 'new.ts', line: 5 },
+      quote: { path: 'new.ts', line: 5, to: 6, side: 'new', code: 'c\n\tcode' }, current: { path: 'new.ts', line: 5 },
     })
     assert.equal(selectionOf(diff, { path: 'gone.ts', status: 'deleted' }, { side: 'old', from: 7, to: 7 })?.current, undefined)
   }
