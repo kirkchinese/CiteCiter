@@ -201,7 +201,7 @@ The lecture displays code saved when the lecture started. **Changed sections onl
 
 **Citer checks code lines, quotes and affected locations. The model explains what went wrong, whether the fix works and what else needs changing. It can be wrong.**
 
-<!-- screenshot: ../assets/docs/change-editor.en.webp -->
+![The Editor shows the old and new autosave code side by side, with a card pointing at the new check on line 8](../assets/docs/change-editor.en.webp)
 
 **Already explained · Open** reopens the saved lecture without a new model request. For another lecture, choose **Select files → Explain again**. If DSH loses a comparison after a restart, Citer tries to reconstruct edits from the conversation log. Shell commands and unrecoverable edits are missing.
 
@@ -324,7 +324,7 @@ At the usage limit, Citer keeps existing matches. Choose **Try a smaller range**
 
 Under **Saved comparisons**, you can show, hide or delete individual groups. Deleting a group removes its Topic and conversation, not your code or the document.
 
-<!-- screenshot: ../assets/docs/paper-code.en.webp -->
+![A sentence about 168-minute windows in the paper, next to lines 8 to 12 of sampling.py that implement it](../assets/docs/paper-code.en.webp)
 
 Paper shown: Kross et al. (2013), [*Facebook Use Predicts Declines in Subjective Well-Being in Young Adults*](https://doi.org/10.1371/journal.pone.0069841), PLOS ONE, CC BY.
 

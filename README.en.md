@@ -60,7 +60,7 @@ Choose **Explain these changes** below the edited files. Small changes start imm
 
 Follow real code on the board or in the Editor. **Why this change?** links to the original message, and **Affected code** shows callers to check.
 
-<!-- screenshot: assets/docs/change-board.en.webp -->
+![The Blackboard strikes out the old autosave check and points at the new line that only the newest save passes](assets/docs/change-board.en.webp)
 
 ## Check a source in the Reader
 
@@ -70,7 +70,7 @@ Import a PDF, Markdown document or text file from Citer's **Library**. Select te
 
 In a PDF, choose **Key points** to see methods, results and limits beside the page. **Compare code** connects formulas to implementation lines. Both show the scope, model and estimated tokens before you start.
 
-<!-- screenshot: assets/docs/paper-marks.en.webp -->
+![Marked sentences on the original page of a paper, with a card explaining one of the results](assets/docs/paper-marks.en.webp)
 
 Paper shown: Kross et al. (2013), [*Facebook Use Predicts Declines in Subjective Well-Being in Young Adults*](https://doi.org/10.1371/journal.pone.0069841), PLOS ONE, CC BY.
 

@@ -60,7 +60,7 @@ dsh plugin --profile web add @kirkchinese/dsh-citeciter@next
 
 在黑板或编辑器里看真实代码，点「为什么这么改」回到主对话原句。再看「会影响到」，检查哪些调用方也要改。
 
-<!-- screenshot: assets/docs/change-board.zh.webp -->
+![黑板圈出自动保存改动后的三行代码，旁边写着「版本相等才写回」](assets/docs/change-board.zh.webp)
 
 ## 用阅读器核对原文
 
@@ -70,7 +70,7 @@ dsh plugin --profile web add @kirkchinese/dsh-citeciter@next
 
 打开 PDF，点「看重点」，在原页旁逐条看方法、结论和限制。想知道公式对应哪几行实现，点「对照代码」。两者都先显示范围、模型和预计 token，等你点开始才运行。
 
-<!-- screenshot: assets/docs/paper-marks.zh.webp -->
+![论文原页上标出三句话，右侧卡片解释其中一条结果](assets/docs/paper-marks.zh.webp)
 
 图中论文：Kross 等（2013），[*Facebook Use Predicts Declines in Subjective Well-Being in Young Adults*](https://doi.org/10.1371/journal.pone.0069841)，PLOS ONE，CC BY。
 

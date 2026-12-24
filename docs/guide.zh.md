@@ -201,7 +201,7 @@ Topic 列表显示各个 Topic 的 token 用量，以及当前来源会话下所
 
 **Citer 核对代码行、引用原句和受影响的位置。为什么会出错、修复是否有效、还有哪里要改，都是模型的解释，可能讲错。**
 
-<!-- screenshot: ../assets/docs/change-editor.zh.webp -->
+![编辑器并排显示自动保存的新旧代码，卡片指着新代码第 8 到 10 行](../assets/docs/change-editor.zh.webp)
 
 点「讲过这次改动 · 打开」可回看已保存的讲解，不会重新请求模型。要另讲一次，点「选择文件 → 重新讲」。DSH 重启后若不再保留对比，Citer 会尝试从对话记录还原文件编辑。还原结果不含命令行做的改动，有些编辑也可能无法还原。
 
@@ -324,7 +324,7 @@ Citer 会一直参考你填写的背景和通用偏好。学科笔记则根据�
 
 面板下方的「已有的对照」也可以按组显示、隐藏或删除。删除时会一并删除对应的 Topic 和问答，代码和原文档不变。
 
-<!-- screenshot: ../assets/docs/paper-code.zh.webp -->
+![论文里「每天 5 次、共 14 天」的句子，对应右侧 sampling.py 的第 4 到 12 行](../assets/docs/paper-code.zh.webp)
 
 图中论文：Kross 等（2013），[*Facebook Use Predicts Declines in Subjective Well-Being in Young Adults*](https://doi.org/10.1371/journal.pone.0069841)，PLOS ONE，CC BY。
 
