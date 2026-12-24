@@ -132,12 +132,28 @@ test('overlapping marks paint each place once: the open one, else the smaller pa
 })
 
 test('numbers of marks ending on one line never cover each other', () => {
+  const at = (wants: Parameters<typeof badgeSpots>[0]) => badgeSpots(wants, 600).map(({ x, y }) => [x, y])
   // Room for both right of the column: side by side on the line.
-  assert.deepEqual(badgeSpots([{ edge: 300, room: 100, y: 50 }, { edge: 300, room: 100, y: 50 }], 600), [[306, 41], [326, 41]])
+  assert.deepEqual(at([{ edge: 300, room: 100, y: 50 }, { edge: 300, room: 100, y: 50 }]), [[306, 41], [326, 41]])
   // A narrow gap between columns: one column centred on the line.
-  assert.deepEqual(badgeSpots([{ edge: 300, room: 24, y: 50 }, { edge: 300, room: 24, y: 50 }], 600), [[304, 31], [304, 51]])
+  assert.deepEqual(at([{ edge: 300, room: 24, y: 50 }, { edge: 300, room: 24, y: 50 }]), [[304, 31], [304, 51]])
   // Neighbouring lines move apart just enough.
-  assert.deepEqual(badgeSpots([{ edge: 300, room: 24, y: 50 }, { edge: 300, room: 24, y: 62 }], 600), [[304, 41], [304, 61]])
+  assert.deepEqual(at([{ edge: 300, room: 24, y: 50 }, { edge: 300, room: 24, y: 62 }]), [[304, 41], [304, 61]])
   // One number keeps its old place.
-  assert.deepEqual(badgeSpots([{ edge: 300, room: 100, y: 50 }], 600), [[306, 41]])
+  assert.deepEqual(at([{ edge: 300, room: 100, y: 50 }]), [[306, 41]])
+})
+
+test('a number between two columns stays off the print of both, ring included', () => {
+  for (let room = 13; room <= 60; room += 0.5) {
+    for (const count of [1, 2, 3]) {
+      const spots = badgeSpots(Array.from({ length: count }, (_, i) => ({ edge: 300, room, y: 50 + i * 7 })), 600)
+      for (const { x, size, tight } of spots) {
+        const ring = tight ? 0 : 2
+        assert.ok(x - ring >= 300 && x + size + ring <= 300 + room, `${room}: ${x} ${size}`)
+        assert.ok(size >= 12)
+      }
+      const sorted = spots.toSorted((a, b) => a.y - b.y || a.x - b.x)
+      sorted.slice(1).forEach((spot, i) => { assert.ok(spot.y >= sorted[i]!.y + sorted[i]!.size || spot.x >= sorted[i]!.x + sorted[i]!.size) })
+    }
+  }
 })

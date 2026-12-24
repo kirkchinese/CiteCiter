@@ -183,12 +183,12 @@ export function Margin({ angle, width, height, origin, visible, onText, text, co
   // Without the text extent, the widest mark or most of the page stands in for the right edge of the print.
   const edge = Math.min(width - 4, 8 + (text ? rotateBox(text, angle)[2] * width : Math.max(width * 0.86, ...items.map(item => item.port[0]))))
   const blocks = useMemo(() => displayBoxes(columns ?? [], angle, width, height), [columns, angle, width, height])
-  const places = owned.map(item => columnEdge(item.port, blocks, edge - 8, width))
+  const places = owned.map(item => columnEdge(item.port, blocks, edge - 8, right))
   const offsets = dotOffsets(owned.map((item, i) => [places[i]!.edge, item.port[1]]), compact ? 20 : 7, compact ? 12 : 4)
   // A number beside the mark stands where no wire can run: narrow readers, or a column with another one to its right.
   const numbered = owned.flatMap((item, i) => compact || !places[i]!.wire ? [{ item, place: places[i]! }] : [])
-  const spots = badgeSpots(numbered.map(({ item, place }) => ({ edge: place.edge, room: place.room, y: item.port[1] })), width)
-  const badges = numbered.map(({ item }, i) => ({ ...item, x: spots[i]![0], y: spots[i]![1] }))
+  const spots = badgeSpots(numbered.map(({ item, place }) => ({ edge: place.edge, room: place.room, y: item.port[1] })), right)
+  const badges = numbered.map(({ item }, i) => ({ ...item, ...spots[i]! }))
   const state = (id: string) => id === active ? 'active' : id === hovered ? 'hot' : undefined
   const paint = useMemo(() => ownPaint(items, [active, hovered]), [items, active, hovered])
   const at = (box: Box) => ({ left: box[0] + ox, top: box[1] + oy, width: box[2] - box[0], height: box[3] - box[1] })
@@ -200,8 +200,9 @@ export function Margin({ angle, width, height, origin, visible, onText, text, co
       data-mark={m === 0 && i === 0 ? item.id : undefined} style={at(box)} />)))}
     {items.map(item => paint.get(item.id)!.map((boxes, m) => boxes.map((box, i) => <i key={`${item.id}:${m}:${i}:paint`} className={css.mark} data-paint={item.id}
       data-tone={item.marks[m]!.tone} data-estimated={item.marks[m]!.estimated || undefined} data-state={state(item.id)} style={at(box)} />)))}
-    {badges.map(({ id, number, x, y, tone }) => <span key={id} className={css.badge} data-note={id} data-tone={tone}
-      data-state={state(id)} style={{ left: x + ox, top: y + oy }}>{number}</span>)}
+    {badges.map(({ id, number, x, y, size, tight, tone }) => <span key={id} className={css.badge} data-note={id} data-tone={tone}
+      data-state={state(id)} data-tight={tight || undefined}
+      style={{ left: x + ox, top: y + oy, width: size, height: size, fontSize: size * 0.61, lineHeight: `${size}px` }}>{number}</span>)}
     {layout && <>
       <svg className={css.wires} width={right + gutter} height={height} style={{ left: ox, top: oy }} aria-hidden="true">
         {layout.placed.map(({ id, y }) => {

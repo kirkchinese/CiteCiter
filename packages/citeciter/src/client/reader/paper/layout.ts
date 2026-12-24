@@ -160,28 +160,36 @@ export interface BadgeWant { edge: number; room: number; y: number }
 /**
  * Where numbers go so none covers another. Marks that end on one line put theirs side by side right of the column
  * when the room there holds them all; otherwise they stand in a column centred on that line, because a number over
- * the print would hide words. Numbers of neighbouring lines then move down just enough to clear each other.
- * Returns top-left corners of `size` squares, in input order.
+ * the print would hide words. For the same reason a number shrinks and loses its white ring (`tight`) in the narrow
+ * gap between two columns. Numbers of neighbouring lines then move down just enough to clear each other.
+ * Returns the top-left corner and the size of each square, in input order.
  */
-export function badgeSpots(wants: readonly BadgeWant[], pageWidth: number, size = 18, gap = 2): [number, number][] {
-  const step = size + gap
+export function badgeSpots(wants: readonly BadgeWant[], pageWidth: number, full = 18, gap = 2): { x: number; y: number; size: number; tight: boolean }[] {
   const groups: number[][] = []
   wants.forEach((want, i) => {
     const group = groups.find(list => Math.abs(wants[list[0]!]!.edge - want.edge) <= 2 && Math.abs(wants[list[0]!]!.y - want.y) <= 4)
     if (group) group.push(i); else groups.push([i])
   })
-  const spots: [number, number][] = wants.map(() => [0, 0])
+  const spots = wants.map(() => ({ x: 0, y: 0, size: full, tight: false }))
   for (const group of groups) {
     const { edge, room, y } = wants[group[0]!]!
-    const n = group.length, fits = room - step * n + gap >= 2
-    const left = Math.min(pageWidth - 1 - (fits ? step * n - gap : size), edge + Math.max(2, Math.min(room - (fits ? step * n - gap : size) - 2, 6)))
-    group.forEach((index, k) => { spots[index] = fits ? [left + k * step, y - size / 2] : [left, y - size / 2 + (k - (n - 1) / 2) * step] })
+    // The ring takes two pixels on each side.
+    const n = group.length, tight = room < full + 6
+    const size = tight ? Math.max(12, Math.min(full, Math.floor(room) - 4)) : full
+    const step = size + gap, row = step * n - gap, fits = !tight && room - row >= 2
+    const span = fits ? row : size
+    const left = Math.min(pageWidth - 1 - span, edge + (tight ? Math.max(0, (room - size) / 2) : Math.max(2, Math.min(room - span - 2, 6))))
+    group.forEach((index, k) => {
+      spots[index] = { x: fits ? left + k * step : left, y: y - size / 2 + (fits ? 0 : (k - (n - 1) / 2) * step), size, tight }
+    })
   }
-  const order = spots.map((_, i) => i).sort((a, b) => spots[a]![1] - spots[b]![1] || spots[a]![0] - spots[b]![0])
+  const order = spots.map((_, i) => i).sort((a, b) => spots[a]!.y - spots[b]!.y || spots[a]!.x - spots[b]!.x)
   order.forEach((index, k) => {
     for (const other of order.slice(0, k)) {
-      const [x, y] = spots[index]!, [ox, oy] = spots[other]!
-      if (Math.abs(x - ox) < size && y < oy + step && y > oy - step) spots[index] = [x, oy + step]
+      const spot = spots[index]!, above = spots[other]!
+      if (spot.x < above.x + above.size && above.x < spot.x + spot.size && spot.y < above.y + above.size + gap && spot.y > above.y - spot.size - gap) {
+        spots[index] = { ...spot, y: above.y + above.size + gap }
+      }
     }
   })
   return spots

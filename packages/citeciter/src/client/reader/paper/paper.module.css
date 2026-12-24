@@ -27,6 +27,9 @@
   box-shadow: 0 0 0 2px white; font-variant-numeric: tabular-nums;
 }
 .badge[data-state=active] { box-shadow: 0 0 0 2px white, 0 0 0 4px color-mix(in srgb, var(--tone) 35%, white); }
+/* Between two columns there is no room for a ring: it would cover the first letters of the next column. */
+.badge[data-tight] { box-shadow: none; }
+.badge[data-tight][data-state=active] { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--tone) 40%, white); }
 .wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .wires g { color: var(--tone); opacity: .5; }
 .wires g[data-state] { opacity: 1; }
