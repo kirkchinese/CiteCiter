@@ -383,6 +383,9 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
     else if (event.key === 'ArrowLeft') { event.preventDefault(); player.previous() }
   }
 
+  // Nothing is drawn at the start of a lecture, so a reopened board would look broken. Code and old boards show content at once.
+  const atStart = view.status === 'ready' && !view.empty && !code && !timeline.scenes[0]?.legacy && snapshot.state === 'paused' && snapshot.t === 0
+  const startTitle = sceneTitle(timeline.scenes[0]?.title) ?? props.topicTitle ?? names[0]
   const status = statusLine(view, snapshot, t)
   return (
     <div className={css.container}><div className={css.layout} data-split={code && !editor || undefined}>
@@ -399,6 +402,12 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
         <div ref={frame} className={css.frame}>
           {view.status === 'ready' && view.empty && <div className={css.empty}>{view.preview?.title ?? (view.writing ? t('writing') : t('empty'))}</div>}
           {props.expand && <Tooltip label={t('expand')} portal={props.portal}><button type="button" aria-label={t('expand')} className={css.expand} onClick={props.expand} /></Tooltip>}
+          {atStart && <button type="button" className={css.start} aria-label={`${t('play')} · ${startTitle}`}
+            onClick={() => { board.current?.focus({ preventScroll: true }); session.play() }}>
+            <span className={css.startIcon}><Glyph d={PLAY} /></span>
+            <span className={css.startTitle}>{startTitle}</span>
+            <span className={css.startTime}>{clock(snapshot.duration)}</span>
+          </button>}
         </div>
       </div>
       {code && editor && <div className={css.editor}><Suspense fallback={<p className={css.status}>{t('loading')}</p>}>
