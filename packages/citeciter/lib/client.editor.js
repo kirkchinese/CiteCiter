@@ -1,6 +1,7 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.editor.js", deps: ["./client.workspace-lecture-engine-src-code-types.js","./client.parts.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.editor.js", deps: ["./client.workspace-lecture-engine-src-code-types.js","./client.board-page.js","./client.parts.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_diff = require('./client.workspace-lecture-engine-src-code-types.js');
+const require_board_page = require('./client.board-page.js');
 const require_parts = require('./client.parts.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
@@ -546,6 +547,7 @@ function Overview({ player, title, follow, seek, browse, explore }) {
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: part.n ?? "→" }),
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: part.title }),
 									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_parts.PartLocation, {
+										t,
 										place: part.place,
 										file
 									}),
@@ -693,8 +695,10 @@ function Editor(player) {
 	const overview = effects || !!intro && (visit ? visit.key === "overview" : part?.kind === "overview" || !part);
 	const key = visit?.key ?? moment?.shot?.file ?? part?.place?.file;
 	const file = material.files.find((f) => f.key === key) ?? material.files.find((f) => f.body !== "none") ?? material.files[0];
-	const line = visit ? visit.line : moment?.shot?.look?.from;
-	const side = visit ? visit.side : moment?.shot?.look?.side;
+	const target = moment?.shot?.look ?? moment?.shot;
+	const line = visit ? visit.line : target?.from;
+	const old = (visit ? visit.side : target?.side) === "old" || file?.status === "deleted";
+	const label = line !== void 0 && require_board_page.lineLabel(t, old, line, visit ? void 0 : target?.to);
 	const changed = material.files.filter((f) => f.status !== "unchanged");
 	const related = material.files.filter((f) => f.status === "unchanged" && !outline.effects.some((effect) => effect.file === f.key));
 	const tabs = changed.slice(0, 8);
@@ -968,7 +972,7 @@ function Editor(player) {
 								count: outline.parts.filter((p) => p.kind === "change").length
 							}) }),
 							file.body === "hunks" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("hunks") }),
-							line !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: side === "old" ? `old${line}` : t("line", { line }) }),
+							label && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: old ? label : t("line", { line: label }) }),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: language(file) })
 						]
 					})

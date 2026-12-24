@@ -4614,7 +4614,7 @@ function registerBoard(ctx, host, config, SaveNote) {
 	const client = boardClient(ctx);
 	const register = require_profile.lazyLocale(ctx, "citeciterBoardPage", BOARD_LOCALE);
 	const Page = (0, react.lazy)(async () => {
-		const page = await require.async("./client.board-page.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-version.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js","./client.client-streams.js","./client.workspace-lecture-engine-src-player-feed.js"] });
+		const page = await require.async("./client.board-page.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-version.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-board-board-model.js","./client.client-streams.js","./client.workspace-lecture-engine-src-player-feed.js"] });
 		const t = register(page.dictionaries);
 		host.registerCode(page.codeDictionaries);
 		const tCode = ctx.locale.bind("citeciterCode");

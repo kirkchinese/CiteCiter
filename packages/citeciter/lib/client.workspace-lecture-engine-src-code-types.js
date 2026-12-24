@@ -144,6 +144,7 @@ function selectionOf(diff, file, look) {
 		quote: {
 			path,
 			line,
+			...look.to > line ? { to: look.to } : {},
 			side,
 			code
 		},

@@ -3082,6 +3082,12 @@ function splitAtom(atom, maxWidth) {
 	});
 	return out;
 }
+/** Whether a line may not break between `a` and `b`: a formula and the punctuation touching it stay together. */
+function glued(a, b) {
+	if (a.kind === "math" && b.kind === "chars") return NO_START.has(b.chars[0].ch);
+	if (a.kind === "chars" && b.kind === "math") return NO_END.has(a.chars.at(-1).ch);
+	return false;
+}
 /** Lay out rich text. @throws for invalid inline TeX (the message starts with "TeX:"). */
 function typeset(source, opts) {
 	const { lines: richLines, plain } = parseRich(source);
@@ -3096,6 +3102,12 @@ function typeset(source, opts) {
 	const laid = [];
 	for (const segments of richLines) {
 		const atoms = atomsOf(segments, opts).flatMap((a) => a.width > opts.maxWidth ? splitAtom(a, opts.maxWidth) : [a]);
+		const groups = [];
+		atoms.forEach((atom, i) => {
+			if (i > 0 && glued(atoms[i - 1], atom)) groups.at(-1).push(atom);
+			else groups.push([atom]);
+		});
+		for (let g = groups.length - 1; g >= 0; g--) if (groups[g].length > 1 && groups[g].reduce((sum, atom) => sum + atom.width, 0) > opts.maxWidth + .01) groups.splice(g, 1, ...groups[g].map((atom) => [atom]));
 		let line = [];
 		let width = 0;
 		const push = () => {
@@ -3110,12 +3122,15 @@ function typeset(source, opts) {
 			line = [];
 			width = 0;
 		};
-		for (const atom of atoms) {
-			if (atom.kind === "space" && line.length === 0) continue;
-			if (line.length > 0 && width + atom.width > opts.maxWidth + .01 && atom.kind !== "space") push();
-			if (atom.width > opts.maxWidth + .01) overflow = true;
-			line.push(atom);
-			width += atom.width;
+		for (const group of groups) {
+			const first = group[0], total = group.reduce((sum, atom) => sum + atom.width, 0);
+			if (first.kind === "space" && line.length === 0) continue;
+			if (line.length > 0 && width + total > opts.maxWidth + .01 && first.kind !== "space") push();
+			if (total > opts.maxWidth + .01) overflow = true;
+			for (const atom of group) {
+				line.push(atom);
+				width += atom.width;
+			}
 		}
 		push();
 	}

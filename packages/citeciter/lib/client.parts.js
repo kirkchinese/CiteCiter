@@ -1,5 +1,6 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.parts.js", factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.parts.js", deps: ["./client.board-page.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
+const require_board_page = require('./client.board-page.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
@@ -34,7 +35,7 @@ function Counts({ added, deleted }) {
 		]
 	});
 }
-function PartLocation({ place, file, className }) {
+function PartLocation({ t, place, file, className }) {
 	if (!place || !file) return null;
 	const old = place.side === "old" || file.status === "deleted";
 	const path = old ? file.from ?? file.path : file.path;
@@ -44,8 +45,7 @@ function PartLocation({ place, file, className }) {
 		children: [
 			basename(path),
 			":",
-			old ? "old" : "",
-			place.line
+			require_board_page.lineLabel(t, old, place.line, place.to)
 		]
 	});
 }
@@ -90,6 +90,7 @@ function Outline({ outline, moment, material, actions, t, explore }) {
 						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 							className: parts_module_css_default.label,
 							children: [part.title, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PartLocation, {
+								t,
 								className: parts_module_css_default.path,
 								place: part.place,
 								file: part.place && files.get(part.place.file)
