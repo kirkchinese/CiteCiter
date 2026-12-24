@@ -53,6 +53,7 @@ Targets DSH `>=0.3.0-rc.4 <0.3.1-0`.
 - Added Review profile, which drafts a request to merge duplicates and settle contradictions. Single notes can be deleted.
 - Added an option to consult the main agent's notes about you in the current project, off by default.
 - Added saving a lecture or a Topic as an Obsidian note, off by default. It uses no model and only creates files in its own folder.
+- A lecture reopened at its start shows its title and a play button instead of an empty board.
 - Gave reader notes their own button, separate from highlights.
 - Corrected PDF minus and comparison signs when the printed shape contradicts the text layer. Existing highlights still point to the same characters.
 - New Topics now work in the folder the conversation uses at that moment, not the one it started in.

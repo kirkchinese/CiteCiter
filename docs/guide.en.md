@@ -147,7 +147,7 @@ Click a narrow docked canvas to enlarge it. Choose **Class mode** for a full-scr
 - **Ask about this moment** pauses playback. Check the beat, time, narration and visible board summary in the draft, then add your question.
 - Under **Settings → Citer → Blackboard**, adjust automatic opening, captions, speed and motion. **Reduced** keeps the sequence but uses fades and cuts instead of continuous movement.
 
-After closing the Blackboard, reopen it from the Topic header or list. The board button appears only for Topics with a lecture. In the same window, the lecture reopens paused where you left it. To replay a particular explanation from its start, choose **Play on the board** on its card.
+After closing the Blackboard, reopen it from the Topic header or list. The board button appears only for Topics with a lecture. In the same window, the lecture reopens paused where you left it. After a page reload it returns to the start; press the play button in the middle of the board to watch it again. To replay one particular explanation, choose **Play on the board** on its card.
 
 ## Turn on voice narration
 
@@ -192,7 +192,7 @@ The lecture displays code saved when the lecture started. **Changed sections onl
 
 | Goal | Action |
 | --- | --- |
-| Find the check that blocks a stale response | Follow the highlighted line on the board. Switch to **Editor** to compare versions without losing your place or narration. |
+| Find the check that blocks a stale response | Follow the highlighted line on the board. A line number marked **(before)** belongs to the old code. Switch to **Editor** to compare versions without losing your place or narration. |
 | Explore another file | Scroll, choose a file or click a line in the Editor to pause. Press `F8` for the next change or choose **Back to lecture** to resume. |
 | Check the original reason | **Why this change?** jumps to the main conversation. It appears only when Citer can verify the quote. |
 | Review affected callers | Under **Affected code**, the model labels each location **Check** or **No change needed**. |
@@ -221,7 +221,7 @@ Under **Subjects**, open a subject to see **Still unclear** first. Points show d
 
 **Review profile** prepares a draft in a new Topic. When sent, it asks the model to list duplicates and contradictions and wait for your approval before editing. **Delete profile and focus** doesn't erase subject notes. Deleting points doesn't rewrite earlier conversations.
 
-**Also use the main agent’s memory** is off by default. When enabled, Citer searches only the current project's user and feedback notes. Matching excerpts go to the Topic model and use extra tokens. Access is read-only, and the switch is unavailable if Citer can't find project memory.
+**Also use the main agent’s memory** is off by default. When enabled, Citer searches only the current project's user and feedback notes. Matching excerpts go to the Topic model and use extra tokens. Access is read-only. You can't turn it on where Citer finds no project memory, but you can always turn it off.
 
 ## Connect an Obsidian vault
 
@@ -280,7 +280,7 @@ Suppose you want to know what an experiment measured and when its conclusions ap
 2. Check the pages, model, pages without text, token estimate and usage limit. **Choosing Start creates a Topic and calls the model.**
 3. Marks appear on the original pages as they are read. Select a mark to expand its numbered card, or a card to return to the passage. Press `J` for the next mark and `K` for the previous one.
 
-**Key points** and **Compare code** both show two token counts. The first estimates usage, usually within a third of the actual total. The second is the limit for this run. Citer stops automatically at the limit and keeps the marks or matches so far.
+**Key points** and **Compare code** both show two token counts. The first estimates usage, usually within a third of the actual total. A run can use twice the estimate, for example when the model keeps searching the code. The second is the limit for this run. Citer stops automatically at the limit and keeps the marks or matches so far.
 
 On one paper, Flash used about 20,000 tokens for one page and 190,000 for 15 pages. These totals include cached input and output, not a fixed rate per page.
 
