@@ -1,9 +1,9 @@
 /**
  * The `board_lecture` row in a Topic transcript: what the call wrote and a Play action that opens the board at it.
- * While the model is still writing a lecture, the row opens the board once (the `boardAutoOpen` setting).
+ * A row that renders while the model still writes its lecture opens the board right away; `new-calls.ts` opens it for
+ * the call however late the row renders, and the board entry opens it once per call.
  */
 import { useEffect, useRef } from 'react'
-import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import type { RetainedSummary } from '../host-seams.ts'
@@ -12,12 +12,10 @@ import { BoardIcon } from '../ui/icons.tsx'
 import css from './card.module.css'
 import { lectureCardModel, sceneTitle, type LectureCardModel } from './board-model.ts'
 import type { BoardAnchor } from './board-placement.ts'
-import type { BoardSettings } from './board-settings.ts'
 
 /** What the card registration injects. */
 export interface LectureCardInjected {
   readonly tool?: string
-  readonly hooks: { readonly settings: ObservableSnapshot<BoardSettings> }
   /**
    * Open the board of a Topic in its source's sidebar.
    * @param sourceId - the source conversation.
@@ -26,8 +24,8 @@ export interface LectureCardInjected {
    * @param anchor - where the Topic shows, so a board too narrow to read can float beside it.
    */
   open(sourceId: string, topicId: string, callId?: string, anchor?: BoardAnchor): void
-  /** Whether a lecture of this Topic already opened the board recently, and record that it does now. */
-  claimAutoOpen(topicId: string): boolean
+  /** Open and play a lecture new for this window; see `BoardEntry.autoOpen`. */
+  autoOpen(sourceId: string, topicId: string, callId: string, anchor?: BoardAnchor): void
   isTopic(summary: RetainedSummary | undefined): boolean
 }
 
@@ -48,10 +46,9 @@ function textOf(content: readonly { readonly type: string; readonly text?: strin
  * @returns the row.
  */
 export default function LectureCard(props: LectureCardProps) {
-  const { sessionId, useSessions, useSettings, open, claimAutoOpen, isTopic, t } = props
+  const { sessionId, callId, useSessions, open, autoOpen, isTopic, t } = props
   const topic = useSessions(state => isTopic(state.byId[sessionId]))
   const sourceId = useSessions(state => state.byId[sessionId]?.parentId)
-  const autoOpen = useSettings((settings: BoardSettings) => settings.boardAutoOpen)
   const live = props.phase !== 'result'
   const root = useRef<HTMLDivElement>(null)
   /** The row's own box: its left edge and width are the Topic's. */
@@ -61,9 +58,8 @@ export default function LectureCard(props: LectureCardProps) {
   }
 
   useEffect(() => {
-    if (!live || !topic || sourceId === undefined || !autoOpen) return
-    if (claimAutoOpen(sessionId)) open(sourceId, sessionId, undefined, anchor())
-  }, [live, topic, sourceId, autoOpen, sessionId, open, claimAutoOpen])
+    if (live && topic && sourceId !== undefined) autoOpen(sourceId, sessionId, callId, anchor())
+  }, [live, topic, sourceId, sessionId, callId, autoOpen])
 
   let model: LectureCardModel
   if (props.phase === 'result') {
@@ -84,7 +80,7 @@ export default function LectureCard(props: LectureCardProps) {
     : model.state === 'stopped'
       ? t('cardStopped')
       : model.state === 'error'
-        ? t('cardFailed', { message: model.message })
+        ? t('cardFailed')
         : model.state === 'partial'
           ? t('cardPartial', { scene, accepted: model.accepted, total: model.total })
           : t('cardSteps', { scene, count: model.accepted })
@@ -94,7 +90,7 @@ export default function LectureCard(props: LectureCardProps) {
       <span className={css.icon} aria-hidden="true"><BoardIcon /></span>
       <span className={css.title}>{t('card')}</span>
       <span className={css.separator} aria-hidden="true" />
-      <span className={css.summary} title={summary}>{summary.replace(/^ · /u, '')}</span>
+      <span className={css.summary} title={model.state === 'error' ? model.message : summary}>{summary.replace(/^ · /u, '')}</span>
       {playable && (
         <Button variant="outline" size="sm" className={css.play} onClick={() => { open(sourceId, sessionId, model.state === 'writing' ? undefined : props.callId, anchor()) }}>
           {t('cardPlay')}

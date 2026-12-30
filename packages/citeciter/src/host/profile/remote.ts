@@ -1,10 +1,7 @@
 import { Remote } from '@deepseek-ai/dsh-typert-protocol'
-import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import { SessionId } from '@deepseek-ai/dsh-session'
 import type { ProfileAnswer, ProfileSave } from '../../shared/profile.ts'
 import type { TopicRemoteClass } from '../remote.ts'
 import { profileFeature } from './feature.ts'
-import { MainMemory, memoryFolder } from './memory.ts'
 import { ProfileStore } from './store.ts'
 import { validateVault, vaultChoices } from './vault.ts'
 
@@ -12,14 +9,10 @@ import { validateVault, vaultChoices } from './vault.ts'
 export function withProfile<B extends TopicRemoteClass>(Base: B) {
   return class ProfileRemote extends Base {
     readonly profiles = new ProfileStore(this.config.root)
-    private readonly mainMemory = new MainMemory(resolveDshHome())
 
     constructor(...args: ConstructorParameters<TopicRemoteClass>) {
       super(...args)
-      const memory = this.mainMemory
-      this.feature(profileFeature(this.profiles, () => this.config.obsidianVault.get(), () => this.config.profileUpdates.get(),
-        { index: memory, enabled: () => this.config.profileMemory.get() }))
-      this.ctx.effect(() => () => memory.close(), 'citeciter: project memory')
+      this.feature(profileFeature(this.profiles, () => this.config.obsidianVault.get(), () => this.config.profileUpdates.get()))
       this.ctx.effect(() => () => this.profiles.settle(), 'citeciter: profile writes')
     }
 
@@ -37,14 +30,6 @@ export function withProfile<B extends TopicRemoteClass>(Base: B) {
     async profileVaults(_input: object, signal: AbortSignal) {
       this.profileOwner(signal)
       return { vaults: await vaultChoices() }
-    }
-    @Remote('profileMemory')
-    async profileMemory({ sourceId }: { sourceId: string }, signal: AbortSignal) {
-      this.profileOwner(signal)
-      const session = this.ctx.sessions.get(SessionId(sourceId))
-      if (!session || this.ctx.get('workingDirectory')?.host(session)) return { available: false }
-      const cwd = this.ctx.get('workingDirectory')?.get(session) ?? session.header.cwd
-      return { available: !!cwd && !!await memoryFolder(this.mainMemory.home, cwd) }
     }
     @Remote('profileValidateVault')
     async profileValidateVault({ folder }: { folder: string }, signal: AbortSignal) {

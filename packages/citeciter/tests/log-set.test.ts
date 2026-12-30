@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -85,7 +85,7 @@ test('fallback uses unique current context without guessing positions or deleted
   await f.put('partial.ts', 'newer\n')
   const set = await f.get(seq)
   assert.deepEqual((await text(set)).hunks[0]?.lines, [' extra', '-old', '+new'])
-  assert.deepEqual(set?.files.slice(1).map(file => file.omitted), ['unavailable', 'unavailable', 'unavailable'])
+  assert.deepEqual(set?.files.slice(1).map(file => file.omitted), ['unavailable', 'missing', 'unavailable'])
 })
 
 test('write create, overwrite, patch addition and a recorded deletion retain existence and line counts', async t => {
@@ -139,7 +139,7 @@ test('a successful exact patch move supplies a missing old path without changing
   assert.match(codeNotice(await freeze(rebuilt, undefined, signal), []), /changes made by commands are missing/u)
 })
 
-test('protection applies on both sides and skipped calls, commands and outside paths never become code', async t => {
+test('protection applies on both sides with its own reason; skipped calls and commands never become code', async t => {
   const f = await fixture(t)
   f.edit('credentials.json', 'before', 'after')
   f.edit('a.ts', '-----BEGIN PRIVATE KEY-----', 'after')
@@ -149,11 +149,25 @@ test('protection applies on both sides and skipped calls, commands and outside p
   f.tool('pwsh', {}, { diffs: [{ path: 'pretend.ts', oldText: 'bad', newText: 'bad' }] })
   await f.put('a.ts', 'after\n')
   const set = await f.get(f.end())
-  assert.equal(set?.total, 2)
+  assert.equal(set?.total, 3)
   const picker = await changesForPicker(set, signal)
   assert.ok(picker.state === 'ready')
-  assert.deepEqual(picker.files.map(file => file.omitted), ['protected', 'protected'])
-  assert.equal((await freeze(set!, [0, 1], signal)).bodies.size, 0)
+  assert.deepEqual(picker.files.map(file => [file.path.split('/').at(-1), file.omitted, file.line]),
+    [['credentials.json', 'private', undefined], ['a.ts', 'secret', 1], ['outside.ts', 'missing', undefined]])
+  assert.equal((await freeze(set!, [0, 1, 2], signal)).bodies.size, 0)
+})
+
+test('after a restart, edits in a folder beside the working folder are rebuilt under their absolute paths', async t => {
+  const f = await fixture(t)
+  await mkdir(join(f.root, 'cwd'))
+  await mkdir(join(f.root, 'other', 'docs'), { recursive: true })
+  const doc = join(f.root, 'other', 'docs', 'plan.md')
+  f.tool('edit', {}, { diffs: [{ path: doc, oldText: 'Fly high.', newText: 'Fly low first.' }] })
+  const seq = f.end()
+  await writeFile(doc, '# Plan\nFly low first.\n')
+  const set = await logSet(f.log, { seq }, join(f.root, 'cwd'), signal)
+  assert.deepEqual(set?.files.map(file => [file.path, file.omitted]), [[doc.replaceAll('\\', '/'), undefined]])
+  assert.deepEqual((await text(set, doc.replaceAll('\\', '/'))).hunks[0]?.lines, [' # Plan', '-Fly high.', '+Fly low first.'])
 })
 
 test('a bounded scan pins the event, stops before unrelated history and honors cancellation', async t => {

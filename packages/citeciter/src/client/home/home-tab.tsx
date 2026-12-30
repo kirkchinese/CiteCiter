@@ -5,12 +5,21 @@ import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { TopicPanel, type TopicTabInjected } from '../topic/topic-tab.tsx'
+import type { TopicWords } from '../topic/locale.ts'
 import type { workspaceStore } from '../tabs.tsx'
+import type { Context } from '@deepseek-ai/cordis'
+import { TopicContext } from '../topic/follow-ups.tsx'
+import { registerReasoning as shadowReasoning, type TranslateReasoning } from '../topic/reasoning.ts'
 import HomePage from './home-page.tsx'
 
 export { TopicTab, TopicConversation } from '../topic/topic-tab.tsx'
-export { FollowUps } from '../topic/follow-ups.tsx'
+export { FollowUps, registerDock } from '../topic/follow-ups.tsx'
+/** Shadow DSH's reasoning translation inside Topics; see `../topic/reasoning.ts`. */
+export const registerReasoning = (slots: Context['slots'], translate: TranslateReasoning): void => { shadowReasoning(slots, translate, TopicContext) }
 export { TopicDialogBody } from './topic-dialog.tsx'
+export { dictionaries } from '../topic/locale.ts'
+export { optionActions } from '../topic/options.ts'
+export { citerCallWatch } from '../new-calls.ts'
 
 /** A request, from a row menu, to rename one Topic inline; `seq` repeats a request for the same Topic. */
 export interface RenameRequest {
@@ -33,9 +42,11 @@ export interface HomeTabInjected extends TopicTabInjected {
 
 export type HomeTabProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsRenderFactories & PropsRenderSlots<'citeciter.workspace.conversation'> & PropsStore<typeof workspaceStore>
   & InjectFace<HomeTabInjected> & PropsLocale<'citeciter'>
+/** What the chunk renders with: the slot's props, translated with the Topic dictionary as well. */
+export type HomeProps = Omit<HomeTabProps, 't'> & { t: TopicWords }
 
 /** Keep filters in the tab, not the list, so Back restores the previous search. */
-export function HomeTab(props: HomeTabProps) {
+export function HomeTab(props: HomeProps) {
   const topicId = props.useSelection(value => value)
   const { tab } = props.useTabInfo()
   const saved = props.useStore(state => state.tab === tab.id && typeof state.topic === 'string' ? state.topic : null)

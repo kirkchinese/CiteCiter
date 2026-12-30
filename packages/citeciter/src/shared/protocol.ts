@@ -5,7 +5,7 @@
 import { z } from 'zod'
 import { sessionIdSchema } from './ids.ts'
 import { codeOriginSchema } from './code.ts'
-import { documentEvidenceSchema } from './reader.ts'
+import { documentEvidenceSchema, documentPointerSchema } from './reader.ts'
 import { teacherEvidenceSchema } from './teacher.ts'
 
 export { PACKAGE, SERVICE, sessionIdSchema } from './ids.ts'
@@ -29,6 +29,8 @@ export const topicFacts = {
     seq: z.number().int().nonnegative().optional(),
   }).optional(),
   lecture: z.object({ scenes: z.number().int().nonnegative(), beats: z.number().int().nonnegative() }).optional(),
+  /** Made on Citer's page beside no conversation; `sourceId` only gave its folder, model and permission. */
+  standalone: z.literal(true).optional(),
 }
 
 /** One Topic as catalog rows and the Topic list show it. Times are epoch milliseconds. */
@@ -47,19 +49,20 @@ export const topicSummarySchema = z.object({
   /** The Topic's model is unavailable; the user must pick one before sending. */
   modelSelectionRequired: z.boolean().optional(),
   code: codeOriginSchema.optional(),
-  document: z.object({ documentId: z.string().min(1).max(200), title: titleSchema }).optional(),
+  /** The document last opened, asked about or marked; `revision` is absent for migrated Topics with a numbered edition. */
+  document: z.object({ documentId: z.string().min(1).max(200), title: titleSchema, revision: z.string().regex(/^[a-f0-9]{64}$/u).optional() }).optional(),
   ...topicFacts,
 })
 export type TopicSummary = z.infer<typeof topicSummarySchema>
 
-/** `topics` input: the catalog of one source Session. */
+/** `topics` input: the catalog of one source Session, or of all sources when `sourceId` is absent (the page's home). */
 export const topicsInputSchema = z.object({
-  sourceId: sessionIdSchema,
+  sourceId: sessionIdSchema.optional(),
   includeArchived: z.boolean(),
 })
 export type TopicsInput = z.infer<typeof topicsInputSchema>
 
-/** `topics` frames: one baseline per stream generation, then O(1) changes. */
+/** `topics` frames: one baseline per stream generation, then O(1) changes. A stream of all sources has no active Topic. */
 export const topicsFrameSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('baseline'), topics: z.array(topicSummarySchema), activeTopicId: sessionIdSchema.nullable() }),
   z.object({ type: z.literal('upsert'), topic: topicSummarySchema }),
@@ -68,13 +71,13 @@ export const topicsFrameSchema = z.discriminatedUnion('type', [
 ])
 export type TopicsFrame = z.infer<typeof topicsFrameSchema>
 
-/** Evidence quoted from the source conversation: the selected text and, when known, the message it came from. */
+/** Evidence quoted from the source conversation, or with `own` from the Topic itself: the selected text and, when known, the message it came from. */
 export const chatEvidenceSchema = z.object({
   kind: z.literal('chat'),
   text: z.string().min(1).max(20_000),
   messageId: z.string().min(1).max(200).optional(),
+  own: z.literal(true).optional(),
 })
-export type ChatEvidenceInput = z.infer<typeof chatEvidenceSchema>
 
 /** Evidence a draft quotes: chat text from the source, a document selection the reader validated, or a teacher marker. */
 export const evidenceInputSchema = z.discriminatedUnion('kind', [chatEvidenceSchema, documentEvidenceSchema, teacherEvidenceSchema])
@@ -86,6 +89,13 @@ export const prepareInputSchema = z.object({
   target: z.union([z.literal('active'), z.literal('new'), z.object({ topicId: sessionIdSchema })]),
   /** Only for a manual empty New Topic. The Host verifies the live model, permissions and source again. */
   blankCandidate: sessionIdSchema.optional(),
+  /** The Topic belongs to no conversation. DSH uses the unused session named as `sourceId` for his next conversation, whatever that is about. */
+  standalone: z.literal(true).optional(),
+  /**
+   * The document this Topic is about. `active` then means the Topic of the source that used the document last, and a new
+   * Topic is named after it (product rule 7).
+   */
+  document: documentPointerSchema.optional(),
   evidence: evidenceInputSchema.optional(),
   title: titleSchema.optional(),
 })

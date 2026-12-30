@@ -22,7 +22,7 @@ export function Outcome({ t, set, width, again }: OutcomeProps) {
   // Over a page with marks the card can be put away; it comes back with the next set.
   const [closed, setClosed] = useState<string>()
   const said = explain(t, set)
-  if (!said || closed === set.topicId) return null
+  if (!said || closed === set.id) return null
   return <div className={css.empty} data-compact={width === undefined} style={width === undefined ? undefined : { width }} role="status" data-citer-outcome="">
     {said.text.map(line => <p key={line}>{line}</p>)}
     {said.searched && said.searched.length > 0 && <details className={css.searched}>
@@ -31,7 +31,7 @@ export function Outcome({ t, set, width, again }: OutcomeProps) {
     </details>}
     <div className={css.panelActions}>
       <Button size="sm" variant="primary" onClick={again}>{t(said.next)}</Button>
-      <Button size="sm" onClick={() => setClosed(set.topicId)}>{t('close')}</Button>
+      <Button size="sm" onClick={() => setClosed(set.id)}>{t('close')}</Button>
     </div>
   </div>
 }

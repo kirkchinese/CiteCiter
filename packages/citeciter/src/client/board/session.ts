@@ -11,7 +11,8 @@ import type { CaptureJob, LectureFrame, OverviewPreview, ScreenState, Speaker, W
 import type { CodeMaterial, CodeFileBody } from '../../shared/code.ts'
 import type { CodeEditorProps } from '../code/contract.ts'
 import { failureText } from '../streams.ts'
-import type { BoardClient, LectureStream } from './board-client.ts'
+import type { BoardClient, LectureStream, MountedBoard } from './board-client.ts'
+import { alreadyPlaying, PLAYING } from './playing.ts'
 import type { PlayRequest } from './index.tsx'
 import { SpeechNarration, type VoiceStatus } from './speech.ts'
 
@@ -55,7 +56,7 @@ export function feedCall(call: WireFeedCall): FeedCall | undefined {
   }
   const scene = call.args['scene']
   if (scene !== undefined && 'issue' in parseScene(scene, 'scene', true)) return undefined
-  return { callId: call.callId, args: { ...call.args, beats: accepted } as FeedCall['args'], meta }
+  return { callId: call.callId, round: call.turn, args: { ...call.args, beats: accepted } as FeedCall['args'], meta }
 }
 
 /**
@@ -77,6 +78,7 @@ function liveBeat(beat: WireLiveBeat): LiveBeat | undefined {
   }
   return {
     callId: beat.callId,
+    round: beat.turn,
     ...(scene === undefined ? {} : { scene }),
     ...(beat.replaceFrom === undefined ? {} : { replaceFrom: beat.replaceFrom }),
     spec: spec.beat,
@@ -117,6 +119,8 @@ export class BoardSession {
   #sketchId = 0
   #sketch: { render(): void; draw(id: number, image: ImageBitmap, aspect: number): void } | undefined
   readonly #files = new Map<string, Promise<CodeFileBody>>()
+  /** This board as the window's other boards see it. */
+  readonly #presence: MountedBoard
 
   /**
    * @param client - board calls.
@@ -131,6 +135,8 @@ export class BoardSession {
       if (changed) this.player.narrationChanged()
     })
     this.player = new LecturePlayer({ narration: this.#speech, bufferMs: 10_000 })
+    const player = this.player, visible = () => this.#visible
+    this.#presence = { topicId, get playing() { return PLAYING.has(player.getSnapshot().state) }, get visible() { return visible() } }
   }
 
   // ---------------------------------------------------------------- view
@@ -156,6 +162,7 @@ export class BoardSession {
     if (this.#stream !== null || this.#lifetime.signal.aborted) return
     const stream = this.#client.lecture(this.#topicId)
     this.#stream = stream
+    this.#client.boards.add(this.#presence)
     void this.#pump(stream)
   }
 
@@ -185,11 +192,10 @@ export class BoardSession {
         let live = 0
         for (const wire of frame.live) {
           const beat = liveBeat(wire)
-          if (beat !== undefined) { this.player.live(beat, position === undefined); live += 1 }
+          if (beat !== undefined) { this.player.live(beat, true); live += 1 }
         }
         if (!frame.writing) this.player.streamEnded()
-        // A reconnect keeps playing; a closed board always restores paused, even during a live lecture.
-        if (position !== undefined) this.player.restore(position)
+        this.player.open(position, frame.writing)
         this.#loaded = true
         this.#set({ status: 'ready', failure: '', empty: this.#calls.length === 0 && legacy.length === 0 && live === 0, writing: frame.writing, held: null })
         this.#playPending()
@@ -202,7 +208,6 @@ export class BoardSession {
         if (call === undefined) return
         this.#calls.push(call)
         this.player.commit(call)
-        if (call.args.scene?.code && this.player.getSnapshot().state === 'idle' && this.#view.writing) this.player.play()
         this.#set({ empty: false, held: null, preview: undefined })
         this.#playPending()
         return
@@ -243,7 +248,7 @@ export class BoardSession {
 
   /**
    * Play one committed call from its first step; waits for the call when it has not arrived yet.
-   * @param request - an explicit transcript-card action; never repeat it on tab remount.
+   * @param request - a transcript-card action or a call new for this window; never repeat it on tab remount.
    */
   playCall(request: PlayRequest): void {
     if (this.#client.played.get(this.#topicId) === request.seq) return
@@ -254,6 +259,11 @@ export class BoardSession {
   #playPending(): void {
     const request = this.#pendingPlay
     if (request === null || !this.#loaded) return
+    if (alreadyPlaying(request, this.player.getSnapshot().state)) {
+      this.#pendingPlay = null
+      this.#client.played.set(this.#topicId, request.seq)
+      return
+    }
     const call = this.#calls.find(candidate => candidate.callId === request.callId)
     const first = call?.meta.beats[0]
     if (call === undefined || first === undefined) return
@@ -450,6 +460,7 @@ export class BoardSession {
   dispose(): void {
     const position = this.player.position()
     if (position !== undefined) this.#client.positions.set(this.#topicId, position)
+    this.#client.boards.delete(this.#presence)
     this.#lifetime.abort()
     void this.#stream?.dispose()
     this.#stream = null

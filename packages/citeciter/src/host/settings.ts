@@ -30,7 +30,7 @@ export interface Config {
   readonly root: string
   /** Model of new Topics as `<provider>/<model>`; empty follows the source composer's model (product rule 9). */
   readonly topicModel: Volatile<string>
-  /** Sandbox of new Topics: read-only (product rule 8), or the source's current mode. */
+  /** Permission of new Topics: the source's (product rule 8), or read-only. */
   readonly topicPermission: Volatile<'read-only' | 'inherit'>
   /** Ask menu presets; unset until the user edits them (the browser shows its localized defaults meanwhile). */
   readonly presets: Volatile<Preset[] | undefined>
@@ -46,7 +46,7 @@ export interface Config {
   readonly boardMotion: Volatile<'full' | 'reduced'>
   /** Seconds before playback continues past an unanswered check; zero waits indefinitely. */
   readonly boardCheckTimeout: Volatile<0 | 15 | 30 | 60>
-  /** Absolute path of the selected read-only notes folder. Empty means disconnected. */
+  /** Absolute path of the folder with the user's notes. Empty means disconnected. */
   readonly obsidianVault: Volatile<string>
   readonly notesEnabled: Volatile<boolean>
   readonly notesFolder: Volatile<string>
@@ -60,7 +60,6 @@ export interface Config {
   readonly questions: Volatile<'focus' | 'often' | 'few' | 'none'>
   readonly lectureLength: Volatile<'normal' | 'short' | 'long'>
   readonly profileUpdates: Volatile<boolean>
-  readonly profileMemory: Volatile<boolean>
   readonly askTarget: Volatile<'recent' | 'new'>
   readonly boardPlacement: Volatile<'auto' | 'float'>
   readonly codeView: Volatile<'board' | 'editor'>
@@ -81,8 +80,8 @@ export const Config = z.object({
   root: z.string().default(dshHomePath('citeciter', 'v1'))
     .description('Citer data root; Topic logs live in its topics folder.'),
   topicModel: z.string().default('').volatile().description('Model of new Topics as provider/model; empty follows the source.'),
-  topicPermission: z.union(['read-only', 'inherit'] as const).default('read-only').volatile()
-    .description('Sandbox of new Topics.'),
+  topicPermission: z.union(['read-only', 'inherit'] as const).default('inherit').volatile()
+    .description('Permission of new Topics: inherit takes it from the source conversation.'),
   presets: z.array(preset).volatile().description('Ask menu presets.'),
   boardAutoOpen: z.boolean().default(true).volatile().description('Open the board when a lecture starts.'),
   boardCaptions: z.boolean().default(true).volatile().description('Show narration captions.'),
@@ -90,7 +89,7 @@ export const Config = z.object({
   boardSpeed: z.number().min(0.5).max(2).step(0.25).default(1).volatile().description('Board playback speed.'),
   boardMotion: z.union(['full', 'reduced'] as const).default('full').volatile().description('Board motion.'),
   boardCheckTimeout: z.union([0, 15, 30, 60] as const).default(30).volatile().description('Seconds before continuing past an unanswered question; 0 waits.'),
-  obsidianVault: z.string().max(1024).pattern(/^[^\r\n\u0000]*$/u).default('').volatile().description('Read-only Obsidian vault; empty disconnects it.'),
+  obsidianVault: z.string().max(1024).pattern(/^[^\r\n\u0000]*$/u).default('').volatile().description('Obsidian vault with your notes; empty disconnects it.'),
   notesEnabled: z.boolean().default(false).volatile().description('Allow saving notes to Obsidian on click.'),
   notesFolder: z.string().min(1).max(200).default('Citer').volatile().description('Relative notes folder in the Obsidian vault.'),
   teacherMarkers: z.boolean().default(false).volatile().description('Mark reviewable evidence in source conversations.'),
@@ -99,7 +98,6 @@ export const Config = z.object({
   questions: z.union(['focus', 'often', 'few', 'none'] as const).default('focus').volatile().description('How often to ask the learner questions.'),
   lectureLength: z.union(['normal', 'short', 'long'] as const).default('normal').volatile().description('Preferred lecture length.'),
   profileUpdates: z.boolean().default(true).volatile().description('Allow model updates to learning notes in user-started Topic turns.'),
-  profileMemory: z.boolean().default(false).volatile().description('Also send matching user and feedback notes from the main agent to the Topic model.'),
   askTarget: z.union(['recent', 'new'] as const).default('recent').volatile().description('Ask in the recent Topic or always start a new one.'),
   boardPlacement: z.union(['auto', 'float'] as const).default('auto').volatile().description('Where to open a board.'),
   codeView: z.union(['board', 'editor'] as const).default('board').volatile().description('Initial view of code lectures.'),
@@ -107,7 +105,7 @@ export const Config = z.object({
     selection: z.boolean().default(true), reply: z.boolean().default(true), header: z.boolean().default(true),
     panel: z.boolean().default(true), file: z.boolean().default(true), changes: z.boolean().default(true),
   }).default({ selection: true, reply: true, header: true, panel: true, file: true, changes: true }).volatile().description('Visible Citer entry points.'),
-  residencyGraceMs: z.natural().default(0).volatile()
+  residencyGraceMs: z.natural().default(60_000).volatile()
     .description('Milliseconds a Topic stays resident after its last tab closed.'),
 })
 

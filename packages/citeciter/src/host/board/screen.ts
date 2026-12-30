@@ -22,14 +22,14 @@ const HTML = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewp
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; worker-src blob:; connect-src 'self'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
 
 /** The model's rejected suffix and unrelated top-level arguments are not part of the visible lecture. */
-function accepted({ callId, args, meta }: WireFeedCall): WireFeedCall {
+function accepted({ callId, turn, args, meta }: WireFeedCall): WireFeedCall {
   const beats = Array.isArray(args['beats']) ? args['beats'].slice(0, Number(meta['accepted'])).map(raw => {
     const parsed = parseBeat(raw, 'beat', true)
     if ('issue' in parsed) throw new Error('Invalid committed beat')
     return parsed.beat
   }) : []
   const pins = (meta['beats'] as ResolvedBeat[]).map(({ warnings: _warnings, ...pin }) => pin)
-  return { callId, args: { scene: args['scene'], replaceFrom: meta['replaceFrom'], beats }, meta: { ...meta, beats: pins } }
+  return { callId, turn, args: { scene: args['scene'], replaceFrom: meta['replaceFrom'], beats }, meta: { ...meta, beats: pins } }
 }
 
 /** v4 batches were open records. Export the coordinates, styles and supported content, never a raw record. */

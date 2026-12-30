@@ -1,10 +1,10 @@
 /** Use DSH's shared popup. Its MenuAction has an icon seat, but no checkbox or radio field. */
 import type { MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { readSettings } from '../settings/values.ts'
+import type { TopicWords } from './locale.ts'
 
-export function optionActions(form: ConfigForm<unknown>, t: TranslateNS<'citeciter'>): MenuAction[] {
+export function optionActions(form: ConfigForm<unknown>, t: TopicWords): MenuAction[] {
   const { value, status, writable } = form.getSnapshot()
   const { followUps, workspaceChanges, questions } = readSettings(value)
   const disabled = status !== 'ready' || !writable

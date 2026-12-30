@@ -3,10 +3,14 @@
  * blockquote lines, DSH `message-quotes` rule), locating rendered-text quotes in raw Markdown, the bounded newest-first
  * search over the source log, and the evidence notice the Topic model receives after the user message.
  */
-import { createHash, randomUUID } from 'node:crypto'
-import type { ContextFormed, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
+import { createHash } from 'node:crypto'
+import { setImmediate } from 'node:timers/promises'
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { ContextFormed, UserMessage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { EvidenceClaim, EvidenceRecord } from './feature.ts'
+import { notice } from './notices.ts'
 
 /** Source kind of the evidence notice Citer adds after a user message with quotes. */
 export const EVIDENCE_SOURCE = 'citeciter-evidence'
@@ -14,7 +18,7 @@ export const EVIDENCE_SOURCE = 'citeciter-evidence'
 /** One evidence record as logged, with the index of the quote it locates. */
 export type LoggedEvidence = EvidenceRecord & { readonly quote: number }
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'citeciter-evidence': {
       kind: 'citeciter-evidence'
@@ -96,6 +100,27 @@ export function project(raw: string): Projection {
   return { text: text.join(''), map }
 }
 
+/** Chinese and Japanese characters with their punctuation; Korean puts spaces between words. */
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303F\uFF00-\uFFEF]/u
+
+/**
+ * The projection two texts are compared by: a space beside a CJK character is dropped. It carries no meaning there, a
+ * line break of a wrapped paragraph is one, and people and models put a space between Chinese and Latin or do not.
+ */
+function comparable(raw: string): Projection {
+  const { text, map } = project(raw)
+  if (!text.includes(' ') || !CJK.test(text)) return { text, map }
+  const chars: string[] = []
+  const kept: number[] = []
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index] as string
+    if (char === ' ' && (CJK.test(text[index - 1] ?? '') || CJK.test(text[index + 1] ?? ''))) continue
+    chars.push(char)
+    kept.push(map[index] as number)
+  }
+  return { text: chars.join(''), map: kept }
+}
+
 /** A located quote: offsets into the raw text, end exclusive. */
 export interface TextSpan {
   readonly start: number
@@ -105,18 +130,20 @@ export interface TextSpan {
 /**
  * Locate a quote copied from rendered text inside raw Markdown.
  * @param raw - the raw message text.
- * @param quote - the quote as the user sent it.
+ * @param quote - the quote as the user or the model sent it.
  * @returns the first raw span whose projection equals the quote's, or `undefined`.
  */
 export function locate(raw: string, quote: string): TextSpan | undefined {
-  const needle = project(quote).text
-  if (needle.length === 0) return undefined
-  const haystack = project(raw)
-  const at = haystack.text.indexOf(needle)
-  if (at < 0) return undefined
-  const start = haystack.map[at] as number
-  const end = (haystack.map[at + needle.length - 1] as number) + 1
-  return { start, end }
+  const haystack = comparable(raw)
+  // The second form: a long address or JSON line is wrapped for the model inside a word, where the source has no space.
+  for (const text of quote.includes('\n') ? [quote, quote.replaceAll('\n', '')] : [quote]) {
+    const needle = comparable(text).text
+    if (needle.length === 0) return undefined
+    const at = haystack.text.indexOf(needle)
+    if (at < 0) continue
+    return { start: haystack.map[at] as number, end: (haystack.map[at + needle.length - 1] as number) + 1 }
+  }
+  return undefined
 }
 
 /**
@@ -176,11 +203,11 @@ export interface SearchBounds {
   readonly maxEvents: number
 }
 
-/** Default bounds: at most 4096 events, read 128 at a time. */
-export const SEARCH_BOUNDS: SearchBounds = { page: 128, maxEvents: 4096 }
+/** Default bounds. A long working conversation has more than ten thousand events, and he quotes its beginning too. */
+export const SEARCH_BOUNDS: SearchBounds = { page: 256, maxEvents: 65_536 }
 
 /**
- * Walk a source log newest first in bounded pages.
+ * Walk a source log newest first in bounded pages, giving the host a turn between them: a live log answers from memory.
  * @param log - the source log.
  * @param signal - cancellation.
  * @param bounds - page size and event cap.
@@ -189,6 +216,7 @@ export const SEARCH_BOUNDS: SearchBounds = { page: 128, maxEvents: 4096 }
 export async function* newestFirst(log: SourceLog, signal: AbortSignal, bounds: SearchBounds = SEARCH_BOUNDS): AsyncGenerator<SessionEvent> {
   const floor = Math.max(0, log.length - bounds.maxEvents)
   for (let to = log.length; to > floor; to -= bounds.page) {
+    if (to < log.length) await setImmediate()
     signal.throwIfAborted()
     const events = await log.read(Math.max(floor, to - bounds.page), to)
     for (let index = events.length - 1; index >= 0; index--) yield events[index] as SessionEvent
@@ -204,6 +232,8 @@ export interface ChatEvidence extends EvidenceRecord {
   readonly role: 'user' | 'assistant'
   readonly start: number
   readonly end: number
+  /** Characters of the whole message; absent in notices of earlier versions. */
+  readonly length?: number
   readonly hash: string
 }
 
@@ -232,6 +262,7 @@ export async function resolveChatEvidence(
     if (span === undefined) continue
     const found: ChatEvidence = {
       kind: 'chat', seq: message.seq, messageId: message.messageId, role: message.role, start: span.start, end: span.end,
+      length: message.text.length,
       hash: spanHash(message.text.slice(span.start, span.end)),
     }
     if (messageId === undefined || message.messageId === messageId) return found
@@ -241,12 +272,43 @@ export async function resolveChatEvidence(
 }
 
 /**
+ * A quote of the Topic itself: the user asks about something said here. Only the kind is known when the browser knew the
+ * origin and the text was not found in the log (a formula or table written another way).
+ */
+export interface TopicEvidence extends EvidenceRecord {
+  readonly kind: 'topic'
+  readonly role?: 'user' | 'assistant'
+}
+
+/**
+ * Locate a quote in the Topic's own conversation, newest first. The excerpts inside the user's messages do not count,
+ * since they hold the text of every earlier quote.
+ * @param log - the Topic's log.
+ * @param quote - quoted text as sent.
+ * @param signal - cancellation of the step.
+ * @param bounds - search bounds.
+ * @returns the message, or `undefined` when nobody said it here.
+ */
+export async function resolveTopicEvidence(log: SourceLog, quote: string, signal: AbortSignal, bounds: SearchBounds = SEARCH_BOUNDS): Promise<TopicEvidence | undefined> {
+  for await (const event of newestFirst(log, signal, bounds)) {
+    const message = sourceMessageOf(event)
+    if (message === undefined) continue
+    const text = message.role === 'user' ? message.text.replace(/^[ \t]*>.*$/gmu, '') : message.text
+    if (locate(text, quote) !== undefined) return { kind: 'topic', role: message.role, seq: message.seq, messageId: message.messageId }
+  }
+  return undefined
+}
+
+/**
  * Model-facing line of a chat location.
  * @param evidence - the location.
  * @returns one line.
  */
-export function chatLocation(evidence: ChatEvidence): string {
-  return `source conversation, ${evidence.role} message at seq ${evidence.seq}, characters ${evidence.start}-${evidence.end} (sha256 ${evidence.hash})`
+export function chatLocation(evidence: ChatEvidence | TopicEvidence): string {
+  if (evidence.kind === 'topic') return evidence.role === 'assistant' ? 'your own earlier answer in this Topic'
+    : evidence.role === 'user' ? 'an earlier message of the user in this Topic' : 'something said earlier in this Topic'
+  const whole = evidence.length === undefined ? '' : ` of ${evidence.length}`
+  return `source conversation, ${evidence.role} message at seq ${evidence.seq}, characters ${evidence.start}-${evidence.end}${whole} (sha256 ${evidence.hash})`
 }
 
 /**
@@ -254,13 +316,16 @@ export function chatLocation(evidence: ChatEvidence): string {
  * @param messageId - the user message the notice follows.
  * @param quotes - the message's quotes.
  * @param claims - located quotes.
+ * @param pictures - framed regions by quote index, as DSH stored them.
  * @returns the notice message, committed as a non-user `user/message` and reconstructable from the log.
  */
-export function evidenceNotice(messageId: string, quotes: readonly string[], claims: readonly EvidenceClaim[]): UserMessage {
+export function evidenceNotice(messageId: string, quotes: readonly string[], claims: readonly EvidenceClaim[], pictures: ReadonlyMap<number, ImageAttachmentRef> = new Map()): UserMessage {
   const byQuote = new Map(claims.map(claim => [claim.quote, claim]))
+  const shown = [...pictures.keys()].sort((a, b) => a - b)
   const lines = quotes.map((_quote, index) => {
     const claim = byQuote.get(index)
-    return `- Quote ${index + 1}: ${claim === undefined ? 'not located in the source conversation; treat it as unverified' : claim.location}`
+    const picture = pictures.has(index) ? ` Picture ${shown.indexOf(index) + 1} below is this region.` : ''
+    return `- Quote ${index + 1}: ${claim === undefined ? 'not located in the source conversation or in this Topic; treat it as unverified' : claim.location}${picture}`
   })
   const located = claims.length
   const text = [
@@ -268,18 +333,13 @@ export function evidenceNotice(messageId: string, quotes: readonly string[], cla
     ...lines,
     claims.some(claim => claim.record.kind === 'chat') ? 'Use read_source_session with aroundSeq to read the surrounding conversation.' : '',
   ].filter(line => line !== '').join('\n')
-  return {
-    id: randomUUID() as MessageId,
-    role: 'user',
-    content: [{ type: 'text', text }],
-    source: {
-      kind: EVIDENCE_SOURCE,
-      form: 'notice',
-      summary: `${located} of ${quotes.length} quote${quotes.length === 1 ? '' : 's'} located`,
-      messageId,
-      records: claims.map(claim => ({ ...claim.record, quote: claim.quote })),
-    },
-  }
+  return notice({
+    kind: EVIDENCE_SOURCE,
+    form: 'notice',
+    summary: `${located} of ${quotes.length} quote${quotes.length === 1 ? '' : 's'} located`,
+    messageId,
+    records: claims.map(claim => ({ ...claim.record, quote: claim.quote })),
+  }, text, shown.map(index => pictures.get(index)!))
 }
 
 /**

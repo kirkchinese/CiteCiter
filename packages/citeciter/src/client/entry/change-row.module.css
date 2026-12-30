@@ -59,6 +59,10 @@
 .counts span:first-child { color: var(--dsw-alias-state-success-primary); }
 .counts span:last-child { color: var(--dsw-alias-state-error-primary); }
 .detail { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.folder { margin: 10px 14px -4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.over { margin-inline: 14px; color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 18px; }
+.lines { white-space: nowrap; }
+.lines[data-over] { color: var(--dsw-alias-state-error-primary); }
 .picker { display: grid; gap: 10px; padding-bottom: 12px; }
 .detail, .footer { margin-inline: 14px; min-width: 0; }
 .footer { flex-wrap: wrap; gap: 8px; justify-content: space-between; font-size: 12px; }

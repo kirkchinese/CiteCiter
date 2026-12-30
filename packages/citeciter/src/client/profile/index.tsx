@@ -14,9 +14,6 @@ export interface ProfileClient {
   Editor: ComponentType<Omit<Props, 't'>>
   updates: ObservableSnapshot<boolean>
   setUpdates(enabled: boolean): Promise<boolean>
-  memory: ObservableSnapshot<boolean>
-  memoryAvailable(): Promise<boolean>
-  setMemory(enabled: boolean): Promise<boolean>
   tidy(title: string, prompt: string): Promise<boolean>
   state: ObservableSnapshot<State>
   open(): void
@@ -27,6 +24,8 @@ export interface ProfileClient {
   save(file: ProfileSave): Promise<ProfileBody>
   vaults(): Promise<{ choices: string[]; folder: string }>
   connect(folder: string): Promise<boolean>
+  /** Say that a choice was taken. */
+  notify(text: string): void
 }
 export interface ProfileProps { profile: ProfileClient; t: TranslateNS<'citeciter'>; teaching?: ReactNode; notes?: ReactNode }
 
@@ -42,7 +41,6 @@ export function createProfile(ctx: Context, config: SyncedFields, draft?: CiterC
   let folder = () => ''
   let connect = (_path: string) => Promise.resolve(false)
   let setUpdates = (_enabled: boolean) => Promise.resolve(false)
-  let setMemory = (_enabled: boolean) => Promise.resolve(false)
   ctx.inject(['configForms'], scope => {
     const form = scope.configForms.get<{ obsidianVault?: unknown }>('citeciter')
     folder = () => {
@@ -51,7 +49,6 @@ export function createProfile(ctx: Context, config: SyncedFields, draft?: CiterC
     }
     connect = path => form.set('obsidianVault', path)
     setUpdates = enabled => scope.configForms.get<unknown>('citeciter').set('profileUpdates', enabled)
-    setMemory = enabled => scope.configForms.get<unknown>('citeciter').set('profileMemory', enabled)
   })
   const read = async (name: string) => {
     const result = await ctx.remote.citeciter.profileRead({ name })
@@ -74,23 +71,13 @@ export function createProfile(ctx: Context, config: SyncedFields, draft?: CiterC
       subscribe: listener => config.profileUpdates?.subscribe(listener) ?? (() => {}),
     },
     setUpdates: enabled => setUpdates(enabled),
-    memory: {
-      getSnapshot: () => config.profileMemory?.get() === true,
-      subscribe: listener => config.profileMemory?.subscribe(listener) ?? (() => {}),
-    },
-    setMemory: enabled => setMemory(enabled),
-    async memoryAvailable() {
-      const sourceId = ctx.sidebarRight.mounted.getSnapshot()
-      if (!sourceId) return false
-      const result = await ctx.remote.citeciter.profileMemory({ sourceId })
-      if (!result.ok) throw new Error(result.error.message)
-      return result.value.available
-    },
+    notify: text => { ctx.contextMenus.notify(text, true) },
     async tidy(title, prompt) {
-      const sourceId = ctx.sidebarRight.mounted.getSnapshot()
+      // `mounted` is absent while a full page is shown.
+      const sourceId = ctx.sidebarRight.mounted?.getSnapshot()
       if (!sourceId || !draft) return false
       const result = await ctx.remote.citeciter.prepare({ sourceId, target: 'new', title })
-      if (!result.ok || ctx.sidebarRight.mounted.getSnapshot() !== sourceId) return false
+      if (!result.ok || ctx.sidebarRight.mounted?.getSnapshot() !== sourceId) return false
       return (await draft({ sourceId, topicId: result.value.topicId, quote: '', prompt })).ok
     },
     open() { state.set({ ...state.getSnapshot(), editing: true }); void load() },

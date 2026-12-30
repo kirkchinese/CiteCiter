@@ -18,11 +18,20 @@ export interface LectureStream extends AsyncIterable<LectureItem> {
   dispose(): Promise<void>
 }
 
+/** A board mounted in this window; DSH keeps the board of a hidden tab mounted, so it may be out of sight. */
+export interface MountedBoard {
+  readonly topicId: string
+  readonly playing: boolean
+  readonly visible: boolean
+}
+
 /** Board calls of one Topic. */
 export interface BoardClient {
   /** Per-window resume positions. No narration, content or audio is retained. */
   readonly positions: Map<string, LecturePosition>
   readonly played: Map<string, number>
+  /** The boards mounted in this window; each adds itself while it lives. */
+  readonly boards: Set<MountedBoard>
   /** Follow a Topic's lecture; reconnects after a carrier loss or a Host restart. */
   lecture(topicId: string): LectureStream
   file(topicId: string, key: string, signal: AbortSignal): Promise<CodeFileBody>
@@ -74,6 +83,7 @@ export function boardClient(ctx: Context): BoardClient {
       return result.value
     },
     played: new Map(),
+    boards: new Set(),
     voice: on => writeVoice?.(on) ?? Promise.resolve(false),
     speed: rate => writeSpeed?.(rate) ?? Promise.resolve(false),
     async claimVoice(topicId) {

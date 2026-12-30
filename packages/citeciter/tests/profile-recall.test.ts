@@ -75,11 +75,14 @@ test('clip both ends, normalize mixed scripts and inflections, reject common wor
   assert.deepEqual(bm.rank('sun'), ['bar'])
 })
 
-test('recall respects byte, subject and point limits, including multibyte lines', () => {
+test('recall respects character, subject and point limits, and names a subject it left out', () => {
   const index = new RecallIndex()
   for (let i = 0; i < 12; i++) index.replace(`file${i}`, '概率', `- [12345678] knows: 概率${'学'.repeat(230)}\n`)
   const hit = index.select('概率')!
-  assert.ok(Buffer.byteLength(hit.text) <= 2048 && hit.points.length === 2)
+  // Counted in characters: three Chinese lines of 250 characters fit, where 2048 bytes held two.
+  const [notes, more] = hit.text.split('\nMore points match: ')
+  assert.ok(notes!.length <= 2048 && hit.points.length === 3)
+  assert.equal(more, 'citer_profile({"action":"read","subject":"概率"}).')
   for (let i = 0; i < 12; i++) index.replace(`file${i}`, '概率', `- [12345678] knows: 概率\n`)
   assert.equal(index.select('概率')!.points.length, 3)
   assert.equal(indexOf(80).select('React 梯度下降 操作系统')!.points.length, 8)

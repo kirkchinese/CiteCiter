@@ -1,7 +1,8 @@
 /**
  * Residency of Topic agents. A Topic is resident while a lease holds it (an open tab's `attach` stream) or a turn
- * runs; otherwise it is disposed (after an optional grace period, 0 by default) and lives only in Citer's root until
- * the next lease restores it. A deleted Topic is evicted: its holders are told and its agent is disposed at once.
+ * runs; otherwise it is disposed after a grace period (a minute by default, so a short connection drop does not unload
+ * it) and lives only in Citer's root until the next lease restores it. A deleted Topic is evicted: its holders are told
+ * and its agent is disposed at once.
  * The module is free of DSH imports: the Host supplies agent start/stop through {@link ResidencyDriver}.
  */
 

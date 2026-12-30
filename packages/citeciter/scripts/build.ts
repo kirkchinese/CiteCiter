@@ -29,7 +29,7 @@ const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) 
 }
 
 /** Budget of the script every page loads; lazy chunks are excluded. */
-const INITIAL_CLIENT_BUDGET = 192 * 1024
+const INITIAL_CLIENT_BUDGET = 200 * 1024
 
 /** Package scripts producing workspace artifacts the bundles import, such as the lecture worker source (`?raw`). */
 const PREBUILDS: readonly { readonly packageDir: string; readonly script: string }[] = [

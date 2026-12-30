@@ -29,6 +29,12 @@
   border-radius: var(--dsw-radius-sm);
 }
 
+/* In the host's preview toolbar: the file path gives way first, never the words of the button. */
+.read {
+  flex: none;
+  white-space: nowrap;
+}
+
 .userAnchor {
   position: absolute;
   width: 28px;

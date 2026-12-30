@@ -1,22 +1,22 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdirSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 import { test, type TestContext } from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
-import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { WorkspaceChanges, WorkspaceFileDiff } from '@deepseek-ai/dsh-workspace-changes'
 import { TOKEN_CLASSES } from '@citeciter/lecture-engine'
 import { BoardHost } from '../src/host/board/feature.ts'
-import { TopicStore } from '../src/host/catalog.ts'
-import { protectCodeReads } from '../src/host/code/guard.ts'
+import { TopicStore, type TopicRecord } from '../src/host/catalog.ts'
 import { createHighlight } from '../src/host/code/highlight.ts'
 import { changesForPicker, freeze, generated, turnSet, type Row, type TextDiff } from '../src/host/code/material.ts'
 import { codeNotice, conversation, installCodeNotice } from '../src/host/code/notice.ts'
 import { FrozenCode, reasonSentence } from '../src/host/code/source.ts'
 import { MaterialStore } from '../src/host/code/store.ts'
-import { TOPIC_FEATURES, type TopicFeature } from '../src/host/feature.ts'
-import { PaperRun } from '../src/host/paper/run.ts'
+import type { TopicFeature } from '../src/host/feature.ts'
 import { PaperSets } from '../src/host/paper/sets.ts'
 import type { Config } from '../src/host/settings.ts'
 import { TopicRuntime } from '../src/host/topics.ts'
@@ -76,12 +76,14 @@ test('pin the requested comparison; filter both sides, preserve tabs, word marks
   assert.deepEqual(await changesForPicker(undefined, signal), { state: 'gone' })
   const picker = await changesForPicker(set, signal)
   assert.equal(picker.state, 'ready')
-  assert.deepEqual(picker.files.map(file => file.omitted), [undefined, 'protected', 'binary', 'generated', 'protected', 'protected', undefined, undefined, undefined, 'generated', 'protected'])
-  assert(!calls.includes(1) && !calls.includes(2) && !calls.includes(10))
+  assert.deepEqual(picker.files.map(file => file.omitted), [undefined, 'private', 'binary', 'generated', 'secret', 'secret', undefined, undefined, undefined, 'generated', undefined])
+  assert.deepEqual(picker.files.map(file => file.line), [undefined, undefined, undefined, undefined, 1, 1, undefined, undefined, undefined, undefined, undefined])
+  assert.equal(picker.files[10]?.path, resolve(root, '../outside.ts').replaceAll('\\', '/'))
+  assert(!calls.includes(1) && !calls.includes(2))
   assert(generated('file.ts', 2001) && !generated('file.ts', 2000))
   const frozen = await freeze(set, undefined, signal)
   assert.deepEqual(frozen.material.files.filter(file => file.body !== 'none').map(file => [file.path, file.body]),
-    [['queue.ts', 'full'], ['surround.ts', 'hunks'], ['stale.ts', 'hunks'], ['dead.ts', 'full']])
+    [['queue.ts', 'full'], ['surround.ts', 'hunks'], ['stale.ts', 'hunks'], ['dead.ts', 'full'], [picker.files[10]!.path, 'hunks']])
   assert.equal(frozen.material.files[8]?.status, 'deleted')
   const rows = frozen.bodies.get('f1')!.rows
   assert.deepEqual(rows.map(row => row.text), ['\treturn jobs.pop()', '\treturn jobs.shift()', '// later'])
@@ -96,11 +98,21 @@ test('pin the requested comparison; filter both sides, preserve tabs, word marks
   assert(!notice.includes(secret) && !notice.includes('// later'))
 })
 
+test('a long request in the change-set note keeps 4000 Chinese characters and names the call for the whole message', async () => {
+  const request = '请把队列改成先进先出，'.repeat(600)
+  const long = events.map(event => event.type === 'user/message' ? { ...event, data: { ...event.data, content: [{ type: 'text', text: request }] } } : event) as SessionEvent[]
+  const [line] = await conversation({ length: long.length, async read(from: number, to: number) { return long.slice(from, to) } }, { kind: 'turn', seq: 3, turn: 1 } as never, signal)
+  assert.ok(line!.startsWith(`Request (seq 1): ${request.slice(0, 3000)}`))
+  assert.ok(line!.length <= 4000 + 'Request (seq 1): '.length)
+  assert.match(line!, / … \[cut; the whole message: read_source_session\(\{"fromSeq":1,"throughSeq":1\}\)\]$/u)
+})
+
 test('cap changed rows, whole files, code file count and notice bytes without cutting through a hunk', async t => {
   const { root, put } = await fixture(t)
   await put('many.ts', '\treturn jobs.shift()\n' + 'blank\n'.repeat(5000))
   const huge = change('huge.ts', Array.from({ length: 1501 }, () => '+line'))
-  const long = change('long.ts', Array.from({ length: 40 }, () => '+' + '中'.repeat(1000)))
+  // Counted in characters: 40 lines of 3000 Chinese characters overflow the note, 40 of 1000 would fit now.
+  const long = change('long.ts', Array.from({ length: 40 }, () => '+' + '中'.repeat(3000)))
   const set = live(root, [huge, long, change('many.ts'), ...Array.from({ length: 40 }, (_, i) => change(`${i}.ts`))]).set
   const frozen = await freeze(set, undefined, signal)
   assert.equal(frozen.bodies.size, 40)
@@ -108,10 +120,29 @@ test('cap changed rows, whole files, code file count and notice bytes without cu
   assert.equal(frozen.material.files[2]?.body, 'hunks')
   assert.equal(frozen.material.files.at(-1)?.omitted, 'limit')
   const notice = codeNotice(frozen, [])
-  assert(Buffer.byteLength(notice) <= 96 * 1024)
+  assert(notice.length <= 96 * 1024)
   assert(!notice.includes('中'))
-  assert.match(notice, /1 hunks omitted/u)
+  assert.match(notice, /1 hunks do not fit into this note: long\.ts: h\d+ 1-40\. Read the lines you need with read .*never guess one\.$/u)
   await assert.rejects(freeze(set, undefined, AbortSignal.abort()), { name: 'AbortError' })
+})
+
+test('hunks that do not fit are named by file, removals as such, and a change of hundreds of files keeps its rules', () => {
+  const file = (key: string, path: string, hunks: { id: string; old: [number, number]; new: [number, number] }[], omitted?: string) =>
+    ({ key, path, status: 'modified', added: 1, deleted: 1, lang: 'typescript', body: 'hunks', hunks, ...omitted && { omitted } })
+  const rows = Array.from({ length: 200 }, (_v, n) => [
+    { kind: 'add', new: n * 20 + 1, text: '改'.repeat(900) }, { kind: 'remove', old: n * 20 + 11, text: '删'.repeat(900) }]).flat()
+  const hunks = Array.from({ length: 200 }, (_v, n) => [
+    { id: `h${n * 2 + 1}`, old: [n * 20 + 1, 0], new: [n * 20 + 1, 1] }, { id: `h${n * 2 + 2}`, old: [n * 20 + 11, 1], new: [n * 20 + 11, 0] }]).flat() as never
+  const names = Array.from({ length: 700 }, (_v, n) => file(`x${n}`, `src/${'很深的目录/'.repeat(12)}文件${n}.ts`, [], 'unselected'))
+  const material = { origin: { kind: 'uncommitted' }, total: 701, added: 1, deleted: 1, files: [file('f', 'src/大文件.ts', hunks), ...names] }
+  const notice = codeNotice({ material, bodies: new Map([['f', { rows }]]) } as never, [])
+  assert(notice.length <= 96 * 1024)
+  assert.match(notice, /The user left the unselected files out: .*\nFiles: src\/大文件\.ts modified/u)
+  assert.match(notice, / · and \d+ more, too many to name here\n/u)
+  const [, count, list, more] = /(\d+) hunks do not fit into this note: src\/大文件\.ts: (.*); and (\d+) more\. Read/u.exec(notice)!
+  assert.match(list!, /^h\d+ (?:\d+-\d+|\(deleted lines \d+-\d+\)), h\d+ /u)
+  assert.equal(list!.split(', h').length + Number(more), Number(count))
+  assert.match(list!, /\(deleted lines \d+-\d+\)/u)
 })
 
 test('the frozen resolver checks real reason quotes, caller names and safe paths; reads only published keys', async t => {
@@ -149,6 +180,118 @@ test('the frozen resolver checks real reason quotes, caller names and safe paths
   await assert.rejects(store.body(code.material, '../manifest'), /Unknown code file/u)
 })
 
+test('files the assistant changed in another folder are explained there: picker, material, notice, read guard and effects', async t => {
+  // A conversation that works in one folder while the assistant edits a sibling project, as on his Ubuntu machine.
+  const tmp = await mkdtemp(join(tmpdir(), 'citer-two-folders-'))
+  t.after(() => rm(tmp, { recursive: true, force: true, maxRetries: 3 }))
+  const cwd = join(tmp, 'Drone_3D-01'), other = join(tmp, 'Fly2Twin-VLN'), elsewhere = join(tmp, 'unrelated')
+  for (const dir of [cwd, join(other, 'proposals'), join(other, 'survey', 'scripts'), elsewhere]) await mkdir(dir, { recursive: true })
+  const slash = (path: string) => path.replaceAll('\\', '/')
+  const files = {
+    readme: [join(other, 'README.md'), '# Fly2Twin\n\nTokens: 视觉 token 数量控制在 256 以内\n'],
+    proposal: [join(other, 'proposals', 'plan.md'), '## Plan\n\nFly low first.\n'],
+    script: [join(other, 'survey', 'scripts', 'fetch.py'), 'def fetch(url):\n    return url\n'],
+  } as const
+  for (const [path, text] of Object.values(files)) await writeFile(path, text)
+  await writeFile(join(other, 'survey', 'scripts', 'caller.py'), 'from fetch import fetch\nfetch("x")\n')
+  await writeFile(join(elsewhere, 'secret.md'), 'not part of the lecture')
+  const text = (path: string, lines: string[]): TextDiff => ({ ...change(path, lines), display: path })
+  const diffs = [
+    text(files.readme[0], ['-# Fly', '+# Fly2Twin', ' ', '+Tokens: 视觉 token 数量控制在 256 以内']),
+    text(files.proposal[0], ['-## Draft', '+## Plan', ' ', '+Fly low first.']),
+    text(files.script[0], ['-def fetch(u):', '+def fetch(url):', '-    return u', '+    return url']),
+  ]
+  const { set } = live(cwd, diffs)
+  const picker = await changesForPicker(set, signal)
+  assert(picker.state === 'ready')
+  assert.deepEqual(picker.files.map(file => file.omitted), [undefined, undefined, undefined], 'nothing is "protected" for lying elsewhere')
+  assert.deepEqual(picker.files.map(file => file.path), Object.values(files).map(([path]) => slash(path)))
+  const frozen = await freeze(set, undefined, signal)
+  assert.equal(frozen.bodies.size, 3)
+  assert.deepEqual(frozen.material.folders, [cwd, other])
+  const notice = codeNotice(frozen, [])
+  assert.match(notice, /Paths outside the working folder .* are absolute/u)
+  assert.match(notice, /Some files are documents/u)
+  assert(notice.includes(`h3 ${slash(files.script[0])} python`))
+
+  const store = new MaterialStore(join(tmp, 'topic'))
+  await store.create(frozen, notice, signal)
+  const code = new FrozenCode(store, await store.load(), cwd, async () => ({ log, release() {} }))
+  t.after(() => code.close())
+  assert.deepEqual(code.match('survey/scripts/fetch.py'), { hunk: 'h3' }, 'a path below the other folder names the changed file')
+  const caller = `${slash(join(other, 'survey', 'scripts', 'caller.py'))}:2`
+  const header = await code.prepare({ effects: [{ at: caller, name: 'fetch', text: 'calls it', verdict: 'ok' }] })
+  assert(typeof header !== 'string', String(header))
+  assert.equal(header.effects?.[0]?.path, slash(join(other, 'survey', 'scripts', 'caller.py')))
+  const below = await code.prepare({ effects: [{ at: 'survey/scripts/caller.py:2', name: 'fetch', text: 'calls it', verdict: 'ok' }] })
+  assert(typeof below !== 'string' && below.effects?.[0]?.path === header.effects?.[0]?.path, 'a path below the other folder, as Flash wrote it')
+  const third = await code.prepare({ effects: [{ at: `${slash(join(elsewhere, 'secret.md'))}:1`, name: 'not', text: 'x', verdict: 'ok' }] })
+  assert(typeof third !== 'string' && third.effects?.length === 1, 'a caller in a third folder can be shown as well')
+})
+
+test('both folders have a README: line and name pick the file, code asks, left-out files say why, a bad effect costs only itself', async t => {
+  // The acceptance lecture burned 9 of 16 calls on these refusals (Drone_3D-01 working folder, changes in Fly2Twin-VLN).
+  const tmp = await mkdtemp(join(tmpdir(), 'citer-same-readme-'))
+  t.after(() => rm(tmp, { recursive: true, force: true, maxRetries: 3 }))
+  const cwd = join(tmp, 'Drone_3D-01'), other = join(tmp, 'Fly2Twin-VLN')
+  for (const dir of [cwd, join(other, 'proposals'), join(other, 'survey', 'scripts')]) await mkdir(dir, { recursive: true })
+  const slash = (path: string) => path.replaceAll('\\', '/')
+  const readme = join(other, 'README.md'), plan = join(other, 'proposals', 'plan.md'), script = join(other, 'survey', 'scripts', 'fetch.py')
+  await writeFile(join(cwd, 'README.md'), '# Drone\n\nlocal note about the drone\n')
+  await writeFile(readme, '# Fly2Twin\n\n- 更新：术语统一为 VLN\n')
+  await writeFile(plan, '## Plan\n\nFly low first.\n')
+  await writeFile(script, 'def fetch(url):\n    return url\n')
+  const text = (path: string, lines: string[]): TextDiff => ({ ...change(path, lines), display: path })
+  const set = live(cwd, [text(readme, ['-# Fly', '+# Fly2Twin', ' ', '+- 更新：术语统一为 VLN']), text(plan, ['-## Draft', '+## Plan', ' ', '+Fly low first.']),
+    text(script, ['-def fetch(u):', '+def fetch(url):', '-    return u', '+    return url'])]).set
+  const all = await freeze(set, undefined, signal)
+  assert(!codeNotice(all, []).includes('left the unselected'), 'a full selection keeps the notice as it was')
+  const frozen = await freeze(set, [0, 2], signal)
+  const notice = codeNotice(frozen, [])
+  assert.match(notice, /The user left the unselected files out: do not read, show or check them; at most name them\./u)
+  const store = new MaterialStore(join(tmp, 'topic'))
+  await store.create(frozen, notice, signal)
+  const code = new FrozenCode(store, await store.load(), cwd, async () => ({ log, release() {} }))
+  t.after(() => code.close())
+
+  await code.need({ path: 'README.md', from: 1, to: 3 })
+  const asked = code.slice({ path: 'README.md', from: 1, to: 3 })
+  assert.equal(asked, `README.md is a file of the working folder and the changed ${slash(readme)} (h1). Give the hunk or the full path.`)
+  await code.need({ path: slash(readme), from: 1, to: 3 })
+  const full = code.slice({ path: slash(readme), from: 1, to: 3 })
+  assert(typeof full !== 'string' && full.path === slash(readme), String(full))
+  await code.need({ path: 'survey/scripts/fetch.py', from: 1, to: 2 })
+  const tail = code.slice({ path: 'survey/scripts/fetch.py', from: 1, to: 2 })
+  assert(typeof tail !== 'string' && tail.path === slash(script), 'the working folder has no such file: the one changed file it ends')
+
+  const left = new RegExp(`^The user left ${slash(plan).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} out of this lecture\\. Do not show or check it; at most name it in say\\.$`, 'u')
+  assert.match(String(code.match('proposals/plan.md')), left)
+  await code.need({ path: 'proposals/plan.md', from: 1, to: 2 })
+  assert.match(String(code.slice({ path: 'proposals/plan.md', from: 1, to: 2 })), left)
+  await code.need({ path: slash(plan), from: 1, to: 2 })
+  assert.match(String(code.slice({ path: slash(plan), from: 1, to: 2 })), left)
+
+  const effect = (at: string, name: string) => ({ at, name, text: 'x', verdict: 'ok' as const })
+  const changed = await code.prepare({ effects: [effect('README.md:3', '更新'), effect('Fly2Twin-VLN/README.md:3', 'VLN')] })
+  assert(typeof changed !== 'string', String(changed))
+  assert.deepEqual(changed.effects?.map(item => item.path), [slash(readme), slash(readme)], 'the changed README, not the working folder one')
+  const local = await code.prepare({ effects: [effect('README.md:3', 'drone')] })
+  assert(typeof local !== 'string' && local.effects?.[0]?.path === 'README.md', 'a line that fits only the working folder file links there')
+  // Line and name fit in both files: a link to either would look verified, so the model has to say which.
+  await writeFile(join(cwd, 'survey.py'), 'import os\n\ndef main():\n'); await writeFile(join(other, 'survey.py'), 'import sys\n\ndef main():\n')
+  const both = await code.prepare({ effects: [effect('survey.py:3', 'main'), effect('survey/scripts/fetch.py:1', 'fetch')] })
+  assert(typeof both !== 'string' && both.effects?.length === 1, String(both))
+  assert.equal(both.left?.[0]?.reason, `fits survey.py of the working folder and ${slash(join(other, 'survey.py'))}. Give the full path`)
+  const mixed = await code.prepare({ effects: [effect('README.md:3', '更新'), effect('survey/scripts/fetch.py:1', 'fetch'), effect('proposals/plan.md:1', 'Plan')] })
+  assert(typeof mixed !== 'string', String(mixed))
+  assert.equal(mixed.effects?.length, 2)
+  assert.deepEqual(mixed.left?.map(item => item.index), [2])
+  assert.match(mixed.left![0]!.reason, /^The user left .*plan\.md out of this lecture/u)
+  const none = await code.prepare({ effects: [effect('proposals/plan.md:1', 'Plan'), effect('README.md:3', 'load')] })
+  assert.equal(typeof none, 'string')
+  assert.match(String(none), /^No effect verified\. effects\[0\] proposals\/plan\.md:1: The user left .*; effects\[1\] README\.md:3: README\.md:3 reads "local note about the drone", .*\/Fly2Twin-VLN\/README\.md:3 reads "- 更新：术语统一为 VLN", without "load"\. Fix or omit these effects\.$/u)
+})
+
 test('the reason is the source sentence, not a fragment that can invert it', () => {
   assert.equal(reasonSentence('先确认。请不要加缓存，先保持简单。再试。', '加缓存'), '请不要加缓存，先保持简单。')
   assert.equal(reasonSentence('Fix it. Do not remove the **cache**. Check first.', 'remove the cache'), 'Do not remove the **cache**.')
@@ -169,80 +312,6 @@ test('file aliases cannot turn an omitted changed file into an unrelated caller'
   await code.need({ path: 'QUEUE.ts' })
   const slice = code.slice({ path: 'QUEUE.ts' })
   assert(typeof slice !== 'string' && slice.path === 'queue.ts')
-})
-
-test('code-only read guards deny protected names, redact canonical lines and catch partial key reads', async t => {
-  const { root } = await fixture(t)
-  const frozen = await freeze(live(root, [change('restricted.ts', [`-${secret}`, '+ok'])]).set, undefined, signal)
-  let execute!: (...args: any[]) => Promise<any>
-  const ctx = { on: (name: string, fn: typeof execute) => { assert.equal(name, 'tools/execute'); execute = fn },
-    get: (name: string) => name === 'fs' ? { resolve: async (path: string) => path, streamText: async () => ['-----BE', 'GIN PRIVATE KEY-----\n'] } : undefined } as unknown as Context
-  protectCodeReads(ctx, 'lecture', root, frozen.material)
-  const run = (name: string, path: string, value: object, id = 'lecture') => execute({ name, arguments: { file_path: path },
-    agent: { session: { id } }, signal }, async () => ({ isError: false, value }))
-  const file = join(root, 'normal.ts')
-  const value = { path: file, offset: 1, totalLines: 2, lines: [{ number: 1, text: 'const x = 4' }, { number: 2, text: 'password = "not-a-real-passphrase"' }] }
-  assert.equal((await run('read', file, value, 'other')).value, value)
-  for (const path of ['.env', 'credentials.json', 'restricted.ts', 'folder/.ssh/data']) {
-    for (const tool of ['read', 'read_image']) await assert.rejects(run(tool, path, value), /protected/u)
-  }
-  if (process.platform === 'win32') for (const alias of ['credentials::$DATA', 'CREDEN~1.JSO', 'private.ts.', 'private.ts ']) {
-    for (const tool of ['read', 'read_image', 'grep']) await assert.rejects(run(tool, alias, value), /protected/u)
-  }
-  const read = await run('read', file, value)
-  assert.deepEqual(read.value.lines.map((l: { text: string }) => l.text), ['const x = 4', '[protected line]'])
-  await assert.rejects(run('read', file, { ...value, offset: 2 }), /protected/u)
-  await assert.rejects(run('read', file, { ...value, lines: [{ text: secret }] }), /protected/u)
-  const matches = [{ path: 'normal.ts', line: value.lines[1]!.text }, { path: 'restricted.ts', line: 'literal' }, { path: 'normal.ts', line: 'ok' }]
-  const grep = await run('grep', '.', { matches })
-  assert.deepEqual(grep.value.matches.map((m: { line: string }) => m.line), ['[protected line]', 'ok'])
-})
-
-test('paper and lecture tools respect the workspace, exact changed files and private real paths', async t => {
-  const { root } = await fixture(t)
-  const workspace = join(root, 'project'), cwd = join(workspace, 'nested'), sibling = join(root, 'project-other')
-  const home = join(root, 'host-home'), data = join(root, 'topic-data')
-  for (const dir of [cwd, sibling, home, data]) {
-    await mkdir(dir, { recursive: true })
-    await writeFile(join(dir, 'file.ts'), 'sample')
-  }
-  for (const [link, dir] of [['library', data], ['profile', home], ['dependencies', sibling]] as const) {
-    await symlink(dir, join(cwd, link), process.platform === 'win32' ? 'junction' : 'dir')
-  }
-  const frozen = await freeze(live(cwd, [change('file.ts')]).set, undefined, signal)
-  const external = join(sibling, 'file.ts')
-  frozen.material.files[0]!.path = external
-  let execute!: (...args: any[]) => Promise<any>
-  const ctx = { on: (_name: string, fn: typeof execute) => { execute = fn }, get: () => ({ get: () => cwd }) } as unknown as Context
-  let reached = 0
-  const run = (name: string, path: string, value: object = {}, pattern = '**/*.ts', id = 'lecture') => execute({ name, signal,
-    arguments: name.startsWith('read') ? { file_path: path } : { path, pattern }, agent: { session: { id } } },
-  async () => { reached++; return { isError: false, value: name.startsWith('read') ? { path, offset: 1, totalLines: 0, lines: [], ...value } : value } })
-  protectCodeReads(ctx, 'lecture', workspace, undefined, [home, data])
-  for (const name of ['read', 'read_image', 'grep', 'glob']) {
-    await assert.rejects(run(name, external), /Only files inside this workspace/u)
-    await assert.rejects(run(name, join(data, 'library', 'page.json')), /protected/u)
-    for (const alias of ['library/file.ts', 'profile/file.ts']) await assert.rejects(run(name, alias), /protected/u)
-  }
-  for (const pattern of ['../*.ts', 'src/../*.ts', '..\\*.ts', '/private/*', 'C:\\private\\*']) {
-    await assert.rejects(run('glob', '.', {}, pattern), /Only files inside this workspace/u)
-  }
-  assert.equal(reached, 0, 'a denied path never invokes the Host tool')
-  await run('read', 'dependencies/file.ts', { path: external })
-  await run('read', '../inside.ts')
-  if (process.platform === 'win32') await run('read', workspace[0]!.toLowerCase() + workspace.slice(1) + '\\file.ts')
-  const paths = ['file.ts', '../inside.ts', 'library/file.ts', 'profile/file.ts', '.env', external]
-  assert.deepEqual((await run('glob', '.', { root: '.', paths })).value.paths, paths.slice(0, 2))
-  const matches = paths.map(path => ({ path, line: 'sample', lineNumber: 1 }))
-  assert.deepEqual((await run('grep', '.', { matches })).value.matches, matches.slice(0, 2))
-  assert.equal((await run('read', external, {}, '', 'ordinary')).value.path, external)
-  protectCodeReads(ctx, 'lecture', workspace, frozen.material, [home, data])
-  await run('read', external)
-  await assert.rejects(run('read', join(sibling, 'other.ts')), /Only files inside this workspace/u)
-  const moved = join(root, 'moved-home')
-  await symlink(home, moved, process.platform === 'win32' ? 'junction' : 'dir')
-  protectCodeReads(ctx, 'lecture', workspace, undefined, [moved, data])
-  await assert.rejects(run('read', 'profile/file.ts'), /protected/u, 'a Host home behind a link is protected at its real place')
 })
 
 test('one logged notice survives restore and is reissued only if compaction removed it', async () => {
@@ -283,7 +352,7 @@ test('one click sends once across concurrency and restore, rejects stale picker 
   const { root } = await fixture(t)
   const { service } = live(root, [change('file.ts')])
   const model = { provider: 'provider', model: 'model' }
-  const messages: unknown[] = []
+  const messages: unknown[] = [], pinned: string[] = []
   const source = { header: { cwd: root }, seq: log.length, readEvents: log.read, requestHeader: () => ({ config: model }) }
   const ctx = {
     on() {}, get: (name: string) => name === 'workspaceChanges' ? service : undefined,
@@ -291,16 +360,15 @@ test('one click sends once across concurrency and restore, rejects stale picker 
     sessionPersistence: { stat: () => undefined, create: () => ({ close() {} }) }, sessionData: {},
     agents: { get() {}, turnBoundaryOf: () => ({ lastTurn: 0, openTurnStartSeq: null }), createFromData: () => ({ dispose() {}, agent: { model: { current: () => model }, status: 'idle', session: {}, followup: (m: unknown) => messages.push(m) } }) },
     sessionProjections: { getProjections: () => ({ values: {} }) },
+    sessionTitle: { get() {}, rename: (_session: unknown, title: string) => { pinned.push(title) } },
   } as unknown as Context
   const config = { root, topicPermission: { get: () => 'read-only' }, topicModel: { get: () => '' }, residencyGraceMs: { get: () => 1000 } } as Config
   const runtime = new TopicRuntime(ctx, config)
   t.after(() => runtime.close())
   const board = new BoardHost({ ctx, topicHost: runtime, voiceEnabled: () => false })
-  const tools: string[] = [], restored: string[] = []
-  const features: TopicFeature[] = [board.feature(), board.codeFeature(), { name: 'paper', tools: ['paper_page'], applies: record => !!record.paper }]
-  for (const name of Object.keys(TOPIC_FEATURES) as TopicFeature['name'][]) {
-    const feature = features.find(feature => feature.name === name) ?? { name }
-    runtime.register({ ...feature, fold: { appended() {}, restored() { restored.push(name); tools.push(...feature.tools ?? []) } } })
+  const restored: string[] = []
+  for (const feature of [board.feature(), board.codeFeature(), { name: 'every' }] as TopicFeature[]) {
+    runtime.register({ ...feature, fold: { appended() {}, restored() { restored.push(feature.name) } } })
   }
   const request = { sourceId, origin, requestId: randomUUID(), files: [0] }
   assert.deepEqual(await runtime.explainChanges({ ...request, rebuilt: true }, signal), { accepted: false, reason: 'changed' })
@@ -308,27 +376,46 @@ test('one click sends once across concurrency and restore, rejects stale picker 
   assert.equal(runtime.explainChanges(request, signal), start)
   const result = await start
   assert(result.accepted)
-  assert.deepEqual(tools, ['code_lecture', 'board_inspect'])
-  assert.deepEqual(restored.splice(0), ['options', 'code', 'code-board', 'profile', 'notes'])
+  assert.deepEqual(restored.splice(0), ['code-board', 'every'])
+  assert.equal(pinned.length, 1, 'the preset title is pinned before the first message'); assert.match(pinned[0]!, /^讲讲第 \d+ 轮改动$/u)
   assert.equal(messages.length, 1)
   const other = new TopicRuntime(ctx, config)
   t.after(() => other.close())
   assert.deepEqual(await other.explainChanges(request, signal), result)
   assert.equal(messages.length, 1)
-  tools.length = 0
   const blank = await runtime.prepare({ sourceId, target: 'new' }, undefined, signal)
   const lease = await runtime.acquire(blank.topicId, signal)
   lease.release()
-  assert.deepEqual(tools, ['board_lecture', 'board_inspect'])
-  assert.deepEqual(restored.splice(0), ['options', 'workspace', 'board', 'teacher', 'profile', 'reader', 'migration', 'notes'])
-  tools.length = 0
-  await runtime.createSpecial({ sourceId, cwd: '', title: 'Paper', message: 'Notes', initialize: async () => {},
-    paper: { requestId: randomUUID(), kind: 'notes', documentId: randomUUID(), revision: 'a'.repeat(64), pages: [1, 1] } }, signal)
-  assert.deepEqual(tools, ['paper_page'])
-  assert.deepEqual(restored.splice(0), ['profile', 'reader', 'paper', 'notes'])
+  assert.deepEqual(restored.splice(0), ['board', 'every'])
+  // Two asks about one document in the same moment go to one Topic.
+  const document = { documentId: randomUUID(), revision: 'a'.repeat(64), title: 'Book.pdf' }
+  const [first, second] = await Promise.all([1, 2].map(() => runtime.prepare({ sourceId, target: 'active', document }, undefined, signal)))
+  assert.deepEqual([first?.created, second?.created, second?.topicId], [true, false, first?.topicId])
+  // A cancelled ask does not wait for the one before it, and the next one still does.
+  const other2 = { ...document, documentId: randomUUID() }, stop = new AbortController()
+  const running = runtime.prepare({ sourceId, target: 'active', document: other2 }, undefined, signal)
+  const dropped = runtime.prepare({ sourceId, target: 'active', document: other2 }, undefined, stop.signal)
+  const next = runtime.prepare({ sourceId, target: 'active', document: other2 }, undefined, signal)
+  stop.abort()
+  await assert.rejects(dropped)
+  assert.equal((await next).topicId, (await running).topicId)
+  // A lecture whose kind cannot be committed is neither published nor sent, and leaves nothing behind.
+  let failed = ''
+  const broken = new class extends TopicRuntime {
+    override assetsDir(id: string) {
+      const dir = super.assetsDir(id)
+      if (!failed) mkdirSync(join(dir, 'kind.json'), { recursive: true })
+      failed = id
+      return dir
+    }
+  }({ ...ctx, logger: { warn() {} } } as unknown as Context, config)
+  t.after(() => broken.close())
+  assert.deepEqual(await broken.explainChanges({ ...request, requestId: randomUUID() }, signal), { accepted: false, reason: 'failed' })
+  assert.ok(failed); assert.equal(broken.topic(failed), undefined); assert.equal(messages.length, 1)
+  await assert.rejects(readdir(join(root, 'assets', failed)), { code: 'ENOENT' })
 })
 
-test('pin the local cwd, turn root or paper picker root at creation, not the next source checkout', async t => {
+test('pin the local cwd or turn root at creation, not the next source checkout', async t => {
   const { root } = await fixture(t)
   const initial = join(root, 'Original Case'), moved = join(root, 'worktree'), later = join(root, 'later')
   const turnRoot = join(root, 'turn'), picker = join(root, 'paper')
@@ -336,7 +423,7 @@ test('pin the local cwd, turn root or paper picker root at creation, not the nex
     await mkdir(dir)
     await writeFile(join(dir, 'caller.ts'), 'caller()')
   }
-  // The installed guards canonicalize private paths. Use a private home inside this test's temporary tree.
+  // DSH's home is not teaching material. Use one inside this test's temporary tree.
   const prior = process.env.DSH_HOME
   process.env.DSH_HOME = join(root, 'isolated')
   t.after(() => { if (prior === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prior })
@@ -351,7 +438,8 @@ test('pin the local cwd, turn root or paper picker root at creation, not the nex
   }
   const { service } = live(turnRoot, [change('file.ts')])
   const headers = new Map<string, { id: string; cwd: string }>()
-  const reads = new Map<string, (file: string) => Promise<unknown>>()
+  /** Per Topic: the preset its agent runs, the host tools it goes without, and whether anything wraps its tool calls. */
+  const composed = new Map<string, { preset?: string | undefined; denied?: readonly string[]; fenced?: true }>()
   const recovered: string[] = []
   let downgraded = false
   const ctx = {
@@ -361,13 +449,16 @@ test('pin the local cwd, turn root or paper picker root at creation, not the nex
       if (name === 'workspaceChanges') return service
       if (name === 'workspaceFiles') throw new Error('A Topic must not follow the source when it reopens')
       if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'read-only' }) }
+      if (name === 'agentPresets') return { presetForSession: (session: unknown) => session === source ? 'mine' : null,
+        async mount(scope: { id: string }, preset?: string) { composed.set(scope.id, { ...composed.get(scope.id), preset }) } }
       return undefined
     },
     sessions: { get: () => mode === 'offline' ? undefined : source }, llm: { isModelInCatalog: () => true },
-    sessionQuery: { observeSession: () => ({ header: source.header, [Symbol.dispose]() {} }) },
+    sessionQuery: { observeSession: async () => ({ header: source.header, [Symbol.dispose]() {} }) },
     sessionData: {}, sessionProjections: { getProjections: () => ({ values: downgraded ? {
       tokenUsage: { uncachedInputTokens: 50, cacheReadTokens: 10, cacheWriteTokens: 2, outputTokens: 8 },
     } : {} }) },
+    sessionTitle: { get() {}, rename() {} },
     sessionPersistence: {
       stat: (id: string) => headers.get(id),
       create(header: { id: string; cwd: string }) { headers.set(header.id, header); return { close() {} } },
@@ -378,12 +469,10 @@ test('pin the local cwd, turn root or paper picker root at creation, not the nex
         const { id } = data.header
         const agent = { session: { id, header: data.header, append() {} }, status: 'idle', followup() {}, model: { current: () => model, select() {} } }
         await options.setup({
-          on(name: string, handler: (...args: any[]) => Promise<unknown>) {
-            if (name === 'tools/execute') reads.set(id, file => handler({ agent, name: 'read', arguments: { file_path: file }, signal },
-              async () => ({ isError: false, value: { path: file, offset: 1, totalLines: 0, lines: [] } })))
-          },
-          get: ctx.get, plugin() {}, isolate() { return this }, tools: { setRoot() {}, register() {} },
-          systemPrompt: { section() {}, getSectionOrder: () => 0, suppressRuntimeContext() {} },
+          id, on(name: string) { if (name === 'tools/execute') composed.set(id, { ...composed.get(id), fenced: true }) },
+          get: ctx.get, plugin() {}, isolate() { assert.fail('the preset brings its own compaction') },
+          tools: { setRoot() {}, register() {}, get: () => ({}), restrict() { assert.fail('a Topic denies no tool of the host') } },
+          systemPrompt: { section() {}, getSectionOrder: () => 0 },
         }, agent)
         return { agent, dispose: () => data.close() }
       },
@@ -409,18 +498,26 @@ test('pin the local cwd, turn root or paper picker root at creation, not the nex
   mode = 'local'
   const request = { sourceId, origin, requestId: randomUUID() }
   const code = await runtime.explainChanges(request, signal)
-  const sets = new PaperSets(runtime)
-  const doc = { documentId: randomUUID(), revision: 'a'.repeat(64) }
-  const startPaper = (kind: 'notes' | 'code') => {
-    const paper = { ...doc, requestId: randomUUID(), kind, estimatedTokens: 42000, limit: 126000,
-      pages: [2, kind === 'notes' ? 4 : 28] as [number, number], ...(kind === 'code' && { selectedPages: [2, 28], folder: 'src' }) }
-    return runtime.createSpecial({ sourceId, cwd: picker, title: 'Paper', message: 'Read', paper, initialize: id => sets.initialize(id, paper) }, signal)
-  }
-  const paper = await startPaper('code'), notes = await startPaper('notes')
-  assert(code.accepted && paper.accepted && notes.accepted)
+  assert(code.accepted)
   await runtime.close()
+  const doc = { documentId: randomUUID(), revision: 'a'.repeat(64) }
+  /** A Topic of one paper run, as alpha.3 left it on disk. */
+  const oldPaper = async (kind: 'notes' | 'code', usedAt: number) => {
+    const topicId = `session-${randomUUID()}`, dir = runtime.assetsDir(topicId)
+    const run = { ...doc, kind, pages: [2, kind === 'notes' ? 4 : 28] as [number, number], ...(kind === 'code' && { selectedPages: [2, 28], folder: 'src' }) }
+    const paper = { ...run, requestId: randomUUID(), estimatedTokens: 42000, limit: 126000 }
+    const record: TopicRecord = { version: 1, topicId, sourceId, sourceCwd: picker, createdAt: 1, updatedAt: usedAt, usedAt, archivedAt: null, paper,
+      title: { text: 'Book.pdf · 第 2–4 页', source: 'excerpt' }, turns: 1 }
+    await new TopicStore(config.root).write(record)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'kind.json'), JSON.stringify({ version: 1, paper }))
+    await writeFile(join(dir, 'paper.json'), JSON.stringify({ topicId, ...run, limit: 126000, createdAt: 1, done: [], state: 'ready', notes: [], pairs: [] }))
+    headers.set(topicId, buildSessionHeader(SessionId(topicId), { cwd: picker, parentSession: sourceId, origin: 'side' }) as { id: string; cwd: string })
+    return { topicId }
+  }
+  const paper = await oldPaper('code', 2), notes = await oldPaper('notes', 3)
   current = later
-  reads.clear()
+  composed.clear()
   const reopened = new TopicRuntime(ctx, config)
   t.after(() => reopened.close())
   const { records } = await new TopicStore(config.root).load()
@@ -428,12 +525,18 @@ test('pin the local cwd, turn root or paper picker root at creation, not the nex
     assert.equal(records.find(record => record.topicId === id)?.sourceCwd, dir)
     assert.equal(headers.get(id)?.cwd, dir)
     await open(reopened, id)
-    if (id === fresh) { assert(!reads.has(id)); continue }
-    await reads.get(id)!(join(dir, 'caller.ts'))
-    await assert.rejects(reads.get(id)!(join(later, 'caller.ts')), /Only files inside this workspace/u)
+    // Every kind of Topic is an ordinary conversation: the preset of its source, no fence around the host's tools.
+    assert.deepEqual(composed.get(id), { preset: 'mine' })
   }
+  // An old paper Topic is where its document belongs, and takes further runs.
+  assert.equal(reopened.documentTopic(sourceId, doc.documentId, doc.revision)?.topicId, notes.topicId)
+  const added = { id: randomUUID(), kind: 'notes' as const, ...doc, pages: [7, 7] as [number, number], createdAt: 9 }
+  await reopened.addPaperRun(notes.topicId, added)
+  assert.deepEqual(reopened.topicRuns(notes.topicId).map(run => run.id), [notes.topicId, added.id])
+  assert.deepEqual(reopened.paperRuns(doc.documentId, doc.revision).map(row => row.run.id).sort(), [paper.topicId, notes.topicId, added.id].sort())
+  assert.equal(await reopened.removePaperRun(notes.topicId, added.id), true)
   await reopened.close()
-  await t.test('restore all three scopes after an older release rewrites the catalog and adds turns', async () => {
+  await t.test('restore a code lecture and the runs of old paper Topics after an older release rewrites the catalog and adds turns', async () => {
     const ids = [code.topicId, paper.topicId, notes.topicId]
     const store = new TopicStore(config.root)
     assert.deepEqual(recovered, [])
@@ -444,18 +547,16 @@ test('pin the local cwd, turn root or paper picker root at creation, not the nex
       await store.write({ ...old, title: { text: 'Changed in the older release', source: 'excerpt' }, turns: 3 })
     }
     downgraded = true
-    reads.clear()
     const updated = new TopicRuntime(ctx, config)
     const activated = new Map<string, string[]>()
-    for (const name of Object.keys(TOPIC_FEATURES) as TopicFeature['name'][]) {
-      updated.register({ name, fold: { appended() {}, restored(id) { activated.set(id, [...activated.get(id) ?? [], name]) } } })
-    }
+    for (const code of [true, false]) updated.register({ name: code ? 'code' : 'ordinary', applies: record => !!record.code === code,
+      fold: { appended() {}, restored(id) { activated.set(id, [...activated.get(id) ?? [], code ? 'code' : 'ordinary']) } } })
     await updated.ready()
     assert.deepEqual(recovered.sort(), ids.slice().sort())
     assert.deepEqual(updated.topic(code.topicId)?.code, { ...origin, turn: 1 })
     assert.deepEqual(await updated.explainChanges(request, signal), code)
-    assert.deepEqual(updated.paperTopics(sourceId).map(item => item.topicId).sort(), [paper.topicId, notes.topicId].sort())
-    const stream = new PaperSets(updated).follow(sourceId, doc as never, signal)
+    for (const { topicId } of [paper, notes]) assert.deepEqual(updated.topicRuns(topicId).map(run => run.id), [topicId])
+    const stream = new PaperSets(updated).follow(doc as never, () => false, signal)
     const baseline = (await stream.next()).value
     assert(baseline && baseline.type === 'baseline' && baseline.sets.length === 2)
     await stream.return(undefined)
@@ -468,24 +569,19 @@ test('pin the local cwd, turn root or paper picker root at creation, not the nex
       assert.equal(item.title.text, 'Changed in the older release')
       assert.equal(updated.topic(id)?.tokens, undefined)
       await open(updated, id)
-      assert(activated.get(id)?.includes(id === code.topicId ? 'code-board' : 'paper'))
-      assert(!activated.get(id)?.includes('board'))
-      if (id !== notes.topicId) await assert.rejects(reads.get(id)!(join(later, 'caller.ts')), /Only files inside this workspace/u)
-      else assert(!reads.has(id))
-      if (item.paper) {
-        const run = new PaperRun(item.paper, {} as never)
-        run.fold({ type: 'turn/start', data: { turn: 1 } } as never)
-        run.fold({ type: 'user/message', data: { source: { kind: 'citeciter-paper', requestId: item.paper.requestId } } } as never)
-        const answer = await run.execute(ctx, { topicId: id } as never, 'read', { page: 15 }, id, signal)
-        assert.match(JSON.parse(answer).body.error, /^DENIED/u)
-      }
+      assert.deepEqual(activated.get(id), [id === code.topicId ? 'code' : 'ordinary'])
       await updated.archive({ topicId: id, archived: true })
       assert.equal(updated.topic(id)?.tokens, 70)
     }
+    // A first run the user removes stays away, although the kind file could have brought it back; the Topic stays.
+    const sets = new PaperSets(updated)
+    await sets.removeRun({ topicId: notes.topicId, id: notes.topicId })
+    assert.equal(await updated.removePaperRun(notes.topicId, notes.topicId), true)
     await updated.close()
     const again = new TopicRuntime(ctx, config)
     await again.ready()
     assert.equal(recovered.length, 3, 'the repaired catalog requires no repeat restoration')
+    assert.deepEqual(again.topicRuns(notes.topicId), []); assert.ok(again.topic(notes.topicId))
     await again.delete({ topicId: code.topicId, confirm: code.topicId })
     assert.ok(await store.receipt(code.topicId))
     await assert.rejects(readdir(again.assetsDir(code.topicId)), { code: 'ENOENT' })

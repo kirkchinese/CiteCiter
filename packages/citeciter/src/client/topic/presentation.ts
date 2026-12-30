@@ -28,6 +28,8 @@ export function elapsedTime(start: number, end: number): string {
 }
 
 /** Preserve stream order. Search only the catalog, never the logs of closed Topics. */
+export const besideConversation = (rows: readonly TopicSummary[]): TopicSummary[] => rows.filter(row => !row.standalone)
+
 export function matchingTopics(rows: readonly TopicSummary[], archived: boolean, query: string): TopicSummary[] {
   const normalize = (value: string): string => value.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase()
   const needle = normalize(query)

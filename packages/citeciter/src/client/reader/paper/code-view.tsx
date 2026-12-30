@@ -121,10 +121,12 @@ export const CodePage = memo(function CodePage({ pairs, numbers, context, number
 export const verdictTone = (pair: PaperPair) => VERDICT_TONES[pair.verdict]
 
 /** Before any comparison: what it does, and the one button that opens the start panel. */
-export function CodeEmpty({ t, panel, width }: { t: ReaderT; panel: string; width?: number | undefined }) {
+export function CodeEmpty({ t, panel, width, start }: { t: ReaderT; panel: string; width?: number | undefined
+  /** Opens the start panel beside the page instead of the popover. */
+  start?: (() => void) | undefined }) {
   return <div className={css.empty} data-compact={width === undefined} style={width === undefined ? undefined : { width }}>
     <strong>{t('modeCode')}</strong>
     <p>{t('codeEmpty')}</p>
-    <Button size="sm" variant="primary" popoverTarget={panel} data-code-start="">{t('codeStart')}</Button>
+    <Button size="sm" variant="primary" {...start ? { onClick: start } : { popoverTarget: panel }} data-code-start="">{t('codeStart')}</Button>
   </div>
 }

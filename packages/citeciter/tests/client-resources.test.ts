@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createCiteciterResources, resourceKindOf, topicBoardAddress } from '../src/client/resources.ts'
+import { createCiteciterResources, resourceKindOf } from '../src/client/resources.ts'
 
 declare module '../src/client/resources.ts' {
   interface CiteciterResourceMap {
@@ -20,7 +20,7 @@ async function collect<T>(stream: AsyncIterable<T>, limit: number): Promise<T[]>
 test('resourceKindOf reads only known kinds', () => {
   assert.equal(resourceKindOf('dsh-resource://citeciter/topic/session-1'), 'topic')
   assert.equal(resourceKindOf('dsh-resource://citeciter/doc/a/1'), 'doc')
-  assert.equal(resourceKindOf(topicBoardAddress('session-1')), 'board')
+  assert.equal(resourceKindOf('dsh-resource://citeciter/board/session-1'), 'board')
   assert.equal(resourceKindOf('dsh-resource://citeciter/other/x'), undefined)
   assert.equal(resourceKindOf('dsh-resource://file/x'), undefined)
 })

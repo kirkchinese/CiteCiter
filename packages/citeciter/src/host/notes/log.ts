@@ -52,7 +52,7 @@ export class NoteLog implements TopicLogFold {
     const answers = learnerAnswers(scenes, [...state.answers, pending])
     for (const message of state.messages.slice()) {
       signal.throwIfAborted()
-      if (message.role !== 'assistant' || !message.text.includes('[cite:')) { messages.push(message); continue }
+      if (message.role !== 'assistant' || !/\[cite:|\]\(https:\/\/cite\.invalid\//u.test(message.text)) { messages.push(message); continue }
       const citations = new Map<string, string>()
       for (const { title, citationId, anchor } of await lookup(message.messageId)) {
         const places = anchor.parts.map(part => part.kind === 'page' ? language === 'zh' ? `第 ${part.page} 页` : `p. ${part.page}` : `L${part.line ?? 1}`)

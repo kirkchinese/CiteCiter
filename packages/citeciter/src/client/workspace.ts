@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { HOME_TAB_KIND, topicAddress } from '../shared/addresses.ts'
+import type { TopicSeats } from './topic/seats.ts'
 
 /** One current Topic per source. Separate resource tabs keep their own host-managed pins. */
 export class Selection implements ObservableSnapshot<string | undefined> {
@@ -63,13 +64,25 @@ export function createWorkspaces(ctx: Context) {
       selections.clear()
     }
   }, 'citeciter: workspace Topic pins')
-  return {
+  const workspaces = {
+    /** The one seat per Topic that renders its native conversation, made by the first seat so its code stays out of the entry. */
+    seats: {} as { current?: TopicSeats },
+    /**
+     * Set by the page "Citer": whether it shows the Topic (or home, without one) because it is on screen, where DSH has
+     * no right sidebar. `talk`: a draft goes into the Topic's composer.
+     */
+    claims: (_sourceId: string, _topicId?: string, _talk?: boolean): boolean => false,
     get,
     select,
     /** Whether the source's Citer tab is open, visible or not. */
     isOpen,
-    show(sourceId: string, topicId?: string): void {
+    show(sourceId: string, topicId?: string, talk?: boolean): void {
       const source = sourceId as SessionId
+      // The page shows the same pinned Topic, so a draft still waits for the Session the page renders.
+      if (workspaces.claims(sourceId, topicId, talk)) {
+        if (topicId !== undefined) select(source, topicId)
+        return
+      }
       const existing = ctx.sidebarRight.tabsIn(source).find(tab => tab.kind === HOME_TAB_KIND)
       if (existing !== undefined && ctx.sidebarRight.mounted.getSnapshot() === source) {
         if (!ctx.sidebarRight.isExpanded()) ctx.sidebarRight.toggleExpanded()
@@ -80,4 +93,5 @@ export function createWorkspaces(ctx: Context) {
       else select(source, topicId)
     },
   }
+  return workspaces
 }

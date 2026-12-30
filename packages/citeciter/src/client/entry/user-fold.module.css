@@ -1,0 +1,53 @@
+/* The text button copies DSH's text controls in an action row (dsh-client-ui-chat TurnUsagePanel trigger). */
+.toggle {
+  flex: none;
+  height: calc(28px + var(--dsh-content-font-delta, 0px));
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.toggle:focus-visible {
+  outline: 1px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -1px;
+}
+
+@media (hover: hover) {
+  .toggle:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-secondary);
+  }
+}
+
+/*
+ * A folded message: DSH's bubble in the same Chat row as Citer's button shows about eight lines and fades out.
+ * Only stable DSH data attributes are named; if DSH changes them, the message simply shows in full.
+ */
+:is([data-citeciter-topic], [data-citeciter-page-chat]) [data-chat-flow-kind='user']:has([data-citeciter-fold='folded']) [data-message-bubble] {
+  position: relative;
+  box-sizing: border-box;
+  max-height: calc(8 * (22px + var(--dsh-content-font-delta, 0px)) + 20px);
+  overflow: hidden;
+}
+
+/* DSH shows the action row of an earlier message only under the pointer; here it holds the only way to the hidden text. */
+:is([data-citeciter-topic], [data-citeciter-page-chat]) [data-chat-flow-kind='user']:has([data-citeciter-fold='folded']) :has([data-citeciter-fold='folded']) {
+  opacity: 1;
+}
+
+/* The fade covers the text, not the bubble, so the bubble keeps its rounded bottom. */
+:is([data-citeciter-topic], [data-citeciter-page-chat]) [data-chat-flow-kind='user']:has([data-citeciter-fold='folded']) [data-message-bubble]::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: calc(2 * (22px + var(--dsh-content-font-delta, 0px)) + 10px);
+  background: linear-gradient(to bottom, transparent, var(--dsw-specific-bubble));
+  pointer-events: none;
+}

@@ -1,7 +1,7 @@
 /**
- * Topics stay out of the host's session-log upload and session telemetry (product rule 6). Both integrations are
- * optional host services, so their contracts are declared here structurally instead of importing their packages
- * (`@deepseek-ai/dsh-session-log-deepseek` would pull the OpenTelemetry SDK into the build graph).
+ * Topics and their subagents stay out of the host's session-log upload and session telemetry (product rule 6). Both
+ * integrations are optional host services, so their contracts are declared here structurally instead of importing
+ * their packages (`@deepseek-ai/dsh-session-log-deepseek` would pull the OpenTelemetry SDK into the build graph).
  *
  * Session tools (`session_search`, `session_event_*`, `session_trace`) can still list a Topic while its tab keeps it
  * resident; their results are not filtered, because their model-facing text has no stable structure to filter
@@ -41,7 +41,7 @@ export class TopicTelemetryWithheld extends Error {
 /**
  * Register both exclusions for the life of `ctx`.
  * @param ctx - the Remote service context.
- * @param isTopic - whether a Session id is a Topic.
+ * @param isTopic - whether a Session id is a Topic or a subagent of one.
  */
 export function excludeTopics(ctx: Context, isTopic: (sessionId: string) => boolean): void {
   ctx.inject(['sessionLogDeepSeek'], (scope) => {

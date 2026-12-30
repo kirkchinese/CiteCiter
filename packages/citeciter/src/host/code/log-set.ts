@@ -1,13 +1,14 @@
 /** A restart loses DSH's comparison, but not the applied hunks in successful file-tool results. */
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { realpath } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { applyHunks, parsePatch, type PatchOperation } from '@deepseek-ai/dsh-fs-patch'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { CodeOmission } from '../../shared/code.ts'
 import type { SourceLog } from '../evidence.ts'
-import { sensitive } from '../sensitive.ts'
-import { FILE_BYTES, privatePath, validPath } from '../workspace/git.ts'
-import { DISK_LIMIT, FULL_LINES, localText, splitLines, type ChangeSet, type TextDiff } from './material.ts'
+import { secretAt } from '../sensitive.ts'
+import { FILE_BYTES, privatePath } from '../workspace/git.ts'
+import { codePath, DISK_LIMIT, FULL_LINES, lineOf, localText, splitLines, type ChangeSet, type TextDiff } from './material.ts'
 
 const MAX_EVENTS = 20_000
 const PAGE = 64
@@ -17,9 +18,13 @@ type Change = { before: string | null; after: string | null; from?: string }
 interface History { here: Change[]; later: Change[]; omitted?: CodeOmission }
 
 function relativePath(root: string, raw: unknown): string | undefined {
-  if (typeof raw !== 'string' || !raw || raw.length > 4096) return
-  const path = relative(root, resolve(root, raw)).split(sep).join('/')
-  return validPath(path) ? path : undefined
+  return typeof raw === 'string' ? codePath(root, raw) : undefined
+}
+
+/** DSH lists outside files by their real place; a model may have written them through a linked home folder. */
+async function canonical(root: string, path: string): Promise<string> {
+  if (!/^(?:[a-z]:)?\//iu.test(path)) return path
+  try { return codePath(root, join(await realpath(dirname(path)), basename(path))) ?? path } catch (_folderGone) { return path }
 }
 
 function isHunk(value: unknown): value is Hunk {
@@ -115,7 +120,7 @@ async function histories(log: SourceLog, seq: number, root: string, signal: Abor
         files.set(path, file)
       }
       if (file.omitted) return
-      if (privatePath(path)) { file.omitted = 'protected'; return }
+      if (privatePath(path)) { file.omitted = 'private'; return }
       bytes += (change.before?.length ?? 0) + (change.after?.length ?? 0)
       if (bytes > 2 * DISK_LIMIT || file.here.length + file.later.length >= 512) { file.omitted = 'limit'; return }
       const edits = at === turn ? file.here : file.later
@@ -151,10 +156,10 @@ function undo(text: string | null, edits: Change[]): string | null | undefined {
   return text
 }
 
-async function rebuild(root: string, path: string, file: History, signal: AbortSignal, from?: string): Promise<TextDiff | CodeOmission | undefined> {
+async function rebuild(root: string, path: string, file: History, signal: AbortSignal, from?: string): Promise<TextDiff | CodeOmission | { secret: number } | undefined> {
   if (file.omitted) return file.omitted
   const local = await localText(root, path, signal)
-  if (local.omitted) return local.omitted
+  if (local.omitted) return local.line ? { secret: local.line } : local.omitted
   const current = local.text ?? null
   let after = undo(current, file.later)
   let before = after === undefined ? undefined : undo(after, file.here)
@@ -162,13 +167,14 @@ async function rebuild(root: string, path: string, file: History, signal: AbortS
     after = current
     before = undo(after, file.here)
   }
-  if (before === undefined || after === undefined) return 'unavailable'
+  if (before === undefined || after === undefined) return current === null ? 'missing' : 'unavailable'
   if (before === after) return
   for (const text of [before, after]) {
     if (!text) continue
     if (Buffer.byteLength(text) > FILE_BYTES) return 'oversized'
     if (text.includes('\0') || text.includes('\uFFFD')) return 'binary'
-    if (sensitive(text, path)) return 'protected'
+    const at = secretAt(text, path)
+    if (at !== undefined) return { secret: lineOf(text, at) }
   }
   if (from && before === null && after) {
     const lines = splitLines(after)
@@ -210,10 +216,11 @@ export async function logSet(log: SourceLog, requested: { seq: number }, root: s
     if (moved.has(path)) continue
     await setImmediate(undefined, { signal })
     const from = moves.get(path)
-    const diff = await rebuild(root, path, file, signal, from)
+    const real = await canonical(root, path)
+    const diff = await rebuild(root, real, file, signal, from)
     if (diff === undefined) continue
     let added = 0, deleted = 0
-    if (typeof diff !== 'string') {
+    if (typeof diff !== 'string' && 'kind' in diff) {
       for (const hunk of diff.hunks) for (const line of hunk.lines) {
         size += line.length
         if (line.startsWith('+')) added++
@@ -221,8 +228,8 @@ export async function logSet(log: SourceLog, requested: { seq: number }, root: s
       }
       if (size <= DISK_LIMIT) diffs.set(index, diff)
     }
-    const omitted = typeof diff === 'string' ? diff : size > DISK_LIMIT ? 'limit' : undefined
-    set.files.push({ index, path, added, deleted, omitted, ...(from ? { from } : {}) })
+    const omitted = typeof diff === 'string' ? diff : 'secret' in diff ? 'secret' : size > DISK_LIMIT ? 'limit' : undefined
+    set.files.push({ index, path: real, added, deleted, omitted, ...(typeof diff !== 'string' && 'secret' in diff ? { line: diff.secret } : {}), ...(from ? { from } : {}) })
     set.added += added
     set.deleted += deleted
   }

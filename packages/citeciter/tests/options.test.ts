@@ -15,7 +15,6 @@ test('older settings keep defaults for all new controls including a partial entr
   assert.equal(config.questions.get(), 'focus')
   assert.equal(config.lectureLength.get(), 'normal')
   assert.equal(config.profileUpdates.get(), true)
-  assert.equal(config.profileMemory.get(), false)
   assert.equal(config.askTarget.get(), 'recent')
   assert.equal(config.boardPlacement.get(), 'auto')
   assert.equal(config.codeView.get(), 'board')
@@ -66,7 +65,7 @@ test('teaching changes and follow-ups share one notice; restore, compaction and 
   assert.equal(follow[0].source.teaching, undefined)
   settings.follow = false; settings.questions = 'focus'; settings.length = 'normal'; settings.updates = true
   const reset = await submit()
-  assert.match(reset[0].content[0].text, /Use the teaching style.*normal lecture length/u)
+  assert.match(reset[0].content[0].text, /Ask as often as the learner's focus suggests.*normal lecture length/u)
   feature.fold!.appended('topic', { ...recorded, seq: 15, data: reset[0] } as SessionEvent)
   assert.deepEqual(await submit(), [])
   assert.equal(start, prompt())

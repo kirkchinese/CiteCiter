@@ -34,4 +34,7 @@ test('a floating board is readable, 16:9 and inside the window', () => {
   // The canvas inside keeps 16:9: a short window narrows the panel.
   const short = readableFloatRect({ width: 1680, height: 620 })
   assert.ok(short.width < 1008, JSON.stringify(short))
+  // A code lecture has more lines around the canvas; they get room of their own where the window has it.
+  const plain = readableFloatRect({ width: 1440, height: 900 }, 790), code = readableFloatRect({ width: 1440, height: 900 }, 790, true)
+  assert.equal(code.width, plain.width); assert.ok(code.height - plain.height >= 200 && code.y + code.height <= 900, JSON.stringify(code))
 })

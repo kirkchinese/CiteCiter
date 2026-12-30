@@ -10,10 +10,11 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { CodeSource } from '@citeciter/lecture-engine'
-import type { CodeMaterial, CodeFileBody, ExplainResult } from '../shared/code.ts'
-import type { PaperRecord } from '../shared/paper.ts'
-import type { TopicSummary } from '../shared/protocol.ts'
+import type { CodeMaterial, CodeFileBody } from '../shared/code.ts'
+import type { PaperRunEntry } from '../shared/paper.ts'
+import type { DeliverResult, TopicSummary } from '../shared/protocol.ts'
 import type { TopicRecord } from './catalog.ts'
+import type { OpenedSource } from './tools/read-source.ts'
 
 /** A JSON value as stored in a Topic log. */
 export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue }
@@ -78,6 +79,8 @@ export interface EvidenceClaim {
   readonly record: EvidenceRecord
   /** One model-facing line naming where the quote comes from (at most 300 characters). */
   readonly location: string
+  /** The region the user framed; the notice carries it, so the model sees at once what was asked about. */
+  readonly picture?: { readonly data: Buffer; readonly mediaType: 'image/png'; readonly name: string }
 }
 
 /** Evidence of one `kind`: drafts for `prepare`, and locations for the quotes the user actually sent. */
@@ -106,32 +109,15 @@ export interface TopicLogFold {
   readonly released?: (topicId: string) => void
 }
 
-/** Every registration must choose its residency scope. Deletion hooks run independently of residency. */
-export const TOPIC_FEATURES = {
-  options:      { ordinary: true,  code: true,  paper: false },
-  workspace:    { ordinary: true,  code: false, paper: false },
-  code:         { ordinary: false, code: true,  paper: false },
-  board:        { ordinary: true,  code: false, paper: false },
-  'code-board': { ordinary: false, code: true,  paper: false },
-  teacher:      { ordinary: true,  code: false, paper: false },
-  profile:      { ordinary: true,  code: true,  paper: true },
-  reader:       { ordinary: true,  code: false, paper: true },
-  paper:        { ordinary: false, code: false, paper: true },
-  migration:    { ordinary: true,  code: false, paper: false },
-  notes:        { ordinary: true,  code: true,  paper: true },
-} as const satisfies Record<string, Record<'ordinary' | 'code' | 'paper', boolean>>
-
 /** One feature's contribution to every Topic. Every field is optional except `name`. */
 export interface TopicFeature {
-  /** Filter tool registration, prompt sections and folds by Topic kind. */
+  /** Which Topics get its tools, prompt section, folds and deletion hook; absent: every Topic. */
   readonly applies?: (record: TopicRecord) => boolean
   /** Short name for logs and errors. */
-  readonly name: keyof typeof TOPIC_FEATURES
-  /** Names of the tools `setup` registers; the Topic's tool root admits exactly Citer's, these, and its host tools. */
-  readonly tools?: readonly string[]
+  readonly name: string
   /**
-   * Model-facing guidance appended to the Topic persona. The persona is the complete system prompt, so separate
-   * prompt sections and tool `guidance` never reach the model. Keep it short.
+   * Model-facing guidance appended to the Topic persona, which every request carries. Keep it short; what one tool needs
+   * belongs in its description.
    */
   readonly prompt?: string
   /** Per-agent setup after Citer's composition: register tools and agent-scoped listeners on `agentCtx`. */
@@ -154,16 +140,50 @@ export interface TopicLease {
 /** Feature-owned fields of a Topic row. */
 export type TopicDecoration = Partial<Pick<TopicSummary, 'document' | 'lecture'>>
 
+/** One run of the index with the Topic it belongs to. */
+export interface PaperRunRow {
+  readonly topicId: string
+  readonly sourceId: string
+  readonly run: PaperRunEntry
+}
+
 /** The Topic runtime as features use it. */
 export interface TopicHost {
   /** Await the single catalog load before requesting cold Topic lists. */
   ready(): Promise<void>
-  /** Pin the folder picker's workspace before sending. Notes without a local workspace may pass an empty cwd. */
-  createSpecial(input: { sourceId: string; cwd: string; title: string; message: string; paper: PaperRecord; initialize(topicId: string): Promise<void> }, signal: AbortSignal): Promise<ExplainResult>
-  paperTopics(sourceId: string): readonly { topicId: string; paper: PaperRecord }[]
-  paperTopic(topicId: string): PaperRecord | undefined
+  /** Runs of one edition from every Topic and source, oldest first. O(runs of it). */
+  paperRuns(documentId: string, revision: string): readonly PaperRunRow[]
+  /** Runs of one Topic, from its catalog record. */
+  topicRuns(topicId: string): readonly PaperRunEntry[]
+  /** Add a run to a Topic's record; durable before it resolves. An existing id is kept as it is. */
+  addPaperRun(topicId: string, entry: PaperRunEntry): Promise<void>
+  /** Drop a run from a Topic's record. @returns whether it was there. */
+  removePaperRun(topicId: string, id: string): Promise<boolean>
+  /**
+   * Send one user message into a Topic through the composer's path. Never retried; refused with `running`
+   * while the Topic answers. `id` lets a feature recognize its own message in `agent/pre-step`.
+   */
+  sendMessage(topicId: string, message: { readonly id: string; readonly text: string }, signal: AbortSignal): Promise<DeliverResult>
+  /** Create a Topic of a source with a preset title, without sending anything. @returns its id. */
+  createTopic(sourceId: string, title: string, signal: AbortSignal): Promise<string>
+  /** Record the document last opened, asked about or marked in a Topic (its row names it). */
+  noteDocument(topicId: string, document: { readonly documentId: string; readonly revision: string; readonly title: string }): void
+  /**
+   * The Topic of a source a document button uses when none is shown next to the document: the most recently
+   * used one whose last document is this edition or that marked it. O(Topics of the source).
+   */
+  documentTopic(sourceId: string, documentId: string, revision: string, standalone?: boolean): { topicId: string; title: string } | undefined
+  /** Open a source conversation's log for bounded reads (live Session or stored log); release it when done. */
+  openSource(sourceId: string, signal: AbortSignal): Promise<OpenedSource>
+  /** Called with the Topic id after any change of a Topic's record or row. @returns the disposer. */
+  onTopicChange(listener: (topicId: string) => void): () => void
   /** Model a fresh Topic would inherit now, without creating the Topic. */
   topicModel(sourceId: string, signal: AbortSignal): Promise<{ provider: string; model: string } | undefined>
+  /**
+   * Model an existing Topic answers with: the resident agent's, else the one its last residency used, else the one it
+   * was created with, else what a fresh Topic would inherit.
+   */
+  currentModel(topicId: string, signal: AbortSignal): Promise<{ provider: string; model: string } | undefined>
   /** Read only Citer's frozen material and its authorized file keys, never a path supplied by a client. */
   codeMaterial(topicId: string): Promise<CodeMaterial | undefined>
   codeFile(topicId: string, key: string): Promise<CodeFileBody>

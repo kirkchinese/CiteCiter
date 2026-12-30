@@ -1,5 +1,5 @@
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { TopicSummary } from '../../shared/protocol.ts'
+import type { TopicWords } from './locale.ts'
 import { relativeAge } from './presentation.ts'
 import { Button, TextInput } from '../ui/controls.tsx'
 import { ArchiveIcon, SearchIcon } from './icons.tsx'
@@ -9,7 +9,7 @@ import css from './topic.module.css'
 export interface FilterProps {
   readonly query: string
   readonly archived: boolean
-  readonly t: TranslateNS<'citeciter'>
+  readonly t: TopicWords
   setQuery(query: string): void
   setArchived(archived: boolean): void
 }

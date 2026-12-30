@@ -9,7 +9,7 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/*'
   - 'node-addon-native-custom-loader'
   - 'node-addon-require-builtin*'
-# DSH 0.3.0-rc.4 pins zod 4.6.6 in its Typert registry. Citer types its schemas with the same zod;
+# DSH pins zod 4.6.6 in its Typert registry. Citer types its schemas with the same zod;
 # at runtime the host provides zod.
 overrides:
   zod: 4.6.6

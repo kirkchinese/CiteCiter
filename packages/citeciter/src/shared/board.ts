@@ -10,8 +10,11 @@ import { codeMaterialSchema } from './code.ts'
 const callId = z.string().min(1).max(200)
 const record = z.record(z.string(), z.unknown())
 
+/** The Topic turn a call belongs to: a later turn is a new question, and its lecture plays from its own first step. */
+const turn = z.int().nonnegative().optional()
+
 /** A committed `board_lecture` call: its arguments and the pinned resolution from its result meta. */
-const feedCall = z.strictObject({ callId, args: record, meta: record })
+const feedCall = z.strictObject({ callId, turn, args: record, meta: record })
 
 /** A successful legacy `blackboard_apply` call (arguments only). */
 const legacyCall = z.strictObject({ callId, args: z.unknown() })
@@ -19,6 +22,7 @@ const legacyCall = z.strictObject({ callId, args: z.unknown() })
 /** A beat the live tap accepted while the model was still writing the call. */
 const liveBeat = z.strictObject({
   callId,
+  turn,
   scene: record.optional(),
   replaceFrom: z.string().min(1).max(40).optional(),
   spec: record,
@@ -42,7 +46,7 @@ const screenOptions = z.strictObject({
   language: z.enum(['zh', 'en']), captions: z.boolean(), speed: z.number().min(0.5).max(2),
   motion: z.enum(['full', 'reduced']), countdown: z.union([z.literal(0), z.literal(15), z.literal(30), z.literal(60)]),
   position: z.strictObject({ scene: z.string().max(40), beat: z.string().max(40), fraction: z.number().min(0).max(1),
-    resume: z.enum(['play', 'follow', 'question']).optional() }).optional(),
+    round: turn, resume: z.enum(['play', 'follow', 'question']).optional() }).optional(),
 })
 
 /** The plan is visible before the first beat, but never becomes a committed scene by itself. */
@@ -130,7 +134,6 @@ export type ScreenOptions = z.infer<typeof screenOptions>
 export type BoardScreenInput = z.infer<typeof BOARD_SCHEMAS.BoardScreenInput>
 export type ScreenEnd = 'closed' | 'released' | 'replaced'
 export type WireFeedCall = z.infer<typeof feedCall>
-export type WireLegacyCall = z.infer<typeof legacyCall>
 export type WireLiveBeat = z.infer<typeof liveBeat>
 export type CaptureJob = z.infer<typeof captureJob>
 export type CaptureReplyInput = z.infer<typeof BOARD_SCHEMAS.BoardCaptureReply>

@@ -302,14 +302,15 @@ export function stepMark(notes: readonly PaperNote[], current: string | undefine
 /** Fold one frame of `paperFollow` into the sets; notes and pairs replace by id. */
 export function applyFrame(sets: readonly PaperSet[], frame: PaperFrame): PaperSet[] {
   if (frame.type === 'baseline') return frame.sets
-  if (frame.type === 'remove') return sets.filter(set => set.topicId !== frame.topicId)
+  if (frame.type === 'topic') return [...sets]
+  if (frame.type === 'remove') return sets.filter(set => set.id !== frame.id)
   if (frame.type === 'set') {
-    const old = sets.find(set => set.topicId === frame.set.topicId)
+    const old = sets.find(set => set.id === frame.set.id)
     const next = { ...frame.set, notes: old?.notes ?? [], pairs: old?.pairs ?? [] }
     return old ? sets.map(set => set === old ? next : set) : [...sets, next]
   }
   return sets.map(set => {
-    if (set.topicId !== frame.topicId) return set
+    if (set.id !== frame.id) return set
     if (frame.type === 'notes') return { ...set, notes: merge(set.notes, frame.notes) }
     return { ...set, pairs: merge(set.pairs, frame.pairs) }
   })
@@ -318,11 +319,4 @@ export function applyFrame(sets: readonly PaperSet[], frame: PaperFrame): PaperS
 function merge<T extends { id: string }>(old: readonly T[], added: readonly T[]): T[] {
   const ids = new Set(added.map(item => item.id))
   return [...old.filter(item => !ids.has(item.id)), ...added]
-}
-
-/** The newest visible set of a kind. */
-export function newest(sets: readonly PaperSet[], kind: PaperSet['kind'], hidden: ReadonlySet<string>): PaperSet | undefined {
-  let best: PaperSet | undefined
-  for (const set of sets) if (set.kind === kind && !hidden.has(set.topicId) && (!best || set.createdAt > best.createdAt)) best = set
-  return best
 }

@@ -18,6 +18,7 @@ import { CODE_METHODS, CODE_SCHEMAS } from './code.ts'
 import { PAPER_METHODS, PAPER_SCHEMAS } from './paper.ts'
 import { NOTES_METHODS, NOTES_SCHEMAS } from './notes.ts'
 import { READER_METHODS, READER_SCHEMAS } from './reader.ts'
+import { REASONING_METHODS, REASONING_SCHEMAS } from './reasoning.ts'
 import { MIGRATION_METHODS, MIGRATION_SCHEMAS } from './migration.ts'
 import { PROFILE_METHODS, PROFILE_SCHEMAS } from './profile.ts'
 import type { MethodSpec } from './remote-spec.ts'
@@ -56,7 +57,7 @@ const TOPIC_METHODS = {
 /** Every wire schema by its Typert type name (`<package>#<name>`). */
 export const SCHEMAS = {
   ...TOPIC_SCHEMAS, ...READER_SCHEMAS, ...BOARD_SCHEMAS, ...TEACHER_SCHEMAS, ...MIGRATION_SCHEMAS, ...PROFILE_SCHEMAS,
-  ...CODE_SCHEMAS, ...PAPER_SCHEMAS, ...NOTES_SCHEMAS,
+  ...CODE_SCHEMAS, ...PAPER_SCHEMAS, ...NOTES_SCHEMAS, ...REASONING_SCHEMAS,
 } as const satisfies Record<string, ZodType>
 
 /** Name of a registered wire schema. */
@@ -72,7 +73,7 @@ type CheckedSpec = MethodSpec & { readonly input: SchemaName; readonly result: S
  */
 export const METHODS = {
   ...TOPIC_METHODS, ...READER_METHODS, ...BOARD_METHODS, ...TEACHER_METHODS, ...MIGRATION_METHODS, ...PROFILE_METHODS,
-  ...CODE_METHODS, ...PAPER_METHODS, ...NOTES_METHODS,
+  ...CODE_METHODS, ...PAPER_METHODS, ...NOTES_METHODS, ...REASONING_METHODS,
 } as const satisfies Record<string, CheckedSpec>
 
 /**
@@ -100,8 +101,8 @@ function assertDisjoint(kind: string, lists: readonly object[]): void {
   }
 }
 
-assertDisjoint('schema', [TOPIC_SCHEMAS, READER_SCHEMAS, BOARD_SCHEMAS, TEACHER_SCHEMAS, MIGRATION_SCHEMAS, PROFILE_SCHEMAS, CODE_SCHEMAS, PAPER_SCHEMAS, NOTES_SCHEMAS])
-assertDisjoint('method', [TOPIC_METHODS, READER_METHODS, BOARD_METHODS, TEACHER_METHODS, MIGRATION_METHODS, PROFILE_METHODS, CODE_METHODS, PAPER_METHODS, NOTES_METHODS])
+assertDisjoint('schema', [TOPIC_SCHEMAS, READER_SCHEMAS, BOARD_SCHEMAS, TEACHER_SCHEMAS, MIGRATION_SCHEMAS, PROFILE_SCHEMAS, CODE_SCHEMAS, PAPER_SCHEMAS, NOTES_SCHEMAS, REASONING_SCHEMAS])
+assertDisjoint('method', [TOPIC_METHODS, READER_METHODS, BOARD_METHODS, TEACHER_METHODS, MIGRATION_METHODS, PROFILE_METHODS, CODE_METHODS, PAPER_METHODS, NOTES_METHODS, REASONING_METHODS])
 for (const name of Object.keys(METHODS)) {
   if (RESERVED_METHOD_NAMES.includes(name)) throw new Error(`citeciter: method "${name}" collides with the Remote namespace service`)
 }
@@ -128,7 +129,11 @@ function resultCodec(spec: CheckedSpec): TypertCodec {
   return {
     ...codec,
     encode: (value, writeBytes) => ({ data: writeBytes(schema.parse(value) as Uint8Array, ['data']) }),
-    decode: value => schema.parse((value as { data?: unknown } | null)?.data),
+    // DSH 0.4.1 hands browser code a Blob where earlier hosts gave the Uint8Array; callers read it with `bytesOf`.
+    decode: (value) => {
+      const data = (value as { data?: unknown } | null)?.data
+      return typeof Blob !== 'undefined' && data instanceof Blob ? data : schema.parse(data)
+    },
   }
 }
 

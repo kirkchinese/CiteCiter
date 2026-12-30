@@ -13,7 +13,7 @@ export function withReader<B extends TopicRemoteClass>(Base: B) {
   return class ReaderRemote extends Base {
     readonly reader = new ReaderViews(this.config.root)
     readonly readerEvidence = new ReaderEvidence(this.topicHost, this.reader)
-    readonly paper = new PaperService(this.ctx, this.topicHost, this.reader)
+    readonly paper = new PaperService(this.ctx, this.topicHost, this.reader, this.readerEvidence)
 
     constructor(...args: ConstructorParameters<TopicRemoteClass>) {
       super(...args)
@@ -24,7 +24,7 @@ export function withReader<B extends TopicRemoteClass>(Base: B) {
         }, 'citeciter: reader workspace access')
       })
       this.ctx.effect(() => () => this.reader.close(), 'citeciter: reader resources')
-      this.feature(readerFeature(this.reader, this.readerEvidence, id => this.paper.readerRun(id)))
+      this.feature(readerFeature(this.reader, this.readerEvidence, this.topicHost))
       this.ctx.effect(() => () => this.paper.close(), 'citeciter: paper resources')
       this.feature(this.paper.feature)
     }
@@ -34,22 +34,27 @@ export function withReader<B extends TopicRemoteClass>(Base: B) {
       yield* this.paper.follow(owner(this.ctx.invocation?.peer), input, signal)
     }
     @Remote('paperFolders')
-    paperFolders(input: { sourceId: string }, signal: AbortSignal) {
-      owner(this.ctx.invocation?.peer)
-      return this.paper.folders(input.sourceId, signal)
+    paperFolders(input: { sourceId: string; handle?: string }, signal: AbortSignal) {
+      const peer = owner(this.ctx.invocation?.peer)
+      return this.paper.folders(input.sourceId, signal, peer, input.handle)
     }
-    @Remote('paperEstimate')
-    paperEstimate(input: Parameters<PaperService['estimate']>[1], signal: AbortSignal) {
-      return this.paper.estimate(owner(this.ctx.invocation?.peer), input, signal)
+    @Remote('paperPlan')
+    paperPlan(input: Parameters<PaperService['plan']>[1], signal: AbortSignal) {
+      return this.paper.plan(owner(this.ctx.invocation?.peer), input, signal)
     }
     @Remote('paperStart')
     paperStart(input: PaperStart, signal: AbortSignal) {
       return this.paper.start(owner(this.ctx.invocation?.peer), input, signal)
     }
     @Remote('paperStop')
-    paperStop(input: { topicId: string }, signal: AbortSignal) {
+    paperStop(input: { topicId: string; id: string }, signal: AbortSignal) {
       owner(this.ctx.invocation?.peer); signal.throwIfAborted()
-      return this.paper.stop(input.topicId)
+      return this.paper.stop(input)
+    }
+    @Remote('paperRemove')
+    paperRemove(input: { topicId: string; id: string }, signal: AbortSignal) {
+      owner(this.ctx.invocation?.peer); signal.throwIfAborted()
+      return this.paper.remove(input)
     }
 
     @Remote({ name: 'library', mode: 'stream' })
@@ -139,6 +144,8 @@ export function withReader<B extends TopicRemoteClass>(Base: B) {
     @Remote('readerCitations')
     async readerCitations(input: ReaderInput<'readerCitations'>, signal: AbortSignal) {
       owner(this.ctx.invocation?.peer); signal.throwIfAborted()
+      // A click on a link knows only its id; an id this Topic never committed is simply absent.
+      if ('citationIds' in input) return { citations: await this.readerEvidence.links(input.topicId, input.citationIds) }
       return { citations: await this.readerEvidence.answer(input.topicId, input.messageId) }
     }
     @Remote({ name: 'readerFollow', mode: 'stream' })
@@ -149,6 +156,17 @@ export function withReader<B extends TopicRemoteClass>(Base: B) {
     async readerCrop(input: ReaderInput<'readerCrop'>, signal: AbortSignal) {
       signal.throwIfAborted()
       this.reader.reply(this.reader.view(owner(this.ctx.invocation?.peer), input.handle), input.jobId, input.png)
+      return { ok: true as const }
+    }
+    @Remote('readerCover')
+    readerCover(input: ReaderInput<'readerCover'>, signal: AbortSignal) {
+      owner(this.ctx.invocation?.peer); signal.throwIfAborted()
+      return this.reader.library.cover(input.documentId, input.revision)
+    }
+    @Remote('readerCoverPut')
+    async readerCoverPut(input: ReaderInput<'readerCoverPut'>, signal: AbortSignal) {
+      owner(this.ctx.invocation?.peer); signal.throwIfAborted()
+      await this.reader.library.putCover(input.documentId, input.revision, Buffer.from(input.base64, 'base64'))
       return { ok: true as const }
     }
     @Remote('readerClose')

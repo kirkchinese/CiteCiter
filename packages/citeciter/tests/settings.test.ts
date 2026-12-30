@@ -13,6 +13,8 @@ import { dictionaries as settings } from '../src/client/settings/locale.ts'
 import { dictionaries as profile } from '../src/client/profile/locale.ts'
 import { dictionaries as migration } from '../src/client/migration/locale.ts'
 import { dictionaries as code } from '../src/client/code/locale.ts'
+import { dictionaries as changes } from '../src/client/entry/locale.ts'
+import { dictionaries as topics } from '../src/client/topic/locale.ts'
 import { lazyLocale } from '../src/client/locale-loader.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { LocaleDictOf, LocaleNamespaceMap } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -57,15 +59,6 @@ test('upgrading keeps all entry points enabled and the existing placement, learn
   assert.equal(openingPlacement('float', true).destination, undefined)
 })
 
-test('profile memory requires explicit opt-in independently of profile updates', () => {
-  assert.equal(DEFAULT_SETTINGS.profileMemory, false)
-  assert.equal(readSettings({ profileUpdates: true }).profileMemory, false)
-  assert.equal(readSettings({ profileMemory: 'true' }).profileMemory, false)
-  const settings = readSettings({ profileMemory: true, profileUpdates: false })
-  assert.equal(settings.profileMemory, true)
-  assert.equal(settings.profileUpdates, false)
-})
-
 test('code lectures start on the board and their entry can be hidden independently', () => {
   assert.equal(readSettings({ codeView: 'bad' }).codeView, 'board')
   assert.equal(readSettings({ entries: { changes: 'false' } }).entries.changes, true)
@@ -100,6 +93,7 @@ test('lazy dictionaries register once, route every key in both languages and nev
       bind: (name: string) => (key: string) => registry.get(name)?.[lang][key] ?? key,
     },
   } as unknown as Context
+  assert.deepEqual(Object.keys(DICTIONARIES.en).sort(), Object.keys(DICTIONARIES.zh).sort())
   function check<N extends keyof LocaleNamespaceMap & string>(name: N, dictionaries: Record<'en' | 'zh', LocaleDictOf<N>>) {
     assert.deepEqual(Object.keys(dictionaries.en).sort(), Object.keys(dictionaries.zh).sort())
     const load = lazyLocale(ctx, name)
@@ -110,7 +104,7 @@ test('lazy dictionaries register once, route every key in both languages and nev
       const common = DICTIONARIES[lang]
       const page = dictionaries[lang]
       assert.deepEqual(Object.keys(page).filter(key => Object.hasOwn(common, key)), [])
-      for (const key of ['settings.title', 'settings.followUps', 'settings.questions', 'settings.workspaceChanges', 'profile.title'] as const) {
+      for (const key of ['settings.title', 'notes.save', 'topic.untitled', 'profile.title'] as const) {
         assert.equal(t(key as Parameters<typeof t>[0]), common[key])
       }
       for (const [key, value] of Object.entries<string>(page)) {
@@ -124,6 +118,8 @@ test('lazy dictionaries register once, route every key in both languages and nev
   check('citeciterProfile', profile)
   check('citeciterMigration', migration)
   check('citeciterCode', code)
+  check('citeciterChanges', changes)
+  check('citeciterTopics', topics)
   const late = lazyLocale(ctx, 'citeciterSettings')
   cleanup.reverse().forEach(dispose => dispose())
   assert.deepEqual([...registry.keys()], ['citeciter'])

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { OutlineNode } from '@citeciter/reader'
-import { applyFrame, badgeSpots, byPage, columnEdge, defaultRange, displayBoxes, dotOffsets, lineSpan, markPort, newest, numbering, outlineDots, outlineRows,
+import { applyFrame, badgeSpots, byPage, columnEdge, defaultRange, displayBoxes, dotOffsets, lineSpan, markPort, numbering, outlineDots, outlineRows,
   ownPaint, pageMarks, pairMarks, pairOrder, partTone, rowAt, sectionPages, stack, stepMark, subtractBox, toneOf, wire } from '../src/client/reader/paper/layout.ts'
 import type { PaperNote, PaperPair, PaperSet } from '../src/shared/paper.ts'
 
@@ -88,20 +88,20 @@ test('J and K walk marks in reading order from the page in view', () => {
   assert.equal(stepMark(notes, 'a', 1, -1), undefined)
 })
 
-test('frames fold into sets and the newest visible set shows', () => {
-  const base: PaperSet = { topicId: 't1', kind: 'notes', documentId: rev.documentId, revision: rev.revision, createdAt: 1,
+test('frames fold into sets by run id', () => {
+  const base: PaperSet = { id: 'r1', topicId: 't1', kind: 'notes', documentId: rev.documentId, revision: rev.revision, createdAt: 1,
     pages: [1, 2], done: [], state: 'writing', notes: [], pairs: [] }
   let sets = applyFrame([], { type: 'baseline', sets: [base] })
-  sets = applyFrame(sets, { type: 'notes', topicId: 't1', notes: [note('a', 1, 0.1)] })
-  sets = applyFrame(sets, { type: 'notes', topicId: 't1', notes: [{ ...note('a', 1, 0.1), title: 'again' }, note('b', 2, 0.1)] })
+  sets = applyFrame(sets, { type: 'notes', id: 'r1', notes: [note('a', 1, 0.1)] })
+  sets = applyFrame(sets, { type: 'notes', id: 'r1', notes: [{ ...note('a', 1, 0.1), title: 'again' }, note('b', 2, 0.1)] })
   const { notes: _notes, pairs: _pairs, ...meta } = base
   sets = applyFrame(sets, { type: 'set', set: { ...meta, done: [1, 2], state: 'ready' } })
   assert.deepEqual(sets[0]!.notes.map(n => n.title), ['again', 'b'])
   assert.equal(sets[0]!.state, 'ready')
-  sets = applyFrame(sets, { type: 'set', set: { ...meta, topicId: 't2', createdAt: 5 } })
-  assert.equal(newest(sets, 'notes', new Set())!.topicId, 't2')
-  assert.equal(newest(sets, 'notes', new Set(['t2']))!.topicId, 't1')
-  assert.deepEqual(applyFrame(sets, { type: 'remove', topicId: 't2' }).map(s => s.topicId), ['t1'])
+  // A second run in the same Topic is a set of its own.
+  sets = applyFrame(sets, { type: 'set', set: { ...meta, id: 'r2', createdAt: 5 } })
+  assert.equal(sets.length, 2)
+  assert.deepEqual(applyFrame(sets, { type: 'remove', id: 'r2' }).map(s => s.id), ['r1'])
 })
 
 test('pairs color each part the same on the page and in the code', () => {

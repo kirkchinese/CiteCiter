@@ -12,7 +12,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
-import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId, SessionLogOffset, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-data'
@@ -20,34 +20,38 @@ import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-session-store'
 import type {} from '@deepseek-ai/dsh-session-title'
-import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
+import { RemoteError, type PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   ArchiveInput, DeleteInput, DeleteResult, DeliverInput, DeliverResult, EvidenceInput, PrepareInput, PrepareResult,
   RenameInput, TopicResult, TopicSummary,
 } from '../shared/protocol.ts'
 import { fileStem, TopicRows, TopicStore, type TopicRecord } from './catalog.ts'
 import type { CodeChanges, CodeChangesInput, CodeFileBody, CodeMaterial, ExplainInput, ExplainResult } from '../shared/code.ts'
-import type { PaperRecord } from '../shared/paper.ts'
-import { protectCodeReads } from './code/guard.ts'
+import type { PaperRunEntry } from '../shared/paper.ts'
+import { documentName } from '../shared/reader.ts'
 import { createHighlight } from './code/highlight.ts'
 import { logSet, recoverMoves } from './code/log-set.ts'
 import { changesForPicker, freeze, turnSet, type ChangeSet } from './code/material.ts'
-import { codeNotice, conversation, installCodeNotice } from './code/notice.ts'
+import { codeNotice, conversation, installCodeNotice, installNotice } from './code/notice.ts'
 import { FrozenCode } from './code/source.ts'
 import { MaterialStore } from './code/store.ts'
+import { briefing } from './workspace/briefing.ts'
 import { identity } from './workspace/snapshot.ts'
-import { FirstQuote, restoreCatalogFacts, sameTopicDefaults, withTokenUsage } from './catalog-facts.ts'
-import { topicAgentOptions, topicAgentSetup, type TopicModel } from './composition.ts'
+import { FirstQuote, restoreCatalogFacts, sameTopicDefaults, withLastModel, withTokenUsage } from './catalog-facts.ts'
+import { topicAgentOptions, topicAgentSetup, type PermissionPresets, type TopicModel, type TopicPermission } from './composition.ts'
 import {
-  chatLocation, evidenceNotice, messageText, project, quotesOf, resolveChatEvidence, type ChatEvidence, type SourceLog,
+  chatLocation, evidenceNotice, messageText, project, quotesOf, resolveChatEvidence, resolveTopicEvidence, type ChatEvidence, type SourceLog,
+  type TopicEvidence,
 } from './evidence.ts'
-import { TOPIC_FEATURES, type EvidenceClaim, type TopicDecoration, type TopicFeature, type TopicHost, type TopicLease } from './feature.ts'
+import type { EvidenceClaim, PaperRunRow, TopicDecoration, TopicFeature, TopicHost, TopicLease } from './feature.ts'
+import { withNotices } from './notices.ts'
 import { TopicResidency } from './residency.ts'
 import { parseTopicModel, topicsRoot, type Config } from './settings.ts'
-import { createTopicData, openTopicData, type TopicSessionData } from './topic-session-data.ts'
-import { recoverKinds, saveKind } from './topic-kind.ts'
-import { excerptTitle } from './topic-title.ts'
-import { READ_SOURCE_TOOL, readSourceTool, type OpenedSource } from './tools/read-source.ts'
+import type { HostSessionData } from './persistence.ts'
+import { createTopicData, openTopicData, type TopicForkHost, type TopicSessionData } from './topic-session-data.ts'
+import { recoverKinds, recoverRuns, saveKind } from './topic-kind.ts'
+import { excerptTitle, messageTitle, poorTitle } from './topic-title.ts'
+import { readSourceTool, type OpenedSource } from './tools/read-source.ts'
 
 /** Error of a request naming a Topic that does not exist (or no longer exists). */
 export class TopicNotFoundError extends Error {
@@ -79,19 +83,61 @@ interface PendingEvidence {
   readonly text: string
   /** Projection of the quote, for matching the sent quote. */
   readonly key: string
-  readonly evidence: ChatEvidence | undefined
+  readonly evidence: ChatEvidence | TopicEvidence | undefined
 }
 
 /** Most prepared chat quotes remembered per Topic. */
 const PENDING_PER_TOPIC = 32
 /** Bound the number of warm quote buckets; evicted drafts still resolve by bounded source search on submission. */
 const PENDING_TOPICS = 16
+/** A scheduled message opens its turn within this time after the Topic was restored for it. */
+const DELIVERY_HOLD_MS = 10_000
+const READ_ONLY: TopicPermission = { sandbox: 'read-only' }
+/** In place of the briefing, for a Topic made beside no conversation. */
+const ALONE = { text: 'This Topic stands alone: the user opened it on Citer\'s own page, beside no conversation, so there is no source conversation to read; documents, files and the web are still at hand.',
+  source: { kind: 'citeciter-source' as const, form: 'notice' as const, summary: 'No source conversation' } }
 
-interface SpecialStart {
-  title: string
-  message: string
-  cwd: string
-  record: Pick<TopicRecord, 'code' | 'paper'>
+/** The projections of a closed source conversation Citer reads, as DSH's client sees them (0.3.0-rc.4). */
+interface RecordedDefaults {
+  readonly modelSelection?: { readonly next: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null }
+  readonly permissions?: { readonly currentValue: string }
+}
+
+/** The parts of optional host services Citer uses (0.3.0-rc.4). */
+interface OptionalServices {
+  readonly subagents: { capacityOf(agent: Agent): { readonly running: number }; drainDescendants(agents: readonly Agent[]): Promise<void> }
+  readonly jobs: { list(session: SessionId): readonly { readonly owner?: string; readonly status: string }[] }
+  readonly permissionPresets: PermissionPresets
+  /** Where DSH keeps the whole text of a long tool result; Citer only asks whether it is there. */
+  readonly spillStore: object
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /** `@deepseek-ai/dsh-schedule` asks who can activate the Session a due task targets. */
+    'schedule/resolve-agent'(sessionId: SessionId, next: () => Promise<Agent>): Promise<Agent>
+  }
+}
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    /** `@deepseek-ai/dsh-schedule`: a due task targets an archived conversation. */
+    'schedule/target-archived': { readonly sessionId: SessionId }
+  }
+}
+
+/** What a code lecture starts with; its material is stored already. */
+interface CodeStart {
+  readonly title: string
+  readonly message: string
+  readonly cwd: string
+  readonly code: NonNullable<TopicRecord['code']>
+}
+
+/** Row configuration and what the host entry adds outside its schema. */
+export interface RuntimeConfig extends Config {
+  /** The host `sessionData` service of the host root, for branches of a Topic; absent in tests without a host. */
+  readonly hostSessionData?: HostSessionData
 }
 
 /** The Topic runtime of one Host instance. */
@@ -104,37 +150,60 @@ export class TopicRuntime implements TopicHost {
   readonly #store: TopicStore
   readonly #records = new Map<string, TopicRecord>()
   readonly #firstQuote = new Map<string, FirstQuote>()
+  /** Background updates still running, per Topic; closing and deleting wait for them, so no write outlives either. */
+  readonly #pendingWork = new Map<string, Set<Promise<void>>>()
   readonly #live = new Map<string, LiveState>()
   readonly #decorations = new Map<string, TopicDecoration>()
   readonly #features = new Set<TopicFeature>()
   readonly #activeFeatures = new Map<string, readonly TopicFeature[]>()
   readonly #code = new Map<string, { files: MaterialStore; source: FrozenCode }>()
   readonly #explaining = new Map<string, Promise<ExplainResult>>()
-  readonly #paper = new Map<string, Map<string, PaperRecord>>()
+  /** The last `prepare` of each source: they run one after another, so two quick asks find the Topic the first one made. */
+  readonly #preparing = new Map<string, Promise<void>>()
+  /** Runs by edition (`documentId\nrevision`), then run id. */
+  readonly #runs = new Map<string, Map<string, PaperRunRow>>()
+  readonly #runKeys = new Map<string, Set<string>>()
+  readonly #topicListeners = new Set<(topicId: string) => void>()
   readonly #pending = new Map<string, Map<string, PendingEvidence>>()
   /** Topics whose agent is starting or resident, for the log folds. */
   readonly #resident = new Set<string>()
   readonly #deleting = new Set<string>()
   /** Once marked, a record is available only to a deletion retry, never to ordinary Topic operations. */
   readonly #pendingDeletion = new Map<string, TopicRecord>()
-  /** Sandbox chosen at creation, applied by the first restore of a new Topic. */
-  readonly #sandboxes = new Map<string, 'read-only' | 'workspace-write' | 'danger-full-access'>()
+  /** Permission found at creation, applied by the first restore of a new Topic. */
+  readonly #permissions = new Map<string, TopicPermission>()
   readonly #residency: TopicResidency<AgentHandle>
+  readonly #forkHost: TopicForkHost
   #loading: Promise<void> | undefined
 
   /**
    * @param ctx - the Remote service context inside Citer's persistence domain.
    * @param config - row configuration.
    */
-  constructor(ctx: Context, config: Config) {
+  constructor(ctx: Context, config: RuntimeConfig) {
     this.#ctx = ctx
+    this.#forkHost = {
+      sessionData: () => config.hostSessionData?.(),
+      cwdOf: async (id) => {
+        const live = ctx.sessions.get(id)
+        if (live) return live.header.cwd
+        try {
+          using observation = await ctx.sessionQuery.observeSession(id, { projectionMode: 'none' })
+          return observation.header.cwd
+        } catch (sourceGone: unknown) {
+          ctx.logger.warn('a branch keeps the Topic\'s folder: its conversation %s is unreadable: %s', id, sourceGone)
+          return undefined
+        }
+      },
+      warn: (message) => { ctx.logger.warn(message) },
+    }
     this.#config = config
     this.root = config.root
     this.#store = new TopicStore(config.root)
     this.#residency = new TopicResidency<AgentHandle>({
       start: (topicId, signal) => this.#restore(topicId, signal),
       stop: (topicId, handle) => this.#dispose(topicId, handle),
-      running: handle => handle.agent.status === 'running',
+      running: handle => this.#working(handle.agent),
       schedule: (callback, delayMs) => {
         const timer = setTimeout(callback, delayMs)
         timer.unref()
@@ -143,6 +212,17 @@ export class TopicRuntime implements TopicHost {
       stopFailed: (topicId, error) => { ctx.logger.warn('disposing Topic %s failed: %s', topicId, error) },
     }, () => config.residencyGraceMs.get())
     ctx.on('session/event', (session, event) => { this.#appended(session, event) })
+    // DSH does not find a closed Topic in its own store, so a task the user set for one would never arrive.
+    ctx.on('schedule/resolve-agent', async (sessionId, next) => {
+      await this.ready()
+      const record = this.#records.get(sessionId)
+      if (!record || this.#deleting.has(sessionId)) return next()
+      // What DSH answers for its own archived conversations, so its task list shows the same reason.
+      if (record.archivedAt !== null) throw new RemoteError('schedule/target-archived', `Topic ${sessionId} is archived`, { sessionId })
+      const lease = await this.#residency.acquire(sessionId, AbortSignal.timeout(60_000))
+      setTimeout(lease.release, DELIVERY_HOLD_MS).unref()
+      return lease.handle.agent
+    })
   }
 
   /** Load the catalog folder once; every request waits for it. */
@@ -159,6 +239,33 @@ export class TopicRuntime implements TopicHost {
     return this.#records.has(sessionId) || this.#resident.has(sessionId) || this.#pendingDeletion.has(sessionId)
   }
 
+  /** Whether a live Session is a Topic or a subagent working for one; both stay out of uploads. */
+  ofTopic(sessionId: string): boolean {
+    const seen = new Set<string>()
+    for (let id: string | undefined = sessionId; id !== undefined && !seen.has(id);) {
+      if (this.isTopic(id)) return true
+      seen.add(id)
+      const header: Session['header'] | undefined = this.#ctx.sessions.get(SessionId(id))?.header
+      id = header?.origin === 'subagent' ? header.parentSession : undefined
+    }
+    return false
+  }
+
+  #optional<K extends keyof OptionalServices>(name: K): OptionalServices[K] | undefined {
+    return (this.#ctx as unknown as { get(name: string): OptionalServices[K] | undefined }).get(name)
+  }
+
+  /** A turn, a subagent or a background job of the Topic is going on. Closing its tab stops none of them, as in DSH. */
+  #working(agent: Agent): boolean {
+    if (agent.status === 'running') return true
+    try {
+      return (this.#optional('subagents')?.capacityOf(agent).running ?? 0) > 0
+        || (this.#optional('jobs')?.list(agent.session.id) ?? []).some(job => job.owner === agent.session.id && job.status === 'running')
+    } catch (_serviceStopping: unknown) {
+      return false
+    }
+  }
+
   /**
    * Add a feature to every Topic agent set up from now on.
    * @param feature - the contribution.
@@ -173,6 +280,8 @@ export class TopicRuntime implements TopicHost {
   async close(): Promise<void> {
     await Promise.allSettled(this.#explaining.values())
     await this.#residency.close()
+    // Disposing agents can append a turn end, whose record write starts only now.
+    while (this.#pendingWork.size) await Promise.all([...this.#pendingWork.values()].flatMap(set => [...set]))
   }
 
   // ---- TopicHost ----
@@ -185,19 +294,100 @@ export class TopicRuntime implements TopicHost {
     return this.#code.get(topicId)?.source
   }
 
-  paperTopics(sourceId: string): readonly { topicId: string; paper: PaperRecord }[] {
-    return [...(this.#paper.get(sourceId) ?? [])].filter(([id]) => !this.#deleting.has(id)).map(([topicId, paper]) => ({ topicId, paper }))
+  paperRuns(documentId: string, revision: string): readonly PaperRunRow[] {
+    return [...this.#runs.get(`${documentId}\n${revision}`)?.values() ?? []].filter(row => !this.#deleting.has(row.topicId))
+      .sort((a, b) => a.run.createdAt - b.run.createdAt)
   }
 
-  paperTopic(topicId: string): PaperRecord | undefined {
-    return this.#deleting.has(topicId) ? undefined : this.#records.get(topicId)?.paper
+  topicRuns(topicId: string): readonly PaperRunEntry[] {
+    const record = this.#deleting.has(topicId) ? undefined : this.#records.get(topicId)
+    return record ? runsOf(record) : []
   }
 
-  createSpecial(input: Parameters<TopicHost['createSpecial']>[0], signal: AbortSignal): Promise<ExplainResult> {
-    return this.#startSpecial('paper', input.sourceId, input.paper.requestId, signal, async topicId => {
-      await input.initialize(topicId)
-      return { title: input.title, message: input.message, cwd: input.cwd, record: { paper: input.paper } }
-    })
+  async addPaperRun(topicId: string, entry: PaperRunEntry): Promise<void> {
+    await this.ready()
+    const record = this.#require(topicId)
+    if (record.code) throw new Error('A code lecture takes no runs')
+    if (record.papers?.some(run => run.id === entry.id)) return
+    await this.#write({ ...record, papers: [...record.papers ?? [], entry].slice(-1000) })
+  }
+
+  async removePaperRun(topicId: string, id: string): Promise<boolean> {
+    await this.ready()
+    const record = this.#require(topicId)
+    if (record.paper && id === topicId) {
+      // The kind file would bring the first run of an old paper Topic back at the next start.
+      await rm(join(this.assetsDir(topicId), 'kind.json'), { force: true })
+      const { paper: _removed, ...rest } = this.#require(topicId)
+      await this.#write(rest)
+      return true
+    }
+    if (!record.papers?.some(run => run.id === id)) return false
+    await this.#write({ ...record, papers: record.papers.filter(run => run.id !== id) })
+    return true
+  }
+
+  async sendMessage(topicId: string, message: { readonly id: string; readonly text: string }, signal: AbortSignal): Promise<DeliverResult> {
+    await this.ready()
+    if (this.#require(topicId).code) return { accepted: false, reason: 'unavailable' }
+    return this.#send(topicId, message.text, signal, message.id)
+  }
+
+  async createTopic(sourceId: string, title: string, signal: AbortSignal): Promise<string> {
+    await this.ready()
+    if (this.isTopic(sourceId)) throw new Error('A Topic cannot be the source of another Topic')
+    const id = `session-${randomUUID()}`
+    await this.#create(id, sourceId, title, signal)
+    return id
+  }
+
+  noteDocument(topicId: string, document: { readonly documentId: string; readonly revision: string; readonly title: string }): void {
+    const record = this.#records.get(topicId)
+    if (!record || record.code || this.#deleting.has(topicId)) return
+    const old = record.document
+    if (old?.documentId === document.documentId && old.revision === document.revision && old.title === document.title) return
+    this.#background(this.#write({ ...record, document: { documentId: document.documentId, revision: document.revision, title: document.title.slice(0, 500) } }), topicId)
+  }
+
+  documentTopic(sourceId: string, documentId: string, revision: string, standalone = false): { topicId: string; title: string } | undefined {
+    const marked = new Set(this.paperRuns(documentId, revision).filter(row => row.sourceId === sourceId).map(row => row.topicId))
+    let best: TopicRecord | undefined
+    for (const row of this.rows.list(sourceId, false)) {
+      const record = this.#records.get(row.topicId)
+      if (!record || record.code || row.deletionPending || this.#deleting.has(row.topicId) || !!record.standalone !== standalone) continue
+      const touched = marked.has(row.topicId) || (record.document?.documentId === documentId && record.document.revision === revision)
+      if (touched && (!best || (record.usedAt ?? record.updatedAt) > (best.usedAt ?? best.updatedAt))) best = record
+    }
+    return best && { topicId: best.topicId, title: rowTitle(best) }
+  }
+
+  openSource(sourceId: string, signal: AbortSignal): Promise<OpenedSource> {
+    return this.#openSource(sourceId, signal)
+  }
+
+  onTopicChange(listener: (topicId: string) => void): () => void {
+    this.#topicListeners.add(listener)
+    return () => { this.#topicListeners.delete(listener) }
+  }
+
+  /** Keep the edition index equal to the record: drop the Topic's old entries, add its current runs. */
+  #indexRuns(record: TopicRecord | undefined, topicId: string): void {
+    for (const key of this.#runKeys.get(topicId) ?? []) {
+      const rows = this.#runs.get(key)
+      for (const [id, row] of rows ?? []) if (row.topicId === topicId) rows!.delete(id)
+      if (!rows?.size) this.#runs.delete(key)
+    }
+    this.#runKeys.delete(topicId)
+    if (!record) return
+    const keys = new Set<string>()
+    for (const run of runsOf(record)) {
+      const key = `${run.documentId}\n${run.revision}`
+      keys.add(key)
+      const map = this.#runs.get(key) ?? new Map<string, PaperRunRow>()
+      map.set(run.id, { topicId, sourceId: record.sourceId, run })
+      this.#runs.set(key, map)
+    }
+    if (keys.size) this.#runKeys.set(topicId, keys)
   }
 
   async codeMaterial(topicId: string): Promise<CodeMaterial | undefined> {
@@ -288,55 +478,61 @@ export class TopicRuntime implements TopicHost {
     return model ? { provider: model.provider, model: model.model } : undefined
   }
 
+  async currentModel(topicId: string, signal: AbortSignal): Promise<{ provider: string; model: string } | undefined> {
+    const current = this.resident(topicId)?.model.current()
+    if (current?.provider !== undefined && current.model !== undefined) return { provider: current.provider, model: current.model }
+    const record = this.#records.get(topicId)
+    const known = record?.lastModel ?? record?.model
+    if (known) return { provider: known.provider, model: known.model }
+    return record ? this.topicModel(record.sourceId, signal) : undefined
+  }
+
   #modelFor(source: TopicModel | undefined): TopicModel | undefined {
     return parseTopicModel(this.#config.topicModel.get()) ?? source ?? this.#hostModel()
   }
 
   /** Dedupe concurrent requests before any I/O. A deterministic opaque id also makes the deletion receipt effective. */
   explainChanges(input: ExplainInput, signal: AbortSignal): Promise<ExplainResult> {
-    return this.#startSpecial('code', input.sourceId, input.requestId, signal, topicId => this.#prepareCode(input, topicId, signal))
-  }
-
-  #startSpecial(kind: 'code' | 'paper', sourceId: string, requestId: string, signal: AbortSignal,
-    prepare: (topicId: string) => Promise<SpecialStart | ExplainResult>): Promise<ExplainResult> {
-    const hash = identity(`citer:${kind}:${sourceId}:${requestId}`)
+    const hash = identity(`citer:code:${input.sourceId}:${input.requestId}`)
     const topicId = `session-${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`
     const running = this.#explaining.get(topicId)
     if (running) return running
-    const start = async (): Promise<ExplainResult> => {
-      await this.ready()
-      if (this.isTopic(sourceId) || this.#deleting.has(topicId) || this.#pendingDeletion.has(topicId)) return { accepted: false, reason: 'gone' }
-      const existing = this.#records.get(topicId)
-      if (existing?.[kind]?.requestId === requestId && existing.sourceId === sourceId) return { accepted: true, topicId }
-      if (existing || await this.#store.receipt(topicId)) return { accepted: false, reason: 'gone' }
-      const source = this.#ctx.sessions.get(SessionId(sourceId))
-      if (!source || source.header.origin === 'subagent' || source.header.origin === 'side') return { accepted: false, reason: 'gone' }
-      signal.throwIfAborted()
-      let prepared: SpecialStart | ExplainResult
-      try {
-        prepared = await prepare(topicId)
-        if ('accepted' in prepared) return prepared
-        await this.#create(topicId, sourceId, prepared.title, signal, prepared.record, prepared.cwd)
-      } catch (error) {
-        if (!this.#records.has(topicId)) await rm(this.assetsDir(topicId), { recursive: true, force: true })
-        signal.throwIfAborted()
-        this.#ctx.logger.warn('Could not prepare %s Topic %s: %s', kind, topicId, error)
-        return { accepted: false, reason: 'failed' }
-      }
-      try {
-        const sent = await this.#send(topicId, prepared.message, signal)
-        return sent.accepted ? { accepted: true, topicId } : { accepted: false, topicId, reason: sent.reason === 'unavailable' ? 'model-unavailable' : 'failed' }
-      } catch (error) {
-        this.#ctx.logger.warn('Check the %s Topic %s before sending again: %s', kind, topicId, error)
-        return { accepted: false, topicId, reason: 'failed' }
-      }
-    }
-    const request = start().finally(() => { this.#explaining.delete(topicId) })
+    const request = this.#explain(input, topicId, signal).finally(() => { this.#explaining.delete(topicId) })
     this.#explaining.set(topicId, request)
     return request
   }
 
-  async #prepareCode(input: ExplainInput, topicId: string, signal: AbortSignal): Promise<SpecialStart | ExplainResult> {
+  async #explain(input: ExplainInput, topicId: string, signal: AbortSignal): Promise<ExplainResult> {
+    const { sourceId, requestId } = input
+    await this.ready()
+    if (this.isTopic(sourceId) || this.#deleting.has(topicId) || this.#pendingDeletion.has(topicId)) return { accepted: false, reason: 'gone' }
+    const existing = this.#records.get(topicId)
+    if (existing?.code?.requestId === requestId && existing.sourceId === sourceId) return { accepted: true, topicId }
+    if (existing || await this.#store.receipt(topicId)) return { accepted: false, reason: 'gone' }
+    const source = this.#ctx.sessions.get(SessionId(sourceId))
+    if (!source || source.header.origin === 'subagent' || source.header.origin === 'side') return { accepted: false, reason: 'gone' }
+    signal.throwIfAborted()
+    let prepared: CodeStart | ExplainResult
+    try {
+      prepared = await this.#prepareCode(input, topicId, signal)
+      if ('accepted' in prepared) return prepared
+      await this.#create(topicId, sourceId, prepared.title, signal, { code: prepared.code }, prepared.cwd)
+    } catch (error) {
+      if (!this.#records.has(topicId)) await rm(this.assetsDir(topicId), { recursive: true, force: true })
+      signal.throwIfAborted()
+      this.#ctx.logger.warn('Could not prepare the code lecture %s: %s', topicId, error)
+      return { accepted: false, reason: 'failed' }
+    }
+    try {
+      const sent = await this.#send(topicId, prepared.message, signal)
+      return sent.accepted ? { accepted: true, topicId } : { accepted: false, topicId, reason: sent.reason === 'unavailable' ? 'model-unavailable' : 'failed' }
+    } catch (error) {
+      this.#ctx.logger.warn('Check the code lecture %s before sending again: %s', topicId, error)
+      return { accepted: false, topicId, reason: 'failed' }
+    }
+  }
+
+  async #prepareCode(input: ExplainInput, topicId: string, signal: AbortSignal): Promise<CodeStart | ExplainResult> {
     const set = await this.#changes(input, signal)
     if (!set) return { accepted: false, reason: 'gone' }
     if (input.files && set.origin.kind === 'turn' && !!input.rebuilt !== !!set.origin.rebuilt) return { accepted: false, reason: 'changed' }
@@ -356,7 +552,7 @@ export class TopicRuntime implements TopicHost {
     const store = new MaterialStore(this.assetsDir(topicId))
     await store.create(frozen, codeNotice(frozen, context), signal)
     const message = /[\u3400-\u9fff]/u.test(title) ? '请讲讲这次改动，说明原因和影响。' : 'Explain these changes, why they were made, and what they affect.'
-    return { title, message, record: { code: { origin, requestId: input.requestId } }, cwd: set.root }
+    return { title, message, code: { origin, requestId: input.requestId }, cwd: set.root }
   }
 
   /**
@@ -377,34 +573,58 @@ export class TopicRuntime implements TopicHost {
    * @param peer - the calling peer, for evidence handles bound to it.
    * @param signal - cancellation.
    * @returns the Topic and the draft.
+   * @throws RemoteError `gateway/bad-request` with `details.issues[0].reason` `'archived'` or `'gone'` when a document
+   * passage names a Topic that is archived (hidden from the tab bar) or deleted, so the reader can say why nothing was drafted.
    */
-  async prepare(input: PrepareInput, peer: PeerScope | undefined, signal: AbortSignal): Promise<PrepareResult> {
+  prepare(input: PrepareInput, peer: PeerScope | undefined, signal: AbortSignal): Promise<PrepareResult> {
+    // A named Topic makes no second one, so only calls that look for a Topic wait for each other.
+    if (typeof input.target === 'object') return this.#prepare(input, peer, signal)
+    const { sourceId } = input
+    const before = this.#preparing.get(sourceId)
+    const cancelled = new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    const result = Promise.race([before, cancelled]).then(() => this.#prepare(input, peer, signal))
+    const settled = Promise.allSettled([before, result]).then(() => undefined)
+    this.#preparing.set(sourceId, settled)
+    void settled.then(() => { if (this.#preparing.get(sourceId) === settled) this.#preparing.delete(sourceId) })
+    return result
+  }
+
+  async #prepare(input: PrepareInput, peer: PeerScope | undefined, signal: AbortSignal): Promise<PrepareResult> {
     await this.ready()
+    signal.throwIfAborted()
     if (this.isTopic(input.sourceId)) throw new Error('A Topic cannot be the source of another Topic')
     let topicId: string | undefined
     if (typeof input.target === 'object') {
+      if (input.evidence?.kind === 'document') {
+        const named = this.#records.get(input.target.topicId)
+        const refusal = !named || this.#deleting.has(named.topicId) || this.#pendingDeletion.has(named.topicId) ? 'gone'
+          : named.archivedAt !== null ? 'archived' : undefined
+        if (refusal) throw new RemoteError('gateway/bad-request', `Topic ${refusal}`, { issues: [{ reason: refusal }] })
+      }
       const record = this.#require(input.target.topicId)
       if (record.sourceId !== input.sourceId) throw new Error(`Topic "${record.topicId}" belongs to another source`)
       topicId = record.topicId
-    } else if (input.target === 'active') {
-      topicId = this.rows.active(input.sourceId)
-    } else if (input.blankCandidate && input.evidence === undefined && input.title === undefined) {
+    } else if (input.document) {
+      if (input.target === 'active') topicId = this.documentTopic(input.sourceId, input.document.documentId, input.document.revision, input.standalone)?.topicId
+    } else if (input.target === 'active') topicId = this.rows.active(input.sourceId)
+    else if (input.blankCandidate && input.evidence === undefined && input.title === undefined) {
       const source = await this.#source(input.sourceId, signal)
       const model = this.#modelFor(source.model)
       const candidate = this.#records.get(input.blankCandidate)
       const agent = this.resident(input.blankCandidate)
       if (candidate && agent && agent.status !== 'running' && !this.#deleting.has(candidate.topicId)
         && candidate.sourceId === input.sourceId && candidate.sourceCwd === source.cwd && candidate.archivedAt === null
-        && !candidate.code && !candidate.paper && !candidate.migratedFrom && !candidate.document && !candidate.lecture && !candidate.quote && candidate.turns === 0
-        && candidate.title.source === 'excerpt' && !candidate.title.text.trim() && !this.rows.get(candidate.topicId)?.attention
-        && sameTopicDefaults(model, source.sandbox, agent.model.current(), this.#sandboxMode(agent.session))) topicId = candidate.topicId
+        && !candidate.code && !candidate.migratedFrom && !candidate.document && !candidate.lecture && !candidate.quote && candidate.turns === 0
+        && candidate.standalone === input.standalone && candidate.title.source === 'excerpt' && !candidate.title.text.trim() && !this.rows.get(candidate.topicId)?.attention
+        && sameTopicDefaults(model, source.permission.sandbox, agent.model.current(), this.#sandboxMode(agent.session))
+        && (source.permission.preset === undefined || source.permission.preset === this.#optional('permissionPresets')?.current(agent.session))) topicId = candidate.topicId
     }
     const created = topicId === undefined
     const id = topicId ?? `session-${randomUUID()}`
     const evidence = input.evidence === undefined ? undefined : await this.#prepareEvidence(id, input.sourceId, input.evidence, peer, signal)
     if (created) {
-      const title = input.title ?? (evidence === undefined ? '' : excerptTitle(evidence.draft.quote))
-      await this.#create(id, input.sourceId, title, signal)
+      const title = input.title ?? (input.document ? documentName(input.document.title) : evidence === undefined ? '' : excerptTitle(evidence.draft.quote))
+      await this.#create(id, input.sourceId, title, signal, { ...input.document && { document: input.document }, ...input.standalone && { standalone: true } })
     } else if (evidence !== undefined) await this.#touch(id)
     else if (this.rows.active(input.sourceId) !== id) {
       const record = this.#require(id)
@@ -438,7 +658,7 @@ export class TopicRuntime implements TopicHost {
     return this.#send(input.topicId, text, signal)
   }
 
-  async #send(topicId: string, text: string, signal: AbortSignal): Promise<DeliverResult> {
+  async #send(topicId: string, text: string, signal: AbortSignal, messageId?: string): Promise<DeliverResult> {
     const lease = await this.#residency.acquire(topicId, signal)
     try {
       const agent = lease.handle.agent
@@ -448,7 +668,7 @@ export class TopicRuntime implements TopicHost {
       signal.throwIfAborted()
       const requestId = randomUUID()
       agent.followup({
-        id: randomUUID() as MessageId,
+        id: (messageId ?? randomUUID()) as MessageId,
         role: 'user',
         content: [{ type: 'text', text }],
         source: { kind: 'user', rpcId: requestId } as UserMessage['source'],
@@ -509,6 +729,7 @@ export class TopicRuntime implements TopicHost {
       try {
         await this.#residency.evict(input.topicId)
       } finally {
+        await this.#settled(input.topicId)
         this.#forget(input.topicId)
       }
       await this.#purge(record)
@@ -534,7 +755,10 @@ export class TopicRuntime implements TopicHost {
       if (event === 'code' || event === 'paper') this.#ctx.logger.info('Restored Topic %s: %s', topicId, event)
       else this.#ctx.logger.warn('Topic %s kind backup: %s', topicId, event)
     })
-    for (const record of records) {
+    const indexed = await recoverRuns(this.root, this.#store, records, (topicId, runs) => {
+      this.#ctx.logger.info('Restored %d marks and comparisons of Topic %s', runs, topicId)
+    })
+    for (const record of indexed) {
       this.#records.set(record.topicId, record)
       this.#publish(record.topicId)
     }
@@ -576,15 +800,11 @@ export class TopicRuntime implements TopicHost {
     if (record === undefined || this.#deleting.has(topicId)) return
     const live = this.#live.get(topicId)
     const decoration = this.#decorations.get(topicId) ?? {}
-    if (record.paper) {
-      const rows = this.#paper.get(record.sourceId) ?? new Map<string, PaperRecord>()
-      rows.set(topicId, record.paper)
-      this.#paper.set(record.sourceId, rows)
-    }
+    this.#indexRuns(record, topicId)
     this.rows.upsert({
       topicId,
       sourceId: record.sourceId,
-      title: record.title.text,
+      title: rowTitle(record),
       titleSource: record.title.source,
       archived: record.archivedAt !== null,
       createdAt: record.createdAt,
@@ -595,12 +815,15 @@ export class TopicRuntime implements TopicHost {
       ...record.quote === undefined ? {} : { quote: record.quote },
       ...record.lecture === undefined ? {} : { lecture: record.lecture },
       ...record.code === undefined ? {} : { code: record.code.origin },
+      ...record.standalone && { standalone: true as const },
       running: live?.running ?? false,
       attention: live?.attention ?? false,
       ...live?.modelSelectionRequired === true ? { modelSelectionRequired: true } : {},
-      ...record.document?.title === undefined ? {} : { document: { documentId: record.document.documentId, title: record.document.title } },
+      ...record.document?.title === undefined ? {} : { document: { documentId: record.document.documentId, title: record.document.title,
+        ...typeof record.document.revision === 'string' && { revision: record.document.revision } } },
       ...decoration,
     })
+    for (const listener of this.#topicListeners) listener(topicId)
   }
 
   #setLive(topicId: string, patch: Partial<LiveState>): void {
@@ -633,27 +856,24 @@ export class TopicRuntime implements TopicHost {
   }
 
   /** Mark a Topic as just used, which makes it the active Topic of its source (product rule 7). */
-  async #touch(topicId: string, quote?: TopicRecord['quote']): Promise<void> {
+  async #touch(topicId: string, quote?: TopicRecord['quote'], title?: string): Promise<void> {
     const record = this.#records.get(topicId)
     if (record === undefined) return
-    await this.#write({ ...record, ...quote === undefined ? {} : { quote }, usedAt: this.#nextUse(record.sourceId), updatedAt: Math.max(Date.now(), record.updatedAt + 1) })
+    await this.#write({ ...record, ...quote === undefined ? {} : { quote }, ...title ? { title: { text: title, source: 'excerpt' as const } } : {},
+      usedAt: this.#nextUse(record.sourceId), updatedAt: Math.max(Date.now(), record.updatedAt + 1) })
   }
 
   #forget(topicId: string): void {
-    const record = this.#records.get(topicId)
-    if (record?.paper) {
-      const rows = this.#paper.get(record.sourceId)
-      rows?.delete(topicId)
-      if (!rows?.size) this.#paper.delete(record.sourceId)
-    }
+    this.#indexRuns(undefined, topicId)
     this.#records.delete(topicId)
     this.#live.delete(topicId)
     this.#decorations.delete(topicId)
     this.#pending.delete(topicId)
+    for (const listener of this.#topicListeners) listener(topicId)
   }
 
   /** Create the Topic's record; its first lease creates the log and starts the agent. */
-  async #create(topicId: string, sourceId: string, title: string, signal: AbortSignal, special?: SpecialStart['record'], cwd?: string): Promise<void> {
+  async #create(topicId: string, sourceId: string, title: string, signal: AbortSignal, facts: Pick<TopicRecord, 'code' | 'document' | 'standalone'> = {}, cwd?: string): Promise<void> {
     const source = await this.#source(sourceId, signal)
     const model = this.#modelFor(source.model)
     const available = model !== undefined && await this.#modelAvailable(model)
@@ -661,36 +881,51 @@ export class TopicRuntime implements TopicHost {
     const now = Date.now()
     const record: TopicRecord = {
       version: 1, topicId, sourceId, sourceCwd: cwd || source.cwd, createdAt: now, updatedAt: now, archivedAt: null,
-      ...special,
+      ...facts,
       title: { text: title, source: 'excerpt' }, turns: 0, usedAt: this.#nextUse(sourceId),
       ...model === undefined ? {} : { model: { provider: model.provider, model: model.model, ...model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort } } },
     }
-    if (special) await saveKind(this.root, record)
+    if (record.code) await saveKind(this.root, record)
     await this.#store.write(record)
     this.#records.set(topicId, record)
     this.#live.set(topicId, { running: false, attention: false, modelSelectionRequired: !available })
-    this.#sandboxes.set(topicId, special ? 'read-only' : source.sandbox)
+    this.#permissions.set(topicId, source.permission)
     this.#publish(topicId)
   }
 
-  /** Working directory, current model and sandbox of a source conversation. */
-  async #source(sourceId: string, signal: AbortSignal): Promise<{ cwd: string; model: TopicModel | undefined; sandbox: 'read-only' | 'workspace-write' | 'danger-full-access' }> {
+  /** Working directory, current model and permission of a source conversation. A closed one is read for them once. */
+  async #source(sourceId: string, signal: AbortSignal): Promise<{ cwd: string; model: TopicModel | undefined; permission: TopicPermission }> {
     const id = SessionId(sourceId)
     const live = this.#ctx.sessions.get(id)
     const working = live && this.#ctx.get('workingDirectory')
     let cwd = live && working && !working.host(live) ? working.get(live) : live?.header.cwd
+    let recorded: RecordedDefaults = {}
     if (cwd === undefined) {
-      using observation = await this.#ctx.sessionQuery.observeSession(id, { signal, projectionMode: 'none' })
+      // A log DSH cannot fold still names its folder.
+      using observation = await this.#ctx.sessionQuery.observeSession(id, { signal })
+        .catch((_unfoldable: unknown) => this.#ctx.sessionQuery.observeSession(id, { signal, projectionMode: 'none' }))
       cwd = observation.header.cwd
+      recorded = (observation.projections?.values ?? {}) as RecordedDefaults
     }
     if (cwd === undefined || cwd === '') throw new Error(`Source conversation "${sourceId}" has no working directory`)
-    const selection = this.#ctx.agents.get(id)?.model.current() ?? live?.requestHeader()?.config
+    const selection = this.#ctx.agents.get(id)?.model.current() ?? live?.requestHeader()?.config ?? recorded.modelSelection?.next ?? undefined
     const model = selection?.provider !== undefined && selection.model !== undefined
       ? { provider: selection.provider, model: selection.model, reasoningEffort: selection.reasoningEffort === undefined ? undefined : String(selection.reasoningEffort) }
       : undefined
-    let sandbox: 'read-only' | 'workspace-write' | 'danger-full-access' = 'read-only'
-    if (this.#config.topicPermission.get() === 'inherit' && live !== undefined) sandbox = this.#sandboxMode(live) ?? 'read-only'
-    return { cwd, model, sandbox }
+    return { cwd, model, permission: this.#permissionOf(live, recorded.permissions?.currentValue) }
+  }
+
+  /** Permission a new Topic takes over from its source; read-only when the setting says so or the source's is unknown. */
+  #permissionOf(live: Session | undefined, recorded: string | undefined): TopicPermission {
+    if (this.#config.topicPermission.get() !== 'inherit') return READ_ONLY
+    const presets = this.#optional('permissionPresets')
+    try {
+      const preset = live ? presets?.current(live) : recorded
+      if (presets && preset !== undefined && preset !== 'custom') return { sandbox: presets.resolve(preset).sandbox, preset }
+    } catch (error: unknown) {
+      this.#ctx.logger.warn('the permission of a source conversation is unknown: %s', error)
+    }
+    return { sandbox: (live && this.#sandboxMode(live)) ?? 'read-only' }
   }
 
   /** Effective sandbox mode of a live Session, from the host sandbox policy when it is mounted. */
@@ -704,10 +939,25 @@ export class TopicRuntime implements TopicHost {
     }
   }
 
-  /** Whether a Topic may be offered file-changing tools now: only after the user left read-only. */
-  #writable(session: Session): boolean {
-    const mode = this.#sandboxMode(session)
-    return mode !== undefined && mode !== 'read-only'
+  /** What a Topic is told about its source conversation. A closed one is not read for it: its log may be very large. */
+  async #briefing(sourceId: string, signal: AbortSignal) {
+    const source = this.#ctx.sessions.get(SessionId(sourceId))
+    const cwd = source && (this.#ctx.get('workingDirectory')?.get(source) ?? source.header.cwd)
+    if (!source || !cwd || this.#ctx.get('workingDirectory')?.host(source)) return undefined
+    try {
+      const text = await briefing({ log: sessionLog(source), title: this.#ctx.sessionTitle.get(source)?.title, cwd }, signal)
+      return { text, source: { kind: 'citeciter-source' as const, form: 'notice' as const, summary: 'Source conversation' } }
+    } catch (error: unknown) {
+      signal.throwIfAborted()
+      this.#ctx.logger.warn('No briefing about the source %s: %s', sourceId, error)
+      return undefined
+    }
+  }
+
+  /** Preset an open source conversation runs; a closed one is not read for it. */
+  #sourcePreset(sourceId: string): string | undefined {
+    const source = this.#ctx.sessions.get(SessionId(sourceId))
+    return source && (this.#ctx.get('agentPresets')?.presetForSession(source) ?? undefined)
   }
 
   #hostModel(): TopicModel | undefined {
@@ -737,14 +987,15 @@ export class TopicRuntime implements TopicHost {
     let events: readonly SessionEvent[] = []
     // The backend stores nothing until the first event, so a Topic `prepare` created has no log yet.
     if (await persistence.stat(id, { signal }) === undefined) {
-      data = await createTopicData(persistence, this.#ctx.sessionData, id, { cwd: record.sourceCwd, parentSession: SessionId(record.sourceId), origin: 'side' })
+      data = await createTopicData(persistence, this.#ctx.sessionData, id, { cwd: record.sourceCwd, parentSession: SessionId(record.sourceId), origin: 'side' }, this.#forkHost)
     } else {
-      ({ data, events } = await openTopicData(persistence, this.#ctx.sessionData, id, signal))
+      ({ data, events } = await openTopicData(persistence, this.#ctx.sessionData, id, this.#forkHost, signal))
     }
     const fresh = events.length === 0
-    const scope = record.paper ? 'paper' : record.code ? 'code' : 'ordinary'
-    const features = [...this.#features].filter(feature => TOPIC_FEATURES[feature.name][scope] && feature.applies?.(record) !== false)
-      .map(feature => record.paper && feature.name === 'profile' ? { ...feature, tools: [] } : feature)
+    // Remembered from the creation; after a host restart in between, the source is asked again.
+    const permission = this.#permissions.get(topicId)
+      ?? (fresh ? await this.#source(record.sourceId, signal).then(source => source.permission, (_sourceGone: unknown) => READ_ONLY) : READ_ONLY)
+    const features = [...this.#features].filter(feature => feature.applies?.(record) !== false)
     this.#activeFeatures.set(topicId, features)
     this.#resident.add(topicId)
     try {
@@ -756,9 +1007,11 @@ export class TopicRuntime implements TopicHost {
       }
       if (record.quote === undefined) this.#firstQuote.set(topicId, new FirstQuote())
       for (const feature of features) feature.fold?.restored(topicId, events)
-      // A Topic without events starts as a new Session.
+      // A Topic without events starts as a new Session. A stored Topic passes no mode: DSH 0.3 reads that as a resume
+      // and 0.4 rejects `restore`; both append the one end-seed marker of unseeded data. The cast keeps 0.3's types.
+      const startMode = (fresh ? { mode: 'create' } : {}) as { readonly mode: 'create' | 'restore' }
       const handle = await this.#ctx.agents.createFromData(data, {
-        mode: fresh ? 'create' : 'restore',
+        ...startMode,
         agentOptions: topicAgentOptions(this.#ctx, record.model),
         signal,
         setup: topicAgentSetup({
@@ -766,17 +1019,13 @@ export class TopicRuntime implements TopicHost {
           sourceId: record.sourceId,
           sourceCwd: record.sourceCwd,
           fresh,
-          sandbox: this.#sandboxes.get(topicId) ?? 'read-only',
+          permission,
           model: record.model,
-          paperKind: record.paper?.kind,
-          codeLecture: !!record.code,
-          citerTools: record.paper ? [] : [READ_SOURCE_TOOL],
-          writable: agent => !record.paper && this.#writable(agent.session),
-          core: (agentCtx, agent) => {
+          preset: this.#sourcePreset(record.sourceId),
+          core: (agentCtx) => {
+            this.#core(agentCtx, record)
+            installNotice(agentCtx, events, topicId, 'citeciter-source', async signal => record.standalone ? ALONE : this.#briefing(record.sourceId, signal))
             const source = this.codeSource(topicId)
-            if (source || record.paper?.kind === 'code') protectCodeReads(agentCtx, topicId, record.sourceCwd, source?.material, [resolveDshHome(), this.root])
-            if (record.paper) return
-            this.#core(agentCtx, agent, record)
             if (source) installCodeNotice(agentCtx, events, source.material.id, source.notice, topicId)
           },
           features,
@@ -786,13 +1035,18 @@ export class TopicRuntime implements TopicHost {
           },
         }),
       })
-      this.#sandboxes.delete(topicId)
+      this.#permissions.delete(topicId)
       const currentRecord = this.#records.get(topicId)
       if (currentRecord !== undefined && !this.#deleting.has(topicId)) {
         const facts = restoreCatalogFacts(currentRecord, events, this.#ctx.agents.turnBoundaryOf(handle.agent.session))
-        const restored = this.#withUsage(facts, handle.agent.session, currentRecord.turns === facts.turns)
+        const restored = this.#restoredTitle(this.#withUsage(facts, handle.agent.session, currentRecord.turns === facts.turns), events, handle.agent.session)
         if (restored.quote !== undefined) this.#firstQuote.delete(topicId)
         if (restored !== currentRecord) this.#background(this.#write(restored), topicId)
+        // A user title stays pinned in the host. A code lecture's preset title is pinned before its first message,
+        // because the title model would only rephrase the preset prompt and spend a call on it.
+        const { title } = restored
+        if ((title.source === 'user' || (fresh && restored.code)) && title.text.trim() !== ''
+          && this.#ctx.sessionTitle.get(handle.agent.session)?.title !== title.text) this.#pinTitle(handle.agent.session, title.text)
       }
       const current = handle.agent.model.current()
       this.#setLive(topicId, { running: handle.agent.status === 'running', modelSelectionRequired: current === undefined || !await this.#modelAvailable(current) })
@@ -813,6 +1067,10 @@ export class TopicRuntime implements TopicHost {
 
   async #dispose(topicId: string, handle: AgentHandle): Promise<void> {
     try {
+      // Deleting a Topic or closing the Host can find subagents at work; DSH leaves stopping them to the owner.
+      await this.#optional('subagents')?.drainDescendants([handle.agent]).catch((error: unknown) => {
+        this.#ctx.logger.warn('stopping the subagents of Topic %s failed: %s', topicId, error)
+      })
       await handle.dispose()
     } finally {
       this.#resident.delete(topicId)
@@ -825,29 +1083,46 @@ export class TopicRuntime implements TopicHost {
     }
   }
 
-  /** Citer's own registrations on a Topic agent: the source tool, quote evidence and a pinned title. */
-  #core(agentCtx: Context, agent: Agent, record: TopicRecord): void {
-    agentCtx.tools.register(readSourceTool(signal => this.#openSource(record.sourceId, signal)))
-    agentCtx.on('agent/pre-step', async ({ signal }, next) => {
-      const decision = await next()
-      if (decision.kind === 'reject' || signal.aborted) return decision
+  /** Citer's own registrations on a Topic agent: the source tool and quote evidence. */
+  #core(agentCtx: Context, record: TopicRecord): void {
+    if (!record.standalone) agentCtx.tools.register(readSourceTool(signal => this.#openSource(record.sourceId, signal), {
+      keepsLongResults: () => this.#optional('spillStore') !== undefined,
+      pathOf: block => {
+        const store = agentCtx.get('attachments'), fs = agentCtx.get('fs')
+        try {
+          const path = block.type === 'image' ? store?.imageHostPath(block.attachment) : store?.fileHostPath(block.attachment)
+          // The file tools may work in another place than the Host, as DSH's own picture handles take into account.
+          return path === undefined || fs === undefined ? path : fs.processPathFromHostPath(path)
+        } catch (_invalidReference: unknown) { return undefined }
+      },
+    }))
+    withNotices(agentCtx, async (messages, signal) => {
       const notices: UserMessage[] = []
-      for (const message of decision.messages) {
+      for (const message of messages) {
         if (message.source.kind !== 'user') continue
         const quotes = quotesOf(messageText(message.content))
         if (quotes.length === 0) continue
         const claims = await this.#claim(record, message, quotes, signal)
-        notices.push(evidenceNotice(message.id, quotes, claims))
+        notices.push(evidenceNotice(message.id, quotes, claims, await this.#pictures(agentCtx, claims)))
       }
-      if (notices.length === 0) return decision
-      // Notices follow the user input and precede context snapshots, like the host's model-switch notice.
-      const admitted = decision.messages
-      const snapshot = admitted.findIndex(message => 'form' in message.source && message.source.form === 'snapshot')
-      const at = snapshot === -1 ? admitted.length : snapshot
-      return { ...decision, messages: [...admitted.slice(0, at), ...notices, ...admitted.slice(at)] }
+      return notices
     })
-    const current = this.#records.get(record.topicId)
-    if (current?.title.source === 'user' && this.#ctx.sessionTitle.get(agent.session)?.title !== current.title.text) this.#pinTitle(agent.session, current.title.text)
+  }
+
+  /** Keep the framed regions of quotes in DSH's store. Without one there, the quote's location still names the call that shows it. */
+  async #pictures(agentCtx: Context, claims: readonly EvidenceClaim[]): Promise<Map<number, ImageAttachmentRef>> {
+    const found = new Map<number, ImageAttachmentRef>()
+    const store = agentCtx.get('attachments')
+    for (const { quote, picture } of claims) {
+      if (picture === undefined || store === undefined) continue
+      try {
+        const [attachment] = await store.saveImages([picture])
+        if (attachment !== undefined) found.set(quote, attachment)
+      } catch (error: unknown) {
+        this.#ctx.logger.warn('the framed region of a quote could not be attached: %s', error)
+      }
+    }
+    return found
   }
 
   #pinTitle(session: Session, title: string): void {
@@ -858,7 +1133,26 @@ export class TopicRuntime implements TopicHost {
     }
   }
 
-  /** Locate the quotes of one user message: prepared drafts, feature providers, then a bounded source search. */
+  /**
+   * Mend the title when a Topic opens: adopt a written or user title the fold missed, else replace an empty or poor
+   * local title with one from the first quote or message. Reads only events the restore already holds.
+   */
+  #restoredTitle(record: TopicRecord, events: readonly SessionEvent[], session: Session): TopicRecord {
+    if (record.title.source === 'user') return record
+    const host = this.#ctx.sessionTitle.get(session)
+    if (host !== undefined && host.source.kind !== 'fallback' && host.title !== record.title.text && !(host.source.kind === 'provider' && keepsPreset(record))) {
+      return { ...record, title: { text: host.title, source: host.source.kind } }
+    }
+    if (record.title.source !== 'excerpt' || !poorTitle(record.title.text)) return record
+    let title = record.quote === undefined ? '' : excerptTitle(record.quote.excerpt)
+    for (const event of events) {
+      if (title !== '') break
+      if (event.type === 'user/message' && event.data.source.kind === 'user') title = messageTitle(messageText(event.data.content))
+    }
+    return title === '' || title === record.title.text ? record : { ...record, title: { text: title, source: 'excerpt' } }
+  }
+
+  /** Locate the quotes of one user message: prepared drafts, feature providers, the Topic itself, then a bounded source search. */
   async #claim(record: TopicRecord, message: UserMessage, quotes: readonly string[], signal: AbortSignal): Promise<EvidenceClaim[]> {
     const claims: EvidenceClaim[] = []
     const claimed = new Set<number>()
@@ -884,6 +1178,13 @@ export class TopicRuntime implements TopicHost {
         if (signal.aborted) throw error
         this.#ctx.logger.warn('feature %s could not locate quotes in Topic %s: %s', feature.name, record.topicId, error)
       }
+    }
+    // DSH's own quote button prepares nothing. The Topic's log is in memory; the source's may be large and on disk.
+    const own = claimed.size < quotes.length ? this.#ctx.sessions.get(SessionId(record.topicId)) : undefined
+    for (let index = 0; own !== undefined && index < quotes.length; index++) {
+      if (claimed.has(index)) continue
+      const evidence = await resolveTopicEvidence(sessionLog(own), quotes[index] as string, signal)
+      if (evidence !== undefined) add({ quote: index, record: evidence, location: chatLocation(evidence) })
     }
     const rest = quotes.flatMap((_quote, index) => (claimed.has(index) ? [] : [index]))
     if (rest.length > 0) {
@@ -912,12 +1213,20 @@ export class TopicRuntime implements TopicHost {
     signal: AbortSignal,
   ): Promise<{ evidenceId: string; draft: { quote: string; summary?: string } }> {
     if (evidence.kind === 'chat') {
-      const opened = await this.#openSource(sourceId, signal)
-      let located: ChatEvidence | undefined
-      try {
-        located = await resolveChatEvidence(opened.log, evidence.text, evidence.messageId, signal)
-      } finally {
-        opened.release()
+      let located: ChatEvidence | TopicEvidence | undefined
+      if (evidence.own) {
+        // Words of the Topic itself are not in the source, so searching a long source for them only delayed the quote.
+        // Where they come from is known; the log in memory says whether he or the model wrote them.
+        const topic = this.#ctx.sessions.get(SessionId(topicId))
+        located = topic && await resolveTopicEvidence(sessionLog(topic), evidence.text, signal)
+        located ??= { kind: 'topic' }
+      } else {
+        const opened = await this.#openSource(sourceId, signal)
+        try {
+          located = await resolveChatEvidence(opened.log, evidence.text, evidence.messageId, signal)
+        } finally {
+          opened.release()
+        }
       }
       const evidenceId = randomUUID()
       this.#remember({ evidenceId, topicId, text: evidence.text, key: project(evidence.text).text, evidence: located })
@@ -976,17 +1285,24 @@ export class TopicRuntime implements TopicHost {
     }
     const record = this.#records.get(topicId)
     if (record === undefined) return
+    // A job that ends without waking its agent changes no status, so an unleased Topic is looked at again here.
+    if ((event.type as string) === 'job/settled') setImmediate(() => { this.#residency.statusChanged(topicId) })
     switch (event.type) {
       case 'session/title': {
         const kind = event.data.source.kind
+        // The host fallback is the first prompt cut at 40 bytes; Citer's local title already covers that moment.
         if (record.title.source === 'user' || kind === 'fallback' || event.data.title === record.title.text) return
+        if (kind === 'provider' && keepsPreset(record)) return
         this.#background(this.#write({ ...record, title: { text: event.data.title, source: kind === 'user' ? 'user' : 'provider' } }), topicId)
         return
       }
       case 'user/message': {
         const quote = this.#firstQuote.get(topicId)?.append(event)
-        if (event.data.source.kind === 'user') this.#background(this.#touch(topicId, quote), topicId)
-        else if (quote !== undefined) {
+        if (event.data.source.kind === 'user') {
+          // The first message names an untitled Topic at once, while its first turn runs.
+          const title = record.title.source === 'excerpt' && poorTitle(record.title.text) ? messageTitle(messageText(event.data.content)) : ''
+          this.#background(this.#touch(topicId, quote, title), topicId)
+        } else if (quote !== undefined) {
           this.#firstQuote.delete(topicId)
           this.#background(this.#write({ ...record, quote }), topicId)
         }
@@ -999,22 +1315,39 @@ export class TopicRuntime implements TopicHost {
         const reason = event.data.reason.kind
         const source = this.codeSource(topicId)
         if (source) this.#background(source.releaseHighlight(), topicId)
-        this.#background(this.#write({ ...this.#withUsage(record, session), turns: event.data.turn, usedAt: record.usedAt ?? record.updatedAt,
+        const facts = withLastModel(this.#withUsage(record, session), this.resident(topicId)?.model.current())
+        this.#background(this.#write({ ...facts, turns: event.data.turn, usedAt: record.usedAt ?? record.updatedAt,
           updatedAt: Math.max(Date.now(), record.updatedAt) }), topicId)
         this.#setLive(topicId, { attention: reason !== 'completed' && reason !== 'aborted' })
         return
       }
-      case 'model/selection':
+      case 'model/selection': {
+        // A choice made in the Topic names it on the panel while it is cold, even before its next turn.
+        const chosen = withLastModel(record, event.data)
+        if (chosen !== record) this.#background(this.#write(chosen), topicId)
         this.#background(this.#modelAvailable(event.data).then((available) => {
           this.#setLive(topicId, { modelSelectionRequired: !available })
         }), topicId)
         return
+      }
       default:
     }
   }
 
   #background(work: Promise<void>, topicId: string): void {
-    work.catch((error: unknown) => { this.#ctx.logger.warn('updating Topic %s failed: %s', topicId, error) })
+    const set = this.#pendingWork.get(topicId) ?? new Set<Promise<void>>()
+    this.#pendingWork.set(topicId, set)
+    const tracked: Promise<void> = work.catch((error: unknown) => { this.#ctx.logger.warn('updating Topic %s failed: %s', topicId, error) })
+      .finally(() => {
+        set.delete(tracked)
+        if (!set.size && this.#pendingWork.get(topicId) === set) this.#pendingWork.delete(topicId)
+      })
+    set.add(tracked)
+  }
+
+  /** Wait for a Topic's background updates, including ones they start; never rejects. */
+  async #settled(topicId: string): Promise<void> {
+    for (let set = this.#pendingWork.get(topicId); set?.size; set = this.#pendingWork.get(topicId)) await Promise.all([...set])
   }
 
   /** Remove a Topic's log directory, its assets, then its record and marker, leaving the receipt. */
@@ -1039,6 +1372,33 @@ export class TopicRuntime implements TopicHost {
     }
     await rm(dir, { recursive: true, force: true })
   }
+}
+
+/** A code lecture keeps the title it was started with; a written title would rephrase the preset. */
+function keepsPreset(record: TopicRecord): boolean {
+  return record.code !== undefined
+}
+
+/**
+ * Runs of a Topic, oldest first. Up to alpha.3 a run had a Topic of its own: that Topic is an ordinary one now, and its
+ * first run has the Topic's id.
+ */
+function runsOf({ topicId, createdAt, paper, papers = [] }: TopicRecord): readonly PaperRunEntry[] {
+  if (!paper) return papers
+  const { kind, documentId, revision, pages, selectedPages } = paper
+  return [{ id: topicId, kind, documentId, revision, pages, ...(selectedPages && { selectedPages }), createdAt }, ...papers]
+}
+
+/**
+ * The title a row shows: an empty or poor local title of an older record gives way to its stored first quote, so a
+ * list never reads a log (O(1) per row). Opening the Topic stores a mended title.
+ * @param record - the catalog record.
+ * @returns the title, empty only before anything was quoted or sent.
+ */
+export function rowTitle(record: TopicRecord): string {
+  const { text, source } = record.title
+  if (source !== 'excerpt' || record.quote === undefined || !poorTitle(text)) return text
+  return excerptTitle(record.quote.excerpt) || text
 }
 
 /**

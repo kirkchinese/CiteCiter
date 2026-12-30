@@ -43,6 +43,11 @@ function inline(text: string, citations?: ReadonlyMap<string, string>): string {
     .replace(/<?dsh(?:-resource)?:\/\/[^\s>]+>?/giu, '')
     .replace(/\[cite:C[\w-]{16}\] doc="D[\da-f]{8}" · ([^·\n]+) · (.+)/gu, '**$2 · $1**  ')
     .replace(/\[cite:(C[\w-]{16})\]/gu, (raw, id: string) => citations?.get(id) ?? raw)
+    // A citation link keeps its words and gains the place, so the note reads without Citer.
+    .replace(/\[([^\[\]\n]+)\]\(https:\/\/cite\.invalid\/(C[\w-]{16})\)/gu, (_raw, words: string, id: string) => {
+      const place = citations?.get(id)
+      return place && !place.endsWith(words) ? `${words} (${place})` : place ?? words
+    })
     .replace(/`[^`\n]+`|\$[^$\n]+\$|<(?=[a-z!/?])/giu, token => token === '<' ? '&lt;' : token)
 }
 
@@ -163,6 +168,9 @@ export function markdown(note: Note, pictures: ReadonlyMap<string, string>) {
     chat = true
   }
   if (missing) blocks.push(zh ? `> 有 ${missing} 张板书未能导出。` : `> Board images not exported: ${missing}.`)
-  if (truncated) blocks.push(zh ? '> 笔记过长，部分内容未收录。' : '> Some content was omitted because the note was too long.')
+  // The note is held in memory before it is written, so it stays below NOTE_BYTES; the Topic keeps everything.
+  const topic = line(note.title.slice(0, 512)) || 'Citer'
+  if (truncated) blocks.push(zh ? `> 笔记超过 2 MB，后面的部分没有收录；完整内容在 Citer 的 Topic「${topic}」里。`
+    : `> The note is longer than 2 MB, so its end is left out; everything is in the Citer Topic “${topic}”.`)
   return { text: `${blocks.join('\n\n')}\n`, omitted: truncated || missing > 0, count, empty: !chat && !count && !truncated }
 }

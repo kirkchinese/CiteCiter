@@ -81,14 +81,27 @@ export function Card({ id, number, tone, title, label, y, left, width, open, hot
   aria: string
 }) {
   const root = useRef<HTMLElement>(null)
+  /** An opened card waits to be shown whole until it has its final height and place; his own scrolling ends the wait. */
+  const pending = useRef(false)
+  const show = () => { if (pending.current) root.current?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' }) }
   useLayoutEffect(() => {
     const node = root.current!
-    const observer = new ResizeObserver(() => size(id, node.offsetHeight))
+    const observer = new ResizeObserver(() => { size(id, node.offsetHeight); show() })
     observer.observe(node)
     return () => observer.disconnect()
   }, [id, size])
+  useEffect(() => {
+    pending.current = open
+    if (!open) return
+    show()
+    const area = root.current?.closest('[data-citer-reader]')
+    const stop = () => { pending.current = false }
+    const own = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const
+    for (const name of own) area?.addEventListener(name, stop, { once: true, passive: true })
+    return () => { for (const name of own) area?.removeEventListener(name, stop) }
+  }, [open])
   return <article ref={root} className={css.card} data-card={id} data-tone={tone} data-open={open} data-hot={hot}
-    style={{ top: y, left, width }} aria-label={aria}>
+    style={{ top: y, left, width }} aria-label={aria} onTransitionEnd={event => { if (event.target === event.currentTarget && event.propertyName === 'top') show() }}>
     <div className={css.headRow}>
       <button type="button" className={css.head} aria-expanded={open} onClick={e => { activate(id); reveal(e.currentTarget, id) }}>
         <span className={css.number}>{number}</span>

@@ -140,6 +140,14 @@ async function execute(command: Request): Promise<IndexReply[keyof IndexReply]> 
     case 'page': return page(command.input.book, command.input.unit)
     case 'measure': return (await pdf(command.input.book.path)).page(command.input.page, true)
     case 'find': return search(command.input)
+    case 'units': {
+      const { book, from, count } = command.input
+      await select(book.path)
+      const source = await text(book.path, book.edition.format)
+      const first = source.index(from)
+      if (first < 0) throw new Error('Unknown flow block')
+      return Array.from({ length: Math.max(0, Math.min(count, source.length - first)) }, (_, i) => source.unit(first + i))
+    }
     case 'pause': await extractor?.close(); extractor = undefined; return null
     case 'release': await release(); return null
   }

@@ -103,7 +103,7 @@ test('limits keep whole Markdown blocks and say what was left out', () => {
   assert.equal(result.omitted, true)
   assert.ok(Buffer.byteLength(result.text) <= NOTE_BYTES)
   assert.match(result.text, /1 张板书未能导出/u)
-  assert.match(result.text, /笔记过长/u)
+  assert.match(result.text, /笔记超过 2 MB，后面的部分没有收录；完整内容在 Citer 的 Topic「.+」里。/u)
   assert.doesNotMatch(result.text, /```/u)
 })
 

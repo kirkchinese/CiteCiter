@@ -99,7 +99,7 @@ export function registerBoardTools(agentCtx: Context, topicId: string, lecture: 
     },
     async execute(args, exec) {
       const outcome = await own(exec.agent).execute(exec.callId, args)
-      const text = renderCallResult(outcome)
+      const text = renderCallResult(outcome, code ? 'part' : 'scene')
       // Nothing accepted: an error result, so the call never enters the lecture and the model sees why.
       if (outcome.accepted === 0) throw new Error(text)
       // The meta is the engine's pinned resolution plus the scene title the transcript card shows.

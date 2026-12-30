@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CodeEffect } from '@citeciter/lecture-engine'
-import type { CodeFile, CodeFileBody } from '../../shared/code.ts'
+import { pathView, type CodeFile, type CodeFileBody } from '../../shared/code.ts'
 import type { CodeEditorProps } from './contract.ts'
 import { basename, Counts, Outline } from './parts.tsx'
 import { Explanation, LineActions } from './card.tsx'
@@ -74,6 +74,10 @@ export default function Editor(player: CodeEditorProps) {
   const old = (visit ? visit.side : target?.side) === 'old' || file?.status === 'deleted'
   const label = line !== undefined && lineLabel(t, old, line, visit ? undefined : target?.to)
   const changed = material.files.filter(f => f.status !== 'unchanged')
+  // One shared outside folder is named by its last segment; otherwise outside paths stay whole, with `~` for the home folder.
+  const view = pathView(changed.map(f => f.path), material.home)
+  const shared = view.base?.split('/').at(-1)
+  const place = (path: string) => shared && view.short(path) !== path ? `${shared}/${view.short(path)}` : pathView([], material.home).short(path)
   const related = material.files.filter(f => f.status === 'unchanged' && !outline.effects.some(effect => effect.file === f.key))
   const tabs = changed.slice(0, 8)
   if (file && !overview && !tabs.includes(file)) tabs.splice(7, 1, file)
@@ -158,7 +162,7 @@ export default function Editor(player: CodeEditorProps) {
         seek={seekPart} explore={effects ? explore : undefined} browse={() => { browse({ key: effects ? 'effects' : 'overview' }) }} />
         : file ? <>
           <div className={css.crumbs}>
-            <span title={file.from ? `${file.from} → ${file.path}` : file.path}><bdi>{file.path.replace(/[\\/]/gu, ' › ')}</bdi></span>
+            <span title={file.from ? `${file.from} → ${file.path}` : file.path}><bdi>{place(file.path).replace(/[\\/]/gu, ' › ')}</bdi></span>
             {visit?.selection && <LineActions player={player} selection={visit.selection} />}
             {file.body !== 'none' && file.added + file.deleted > 0 && <button type="button" title={t('next')} aria-label={t('next')} onClick={() => { next.current?.() }}>↓</button>}
           </div>

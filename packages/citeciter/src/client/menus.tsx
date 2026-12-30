@@ -9,7 +9,6 @@ import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from
 import type { MenuAction } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { InjectFace, PropsLocale, PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { parseTopicAddress, TOPIC_TAB_KIND } from '../shared/addresses.ts'
 import type { CiterController } from './controller.ts'
 import { entryEnabled } from './entries.ts'
@@ -141,7 +140,7 @@ export function registerMenus(ctx: Context, deps: {
       const topicId = parseTopicAddress(tab.contentId)
       if (topicId === undefined) return []
       const row = feeds.get(sessionId).getSnapshot().topics.topics.find(topic => topic.topicId === topicId)
-      const title = row?.title ?? ctx.sessions.list.getSnapshot().byId[topicId as SessionId]?.title ?? ''
+      const title = row?.title ?? ''
       const target: TopicMenuTarget = { topicId, sourceId: sessionId, title, archived: row?.archived ?? false, surface: 'separate' }
       const board: MenuAction[] = row?.lecture === undefined || ctx.sidebarRightTabs.get(BOARD_TAB_KIND) === undefined ? [] : [{
         id: 'citeciter.board', label: t('menu.board'),

@@ -1,7 +1,10 @@
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
+import { choiceEn, choiceZh } from './choices.ts'
 
 /** Only the settings page uses these keys. Shared actions stay in the initial Citer dictionary. */
 const en = {
+  ...choiceEn,
+  'settings.retry': 'Retry',
   'settings.topics': 'Topics',
   'settings.teaching': 'Teaching',
   'settings.lectureLength': 'Lecture length',
@@ -19,7 +22,7 @@ const en = {
   'settings.float': 'Floating window',
   'settings.entries': 'Entry points',
   'settings.wait': 'Wait for me',
-  'settings.graceHint': 'Use 0 to release memory immediately. Keeping a Topic loaded makes it faster to reopen but uses more memory.',
+  'settings.graceHint': 'Use 0 to release memory immediately. The default minute keeps a Topic through a short connection drop and makes switching back immediate, but uses more memory.',
   'settings.entryTitle': 'Show Citer in',
   'settings.selection': 'Text selection menu',
   'settings.reply': 'Explain under replies',
@@ -44,7 +47,7 @@ const en = {
   'settings.model': 'Default model',
   'settings.modelHint': 'Applies to new Topics only.',
   'settings.readOnly': 'Start new Topics read-only',
-  'settings.readOnlyHint': 'Each Topic’s composer can still change its permission.',
+  'settings.readOnlyHint': 'Off: a new Topic takes the permission of its conversation. Each Topic’s composer can change it.',
   'settings.followUpsHint': 'Starting with your next message, Citer can suggest questions. Clicking one fills the draft without sending it.',
   'settings.workspaceChangesHint': 'When you send a message, include the files changed since the last turn or their diffs. The model provider receives this information.',
   'settings.presets': 'Selection actions',
@@ -60,7 +63,7 @@ const en = {
   'settings.board': 'Blackboard',
   'settings.codeView': 'Open code lectures in',
   'settings.editor': 'Editor',
-  'settings.autoOpen': 'Open the board when a lecture starts',
+  'settings.autoOpen': 'Open the board and documents by themselves',
   'settings.captions': 'Captions',
   'settings.voice': 'Voice narration',
   'settings.voiceHint': 'Speech is billed per character by the speech service.',
@@ -81,6 +84,8 @@ const en = {
 } as const
 
 const zh: Record<keyof typeof en, string> = {
+  ...choiceZh,
+  'settings.retry': '重试',
   'settings.topics': 'Topic',
   'settings.teaching': '讲解',
   'settings.lectureLength': '讲解篇幅',
@@ -98,7 +103,7 @@ const zh: Record<keyof typeof en, string> = {
   'settings.float': '悬浮窗',
   'settings.entries': '入口',
   'settings.wait': '一直等我',
-  'settings.graceHint': '0 表示关闭后立即释放。留一段时间，再次打开会更快，但多占内存。',
+  'settings.graceHint': '0 表示关闭后立即释放。默认一分钟：短暂断线时 Topic 不会重新加载，切回来也立即显示，但多占内存。',
   'settings.entryTitle': '显示 Citer 入口',
   'settings.selection': '选中文字后的“问 Citer”',
   'settings.reply': '回答下方的“讲解”',
@@ -123,7 +128,7 @@ const zh: Record<keyof typeof en, string> = {
   'settings.model': '默认模型',
   'settings.modelHint': '仅影响之后新建的 Topic。',
   'settings.readOnly': '新 Topic 默认只读',
-  'settings.readOnlyHint': '每个 Topic 仍可在输入框中切换权限。',
+  'settings.readOnlyHint': '关闭时，新 Topic 沿用来源对话的权限。每个 Topic 都可以在输入框里再改。',
   'settings.followUpsHint': '从下一条消息起，Citer 可以在回答末尾建议追问。点击问题只填入草稿，不发送。',
   'settings.workspaceChangesHint': '发送消息时，将自上一轮以来变动的文件清单或逐行改动发给模型服务商。',
   'settings.presets': '选区动作',
@@ -139,7 +144,7 @@ const zh: Record<keyof typeof en, string> = {
   'settings.board': '黑板',
   'settings.codeView': '代码讲解打开方式',
   'settings.editor': '编辑器',
-  'settings.autoOpen': '开讲时自动打开黑板',
+  'settings.autoOpen': '自动打开黑板和文档',
   'settings.captions': '字幕',
   'settings.voice': '语音旁白',
   'settings.voiceHint': '语音由语音服务按字数计费。',

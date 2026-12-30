@@ -9,7 +9,7 @@ import { mkdir, open, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { codeOriginSchema } from '../shared/code.ts'
-import { paperRecordSchema } from '../shared/paper.ts'
+import { paperRecordSchema, paperRunSchema } from '../shared/paper.ts'
 import { sessionIdSchema, titleSourceSchema, topicFacts, type TopicsFrame, type TopicsInput, type TopicSummary } from '../shared/protocol.ts'
 import { movePath } from './move-path.ts'
 
@@ -26,6 +26,13 @@ export const topicRecordSchema = z.object({
   ...topicFacts,
   code: z.object({ origin: codeOriginSchema, requestId: z.uuid() }).optional(),
   paper: paperRecordSchema.optional(),
+  /**
+   * Runs (marks, comparisons) of an ordinary Topic. An index only: old releases drop it when they rewrite the record,
+   * so loading rebuilds it from the sets in the Topic's assets.
+   */
+  papers: z.array(paperRunSchema).max(1000).optional(),
+  /** Model the Topic last answered with; `model` stays the one it was created with. */
+  lastModel: z.object({ provider: z.string().min(1).max(200), model: z.string().min(1).max(200) }).optional(),
   model: z.object({ provider: z.string().min(1).max(200), model: z.string().min(1).max(200), reasoningEffort: z.string().min(1).max(64).optional() }).optional(),
   /** The document a Topic reads; `revision` is a reader edition number or a SHA-256 content digest. */
   document: z.object({
@@ -98,12 +105,14 @@ export async function writeFileAtomic(file: string, text: string): Promise<void>
 
 /**
  * Durable Topic records under `<root>/catalog`, deletion markers next to them and receipts under
- * `<root>/receipts/deleted`. Writes to one Topic are serialized.
+ * `<root>/receipts/deleted`. Writes to one Topic are serialized, and record writes waiting behind another become one.
  */
 export class TopicStore {
   readonly #catalogDir: string
   readonly #receiptsDir: string
   readonly #queues = new Map<string, Promise<void>>()
+  /** A record write queued and not yet started, per Topic; a later write replaces its text and shares its promise. */
+  readonly #waiting = new Map<string, { text: string; done?: Promise<void> }>()
   #dir: Promise<unknown> | undefined
 
   /** @param root - Citer's data root. */
@@ -156,15 +165,22 @@ export class TopicStore {
   }
 
   /**
-   * Store one record.
+   * Store one record. A write still waiting for an earlier one is replaced by this newer, complete record.
    * @param record - the complete record.
    */
   write(record: TopicRecord): Promise<void> {
     const text = `${JSON.stringify(topicRecordSchema.parse(record), null, 2)}\n`
-    return this.#serial(record.topicId, async () => {
+    const { topicId } = record
+    const waiting = this.#waiting.get(topicId)
+    if (waiting?.done) { waiting.text = text; return waiting.done }
+    const entry: { text: string; done?: Promise<void> } = { text }
+    this.#waiting.set(topicId, entry)
+    entry.done = this.#serial(topicId, async () => {
+      if (this.#waiting.get(topicId) === entry) this.#waiting.delete(topicId)
       await this.#ensureDir()
-      await writeFileAtomic(this.#recordFile(record.topicId), text)
+      await writeFileAtomic(this.#recordFile(topicId), entry.text)
     })
+    return entry.done
   }
 
   /**
@@ -271,6 +287,9 @@ function moreRecentlyUsed(a: TopicSummary, b: TopicSummary): boolean {
   return a.createdAt !== b.createdAt ? a.createdAt > b.createdAt : a.topicId > b.topicId
 }
 
+/** Whether quotes and questions of a conversation may go into this Topic of it. */
+const canBeActive = (topic: TopicSummary): boolean => !topic.archived && !topic.deletionPending && !topic.standalone
+
 /** In-memory Topic rows grouped by source Session, with the active Topic of each source derived from them. */
 export class TopicRows {
   readonly #rows = new Map<string, TopicSummary>()
@@ -291,7 +310,7 @@ export class TopicRows {
     ids.add(topic.topicId)
     this.#emit({ type: 'upsert', topic, previous })
     const activeId = this.#active.get(topic.sourceId)
-    const eligible = !topic.archived && !topic.deletionPending
+    const eligible = canBeActive(topic)
     if (activeId === topic.topicId) {
       // The incumbent only needs a replacement if it left the pool or lost rank.
       if (!eligible || (previous !== undefined && moreRecentlyUsed(previous, topic))) this.#refreshActive(topic.sourceId)
@@ -349,13 +368,15 @@ export class TopicRows {
   }
 
   /**
-   * Follow one source: a baseline, then one frame per change, until `signal` aborts.
+   * Follow one source, or every source when `input.sourceId` is absent: a baseline, then one frame per change, until
+   * `signal` aborts. Built from the rows in memory, never from logs; a stream of every source sends no `active` frames.
    * @param input - source and archive filter.
    * @param signal - stream lifetime.
    * @yields `baseline`, then `upsert`, `remove` and `active` frames.
    */
   async *follow(input: TopicsInput, signal: AbortSignal): AsyncGenerator<TopicsFrame> {
-    const visible = (topic: TopicSummary): boolean => topic.sourceId === input.sourceId && (input.includeArchived || !topic.archived)
+    const { sourceId } = input
+    const visible = (topic: TopicSummary): boolean => (sourceId === undefined || topic.sourceId === sourceId) && (input.includeArchived || !topic.archived)
     const queue: TopicsFrame[] = []
     let wake: (() => void) | undefined
     const push = (frame: TopicsFrame): void => {
@@ -372,14 +393,16 @@ export class TopicRows {
           if (visible(change.topic)) push({ type: 'remove', topicId: change.topic.topicId })
           return
         case 'active':
-          if (change.sourceId === input.sourceId) push({ type: 'active', topicId: change.topicId })
+          if (change.sourceId === sourceId) push({ type: 'active', topicId: change.topicId })
       }
     }
     const aborted = (): void => { wake?.() }
     this.#listeners.add(listener)
     signal.addEventListener('abort', aborted, { once: true })
     try {
-      yield { type: 'baseline', topics: this.list(input.sourceId, input.includeArchived), activeTopicId: this.#active.get(input.sourceId) ?? null }
+      yield sourceId === undefined
+        ? { type: 'baseline', topics: this.all(input.includeArchived), activeTopicId: null }
+        : { type: 'baseline', topics: this.list(sourceId, input.includeArchived), activeTopicId: this.#active.get(sourceId) ?? null }
       while (!signal.aborted) {
         const frame = queue.shift()
         if (frame !== undefined) {
@@ -395,12 +418,23 @@ export class TopicRows {
     }
   }
 
+  /**
+   * Rows of every source.
+   * @param includeArchived - whether archived Topics are listed.
+   * @returns the matching rows, most recently active first.
+   */
+  all(includeArchived: boolean): TopicSummary[] {
+    const rows: TopicSummary[] = []
+    for (const topic of this.#rows.values()) if (includeArchived || !topic.archived) rows.push(topic)
+    return rows.sort((a, b) => (newer(a, b) ? -1 : 1))
+  }
+
   /** Recompute the active Topic of one source and announce a change. O(Topics of that source). */
   #refreshActive(sourceId: string): void {
     let best: TopicSummary | undefined
     for (const topicId of this.#bySource.get(sourceId) ?? []) {
       const topic = this.#rows.get(topicId)
-      if (topic !== undefined && !topic.archived && !topic.deletionPending && (best === undefined || moreRecentlyUsed(topic, best))) best = topic
+      if (topic !== undefined && canBeActive(topic) && (best === undefined || moreRecentlyUsed(topic, best))) best = topic
     }
     this.#setActive(sourceId, best?.topicId)
   }

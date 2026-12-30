@@ -1,20 +1,21 @@
 /** One bounded, local comparison per explicit submission. The tool only reads that turn's snapshot. */
-import { randomUUID } from 'node:crypto'
 import { relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import type { ContextFormed, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { ContextFormed, UserMessage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type {} from '@deepseek-ai/dsh-workspace-changes'
 import type { TopicAgentInfo, TopicFeature } from '../feature.ts'
+import { notice, withNotices } from '../notices.ts'
 import type { Config } from '../settings.ts'
-import { attribute, compareSnapshots, render, verifyAttribution, type Recorded, type Report } from './changes.ts'
+import { attribute, compareSnapshots, PATHS_PER_CALL, render, verifyAttribution, type Recorded, type Report } from './changes.ts'
 import { CheckFailure, Git, LostBaseline } from './git.ts'
 import { identity, snapshot, WorkspaceStore } from './snapshot.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'citeciter-workspace': { kind: 'citeciter-workspace'; messageId: string; warning?: string } & ContextFormed
   }
@@ -92,26 +93,23 @@ export async function bounded<T>(parent: AbortSignal, work: (signal: AbortSignal
   } finally { clearTimeout(timer) }
 }
 
-function notice(messageId: string, result: Result): UserMessage {
-  const warning = result.report.warning
-  return {
-    id: randomUUID() as MessageId, role: 'user',
-    source: { kind: 'citeciter-workspace', form: 'notice', summary: 'Workspace changes', messageId, ...(warning ? { warning } : {}) },
-    content: [{ type: 'text', text: result.text }],
-  }
-}
-
-function changesTool(read: () => Report | undefined) {
+/** @param keepsLongResults - whether DSH saves a result too long to show; then the answer is whole and DSH names its file. */
+function changesTool(read: () => Report | undefined, keepsLongResults: () => boolean) {
   return defineTool({
     name: TOOL, host: 'independent', isConcurrencySafe: () => true,
-    description: 'List workspace changes since the previous Topic message. Give up to 12 exact listed paths to read bounded unified diffs.',
-    parameters: { paths: { type: 'array', items: { type: 'string' }, description: 'Exact repository-relative paths.' } },
+    description: `List workspace changes since the previous Topic message. Give up to ${PATHS_PER_CALL} exact listed paths to read their unified diffs. ` +
+      'A long answer says where the rest is: read it until you have what the question needs.',
+    parameters: { paths: { type: 'array', items: { type: 'string' }, description: 'Exact repository-relative paths.' },
+      from: { type: 'integer', description: 'Where the previous answer stopped, as its last line names.' } },
     output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] },
     async execute(args, exec) {
       const report = read()
       if (!report) return 'No workspace comparison available for this message.'
-      if ((args.paths?.length ?? 0) > 12) return 'Ask for at most 12 files.'
-      return bounded(exec.signal, signal => render(report, 'tool', args.paths, signal))
+      const paths = args.paths ?? [], from = args.from ?? 0
+      if (paths.length > PATHS_PER_CALL) return `Ask for at most ${PATHS_PER_CALL} files per call: send these ${paths.length} in calls of ${PATHS_PER_CALL}.`
+      if (!Number.isSafeInteger(from) || from < 0) return 'from is a line or file number the previous answer named; omit it to start at the beginning.'
+      if (from > 0 && paths.length > 1) return 'from goes with one path (a line of its patch) or with no paths (a file of the list).'
+      return bounded(exec.signal, signal => render(report, 'tool', paths, signal, from, keepsLongResults()))
     },
   })
 }
@@ -192,7 +190,6 @@ export function workspaceFeature(ctx: Context, config: Pick<Config, 'workspaceCh
 
   return {
     name: 'workspace',
-    get tools() { return mode() === 'off' ? [] : [TOOL] },
     fold: {
       restored(topicId, history) {
         const state = emptyState()
@@ -216,38 +213,36 @@ export function workspaceFeature(ctx: Context, config: Pick<Config, 'workspaceCh
       const state = restored.get(info.topicId) ?? emptyState()
       restored.set(info.topicId, state)
       let latest: Report | undefined
-      agentCtx.tools.register(changesTool(() => mode() === 'off' ? undefined : latest))
-      agentCtx.on('agent/pre-step', async ({ signal }, next) => {
-        const decision = await next()
+      agentCtx.tools.register(changesTool(() => mode() === 'off' ? undefined : latest,
+        () => (ctx as unknown as { get(name: string): unknown }).get('spillStore') !== undefined))
+      withNotices(agentCtx, async (inputs, signal) => {
         // An older uncommitted admission was cancelled or rejected by another listener.
         state.staged.clear()
         const setting = mode()
-        if (decision.kind === 'reject' || signal.aborted || setting === 'off') return decision
-        const messages: UserMessage[] = []
-        for (const input of decision.messages) {
+        const notices: UserMessage[] = []
+        if (setting === 'off') return notices
+        for (const input of inputs) {
           if (input.source.kind !== 'user' || input.id === state.last) continue
           let result: Result
           try {
             result = await bounded(AbortSignal.any([signal, disposed.signal]), lifetime => track(check(info, state, input.id, setting, lifetime)))
           } catch (error) {
-            if (signal.aborted || disposed.signal.aborted) return decision
+            if (signal.aborted || disposed.signal.aborted) return []
             const warning = error instanceof CheckFailure ? error.message : 'Workspace comparison unavailable. Verify affected files before explaining them.'
             result = { report: { changes: [], warning }, text: warning }
           }
-          const row = result.text && (result.report.changes.length || state.warning !== result.report.warning) ? notice(input.id, result) : undefined
-          if (row) messages.push(row)
+          const { warning, changes } = result.report
+          const row = result.text && (changes.length || state.warning !== warning) ? notice({ kind: 'citeciter-workspace', form: 'notice', summary: 'Workspace changes',
+            messageId: input.id, ...(warning ? { warning } : {}) }, result.text) : undefined
+          if (row) notices.push(row)
           state.staged.set(row?.id ?? input.id, () => {
             state.last = input.id
             latest = result.report
-            state.warning = result.report.warning
+            state.warning = warning
             result.commit?.()
           })
         }
-        if (!messages.length) return decision
-        const items = [...decision.messages]
-        const at = items.findIndex(message => 'form' in message.source && message.source.form === 'snapshot')
-        items.splice(at < 0 ? items.length : at, 0, ...messages)
-        return { ...decision, messages: items }
+        return notices
       })
     },
     deleting: topicId => store.remove(topicId),

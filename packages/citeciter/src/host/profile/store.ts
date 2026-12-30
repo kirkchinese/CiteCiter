@@ -65,28 +65,19 @@ export class PointReads {
     }).join('\n')
   }
 
-  /** Only returned rows authorize a revision. Keep small files verbatim; prioritize struggles on overflow. */
+  /**
+   * Only returned rows authorize a revision. A subject file is at most SUBJECT_BYTES, far below what DSH keeps inline,
+   * so a read without a filter returns it whole.
+   */
   read(name: string, text: string, filter?: string): string {
+    const term = filter?.trim().toLowerCase()
+    if (!term) return this.remember(name, text)
     const rows = text.split(/\r?\n/u)
     const points = pointsOf(text).filter(point => point.state !== 'answers')
-    const term = filter?.trim().toLowerCase()
-    // A version suffix costs 28 bytes, plus a newline. Leave room for the truncated-result hint.
-    if (!term && Buffer.byteLength(text) + 29 * points.length <= 5900) return this.remember(name, text)
-    const selected: string[] = []
-    let bytes = 0
-    const candidates = points.filter(point => !term || rows[point.line]!.toLowerCase().includes(term))
-    candidates.sort((a, b) => Number(b.state === 'unsure') - Number(a.state === 'unsure')
-      || (b.date ?? '').localeCompare(a.date ?? '') || b.line - a.line)
-    for (const point of candidates) {
-      const row = rows[point.line]!
-      const size = Buffer.byteLength(row) + 29
-      if (bytes + size > 5900) continue
-      selected.push(row)
-      bytes += size
-    }
-    const hidden = points.length - selected.length
+    const selected = points.filter(point => rows[point.line]!.toLowerCase().includes(term)).map(point => rows[point.line]!)
+    const others = points.length - selected.length
     const result = this.remember(name, selected.join('\n'))
-    return hidden ? `${result}\n${hidden} more points not shown. Read again with text to filter by keyword or id.` : result
+    return others ? `${result}\n${others} other points do not contain ${JSON.stringify(filter!.trim())}; read without text to see all of them.` : result
   }
 
   matches(name: string, id: string, row: string): boolean {
@@ -375,7 +366,7 @@ export class ProfileStore {
         return `No change: the learner's latest edit takes precedence. Read the subject again before revising it.\nCurrent: ${prior} (version: ${spanHash(prior)})`
       }
       if ('remove' in input) {
-        if (!point || !prior) throw new Error('Choose an existing point')
+        if (!point || !prior) throw new Error('Give the id and version of an existing point; citer_profile read shows them.')
         rows.splice(point.line, 1)
         if (name === 'profile') await this.#write(name, rows.join('\n'))
         else await this.#subject(name, rows.join('\n'))

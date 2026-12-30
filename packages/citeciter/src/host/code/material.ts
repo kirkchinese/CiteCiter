@@ -1,12 +1,20 @@
-/** Freeze only the selected comparison. No model text, storage paths or client-supplied hunks are trusted. */
+/**
+ * Freeze only the selected comparison. No model text, storage paths or client-supplied hunks are trusted. A file path is
+ * relative inside the working folder and absolute (`/` separators) outside it, because the assistant may change files in
+ * another repository, and every reader of the path (the model's tools, the file opener, the note) must find the same file.
+ */
 import { randomUUID } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
-import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { WorkspaceChanges, WorkspaceDiffHunk, WorkspaceFileDiff } from '@deepseek-ai/dsh-workspace-changes'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { ChangedFile, CodeChanges, CodeFile, CodeFileBody, CodeMaterial, CodeOmission, CodeOrigin } from '../../shared/code.ts'
-import { sensitive } from '../sensitive.ts'
+import { fits, preselect, type ChangedFile, type CodeChanges, type CodeFile, type CodeFileBody, type CodeMaterial, type CodeOmission, type CodeOrigin } from '../../shared/code.ts'
+import { rootForms } from '../profile/vault.ts'
+import { secretAt } from '../sensitive.ts'
 import { FILE_BYTES, privatePath, validPath } from '../workspace/git.ts'
 import { normalized, within } from '../workspace/snapshot.ts'
 
@@ -49,30 +57,120 @@ export function generated(path: string, lines: number): boolean {
   return lines > 2000 || /(?:\.min\.[^/]+|\.map|\.lock|(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.ya?ml|bun\.lockb|composer\.lock))$/iu.test(path)
 }
 
-/** An authorized local file is regular, single-link, below the real cwd and at the same relative location. */
-export async function localText(root: string, path: string, signal: AbortSignal, max = FILE_BYTES): Promise<{ text?: string; omitted?: CodeOmission; sensitiveBody?: true }> {
-  if (!validPath(path) || privatePath(path) || !isAbsolute(root)) return { omitted: 'protected' }
+/** Documents are taught by what they say, not line by line. */
+export function prose(path: string): boolean {
+  return /\.(?:md|markdown|mdx|txt|rst|tex|adoc)$/iu.test(path)
+}
+
+const absolute = process.platform === 'win32' ? /^[a-z]:\//iu : /^\//u
+
+/** A relative repository path, or an absolute one with `/` separators whose segments are just as plain. */
+export function validCodePath(path: string): boolean {
+  const head = absolute.exec(path)
+  return validPath(head ? path.slice(head[0].length) : path)
+}
+
+/** The path of a file as a lecture names it: relative inside the working folder, else absolute. */
+export function codePath(root: string, raw: string): string | undefined {
+  if (!raw || raw.length > 4096 || /[\u0000-\u001f]/u.test(raw)) return
+  const full = resolve(root, raw)
+  const path = (within(root, full) ? relative(root, full) : full).split(sep).join('/')
+  return validCodePath(path) ? path : undefined
+}
+
+/** DSH's home: session logs and Citer's own library, where a search for a document by name finds only copies. */
+export function hiddenRoots(): string[] {
+  return rootForms(resolveDshHome())
+}
+
+/** The home folder in the spelling of DSH's canonical paths, when an absolute path can be shortened with it. */
+export function homeFor(paths: readonly string[]): string | undefined {
+  if (process.platform === 'win32' || !paths.some(path => path.startsWith('/'))) return
+  try { return realpathSync.native(homedir()) } catch (_noHome) { return homedir() }
+}
+
+export function lineOf(text: string, offset: number): number {
+  let line = 1
+  for (let i = text.indexOf('\n'); i >= 0 && i < offset; i = text.indexOf('\n', i + 1)) line++
+  return line
+}
+
+/** The real place of a path, or `link` when it leads elsewhere. The working folder and the home folder may be links themselves. */
+async function place(root: string, path: string): Promise<string> {
+  const spelled = resolve(root, path), real = await realpath(spelled)
+  if (pathKey(spelled) === pathKey(real)) return real
+  for (const base of [root, homedir()]) {
+    if (within(base, spelled) && pathKey(resolve(await realpath(base), relative(base, spelled))) === pathKey(real)) return real
+  }
+  return 'link'
+}
+
+export interface LocalText { text?: string; omitted?: CodeOmission; line?: number; sensitiveBody?: true }
+
+/**
+ * Read an ordinary file: regular, single-link, not reached through a link.
+ */
+export async function localText(root: string, path: string, signal: AbortSignal, max = FILE_BYTES): Promise<LocalText> {
+  if (!validCodePath(path) || !isAbsolute(root)) return { omitted: 'unavailable' }
+  if (privatePath(path)) return { omitted: 'private' }
   signal.throwIfAborted()
   try {
-    const base = await realpath(root), full = resolve(base, path)
-    if (!within(base, full) || relative(full, await realpath(full)) !== '') return { omitted: 'protected' }
+    const full = await place(root, path)
+    if (full === 'link') return { omitted: 'link' }
     const info = await lstat(full)
-    if (!info.isFile() || info.nlink !== 1) return { omitted: 'protected' }
+    if (!info.isFile()) return { omitted: 'special' }
+    if (info.nlink !== 1) return { omitted: 'link' }
     if (info.size > max) return { omitted: 'oversized' }
     const handle = await open(full, 'r')
     try {
       const current = await handle.stat()
-      if (current.ino !== info.ino || current.dev !== info.dev || current.size !== info.size || current.nlink !== 1 || !current.isFile()) return { omitted: 'protected' }
+      if (current.ino !== info.ino || current.dev !== info.dev || current.size !== info.size || current.nlink !== 1 || !current.isFile()) return { omitted: 'unavailable' }
       const buffer = Buffer.alloc(info.size)
       if ((await handle.read(buffer, 0, info.size, 0)).bytesRead !== info.size) return { omitted: 'unavailable' }
       const text = normalized(buffer)
       if (text === undefined) return { omitted: 'binary' }
-      return sensitive(text, path) ? { omitted: 'protected', sensitiveBody: true } : { text }
+      const at = secretAt(text, path)
+      return at === undefined ? { text } : { omitted: 'secret', line: lineOf(text, at), sensitiveBody: true }
     } finally { await handle.close() }
   } catch (error) {
     signal.throwIfAborted()
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? {} : { omitted: 'unavailable' }
   }
+}
+
+/**
+ * The folders of a lecture besides the working folder: the repository of each outside file, else the folder its
+ * changed files share. Never the home folder, its parents or a drive root, because those hold everything else.
+ */
+export async function projectFolders(root: string, paths: readonly string[]): Promise<string[]> {
+  const homes = rootForms(homedir())
+  const boundary = (dir: string) => dir === parse(dir).root || homes.some(home => within(dir, home))
+  const repos = new Map<string, Promise<string | undefined>>()
+  const repoOf = (dir: string): Promise<string | undefined> => {
+    if (boundary(dir)) return Promise.resolve(undefined)
+    let found = repos.get(dir)
+    if (!found) {
+      found = lstat(join(dir, '.git')).then(() => dir, () => repoOf(dirname(dir)))
+      repos.set(dir, found)
+    }
+    return found
+  }
+  const folders = new Set<string>()
+  const loose = new Map<string, string>()
+  for (const path of paths) {
+    if (!absolute.test(path)) continue
+    const dir = dirname(resolve(path))
+    const repo = await repoOf(dir)
+    if (repo) { folders.add(repo); continue }
+    let top = dir
+    while (!boundary(dirname(top))) top = dirname(top)
+    if (boundary(top)) continue
+    let common = loose.get(top) ?? dir
+    while (!within(common, dir)) common = dirname(common)
+    loose.set(top, common)
+  }
+  for (const dir of loose.values()) folders.add(dir)
+  return [...folders].filter(dir => !within(root, dir)).slice(0, 15)
 }
 
 /** A turn is pinned by the announced event sequence, never by whichever turn is newest on click. */
@@ -81,35 +179,36 @@ export function turnSet(service: WorkspaceChanges | undefined, id: SessionId, se
   if (!service || !summary) return
   const { cwd: root, total, added, deleted, turn } = summary
   const files = summary.files.slice(0, 500).map((item, index): ChangedFile => {
-    const full = resolve(root, item.path)
-    const path = relative(root, full).split(sep).join('/')
-    const safe = validPath(path) && within(root, full)
-    const omitted = !safe || privatePath(path) ? 'protected' : item.binary ? 'binary' : item.oversized ? 'oversized' : undefined
-    return { index, path: safe ? path : item.display.slice(0, 4096) || '(outside workspace)', added: item.added, deleted: item.deleted, omitted }
+    const path = codePath(root, item.path)
+    const omitted = !path ? 'unavailable' : privatePath(path) ? 'private'
+      : item.binary ? 'binary' : item.oversized ? 'oversized' : undefined
+    return { index, path: path ?? (item.display.slice(0, 4096) || '(unnamed)'), added: item.added, deleted: item.deleted, omitted }
   })
   return { root, origin: { kind: 'turn', turn, seq }, files, total, added, deleted, diff: (index, signal) => service.diff(id, seq, index, signal) }
 }
 
-/** Test both unprefixed sides. A removed credential is just as private as an added one. */
-function blocked(diff: TextDiff, path: string): CodeOmission | undefined {
+/** Test both unprefixed sides, the new one first. A removed credential is just as private as an added one. */
+function blocked(diff: TextDiff, path: string): { omitted: CodeOmission; line?: number } | undefined {
   for (const hunk of diff.hunks) {
-    for (const skip of ['+', '-']) {
+    for (const skip of ['-', '+']) {
       const side = hunk.lines.filter(line => !line.startsWith(skip)).map(line => line.slice(1)).join('\n')
-      if (sensitive(side, path)) return 'protected'
+      const at = secretAt(side, path)
+      if (at !== undefined) return { omitted: 'secret', line: (skip === '-' ? hunk.newStart : hunk.oldStart) + lineOf(side, at) - 1 }
     }
-    if (hunk.lines.some(line => line.length > 20_001)) return 'oversized'
+    if (hunk.lines.some(line => line.length > 20_001)) return { omitted: 'oversized' }
   }
   return undefined
 }
 
-async function inspectFile(set: ChangeSet, entry: ChangedFile, signal: AbortSignal): Promise<{ omitted?: CodeOmission; diff?: TextDiff; current?: string | undefined }> {
-  if (entry.omitted && entry.omitted !== 'generated') return { omitted: entry.omitted }
-  if (privatePath(entry.path) || !validPath(entry.path)) return { omitted: 'protected' }
+async function inspectFile(set: ChangeSet, entry: ChangedFile, signal: AbortSignal): Promise<{ omitted?: CodeOmission; line?: number; diff?: TextDiff; current?: string | undefined }> {
+  if (entry.omitted && entry.omitted !== 'generated') return { omitted: entry.omitted, ...(entry.line ? { line: entry.line } : {}) }
+  if (!validCodePath(entry.path)) return { omitted: 'unavailable' }
+  if (privatePath(entry.path)) return { omitted: 'private' }
   const diff = await set.diff(entry.index, signal)
   if (!diff) return { omitted: 'unavailable' }
   if (diff.kind !== 'text') return { omitted: diff.kind }
-  const omitted = blocked(diff, entry.path)
-  if (omitted) return { omitted }
+  const found = blocked(diff, entry.path)
+  if (found) return found
   const local = await localText(set.root, entry.path, signal)
   // Only the surrounding file is sensitive. The individually checked hunks are safe, never this file's full text.
   if (local.sensitiveBody) return { diff }
@@ -126,13 +225,14 @@ export async function changesForPicker(set: ChangeSet | undefined, signal: Abort
     signal.throwIfAborted()
     const batch = await Promise.all(set.files.slice(i, i + 4).map(async entry => {
       const { index, path, added, deleted } = entry
-      const { omitted } = await inspectFile(set, entry, signal)
-      return { index, path, added, deleted, omitted: omitted ?? (generated(path, added + deleted) ? 'generated' as const : undefined) }
+      const { omitted, line } = await inspectFile(set, entry, signal)
+      return { index, path, added, deleted, omitted: omitted ?? (generated(path, added + deleted) ? 'generated' as const : undefined), ...(line ? { line } : {}) }
     }))
     files.push(...batch)
     await setImmediate(undefined, { signal })
   }
-  return { state: 'ready', origin, total, added, deleted, files }
+  const home = homeFor(files.map(file => file.path))
+  return { state: 'ready', origin, total, added, deleted, files, ...(home ? { home } : {}) }
 }
 
 export function splitLines(text: string): string[] {
@@ -208,11 +308,12 @@ export async function markWords(rows: Row[], signal: AbortSignal): Promise<void>
   }
 }
 
-/** At most 40 code files, 1,500 changed lines and 8 MiB including the manifest and any later additions. */
+/** At most 40 code files, 1,500 changed lines (a single file always) and 8 MiB including the manifest and any later additions. */
 export async function freeze(set: ChangeSet, selection: readonly number[] | undefined, signal: AbortSignal, highlight?: Highlight): Promise<Frozen> {
   const { origin, total, added, deleted } = set
   const material: CodeMaterial = { id: randomUUID(), origin, total, added, deleted, files: [] }
   const selected = selection && new Set(selection)
+  const auto = !selected && new Set(preselect(set.files.map(file => ({ ...file, omitted: file.omitted ?? (generated(file.path, file.added + file.deleted) ? 'generated' : undefined) }))))
   const bodies = new Map<string, CodeFileBody>()
   let bytes = 0, lines = 0, hunkId = 0
   for (const entry of set.files) {
@@ -221,13 +322,13 @@ export async function freeze(set: ChangeSet, selection: readonly number[] | unde
     const key = `f${index + 1}`
     const file: CodeFile = { key, path, status: from ? 'renamed' : 'modified', added, deleted, lang: language(path), body: 'none', hunks: [], ...(from ? { from } : {}) }
     material.files.push(file)
-    if (entry.omitted && entry.omitted !== 'generated') file.omitted = entry.omitted
+    if (entry.omitted && entry.omitted !== 'generated') Object.assign(file, { omitted: entry.omitted }, entry.line ? { line: entry.line } : {})
     else if (selected && !selected.has(index)) file.omitted = 'unselected'
     else if (!selected && generated(path, added + deleted)) file.omitted = 'generated'
-    else if (bodies.size >= 40 || lines + added + deleted > 1500) file.omitted = 'limit'
+    else if ((auto && !auto.has(index)) || !fits(bodies.size, lines, added + deleted)) file.omitted = 'limit'
     if (file.omitted) continue
-    const { diff, current, omitted } = await inspectFile(set, entry, signal)
-    if (!diff) { file.omitted = omitted ?? 'unavailable'; continue }
+    const { diff, current, omitted, line } = await inspectFile(set, entry, signal)
+    if (!diff) { Object.assign(file, { omitted: omitted ?? 'unavailable' }, line ? { line } : {}); continue }
     if (!diff.before) file.status = 'added'
     else if (!diff.after) file.status = 'deleted'
     const result = reconstruct(diff, current)
@@ -243,5 +344,10 @@ export async function freeze(set: ChangeSet, selection: readonly number[] | unde
     for (const hunk of diff.hunks) file.hunks.push({ id: `h${++hunkId}`, old: [hunk.oldStart, hunk.oldLines], new: [hunk.newStart, hunk.newLines] })
     bodies.set(key, body)
   }
+  const shown = material.files.filter(file => bodies.has(file.key)).map(file => file.path)
+  const folders = await projectFolders(set.root, shown)
+  if (folders.length) material.folders = [set.root, ...folders]
+  const home = homeFor(material.files.map(file => file.path))
+  if (home) material.home = home
   return { material, bodies }
 }

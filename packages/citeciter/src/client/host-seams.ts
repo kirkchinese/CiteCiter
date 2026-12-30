@@ -67,6 +67,8 @@ export interface CiterClientHost {
   openReason(sourceId: string, seq: number): Promise<void>
   /** Open the current workspace file in DSH's sidebar at a one-based line. */
   openFile(sourceId: string, path: string, line: number): void
+  /** Open a Topic of a source conversation in Citer's tab. */
+  openTopic(sourceId: string, topicId: string): void
   /** Called before either code surface renders. Both share one registration per lifetime. */
   registerCode(dictionaries: typeof import('./code/locale.ts').dictionaries): void
   /** Cached labels and the source composer's current selection. Never requests models. */
@@ -77,4 +79,21 @@ export interface CiterClientHost {
    * @returns true inside a Topic tab.
    */
   isTopicSession(summary: RetainedSummary | undefined): boolean
+  /**
+   * Ask the page "Citer" to show a document or board on its stage. Call it before opening a sidebar tab: while the page
+   * is on screen DSH has no right sidebar.
+   * @returns true when the page is on screen and took the request.
+   */
+  stage?(request: StageAsk): boolean
+}
+
+/** A document or board to show on the page's stage. `hint` is the reader's `ReaderHint` (page, anchor, comparison). */
+export interface StageAsk {
+  readonly sourceId: string
+  readonly topicId?: string | undefined
+  readonly stage: 'document' | 'board'
+  readonly document?: { readonly documentId: string; readonly revision: string } | undefined
+  /** Title of the document, which names the Topic when it opens a new one. */
+  readonly title?: string | undefined
+  readonly hint?: unknown
 }

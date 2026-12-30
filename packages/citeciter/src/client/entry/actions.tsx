@@ -16,12 +16,13 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-cli
 import type { AskOrigin, AskRequest } from '../controller.ts'
 import { isTopicSession, replyText, type CiterPreset } from '../model.ts'
 import { preloadWorkspace } from '../tabs.tsx'
-import { IconButton } from '../ui/buttons.tsx'
+import { Button, IconButton } from '../ui/buttons.tsx'
 import { BookIcon, ChevronDownIcon, CiterIcon, ExplainIcon, SendBackIcon } from '../ui/icons.tsx'
 import css from './actions.module.css'
 
-/** Longest quote `prepare` accepts. */
-const MAX_QUOTE = 20_000
+import { quoted as clipQuote } from './quote.ts'
+
+const quoted = (text: string, notify: (text: string) => void, t: PropsLocale<'citeciter'>['t']) => clipQuote(text, () => notify(t('notice.quoteCut')))
 
 /** What the Ask menu captures when it opens. */
 export interface AskMenuRequest {
@@ -71,7 +72,7 @@ export type AskActionProps = PropsRuntime<'conversation.chat.selection-actions'>
  * @returns the two pill buttons, or nothing where Citer does not act.
  */
 export function AskAction(props: AskActionProps) {
-  const { readText, clearSelection, dismiss, ask, openAskMenu, t } = props
+  const { readText, clearSelection, dismiss, ask, openAskMenu, notify, t } = props
   const facts = useSessionFacts(props)
   const opener = useId()
   const enabled = props.useEntries(value => entryEnabled(value, 'selection'))
@@ -82,7 +83,7 @@ export function AskAction(props: AskActionProps) {
       dismiss()
       return undefined
     }
-    return text.slice(0, MAX_QUOTE)
+    return quoted(text, notify, t)
   }
   const keep = (event: { preventDefault(): void }): void => { event.preventDefault() }
   return (
@@ -121,7 +122,7 @@ export function AskAction(props: AskActionProps) {
  * @returns the button inside Topics only.
  */
 export function SendBackSelection(props: AskActionProps) {
-  const { readText, clearSelection, dismiss, sendBack, sessionId, useSessions, t } = props
+  const { readText, clearSelection, dismiss, sendBack, notify, sessionId, useSessions, t } = props
   const topic = useSessions(state => isTopicSession(state.byId[sessionId]))
   if (!topic) return null
   return (
@@ -131,7 +132,7 @@ export function SendBackSelection(props: AskActionProps) {
         dismiss()
         return
       }
-      sendBack(sessionId, text.slice(0, MAX_QUOTE))
+      sendBack(sessionId, quoted(text, notify, t))
       clearSelection()
       dismiss()
     }}>
@@ -190,7 +191,7 @@ export function ReplyAction(props: ReplyActionProps) {
   const text = (): string | undefined => {
     const found = replyText(nodes.values(), messageId)
     if (found === undefined) notify(t('notice.noReply'))
-    return found?.slice(0, MAX_QUOTE)
+    return found === undefined ? undefined : quoted(found, notify, t)
   }
   if (facts.origin.topic) {
     return (
@@ -246,13 +247,13 @@ export interface DocumentActionInjected {
 export type ReadActionProps = PropsRuntime<'sidebar.right.tab.document.actions'> & InjectFace<DocumentActionInjected> & PropsLocale<'citeciter'>
 
 /**
- * "Read with Citer" in a document preview's header, for files the reader supports.
+ * "Read with Citer" in a document preview's header, for files the reader supports. It carries its words: as an icon among
+ * the host's icons new users did not find the way into the reader.
  * @param props - the previewed file's path and the injected reader verbs.
- * @returns a toolbar icon button, or nothing.
+ * @returns a small text button, or nothing.
  */
-export function ReadAction({ absolutePath, sessionId, useDocumentPortal, useEntries, canRead, openWorkspace, t }: ReadActionProps) {
-  const portal = useDocumentPortal()
+export function ReadAction({ absolutePath, sessionId, useEntries, canRead, openWorkspace, t }: ReadActionProps) {
   const enabled = useEntries(value => entryEnabled(value, 'file'))
   if (!enabled || !canRead(absolutePath)) return null
-  return <IconButton label={t('reader.open')} icon={<BookIcon />} portal={portal} onClick={() => { openWorkspace(sessionId, absolutePath) }} />
+  return <Button size="sm" icon={<BookIcon />} className={css.read} onClick={() => { openWorkspace(sessionId, absolutePath) }}>{t('reader.open')}</Button>
 }

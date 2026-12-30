@@ -154,5 +154,7 @@ test('watch is live-only, scoped to its source and peer, and stops on abort; rev
   const claims = feed.claim({ ...request, quotes: [draft.quote, draft.quote + ' tampered'], claimed: new Set(), message: {} as never })
   assert.equal(claims.length, 1)
   assert.deepEqual(claims[0]?.record.seqs, [5, 6])
+  // The quote holds short excerpts of the edits; the location names the call that reads them whole.
+  assert.match(claims[0]!.location, /the whole events: read_source_session\(\{"fromSeq":5,"throughSeq":6,"detail":"full"\}\)$/u)
   feed.close()
 })

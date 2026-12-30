@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { open, readdir, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { open, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { AnnotationSchema, EditionSchema, FLOW_PROJECTION, MAX_FLOW_BYTES, MAX_PAGES, MAX_PDF_BYTES, PDF_PROJECTION, PRIOR_PDF_PROJECTION,
   ReadingPlaceSchema, sameRevision, textHash, validateAnchor, type Anchor, type Annotation, type Coverage,
@@ -24,8 +24,18 @@ async function folderHint(root: string): Promise<string | undefined> {
   return data?.folder
 }
 
+/** The page of a reading place in a fixed layout, for the home view's "读到第 n 页". */
+const placePage = (place: ReadingPlace | undefined) => typeof place?.unit === 'number' ? place.unit : undefined
+/** A cover is the first page drawn 240 px wide by a reader, kept beside the edition's bytes. */
+export const COVER_WIDTH = 240
+const COVER_BYTES = 256 * 1024
+function coverPath(root: string, edition: Edition) { return join(revisionPath(root, edition), 'cover.png') }
+async function hasCover(root: string, edition: Edition) {
+  return fileSize(coverPath(root, edition), COVER_BYTES).then(() => true, (_none: unknown) => false)
+}
+
 /** Read only the place prefix of a note-heavy file on a cold catalog load. Earlier versions wrote small files in either order. */
-async function lastRead(root: string, edition: Edition): Promise<number | undefined> {
+async function lastRead(root: string, edition: Edition): Promise<{ readAt?: number; page?: number }> {
   try {
     const path = join(root, 'state.json')
     const size = await fileSize(path, 2 * 1024 * 1024)
@@ -37,9 +47,11 @@ async function lastRead(root: string, edition: Edition): Promise<number | undefi
       const end = text.indexOf(',"notes":')
       const record: unknown = JSON.parse(bytesRead === size ? text : end > 0 ? `${text.slice(0, end)}}` : '{}')
       const { place } = z.object({ place: ReadingPlaceSchema.optional() }).parse(record)
-      return place && sameRevision(edition, place) ? place.updatedAt : undefined
+      if (!place || !sameRevision(edition, place)) return {}
+      const page = placePage(place)
+      return { readAt: place.updatedAt, ...(page && { page }) }
     } finally { await fd.close() }
-  } catch (missingPlace) { return undefined }
+  } catch (missingPlace) { return {} }
 }
 
 function counts(edition: Edition, total: number, status: string): Coverage {
@@ -68,6 +80,9 @@ export class ReaderBook {
   #background: Promise<void> | undefined
   #pause: AbortController | undefined
   #users = 0
+  #units: Promise<string[]> | undefined
+  /** A cover was drawn for this edition. */
+  cover = false
 
   constructor(root: string, edition: Edition, info: Info, status: string, scheduler: IndexScheduler,
     transient: boolean, notify: (row: ReaderRow) => void, folder?: string) {
@@ -77,14 +92,24 @@ export class ReaderBook {
     this.index = { edition, total: info.total, path: join(revisionPath(root, edition), 'source.bin'), derived: derivedPath(root, edition) }
   }
   row(): ReaderRow {
+    const page = placePage(this.#state?.place)
     return { edition: this.edition, progress: counts(this.edition, this.info.total, this.#markers.join('')),
-      folder: this.#folder, readAt: this.#state?.place?.updatedAt }
+      folder: this.#folder, readAt: this.#state?.place?.updatedAt, ...(page && { page }), ...(this.cover && { cover: true as const }),
+      ...(this.#background && { indexing: true as const }) }
   }
 
   /** Save only a basename beside the existing strict manifest and state. Failure must not prevent saving a document. */
   async rememberFolder(name: string | undefined) {
     const parsed = metadata.safeParse({ folder: name })
     if (parsed.success) await atomic(join(this.root, 'meta.json'), parsed.data, 2048).catch((_unavailableHint: unknown) => undefined)
+  }
+
+  /** Where the bytes were last read from on disk, beside the manifest; a hint for the comparison's repository. */
+  async rememberOrigin(path: string | undefined) {
+    if (path && isAbsolute(path) && path.length <= 4096) await atomic(join(this.root, 'origin.json'), { path }, 8192).catch((_unavailableHint: unknown) => undefined)
+  }
+  async origin(): Promise<string | undefined> {
+    return (await readJson(join(this.root, 'origin.json'), z.strictObject({ path: z.string().max(4096) }), 8192).catch((_none: unknown) => undefined))?.path
   }
 
   async state(): Promise<State> {
@@ -130,6 +155,20 @@ export class ReaderBook {
     })
   }
   read(unit: Unit, signal: AbortSignal): Promise<Shard> { return this.#page(unit, signal, false) }
+  /**
+   * Units from `from` on in reading order, at most `count`: pages of a PDF up to its last page, text blocks of a flow
+   * document as the worker splits them.
+   */
+  async following(from: Unit, count: number, signal: AbortSignal): Promise<Unit[]> {
+    if (typeof from === 'number') return Array.from({ length: Math.max(0, Math.min(count, this.info.total - from + 1)) }, (_, i) => from + i)
+    // An edition never changes, so its block keys are asked from the worker once.
+    const units = await (this.#units ??= this.#scheduler.run('units', { book: this.index, from: 'u0', count: this.info.total }, this.stop.signal)
+      .catch((error: unknown) => { this.#units = undefined; throw error }))
+    signal.throwIfAborted()
+    const at = units.indexOf(from)
+    if (at < 0) throw new Error('Unknown flow block')
+    return units.slice(at, at + count)
+  }
   /** Character metrics are transient: request only the page being marked, never every page on import. */
   measure(page: number, signal: AbortSignal) {
     if (this.edition.format !== 'pdf' || !Number.isSafeInteger(page) || page < 1 || page > this.info.total) throw new Error('Invalid page')
@@ -166,6 +205,7 @@ export class ReaderBook {
     }).finally(() => {
       this.#background = undefined
       if (signal.aborted && this.#users) this.#resume()
+      else if (!this.stop.signal.aborted) this.#notify(this.row())
     })
   }
   async #build(signal: AbortSignal) {
@@ -244,7 +284,7 @@ export class ReaderLibrary {
         if (edition.format === 'pdf' && edition.projectionId === PRIOR_PDF_PROJECTION) edition.projectionId = PDF_PROJECTION
         const status = await this.#status(root, edition, total)
         this.#catalog.set(item.name, { edition, progress: counts(edition, total, status),
-          folder: await folderHint(root), readAt: await lastRead(root, edition) })
+          folder: await folderHint(root), ...await lastRead(root, edition), ...(await hasCover(root, edition) && { cover: true as const }) })
       } catch (corruptManifest) { /* One damaged entry must not hide unrelated documents. */ }
     }
   }
@@ -286,6 +326,17 @@ export class ReaderLibrary {
     this.#open.set(id, pending)
     try { return await pending } catch (error) { this.#open.delete(id); throw error }
   }
+  /** Every saved document, for matching titles. O(library). */
+  async documents(): Promise<ReaderRow[]> {
+    await this.initialize()
+    return [...this.#catalog.values()]
+  }
+  /** The saved book with the same bytes, if any, found the way {@link publish} deduplicates uploads. */
+  async saved(edition: Edition): Promise<ReaderBook | undefined> {
+    await this.initialize()
+    const row = [...this.#catalog.values()].find(r => r.edition.revision === edition.revision && r.edition.format === edition.format)
+    return row && this.open(row.edition.documentId, row.edition.revision)
+  }
   async #loadBook(root: string, edition: Edition, transient: boolean) {
     await directory(root); await directory(join(root, 'revisions'))
     const folder = await directory(revisionPath(root, edition))
@@ -293,9 +344,35 @@ export class ReaderLibrary {
     if (await fileSize(join(folder, 'source.bin'), edition.bytes) !== edition.bytes) throw new Error('Document changed')
     const markers = await this.#status(root, edition, info.total)
     await directory(derivedPath(root, edition))
-    return new ReaderBook(root, edition, info, markers, this.#scheduler, transient, row => {
+    const book = new ReaderBook(root, edition, info, markers, this.#scheduler, transient, row => {
       if (!transient && this.#catalog.has(edition.documentId)) this.#upsert(row)
     }, await folderHint(root))
+    book.cover = await hasCover(root, edition)
+    return book
+  }
+  /** The cover of a saved edition, or no bytes when none was drawn yet. */
+  async cover(documentId: string, revision: string): Promise<Uint8Array> {
+    await this.initialize()
+    const row = this.#catalog.get(documentId)
+    if (!row?.cover || row.edition.revision !== revision) return new Uint8Array()
+    const path = coverPath(join(this.root, 'books', documentId), row.edition)
+    return fileSize(path, COVER_BYTES).then(() => readFile(path), (_gone: unknown) => new Uint8Array())
+  }
+  /** Keep the cover a reader drew: a PNG of {@link COVER_WIDTH} px width; the row tells every follower. */
+  async putCover(documentId: string, revision: string, png: Buffer) {
+    await this.initialize()
+    const row = this.#catalog.get(documentId)
+    if (!row || row.edition.revision !== revision || row.edition.format !== 'pdf') throw new Error('Document unavailable')
+    if (png.length < 45 || png.length > COVER_BYTES || !png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ||
+      png.toString('ascii', 12, 16) !== 'IHDR' || png.readUInt32BE(16) !== COVER_WIDTH || png.readUInt32BE(20) < 1 || png.readUInt32BE(20) > 4 * COVER_WIDTH)
+      throw new Error('Invalid cover')
+    const path = coverPath(join(this.root, 'books', documentId), row.edition)
+    const pending = `${path}.${randomUUID()}.part`
+    try { await writeFile(pending, png, { flag: 'wx', mode: 0o600 }); await movePath(pending, path) }
+    catch (error) { await rm(pending, { force: true }); throw error }
+    const book = await this.#open.get(documentId)?.catch((_closed: unknown) => undefined)
+    if (book) book.cover = true
+    this.#upsert(book && !book.stop.signal.aborted ? book.row() : { ...row, cover: true })
   }
 
   async begin(owner: string, request: ReaderInput<'importBegin'>) {

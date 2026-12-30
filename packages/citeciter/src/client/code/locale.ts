@@ -37,6 +37,11 @@ const en = {
   binary: 'Binary file. No source to display.',
   oversized: 'This file was too large to include.',
   protected: 'Protected file. Only the name was included.',
+  secret: 'Part of this change looks like a key. Only the name was included.',
+  private: 'Credentials file. Only the name was included.',
+  link: 'This path is a link to elsewhere. Only the name was included.',
+  special: 'Not a regular file. Only the name was included.',
+  missing: 'The file is gone and its change could not be rebuilt.',
   generated: 'Generated file. Only the name was included.',
   unselected: 'This file was not selected for the lecture.',
   limit: 'This file exceeded the lecture size limit.',
@@ -81,6 +86,11 @@ const zh: Record<keyof typeof en, string> = {
   binary: '这是二进制文件，无法显示源码。',
   oversized: '文件太大，未收录代码。',
   protected: '文件受保护，只收录了文件名。',
+  secret: '改动里有像密钥的内容，只收录了文件名。',
+  private: '这是凭据文件，只收录了文件名。',
+  link: '这个路径链接到别处，只收录了文件名。',
+  special: '不是普通文件，只收录了文件名。',
+  missing: '文件已不在，改动无法还原。',
   generated: '自动生成的文件，只收录了文件名。',
   unselected: '讲解时未选中此文件。',
   limit: '超出本次讲解的容量限制，未收录代码。',
@@ -88,9 +98,6 @@ const zh: Record<keyof typeof en, string> = {
 }
 
 export const dictionaries = { en, zh }
-
-/** Locale namespace of the code surfaces. */
-export const CODE_LOCALE = 'citeciterCode'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { citeciterCode: keyof typeof en }

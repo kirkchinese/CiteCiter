@@ -11,6 +11,13 @@ export function withTokenUsage(record: TopicRecord, projection: { values: object
   return tokens === record.tokens ? record : { ...record, tokens }
 }
 
+/** The model a resident Topic answers with, so a cold Topic is named with it; an incomplete selection changes nothing. */
+export function withLastModel(record: TopicRecord, selection: { provider?: string | undefined; model?: string | undefined } | undefined): TopicRecord {
+  const { provider, model } = selection ?? {}
+  if (!provider || !model || provider.length > 200 || model.length > 200) return record
+  return record.lastModel?.provider === provider && record.lastModel.model === model ? record : { ...record, lastModel: { provider, model } }
+}
+
 type Quote = NonNullable<TopicRecord['quote']>
 
 /** A blank composer is not proof of the current route. Never silently reset an existing model or sandbox. */

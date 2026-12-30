@@ -28,13 +28,27 @@
 .tools { flex: none; margin-left: auto; }
 .header > :not(.title), .paper > *, .paper > * > * { flex-shrink: 0; }
 .paper { display: flex; align-items: center; gap: 4px; }
+/* The stage's bar: switch, modes and tools spread like the page's own bars. */
+.grow { flex: 1 1 0; min-width: 8px; }
+.header[data-stage] { gap: 6px; padding: 8px 16px; min-height: 48px; box-sizing: border-box; }
+.header[data-stage] .paper { gap: 10px; }
+.runLine { display: flex; align-items: center; gap: 6px; flex: none; }
+.header[data-line-below] { flex-wrap: wrap; row-gap: 6px; }
+.header[data-line-below] .runLine { order: 1; flex: 1 1 100%; justify-content: center; }
 .header[data-quiet] [data-citer-status] { display: none; }
+.header:not([data-quiet]) [data-citer-short] { display: none; }
 .header[data-wrap] { flex-wrap: wrap; row-gap: 6px; }
 .header[data-wrap] .paper { order: 1; flex: 1 1 100%; flex-wrap: wrap; row-gap: 6px; }
 .header[data-wrap] .paper > * { flex-wrap: wrap; row-gap: 6px; }
 .header svg, .actions svg, .library svg, .menu svg, .target svg { flex: none; }
 .tools button[aria-pressed=true], .actions button[aria-expanded=true], .more[aria-expanded=true] { background: var(--dsw-alias-interactive-bg-active); color: var(--dsw-alias-label-primary); }
 .header button.more { padding: 0; width: 28px; }
+.topic { display: flex; align-items: center; min-width: 0; color: var(--dsw-alias-label-secondary); }
+.header button.topicGo { display: inline-flex; gap: 5px; max-width: 10em; padding: 0 4px 0 7px; font-weight: 400; color: inherit; }
+.header button.topicGo[data-compact] { padding: 0; width: 28px; justify-content: center; }
+.topicGo > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.header button.topicMenu { padding: 0; width: 20px; color: inherit; }
+.topic button:hover, .topicMenu[aria-expanded=true] { color: var(--dsw-alias-label-primary); }
 .header button.area { display: inline-flex; gap: 5px; padding: 0 7px; font-weight: 400; }
 .header button.area[data-icon] { width: 28px; padding: 0; justify-content: center; }
 .area[data-icon] > span { display: none; }

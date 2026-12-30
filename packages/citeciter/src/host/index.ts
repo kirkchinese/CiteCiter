@@ -15,7 +15,7 @@ export { Config }
  * @param config - validated row configuration.
  */
 export function apply(ctx: Context, config: Config): void {
-  mountTopicPersistence(ctx, topicsRoot(config.root), (scope) => {
-    scope.plugin(CiteciterRemote, config)
+  mountTopicPersistence(ctx, topicsRoot(config.root), (scope, hostSessionData) => {
+    scope.plugin(CiteciterRemote, { ...config, hostSessionData })
   })
 }

@@ -23,6 +23,30 @@
   border-bottom: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l2);
 }
 
+/* Above DSH's drop mask, which covers the whole window at z-index 1000. */
+.drop {
+  position: fixed;
+  z-index: 1001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 0 20px;
+  border: 1.5px dashed var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: 22px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.drop[data-over='true'] {
+  border: 1.5px solid var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-label-primary);
+}
+
 .bar,
 .actions,
 .more,
@@ -128,6 +152,8 @@ button.source {
 .attention { color: var(--dsw-alias-state-warn-primary); }
 button.source { display: inline-flex; align-items: center; color: var(--dsw-alias-label-secondary); }
 button.source span { padding-right: 4px; }
+.document { min-width: 0; max-width: 180px; }
+.document > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .notices {
   max-height: 45%;
@@ -274,6 +300,7 @@ button.source span { padding-right: 4px; }
 @container topic (max-width: 600px) {
   .bar .newTopic > span:last-child { display: none; }
   .bar .newTopic { padding-inline: 0; width: 28px; }
+  .bar .document { max-width: 120px; }
   .caption[data-has-turns="true"] .started { display: none; }
   .caption .turns::before { content: none; }
 }
@@ -281,6 +308,8 @@ button.source span { padding-right: 4px; }
 @container topic (max-width: 480px) {
   .bar .board > span:last-child { display: none; }
   .bar .board { padding-inline: 0; width: 28px; }
+  .bar .document > span:last-child { display: none; }
+  .bar .document { padding-inline: 0; width: 28px; }
   .header { padding-inline: 8px; }
   .caption:has(.running, .attention) .duration { display: none; }
   .caption > * + *::before { margin-inline: 4px; }

@@ -8,8 +8,7 @@ import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { CITER_PERSONA, installPersona } from '../src/host/composition.ts'
 import { answerNotice, profileFeature } from '../src/host/profile/feature.ts'
 import { indexed, PointReads, ProfileStore } from '../src/host/profile/store.ts'
-import { MainMemory, memoryFolder, parseMemory, projectSlug } from '../src/host/profile/memory.ts'
-import { obsidianFile, protectFiles, validateVault, vaultChoices, vaultPrompt, writeDenial } from '../src/host/profile/vault.ts'
+import { obsidianFile, validateVault, vaultChoices, vaultPrompt } from '../src/host/profile/vault.ts'
 import { editPoint, markdown, pointsOf } from '../src/shared/profile-points.ts'
 import { PROFILE_BYTES, readProfile, SUBJECT_BYTES } from '../src/shared/profile.ts'
 
@@ -107,47 +106,6 @@ test('only existing vaults outside the Host and Citer roots are valid, including
   }
 })
 
-test('all mutations including patch moves use the same Host-resolved path with an injected home and live cwd', async t => {
-  const { root, store } = await fixture(t)
-  const home = join(root, 'fake-home'), vault = join(home, 'Long vault name'), cwd = join(root, 'moved')
-  await mkdir(join(vault, 'inside'), { recursive: true }); await mkdir(cwd)
-  await symlink(join(vault, 'inside'), join(cwd, 'shortcut'), 'junction')
-  const roots = [vault, store.dir]
-  const targetOf = async (path: string) => {
-    if (path === 'shortcut/../test.md') return join(vault, 'test.md')
-    return resolve(cwd, path.replace(/^~[\\/]/u, `${home}/`))
-  }
-  const paths = ['~/Long vault name/note.md', '../fake-home/Long vault name/note.md', 'shortcut/sub/new.md',
-    'shortcut/../test.md', '../profile/profile.md', ...(process.platform === 'win32' ? [
-      '~\\LONG VAULT NAME\\note.md', '../PROFILE/SECRET.MD', '../fake-home/LONGVA~1/note.md',
-      `\\\\?\\${vault}\\note.md`, '\\\\server\\share\\file.md', 'notes./x.md', 'dir /x.md', 'note.md:x',
-    ] : [])]
-  for (const path of paths) {
-    for (const [tool, args] of [
-      ['write', { file_path: path }], ['edit', { file_path: path }],
-      ['apply_patch', { input: `*** Begin Patch\n*** Add File: ${path}\n+hello\n*** End Patch` }],
-      ['apply_patch', { input: `*** Begin Patch\n*** Update File: safe.md\n*** Move to: ${path}\n@@\n-a\n+b\n*** End Patch` }],
-      ['apply_patch', { input: `*** Begin Patch\n*** Update File: ${path}\n*** Move to: safe.md\n@@\n-a\n+b\n*** End Patch` }],
-    ] as const) assert.match(await writeDenial(tool, args, roots, targetOf) ?? '', /read-only.*citer_profile/u, `${tool} ${path}`)
-  }
-  assert.equal(await writeDenial('read', { file_path: paths[0] }, roots, targetOf), undefined)
-  assert.equal(await writeDenial('edit', { file_path: 'vault-old/notes.md' }, roots, targetOf), undefined)
-  assert.match(await writeDenial('apply_patch', { input: 'bad' }, roots, targetOf) ?? '', /plain absolute path/u)
-  const services: Record<string, unknown> = {
-    workingDirectory: { ensure: async () => cwd, get: () => cwd, host: () => undefined },
-    fs: { resolve: async (path: string, opts: { cwd: string }) => { assert.equal(opts.cwd, cwd); return targetOf(path) }, processPath: (target: string) => target },
-  }
-  let execute!: (exec: object, next: () => Promise<string>) => Promise<string>
-  const ctx = { tools: { guard() {} }, get: (key: string) => services[key], on: (_name: string, fn: typeof execute) => { execute = fn } } as unknown as Context
-  protectFiles(ctx, 'topic', () => roots)
-  const write = (id: string, file_path: string) => execute({ agent: { session: { id } }, name: 'write', arguments: { file_path } }, async () => 'accepted')
-  await assert.rejects(write('topic', 'shortcut/../test.md'), /read-only/u)
-  assert.equal(await write('main', 'shortcut/../test.md'), 'accepted')
-  assert.equal(await write('topic', 'safe.md'), 'accepted')
-  delete services.workingDirectory
-  await assert.rejects(write('topic', 'safe.md'), /plain absolute path/u)
-})
-
 test('answer notices join only the next user submission and only committed rows are acknowledged', async t => {
   const { root, store } = await fixture(t)
   const answer = { topicId: 'a', sceneId: 's', beatId: 'b', question: 'Two plus one?', answer: '3', correct: true }
@@ -178,12 +136,23 @@ test('a resident Topic keeps its captured system prefix after a profile write', 
   let text: string | (() => string) = ''
   const mount = () => installPersona({
     getSectionOrder: () => 0,
-    section: section => { text = section.text as typeof text; return () => {} },
+    section: section => {
+      // The persona of the user's preset keeps its own section, `deployment:persona-prefix`, and comes first.
+      assert.equal(section.name, 'citeciter:persona'); assert.equal(section.order, 1)
+      text = section.text as typeof text
+      return () => {}
+    },
   }, [feature])
   const request = () => typeof text === 'string' ? text : text()
   await mount()
   const prefix = request()
   assert.ok(prefix.startsWith(CITER_PERSONA))
+  // DSH's presets already say how to show an image, so the persona repeats it only for a Topic without a preset.
+  assert.doesNotMatch(prefix, /picture\.png/u)
+  installPersona({ getSectionOrder: () => 0, section: section => {
+    assert.match(section.text as string, /show it inline as !\[caption\]\(<\/absolute\/path\/to\/picture\.png>\)/u)
+    return () => {}
+  } }, [feature], true)
   await store.note({ subject: 'astronomy', state: 'knows', text: 'Parallax' })
   assert.equal(request(), prefix)
   await mount()
@@ -288,10 +257,10 @@ test('only user-started model steps can change a point, with a visible before/af
   const step = { agent, signal: new AbortController().signal, toolStep: {} } as ToolRunContext
   const args = { action: 'note', subject: 'algebra', text: 'Linear equations', state: 'unsure' }
   const note = async (params: object, execution = step) => String(await tool!.execute(params, execution))
-  await assert.rejects(note(args), /user-started/u)
+  await assert.rejects(note(args), /Only a turn the user started/u)
   const event = handlers.get('session/event')!
   event(agent.session, { type: 'user/message', data: { source: { kind: 'user' } } })
-  await assert.rejects(note(args, { agent, signal: step.signal } as ToolRunContext), /user-started/u)
+  await assert.rejects(note(args, { agent, signal: step.signal } as ToolRunContext), /Only a turn the user started/u)
   const added = await note(args)
   const id = /\[([0-9a-f]{8})\]/u.exec(added)?.[1]
   assert.ok(id)
@@ -319,7 +288,7 @@ test('only user-started model steps can change a point, with a visible before/af
   assert.match(await note(edit), /deleted or is missing/u)
   assert.ok(!(await store.read('algebra')).text.includes(id))
   event(agent.session, { type: 'turn/end' })
-  await assert.rejects(note(args), /user-started/u)
+  await assert.rejects(note(args), /Only a turn the user started/u)
   const submit = () => handlers.get('agent/pre-step')!(step, () => ({ kind: 'accept', messages: [{ source: { kind: 'user' } }] }))
   assert.equal((await submit()).messages.length, 1)
   await store.save({ ...await store.read('profile'), text: markdown('profile', 'profile', 'Beginner', 'learning') })
@@ -426,53 +395,20 @@ test('logged recalls include quoted text, authorize a revision after restore, an
   assert.equal(pointsOf((await store.read('Astronomy')).text).length, 0)
 })
 
-test('subject reads stay bounded and a filtered read authorizes an omitted row', () => {
+test('a subject read is whole, and a filtered read says how many points it left out', () => {
   const reads = new PointReads()
-  const rows = Array.from({ length: 120 }, (_, i) => `- [${i.toString(16).padStart(8, '0')}] knows: Concept ${i} (2025-12-12, stated)`)
+  // A full subject file in Chinese: 8 KiB of the file format, which a byte budget of 5900 used to cut.
+  const rows = Array.from({ length: 100 }, (_, i) => `- [${i.toString(16).padStart(8, '0')}] knows: 概念${i}：牛顿第二定律 (2025-12-12, stated)`)
   rows.push('- [facebead] unsure: Older struggle (2024-11-12, missed)')
   const raw = rows.join('\n')
+  assert.ok(Buffer.byteLength(raw) > 5900 && Buffer.byteLength(raw) <= 8192)
   const result = reads.read('test', raw)
-  assert.ok(Buffer.byteLength(result) <= 6000 && result.startsWith(rows.at(-1)!))
-  assert.match(result, /more points not shown/u)
-  assert.ok(!reads.matches('test', '00000000', rows[0]!))
-  assert.ok(reads.read('test', raw, 'Concept 0').includes(rows[0]!))
+  assert.equal(result.split('\n').length, rows.length)
+  assert.ok(result.startsWith(rows[0]!) && reads.matches('test', '00000000', rows[0]!))
+  const filtered = reads.read('test', raw, '概念1：')
+  assert.ok(filtered.includes(rows[1]!) && !filtered.includes(rows[2]!))
+  assert.match(filtered, /\n100 other points do not contain "概念1："; read without text to see all of them\.$/u)
   assert.ok(reads.matches('test', '00000000', rows[0]!))
-})
-
-test('main memory is limited to this Git project, user and feedback notes, excluding secrets, links and indexes', async t => {
-  const { root } = await fixture(t)
-  const repo = join(root, 'project'), nested = join(repo, 'subfolder'), home = join(root, 'fake-home')
-  await mkdir(nested, { recursive: true })
-  for (const dir of ['objects', 'refs']) await mkdir(join(repo, '.git', dir), { recursive: true })
-  await writeFile(join(repo, '.git', 'HEAD'), 'ref: refs/heads/main\n')
-  assert.equal(await memoryFolder(home, nested), undefined)
-  const folder = join(home, 'memory', 'projects', projectSlug(repo))
-  await mkdir(folder, { recursive: true })
-  assert.equal(await memoryFolder(home, nested), folder)
-  const raw = (type: string, body: string) => `---\nname: physics\nmetadata:\n  type: ${type}\n---\n${body}`
-  assert.ok(parseMemory(raw('feedback', 'Requests examples')))
-  for (const bad of ['project', 'reference', 'anything', 'user\n  type: reference']) assert.equal(parseMemory(raw(bad, 'no')), undefined)
-  const outside = join(root, 'outside')
-  await mkdir(outside)
-  await writeFile(join(outside, 'note.md'), raw('user', 'outside'))
-  await symlink(outside, join(folder, 'link'), 'junction')
-  for (const [file, type, body] of [
-    ['user', 'user', 'Engineering background'], ['feedback', 'feedback', 'Prefers examples'], ['x', 'project', 'private'],
-    ['y', 'reference', 'private'], ['MEMORY', 'user', 'index'], ['bad', 'user', 'password: secret123'],
-  ] as const) await writeFile(join(folder, `${file}.md`), raw(type, body))
-  const memory = new MainMemory(home)
-  try {
-    const recalled = await memory.recall(folder, 'Physics', new Map(), 2048)
-    assert.ok(recalled && Buffer.byteLength(recalled.text) <= 1024)
-    assert.match(recalled.text, /Main agent notes/u)
-    assert.match(recalled.text, /Engineering background/u)
-    assert.match(recalled.text, /Prefers examples/u)
-    assert.doesNotMatch(recalled.text, /private|secret|outside|index/u)
-    assert.equal(await memory.recall(folder, 'Physics', new Map(recalled.versions.map(v => [v, 1])), 2048), undefined)
-    assert.equal(await memory.recall(folder, 'Physics', new Map(), 12), undefined)
-    await writeFile(join(folder, 'feedback.md'), raw('reference', 'Prefers examples'))
-    assert.doesNotMatch((await memory.recall(folder, 'Physics', new Map(), 2048))?.text ?? '', /Prefers examples/u)
-  } finally { await memory.close() }
 })
 
 test('manual edits never leak a stale indexed point and profile saves update the index', async t => {

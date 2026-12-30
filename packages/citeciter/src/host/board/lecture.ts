@@ -16,6 +16,8 @@ import { CODE_TOOL, type CodeFileBody, type CodeMaterial } from '../../shared/co
 /** A committed call as followers receive it: arguments plus the normalized pinned resolution. */
 export interface CommittedCall {
   readonly callId: string
+  /** The Topic turn that wrote it. */
+  readonly turn: number
   readonly args: Record<string, unknown>
   readonly meta: LectureCallMeta
 }
@@ -38,7 +40,7 @@ export interface TopicLectureHost {
 
 /** A record waiting to be folded (layout needs the math provider, which loads asynchronously). */
 type Pending =
-  | { readonly kind: 'call'; readonly callId: string; readonly args: unknown; readonly meta: unknown; readonly code: boolean }
+  | { readonly kind: 'call'; readonly callId: string; readonly turn: number; readonly args: unknown; readonly meta: unknown; readonly code: boolean }
   | { readonly kind: 'legacy'; readonly call: LegacyBoardCall }
 
 /** One `board_lecture` tool call being streamed by the model. */
@@ -69,7 +71,7 @@ const record = (value: unknown): Record<string, unknown> | null =>
  * @returns the `lecture` frame payload.
  */
 function wireCall(call: CommittedCall): WireFeedCall {
-  return { callId: call.callId, args: call.args, meta: call.meta as unknown as Record<string, unknown> }
+  return { callId: call.callId, turn: call.turn, args: call.args, meta: call.meta as unknown as Record<string, unknown> }
 }
 
 /**
@@ -111,6 +113,8 @@ export class TopicLecture {
   #browserPeer: string | undefined
   readonly audio = new SpeechPool()
   #turnOpen = false
+  /** The latest turn of the Topic log. */
+  #turn = 0
   #teaching = false
   readonly #narrations = new Map<string, number>()
   readonly #captures = new Map<string, (reply: { frames: { at: number; png: string }[]; failure?: string }) => void>()
@@ -149,7 +153,7 @@ export class TopicLecture {
    * @returns whether the event changed the committed lecture.
    */
   fold(event: SessionEvent): boolean {
-    if (event.type === 'turn/start') { this.#turnOpen = true; this.#teaching = false }
+    if (event.type === 'turn/start') { this.#turnOpen = true; this.#turn = event.data.turn; this.#teaching = false }
     if (event.type === 'turn/end') {
       this.#turnOpen = false
       if (this.#teaching && this.#folded === this.#queue.length) this.#emit({ type: 'writing', active: false })
@@ -177,7 +181,7 @@ export class TopicLecture {
       const code = call.name === CODE_TOOL
       const args = code ? {} : parseArgs(call.args)
       if (args === undefined) return false
-      this.#queue.push({ kind: 'call', callId, args, meta: event.data.meta, code })
+      this.#queue.push({ kind: 'call', callId, turn: this.#turn, args, meta: event.data.meta, code })
       return true
     }
     // Only successful `blackboard_apply` batches changed the earlier board; its other tools only read it.
@@ -232,7 +236,7 @@ export class TopicLecture {
       const { compiled: _compiled, ...resolution } = meta ?? {}
       const { outcome } = projection.apply({ callId: item.callId, args, meta: meta ? resolution : undefined })
       if (outcome.accepted === 0) { this.#dropLive(item.callId); continue }
-      const committed: CommittedCall = { callId: item.callId, args: args as Record<string, unknown>, meta: outcome.meta }
+      const committed: CommittedCall = { callId: item.callId, turn: item.turn, args: args as Record<string, unknown>, meta: outcome.meta }
       this.#committed.push(committed)
       this.#count(committed)
       this.#dropLive(item.callId, false)
@@ -515,6 +519,7 @@ export class TopicLecture {
     const replaceFrom = first && typeof call.header.replaceFrom === 'string' && !startsScene ? call.header.replaceFrom : undefined
     const beat: WireLiveBeat = {
       callId: call.callId,
+      turn: this.#turn,
       ...(startsScene ? { scene: scene.spec as unknown as Record<string, unknown> } : {}),
       ...(replaceFrom === undefined ? {} : { replaceFrom }),
       spec: outcome.beat.spec as unknown as Record<string, unknown>,

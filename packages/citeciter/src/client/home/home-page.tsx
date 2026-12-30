@@ -1,15 +1,15 @@
 /** Citer home: a single column of this conversation's Topics, with a searchable archive. */
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import type { TopicSummary } from '../../shared/protocol.ts'
-import type { HomeTabProps } from './home-tab.tsx'
-import { catalogTokens, matchingTopics } from '../topic/presentation.ts'
+import type { HomeProps } from './home-tab.tsx'
+import { besideConversation, catalogTokens, matchingTopics } from '../topic/presentation.ts'
 import { WorkspaceFocus } from './focus.tsx'
 import { TopicFilter, Activity, type FilterProps } from '../topic/filter.tsx'
 import { Button, IconButton, TextInput, type Portal } from '../ui/controls.tsx'
 import { BoardIcon, BookIcon, PlusIcon, CiterIcon } from '../ui/icons.tsx'
 import css from './home-page.module.css'
 
-type HomePageProps = HomeTabProps & FilterProps
+type HomePageProps = HomeProps & FilterProps
 type RowProps = HomePageProps & {
   readonly topic: TopicSummary
   readonly draft: string | undefined
@@ -87,8 +87,9 @@ export default function HomePage(props: HomePageProps) {
   const snapshot = props.useTopics(value => value)
   const markers = useSyncExternalStore(props.drafts.state.subscribe, props.drafts.state.getSnapshot)
   const { tab } = props.useTabInfo()
-  const topics = matchingTopics(snapshot.topics.topics, archived, query)
-  const usage = catalogTokens(snapshot.topics.topics)
+  const own = besideConversation(snapshot.topics.topics)
+  const topics = matchingTopics(own, archived, query)
+  const usage = catalogTokens(own)
   const portal = props.useDocumentPortal()
   const content = () => {
     if (snapshot.failure !== undefined) return <p className={css.status} role="alert">{t('home.failed', { message: snapshot.failure })}</p>

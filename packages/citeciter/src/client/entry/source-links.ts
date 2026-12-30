@@ -31,7 +31,12 @@ export function sourceLinks(ctx: Context, t: TranslateNS<'citeciter'>) {
         }
       }
       if (ctx.sidebarRight.mounted.getSnapshot() !== sourceId) return unavailable()
-      if (ctx.sidebarRight.isFullscreen()) ctx.sidebarRight.toggleExpanded()
+      if (ctx.sidebarRight.isFullscreen()) {
+        // The chat must show: keep the column open beside it. Narrow windows are fullscreen whenever expanded, where
+        // DSH's exit collapses and stores `push`; collapse ourselves only if it still covers the chat.
+        ctx.sidebarRight.exitFullscreen()
+        if (ctx.sidebarRight.isFullscreen()) ctx.sidebarRight.toggleExpanded()
+      }
       // History may have just been committed; wait only for this explicit jump's layout.
       requestAnimationFrame(() => {
         const reveal = find()

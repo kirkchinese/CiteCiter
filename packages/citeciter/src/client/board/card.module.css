@@ -44,7 +44,7 @@
 }
 
 .card[data-state='error'] .summary {
-  color: var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-label-tertiary);
 }
 
 .card[data-state='stopped'] .summary {

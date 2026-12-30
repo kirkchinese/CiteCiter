@@ -44,7 +44,7 @@ function ModelPicker({ value, t, catalog, disabled, select }: Pick<SettingsPageP
         {group.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </optgroup>)}
     </select>
-    {models === null && <Button size="sm" onClick={() => load(n => n + 1)}>{t('home.retry')}</Button>}
+    {models === null && <Button size="sm" onClick={() => load(n => n + 1)}>{t('settings.retry')}</Button>}
   </Row>
 }
 

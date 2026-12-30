@@ -15,6 +15,8 @@ export interface IndexRequest {
   page: { book: IndexBook; unit: Unit }
   measure: { book: IndexBook; page: number }
   find: { book: IndexBook; units?: Unit[]; query: Query; cursor?: string; completed: string }
+  /** Keys of up to `count` text blocks from `from` on, in reading order; flow layouts only. */
+  units: { book: IndexBook; from: string; count: number }
   pause: Record<string, never>
   release: Record<string, never>
 }
@@ -23,6 +25,7 @@ export interface IndexReply {
   page: Shard
   measure: PageShard
   find: SearchResult
+  units: string[]
   pause: null
   release: null
 }

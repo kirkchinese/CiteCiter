@@ -1,9 +1,10 @@
 /** Dialog markup is needed only when the workspace has been opened or a Topic menu action is chosen. */
 import { useState } from 'react'
 import type { DialogHostProps, TopicDialog } from '../menus.tsx'
+import type { TopicWords } from '../topic/locale.ts'
 import { Button, Dialog, TextInput } from '../ui/controls.tsx'
 
-export function TopicDialogBody({ dialog, useDocumentPortal, close, rename, remove, t }: DialogHostProps & { dialog: NonNullable<TopicDialog> }) {
+export function TopicDialogBody({ dialog, useDocumentPortal, close, rename, remove, t }: Omit<DialogHostProps, 't'> & { t: TopicWords; dialog: NonNullable<TopicDialog> }) {
   const portal = useDocumentPortal()
   const [title, setTitle] = useState(dialog.topic.title)
   const [busy, setBusy] = useState(false)

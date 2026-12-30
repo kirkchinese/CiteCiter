@@ -102,7 +102,8 @@ export class TeacherFeed {
       if (marker?.quote !== text) return
       claims.push({
         quote, record: { kind: this.kind, seqs: marker.seqs, hash: marker.id },
-        location: `source conversation excerpts at seq ${marker.seqs.join(', ')}; compare these events, do not infer causation from order`,
+        location: `source conversation excerpts at seq ${marker.seqs.join(', ')}; compare these events, do not infer causation from order; ` +
+          `the whole events: read_source_session({"fromSeq":${Math.min(...marker.seqs)},"throughSeq":${Math.max(...marker.seqs)},"detail":"full"})`,
       })
     })
     return claims

@@ -173,10 +173,44 @@ test('Host turns attribute main and Topic edits without disclosing unrelated pat
   assert.match(await render(report, 'tool', ['topic.ts']), /-before\n\+after/u)
   const changes = Array.from({ length: 43 }, (_, i) => ({ path: `${i}.ts`, kind: 'modified', author: 'outside', patch: '长'.repeat(10_000) }))
   const text = await render({ changes }, 'diffs')
-  assert.ok(Buffer.byteLength(text) <= 12288)
-  assert.match(text, /3 more files/u)
-  assert.match(text, /cut/u)
+  assert.ok(text.length <= 12_000)
+  assert.match(text, /3 more files: workspace_changes\(\{"from":40\}\) lists them/u)
+  assert.match(text, /patches of 39 more files not shown: workspace_changes\(\{"paths":\["1\.ts",.*"12\.ts"\]\}\), then the next 12/u)
   await assert.rejects(bounded(signal, () => new Promise(() => {}), 5), /timed out/u)
+})
+
+test('every cut of workspace_changes names the call that brings the rest, counted in characters', async () => {
+  // Chinese text: three bytes a character, so a byte budget would hold a third of what the model may read.
+  const body = Array.from({ length: 3000 }, (_, i) => `+第${i}行：这是一行中文代码注释，用来测试截断。`)
+  const changes = [{ path: 'src/中文.ts', kind: 'modified', author: 'outside', patch: ['--- a/src/中文.ts', '+++ b/src/中文.ts', ...body].join('\n') }]
+  const seen: string[] = []
+  let answer = await render({ changes }, 'tool', ['src/中文.ts'])
+  for (let calls = 0; ; calls++) {
+    assert.ok(answer.length <= 45_000 && calls < 10)
+    const next = /the rest: workspace_changes\((\{.*\})\)\]$/u.exec(answer)
+    seen.push(...answer.split('\n').filter(line => line.startsWith('+第')))
+    if (!next) break
+    const args = JSON.parse(next[1]!) as { paths: string[]; from: number }
+    answer = await render({ changes }, 'tool', args.paths, signal, args.from)
+  }
+  assert.deepEqual(seen, body)
+  // With DSH's spill store the answer is whole: DSH shows its beginning and end and names the file that holds it.
+  const whole = await render({ changes }, 'tool', ['src/中文.ts'], signal, 0, true)
+  assert.deepEqual(whole.split('\n').filter(line => line.startsWith('+第')), body); assert.doesNotMatch(whole, /the rest:/u)
+  const many = Array.from({ length: 2000 }, (_, i) => ({ path: `目录/文件-${i}.ts`, kind: 'modified', author: 'outside this conversation', added: 1, deleted: 1 }))
+  const listed: string[] = []
+  for (let from = 0, calls = 0; ; calls++) {
+    const list = await render({ changes: many }, 'tool', [], signal, from)
+    assert.ok(list.length <= 45_000 && calls < 10)
+    listed.push(...list.split('\n').filter(line => line.startsWith('- ')))
+    const more = /more files: workspace_changes\(\{"from":(\d+)\}\)/u.exec(list)
+    if (!more) break
+    from = Number(more[1])
+  }
+  assert.equal(listed.length, 2000)
+  const line = 'x'.repeat(60_000)
+  const long = await render({ changes: [{ path: 'min.js', kind: 'modified', author: 'outside', patch: `--- a/min.js\n+++ b/min.js\n+${line}\n+end` }] }, 'tool', ['min.js'], signal, 2)
+  assert.match(long, /\(line cut, \d+ characters not shown\)\n… \[cut after line 3 of 4; the rest: workspace_changes\(\{"paths":\["min.js"\],"from":3\}\)\]$/u)
 })
 
 test('follow-ups and workspace checks occur on explicit admissions only; off is silent, first message is a baseline', async t => {

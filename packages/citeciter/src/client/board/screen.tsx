@@ -85,12 +85,12 @@ function viewingClient(response: Response, token: string, source: ScreenOptions,
   }
   const positions: BoardClient['positions'] = new Map()
   if (source.position) {
-    const { resume, ...position } = source.position
-    positions.set(localId, resume ? { ...position, resume } : position)
+    const { resume, round, ...position } = source.position
+    positions.set(localId, { ...position, ...(round === undefined ? {} : { round }), ...(resume ? { resume } : {}) })
   }
   return {
     positions,
-    played: new Map(), lecture: () => stream,
+    played: new Map(), boards: new Set(), lecture: () => stream,
     async file(_topic, key, signal) {
       const result = await request('/file', token, AbortSignal.any([signal, stopStream.signal]), key)
       if (!result.ok) throw new Error('File unavailable')

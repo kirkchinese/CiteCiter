@@ -18,8 +18,6 @@ const path = z.string().max(1024)
 export const PROFILE_SCHEMAS = {
   ProfileEmpty: z.strictObject({}),
   ProfileList: z.strictObject({ files: z.array(entry) }),
-  ProfileSource: z.strictObject({ sourceId: sessionIdSchema }),
-  ProfileMemory: z.strictObject({ available: z.boolean() }),
   ProfileVaults: z.strictObject({ vaults: z.array(path) }),
   ProfileVault: z.strictObject({ folder: path }),
   ProfileFile: file,
@@ -34,7 +32,6 @@ export const PROFILE_SCHEMAS = {
 
 export const PROFILE_METHODS = {
   profileList: { mode: 'unary', input: 'ProfileEmpty', result: 'ProfileList' },
-  profileMemory: { mode: 'unary', input: 'ProfileSource', result: 'ProfileMemory' },
   profileVaults: { mode: 'unary', input: 'ProfileEmpty', result: 'ProfileVaults' },
   profileValidateVault: { mode: 'unary', input: 'ProfileVault', result: 'ProfileAck' },
   profileRead: { mode: 'unary', input: 'ProfileFile', result: 'ProfileBody' },

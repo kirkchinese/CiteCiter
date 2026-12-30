@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { anchor, flowPart, AnnotationSchema, EditionSchema, ReadingPlaceSchema } from '@citeciter/reader'
+import { anchor, flowPart, AnnotationSchema, EditionSchema, ReadingPlaceSchema, type Anchor } from '@citeciter/reader'
 import { z } from 'zod'
 import { snippetParts } from '../src/client/reader/presentation.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -14,7 +14,7 @@ import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { evidenceNotice, messageText } from '../src/host/evidence.ts'
 import type { TopicAgentInfo, TopicHost } from '../src/host/feature.ts'
-import { ReaderEvidence, grantedUnits } from '../src/host/reader/evidence.ts'
+import { ReaderEvidence } from '../src/host/reader/evidence.ts'
 import { ReaderLibrary } from '../src/host/reader/library.ts'
 import { readerFeature } from '../src/host/reader/tools.ts'
 import { ReaderViews, owner, pngOf } from '../src/host/reader/views.ts'
@@ -104,7 +104,7 @@ test('chunk receipts, catalog deltas, peer handles, exact source ranges and stat
   })
 })
 
-test('only the correct Topic, complete submitted quote and committed notice activate an immutable grant', async () => {
+test('a committed quote makes its whole document readable in its Topic, by alias or title, and nowhere else', async () => {
   await fixture(async (root, views) => {
     const host = { assetsDir: (id: string) => join(root, 'assets', id) } as TopicHost
     const evidence = new ReaderEvidence(host, views)
@@ -126,8 +126,9 @@ test('only the correct Topic, complete submitted quote and committed notice acti
     const claims = await evidence.provider.claim(request)
     assert.equal(claims.length, 1)
     const doc = String(claims[0]!.record.doc)
-    assert(quote.includes(`doc="${doc}"`))
-    assert.equal(evidence.soleAlias(topicId), undefined)
+    // The user's own message reads like a quote: a place, then the passage; id and alias stay in the notice.
+    assert.equal(quote, 'Read.md · L1\nFacts'); assert(!quote.includes(doc))
+    assert.equal(await evidence.resolve(topicId, doc), undefined)
     assert.equal(await evidence.grant(topicId, doc), undefined)
     const notice = evidenceNotice('m1', [quote], claims)
     assert(messageText(notice.content).includes(doc))
@@ -137,16 +138,16 @@ test('only the correct Topic, complete submitted quote and committed notice acti
     evidence.fold.restored(topicId, [start, logged])
     assert.equal(await evidence.grant(topicId, doc), undefined)
     evidence.fold.restored(topicId, [start, sent, logged])
-    assert.equal(evidence.soleAlias(topicId), doc)
-    assert.equal(evidence.soleAlias('other-topic'), undefined)
-    assert.deepEqual(grantedUnits((await evidence.grant(topicId, doc))!), ['u0'])
-    const budget = evidence.ledger(topicId)!
-    assert(budget.bytes < 24 * 1024)
+    assert.equal((await evidence.resolve(topicId, doc))?.doc, doc)
+    assert.equal((await evidence.resolve(topicId, 'read.md'))?.doc, doc, 'the file name names the document')
+    assert.equal(await evidence.resolve('other-topic', doc), undefined)
+    // The evidence line names the document and the way to read all of it, nothing about permission.
+    assert.match(claims[0]!.location, /citer_read\(\{"doc":"D[0-9a-f]{8}"\}\)/u); assert.doesNotMatch(claims[0]!.location, /allowed|only when/u)
     const tools = new Map<string, ToolDefinition>()
-    const ctx = { tools: { register(tool: ToolDefinition) { tools.set(tool.name, tool) } } } as unknown as Context
+    const ctx = { on() {}, tools: { register(tool: ToolDefinition) { tools.set(tool.name, tool) } } } as unknown as Context
     const agent = { session: { id: topicId } }
     await readerFeature(views, evidence).setup!(ctx, { topicId, sourceId, agent } as unknown as TopicAgentInfo)
-    assert.equal(tools.size, 4)
+    assert.equal(tools.size, 5)
     const call = async (name: string, args: Record<string, unknown>) => {
       const tool = tools.get(name)!
       const result = await tool.execute({ doc, ...args }, { agent, signal } as unknown as Parameters<typeof tool.execute>[1])
@@ -154,10 +155,22 @@ test('only the correct Topic, complete submitted quote and committed notice acti
       const blocks = tool.output.render(args, result)
       return { body: JSON.parse(messageText(blocks)), meta: tool.output.presentationMeta!(args, result) }
     }
-    assert.equal((await call('citer_read', { target: { unit: 'u13' } })).body.error, 'DENIED')
-    assert.equal((await call('citer_find', { query: 'Other' })).body.items.length, 0)
+    // A quote of the first block opens the rest of the document: no scope, no budget.
+    assert.equal((await call('citer_read', { target: { unit: 'u13' } })).body.items[0].text, 'Other section.')
+    assert.equal((await call('citer_find', { query: 'Other' })).body.items.length, 1)
+    assert.equal((await call('citer_read', { doc: 'Read.md' })).body.items.length, 2, 'the title works as doc')
+  for (const size of [{ maxBytes: 49_152 }, { maxChars: 1 }]) assert.equal((await call('citer_read', { doc: 'Read.md', ...size })).body.items.length, 2, 'a size out of range is met as well as possible')
+    const unknown = (await call('citer_read', { doc: 'Missing paper' })).body
+    assert.equal(unknown.error, 'UNKNOWN_DOC'); assert(unknown.message.includes(doc), 'a wrong doc lists the documents of the Topic')
+    const wrong = (await call('citer_read', { target: { unit: 'u99' } })).body
+    assert.equal(wrong.error, 'NO_UNIT'); assert.match(wrong.message, /citer_outline/u)
+    for (let i = 0; i < 30; i++) assert.equal((await call('citer_outline', {})).body.error, undefined, 'no count of calls per turn')
     const read = await call('citer_read', { target: { unit: 'u0' } })
     assert.equal(read.body.items[0].text, 'Facts here.')
+    // The transcript row opens the document at the first cited spot; the model sees none of it.
+    const place = (read.meta as { place: { title: string; anchor: Anchor } }).place
+    assert.deepEqual([place.title, place.anchor.documentId, place.anchor.parts[0]?.quote?.exact], [book.edition.title, documentId, 'Facts here.'])
+    assert(!JSON.stringify(read.body).includes('place'))
     assert.deepEqual(await evidence.links(topicId, [read.body.items[0].cite]), [])
     const result = event('tool/result', { message: { toolCallId: 'reader-call' }, meta: read.meta })
     evidence.fold.appended(topicId, result)
@@ -165,16 +178,157 @@ test('only the correct Topic, complete submitted quote and committed notice acti
     evidence.fold.appended(topicId, event('tool/call', { name: 'citer_read', callId: 'reader-call' }))
     evidence.fold.appended(topicId, result)
     assert.equal((await evidence.links(topicId, [read.body.items[0].cite]))[0]?.anchor.parts[0]?.quote?.exact, 'Facts here.')
-    for (let i = 0; i < 3; i++) assert(budget.reserve())
-    assert.equal(budget.reserve(), false)
     const cite = `[cite:${prepared.evidenceId}]`
     const answer = (id: string, text: string) => event('assistant/message', { message: { id, content: [{ type: 'text', text }] } })
     evidence.fold.appended(topicId, answer('a1', `\`${cite}\``))
     evidence.fold.appended(topicId, answer('a2', cite))
     assert.deepEqual(await evidence.answer(topicId, 'a1'), [])
     assert.equal((await evidence.answer(topicId, 'a2'))[0]?.anchor.documentId, documentId)
+    // The link form the model now writes resolves the same way and is marked as linked in the text.
+    evidence.fold.appended(topicId, answer('a3', `Facts [第 1 行](https://cite.invalid/${prepared.evidenceId}).`))
+    assert.deepEqual((await evidence.answer(topicId, 'a3')).map(c => [c.citationId, c.linked]), [[prepared.evidenceId, true]])
+    assert.equal((await evidence.answer(topicId, 'a2'))[0]?.linked, undefined)
     await views.delete({ documentId, revision, confirm: documentId })
     assert.equal((await evidence.answer(topicId, 'a2'))[0]?.anchor.parts[0]?.quote?.exact, 'Facts')
+  })
+})
+
+test('long reads, outlines and searches end with the exact call for the rest, counted in Chinese characters', async () => {
+  await fixture(async (root, views) => {
+    const evidence = new ReaderEvidence({ assetsDir: (id: string) => join(root, 'assets', id) } as TopicHost, views)
+    const sections = 150
+    const body = (i: number) => `第${i}段：这是一段中文正文，用来检验读取按字符计算，而不是按字节计算。`.repeat(12)
+    const book = await importText(views.library, Array.from({ length: sections }, (_, i) => `## 第${i}节\n\n${body(i)}`).join('\n\n'))
+    const { handle } = await views.open(peer, { sourceId, documentId: book.edition.documentId, revision: book.edition.revision }, signal)
+    const shard = await book.read('u0', signal)
+    assert('unit' in shard)
+    const validated = await views.validate(views.view(peer, handle), { handle, anchor: anchor(book.edition, [flowPart(shard, { start: 3, end: 6 })]) }, signal)
+    const prepared = await evidence.provider.prepare({ topicId, sourceId, input: { kind: 'document', intent: 'ask', selectionId: validated.selectionId }, peer, signal })
+    const msg = { role: 'user', id: 'm1', source: { kind: 'user' }, content: [{ type: 'text', text: `> ${prepared.quote.replaceAll('\n', '\n> ')}` }] } as unknown as UserMessage
+    const claims = await evidence.provider.claim({ topicId, sourceId, message: msg, quotes: [prepared.quote], claimed: new Set<number>(), signal })
+    const event = (type: string, data: unknown) => ({ type, data }) as unknown as SessionEvent
+    evidence.fold.restored(topicId, [event('turn/start', { turn: 1 }), event('user/message', msg), event('user/message', evidenceNotice('m1', [prepared.quote], claims))])
+    const tools = new Map<string, ToolDefinition>()
+    const ctx = { on() {}, tools: { register(tool: ToolDefinition) { tools.set(tool.name, tool) } } } as unknown as Context
+    const agent = { session: { id: topicId } }
+    await readerFeature(views, evidence).setup!(ctx, { topicId, sourceId, agent } as unknown as TopicAgentInfo)
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const tool = tools.get(name)!
+      const text = messageText(tool.output.render(args, await tool.execute(args, { agent, signal } as unknown as Parameters<typeof tool.execute>[1]) as string))
+      assert.ok(text.length <= 45_000, `${name} stays below the size DSH keeps inline: ${text.length} ${text.slice(-400)}`)
+      return { text, body: JSON.parse(text) }
+    }
+    /** The call a `more` sentence names, exactly as the model would copy it. */
+    const follow = (more: string) => {
+      const [, name, args] = /(citer_\w+)\((\{.*\})\)\.$/u.exec(more)!
+      return call(name!, JSON.parse(args!))
+    }
+    const doc = String(claims[0]!.record.doc)
+    assert.equal((await evidence.resolve(topicId, doc))?.doc, doc, JSON.stringify([prepared.quote, claims.length]))
+    let read = await call('citer_read', { doc })
+    const seen = new Set<string>(), sizes: number[] = []
+    for (let calls = 0; ; calls++) {
+      assert.ok(calls < 20 && read.body.items, read.text.slice(0, 300))
+      for (const item of read.body.items) for (const [, n] of item.text.matchAll(/第(\d+)节/gu)) seen.add(n)
+      if (!read.body.more) break
+      sizes.push(read.text.length)
+      read = await follow(read.body.more)
+    }
+    assert.equal(seen.size, sections, 'the cursor chain reaches every section')
+    // A byte budget of the same number would hold a third of these Chinese characters.
+    assert.ok(sizes.length >= 2 && sizes.every(size => size > 30_000), String(sizes))
+    let outline = await call('citer_outline', { doc, limit: 50 })
+    const headings: string[] = []
+    for (;;) {
+      headings.push(...outline.body.items.map((item: { title: string }) => item.title))
+      if (!outline.body.more) break
+      outline = await follow(outline.body.more)
+    }
+    assert.deepEqual(headings, Array.from({ length: sections }, (_, i) => `第${i}节`))
+    const find = await call('citer_find', { doc, query: '中文正文', mode: 'literal' })
+    assert.ok(find.body.items.length > 0 && find.body.more, find.text.slice(-300))
+    const later = await follow(find.body.more)
+    const cites = new Set([...find.body.items, ...later.body.items].map((item: { cite: string }) => item.cite))
+    assert.ok(later.body.items.length > 0 && cites.size === find.body.items.length + later.body.items.length, 'the next page brings other hits')
+    assert.match(find.body.around, /citer_read\(\{"doc":"D[0-9a-f]{8}","around":"<cite>"\}\)/u)
+    // A selection is counted in characters: 9000 Chinese characters are 27 000 bytes and still one quote.
+    const wide = await importText(views.library, '长'.repeat(9000))
+    const opened = await views.open(peer, { sourceId, documentId: wide.edition.documentId, revision: wide.edition.revision }, signal)
+    const block = await wide.read('u0', signal)
+    assert('unit' in block)
+    const picked = await views.validate(views.view(peer, opened.handle), { handle: opened.handle, anchor: anchor(wide.edition, [flowPart(block, { start: 0, end: 9000 })]) }, signal)
+    assert.equal(picked.excerpt.length, 9000)
+  })
+})
+
+test('a message without a quote names the document on screen and its page, once, and again after a page turn or a compaction', async () => {
+  await fixture(async root => {
+    const documentId = randomUUID(), revision = 'b'.repeat(64)
+    const edition = EditionSchema.parse({ schema: 2, documentId, revision, rendition: revision, bytes: 9, format: 'pdf', importedAt: 1, title: 'plos-social.pdf',
+      layout: 'fixed', projectionId: 'test', pageCount: 6, outlineState: 'none' })
+    let page = 3, open = true
+    const views = { showing: (source: string, id: string, rev: string) => open && source === sourceId && id === documentId && rev === revision
+      ? { edition, row: () => ({ page }) } : undefined } as unknown as ReaderViews
+    const host = { assetsDir: (id: string) => join(root, 'assets', id), topic: () => ({ document: { documentId, revision, title: edition.title } }) } as unknown as TopicHost
+    const evidence = new ReaderEvidence(host, views)
+    let step: ((exec: object, next: () => object) => Promise<{ messages: UserMessage[] }>) | undefined
+    const ctx = { tools: { register() {} }, logger: { warn: (...args: unknown[]) => assert.fail(args.join(' ')) },
+      on(name: string, listener: typeof step) { if (name === 'agent/pre-step') step = listener } } as unknown as Context
+    await readerFeature(views, evidence).setup!(ctx, { topicId, sourceId, agent: { session: { id: topicId } } } as unknown as TopicAgentInfo)
+    const send = async (text: string) => (await step!({ signal }, () => ({ kind: 'enter', messages: [{ id: 'm', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] }] }))).messages.slice(1)
+    let seq = 0
+    const log = (event: object) => { evidence.fold.appended(topicId, { seq: ++seq, ...event } as unknown as SessionEvent) }
+    const [first] = await send('讲讲这一页')
+    const said = messageText(first!.content), doc = /doc="(D[0-9a-f]{8})"/u.exec(said)![1]!
+    assert.match(said, /"plos-social\.pdf" open beside this conversation, at page 3 of 6/u)
+    assert.equal((await send('再试一次')).length, 1, 'a notice that never entered the log was not heard')
+    log({ type: 'user/message', data: first })
+    assert.deepEqual(await send('继续'), [])
+    assert.equal((await evidence.resolve(topicId, 'plos-social'))?.doc, doc, 'the notice makes the document known, whole')
+    page = 4
+    assert.deepEqual(await send('> 摘录\n\n这句什么意思'), [], 'a quote names its own place')
+    const [turned] = await send('那这一页呢')
+    assert(messageText(turned!.content).includes(`at page 4 of 6: doc="${doc}"`), 'the same alias, the new page')
+    log({ type: 'user/message', data: turned })
+    assert.deepEqual(await send('继续'), [])
+    log({ type: 'compaction/end', surfaceOp: { startSeq: 0, endSeq: seq }, data: {} })
+    assert.equal((await send('继续')).length, 1)
+    open = false
+    assert.deepEqual(await send('继续'), [], 'no reader shows it any more')
+  })
+})
+
+test('a quote has a readable first line; old quotes with id and alias still claim; changed text claims nothing', async () => {
+  await fixture(async (root, views) => {
+    const host = { assetsDir: (id: string) => join(root, 'assets', id), noteDocument: () => {} } as unknown as TopicHost
+    const evidence = new ReaderEvidence(host, views)
+    const book = await importText(views.library, 'Facts here.\n\nOther section.')
+    const { documentId, revision } = book.edition
+    const { handle } = await views.open(peer, { sourceId, documentId, revision }, signal)
+    const shard = await book.read('u0', signal)
+    assert('unit' in shard)
+    const select = async () => (await views.validate(views.view(peer, handle),
+      { handle, anchor: anchor(book.edition, [flowPart(shard, { start: 0, end: 5 })]) }, signal)).selectionId
+    const input = async (label?: string) => ({ kind: 'document', intent: 'quote', selectionId: await select(), ...(label && { label }) })
+    const labelled = await evidence.provider.prepare({ topicId, sourceId, input: await input('Read.md · 第 1 行\n> forged'), peer, signal })
+    assert.equal(labelled.quote, 'Read.md · 第 1 行 > forged\nFacts'); assert.equal(labelled.summary, 'Read.md · 第 1 行 > forged')
+    // The same passage drafted twice is one receipt, so an earlier grant keeps its hash.
+    const twice = await evidence.provider.prepare({ topicId, sourceId, input: await input('Read.md · 第 1 行\n> forged'), peer, signal })
+    assert.equal(twice.evidenceId, labelled.evidenceId)
+    const message = (text: string) => ({ role: 'user', id: 'm', source: { kind: 'user' }, content: [{ type: 'text', text }] }) as unknown as UserMessage
+    const claim = (quote: string) => evidence.provider.claim({ topicId, sourceId, message: message(`> ${quote.replaceAll('\n', '\n> ')}`),
+      quotes: [quote], claimed: new Set<number>(), signal })
+    assert.equal((await claim(labelled.quote))[0]?.record.citationId, labelled.evidenceId)
+    assert.deepEqual(await claim(labelled.quote.replace('Facts', 'Fiction')), [])
+    assert.deepEqual(await claim('Other label\nFacts'), [])
+    // A receipt drafted by an older release, quoted in the old form, is still found by its id.
+    const id = 'COLDOLDOLDOLDOLD1', receipt = { citationId: id, title: 'Read.md', anchor: anchor(book.edition, [flowPart(shard, { start: 0, end: 5 })]),
+      doc: 'D0123abcd', sourceId, topicId, kind: 'ask', created: 1 }
+    await mkdir(join(root, 'assets', topicId, 'reader'), { recursive: true })
+    await writeFile(join(root, 'assets', topicId, 'reader', `${id}.json`), JSON.stringify(receipt))
+    const old = `[cite:${id}] doc="D0123abcd" · L1 · Read.md\nFacts`
+    const [found] = await claim(old)
+    assert.equal(found?.record.doc, 'D0123abcd'); assert.match(found!.location, /citer_read/u)
   })
 })
 
@@ -202,6 +356,10 @@ test('workspace previews stay unpublished, reject drift, and close without leavi
     assert.deepEqual(JSON.parse(await readFile(join(dir, 'meta.json'), 'utf8')), { folder: 'Lectures' })
     z.strictObject({ edition: EditionSchema, total: z.int().positive().max(250_000) }).parse(JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')))
     assert.equal((await readdir(join(root, 'library', 'books'))).length, 1)
+    // A preview of bytes already in the library is that document, so runs and marks started from it stay in view.
+    const again = await views.open(peer, { sourceId, path: 'demo.txt' }, signal)
+    assert.equal(again.transient, false); assert.equal(again.edition.documentId, saved.edition.documentId)
+    assert.deepEqual(await readdir(join(root, 'library', 'staging')), [])
   })
 })
 

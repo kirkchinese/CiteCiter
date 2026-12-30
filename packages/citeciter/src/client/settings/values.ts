@@ -15,7 +15,6 @@ export interface CiterSettings {
   readonly codeView: 'board' | 'editor'
   readonly entries: EntryFlags
   readonly profileUpdates: boolean
-  readonly profileMemory: boolean
   readonly obsidianVault: string
   readonly notesEnabled: boolean
   readonly notesFolder: string
@@ -35,7 +34,7 @@ export interface CiterSettings {
 /** Values in force when the Host stores nothing. */
 export const DEFAULT_SETTINGS: CiterSettings = Object.freeze({
   topicModel: '',
-  topicPermission: 'read-only',
+  topicPermission: 'inherit',
   followUps: false,
   questions: 'focus',
   lectureLength: 'normal',
@@ -44,7 +43,6 @@ export const DEFAULT_SETTINGS: CiterSettings = Object.freeze({
   codeView: 'board',
   entries: readEntries(undefined),
   profileUpdates: true,
-  profileMemory: false,
   obsidianVault: '',
   notesEnabled: false,
   notesFolder: 'Citer',
@@ -57,7 +55,7 @@ export const DEFAULT_SETTINGS: CiterSettings = Object.freeze({
   boardSpeed: 1,
   boardMotion: 'full',
   teacherMarkers: false,
-  residencyGraceMs: 0,
+  residencyGraceMs: 60_000,
 })
 
 export { BOARD_SPEEDS } from '../board/board-model.ts'
@@ -101,7 +99,7 @@ export function readSettings(value: unknown): CiterSettings {
   const grace = field(source, 'residencyGraceMs', isFiniteNumber, DEFAULT_SETTINGS.residencyGraceMs)
   return {
     topicModel: field(source, 'topicModel', isString, DEFAULT_SETTINGS.topicModel).trim(),
-    topicPermission: source.topicPermission === 'inherit' ? 'inherit' : 'read-only',
+    topicPermission: source.topicPermission === 'read-only' ? 'read-only' : 'inherit',
     followUps: source.followUps === true,
     questions: source.questions === 'often' || source.questions === 'few' || source.questions === 'none' ? source.questions : 'focus',
     lectureLength: source.lectureLength === 'short' || source.lectureLength === 'long' ? source.lectureLength : 'normal',
@@ -110,7 +108,6 @@ export function readSettings(value: unknown): CiterSettings {
     codeView: source.codeView === 'editor' ? 'editor' : 'board',
     entries: readEntries(source.entries),
     profileUpdates: source.profileUpdates !== false,
-    profileMemory: source.profileMemory === true,
     obsidianVault: field(source, 'obsidianVault', isString, '').trim(),
     notesEnabled: source.notesEnabled === true,
     notesFolder: typeof source.notesFolder === 'string' && validNotesFolder(source.notesFolder) ? source.notesFolder : DEFAULT_SETTINGS.notesFolder,

@@ -71,6 +71,28 @@ test('a follower receives a baseline of its source, then one frame per change', 
   assert.equal((await frames.next()).done, true)
 })
 
+test('a follower without a source receives every source and no active frames', async () => {
+  const rows = new TopicRows()
+  rows.upsert(topic('a', 's1', { updatedAt: 1 }))
+  rows.upsert(topic('x', 's2', { updatedAt: 3 }))
+  rows.upsert(topic('old', 's2', { updatedAt: 2, archived: true }))
+  const abort = new AbortController()
+  const frames = rows.follow({ includeArchived: false }, abort.signal)
+  const [baseline] = await take(frames, 1)
+  assert.deepEqual(baseline, { type: 'baseline', topics: [topic('x', 's2', { updatedAt: 3 }), topic('a', 's1', { updatedAt: 1 })], activeTopicId: null })
+  const next = take(frames, 3)
+  rows.upsert(topic('b', 's3', { updatedAt: 4 }))
+  rows.upsert(topic('x', 's2', { updatedAt: 3, archived: true }))
+  rows.remove('a')
+  assert.deepEqual(await next, [
+    { type: 'upsert', topic: topic('b', 's3', { updatedAt: 4 }) },
+    { type: 'remove', topicId: 'x' },
+    { type: 'remove', topicId: 'a' },
+  ])
+  abort.abort()
+  assert.equal((await frames.next()).done, true)
+})
+
 test('the active Topic is the most recently used unarchived one', () => {
   const rows = new TopicRows()
   rows.upsert(topic('old', 's1', { updatedAt: 5 }))
@@ -152,6 +174,15 @@ test('the store writes records atomically and loads them back', async () => {
     assert.deepEqual(loaded.records.map(item => item.topicId).sort(), ['session-1', 'session-2'])
     assert.equal(loaded.records.find(item => item.topicId === 'session-1')?.title.text, 'Renamed')
     assert.deepEqual([loaded.deleting, loaded.quarantined, loaded.newer], [[], [], []])
+    // Writes waiting behind a running one become one write of the newest record.
+    const first = store.write(record('session-1', { title: { text: 'A', source: 'user' } }))
+    const second = store.write(record('session-1', { title: { text: 'B', source: 'user' } }))
+    const third = store.write(record('session-1', { title: { text: 'C', source: 'user' } }))
+    assert.equal(first, second); assert.equal(second, third)
+    await Promise.all([first, second, third])
+    const later = store.write(record('session-1', { title: { text: 'D', source: 'user' } }))
+    assert.notEqual(later, third); await later
+    assert.equal((await new TopicStore(root).load()).records.find(item => item.topicId === 'session-1')?.title.text, 'D')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -309,6 +340,27 @@ test('failure before a marker does not remove, alter or partially clean a Topic'
   }
 })
 
+test('a document passage for an archived or deleted Topic is refused with its reason, before any draft', async () => {
+  const root = await tempRoot()
+  try {
+    const store = new TopicStore(root)
+    const archived = { ...record('session-archived'), archivedAt: 1 }
+    await store.write(archived)
+    const runtime = runtimeFor(root)
+    await runtime.ready()
+    const evidence = { kind: 'document' as const, selectionId: randomUUID(), intent: 'ask' as const, label: 'Book · page 3' }
+    const refused = (reason: string) => (error: unknown) => {
+      const remote = error as { code?: string; details?: { issues?: { reason?: string }[] } }
+      return remote.code === 'gateway/bad-request' && remote.details?.issues?.[0]?.reason === reason
+    }
+    const signal = new AbortController().signal
+    await assert.rejects(runtime.prepare({ sourceId: archived.sourceId, target: { topicId: archived.topicId }, evidence }, undefined, signal), refused('archived'))
+    await assert.rejects(runtime.prepare({ sourceId: archived.sourceId, target: { topicId: 'session-deleted' }, evidence }, undefined, signal), refused('gone'))
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('a failed feature hook leaves a retryable deletion, never an editable Topic', async () => {
   const root = await tempRoot()
   try {
@@ -400,7 +452,7 @@ test('file stems keep host ids and encode anything else', () => {
   assert.equal(fileStem('.hidden'), '~.hidden')
 })
 
-test('a missing or invalid special scope is quarantined without changing assets or overriding a typed catalog', async () => {
+test('a missing or invalid kind of a code lecture is quarantined without changing assets or overriding a typed catalog', async () => {
   const root = await tempRoot()
   try {
     const store = new TopicStore(root), warnings: string[] = []
@@ -422,9 +474,10 @@ test('a missing or invalid special scope is quarantined without changing assets 
       await add('extra', 'kind.json', JSON.stringify({ version: 1, code, other: true })),
       await add('empty', 'kind.json', JSON.stringify({ version: 1 })),
       await add('bad-range', 'kind.json', JSON.stringify({ version: 1, paper: { ...paper, pages: [20, 1] } })),
-      await add('legacy-paper', 'paper.json', '{}'), await add('legacy-code', 'code', ''),
-      await add('legacy-picks', 'paper-context.json', '{}'),
+      await add('stripped-code', 'code', ''),
     ]
+    // Without its kind file an old paper Topic is still a conversation; only its first run is unknown.
+    const kept = [await add('stripped-paper', 'paper.json', '{}'), await add('stripped-picks', 'paper-context.json', '{}')]
     const mixed = JSON.stringify({ version: 1, paper })
     const authoritative = await add('typed', 'kind.json', mixed, { code })
     const corrupt = await add('typed-bad', 'kind.json', '{', { paper })
@@ -444,8 +497,8 @@ test('a missing or invalid special scope is quarantined without changing assets 
     assert.equal(warnings.length, rejected.length + 2)
     assert.deepEqual(runtime.topic(authoritative)?.code, code.origin)
     assert.equal(await readFile(join(runtime.assetsDir(authoritative), 'kind.json'), 'utf8'), mixed)
-    assert.deepEqual(runtime.paperTopic(corrupt), paper)
-    assert.deepEqual(runtime.paperTopic(intact), paper)
+    for (const id of [corrupt, intact]) assert.deepEqual(runtime.topicRuns(id).map(run => [run.id, run.documentId]), [[id, paper.documentId]])
+    for (const id of kept) assert.ok(runtime.topic(id))
     assert.deepEqual(await readdir(runtime.assetsDir(intact)), ['paper.json'])
     assert.ok(runtime.topic(regular))
     await runtime.close()
@@ -473,25 +526,5 @@ test('an unreadable asset folder withholds a Topic for this start but never move
     assert.deepEqual(events, [`${broken.topicId} quarantined`, `${vanishing.topicId} unreadable`])
     assert.equal(kept.length, 15)
     assert.equal((await store.load()).records.length, 16, 'only the broken row was moved')
-  } finally { await rm(root, { recursive: true, force: true }) }
-})
-
-test('a special Topic is never published or sent if its kind cannot be committed', async () => {
-  const root = await tempRoot()
-  try {
-    const runtime = new TopicRuntime({ on() {}, logger: { warn() {} }, sessions: { get: () => ({ header: { cwd: root }, requestHeader() {} }) },
-      agents: { get() {} }, llm: { isModelInCatalog: () => true } } as unknown as Context,
-    { root, topicPermission: { get: () => 'read-only' }, topicModel: { get: () => 'test/model' } } as Config)
-    let id = ''
-    const result = await runtime.createSpecial({ sourceId: 'session-source', title: 'Paper', message: 'Read it', cwd: root,
-      paper: { kind: 'notes', requestId: randomUUID(), documentId: randomUUID(), revision: 'a'.repeat(64), pages: [1, 1] },
-      async initialize(topicId) { id = topicId; await mkdir(join(runtime.assetsDir(id), 'kind.json'), { recursive: true }) },
-    }, new AbortController().signal)
-    assert.ok(id)
-    assert.deepEqual(result, { accepted: false, reason: 'failed' })
-    assert.equal(runtime.topic(id), undefined)
-    assert.deepEqual(await readdir(join(root, 'catalog')), [])
-    await assert.rejects(readdir(runtime.assetsDir(id)), { code: 'ENOENT' })
-    await runtime.close()
   } finally { await rm(root, { recursive: true, force: true }) }
 })

@@ -118,7 +118,7 @@ function host(loading = false, rows: TopicSummary[] = [], drafts = createDraftIn
     },
     sessions: {
       binding: (id: string) => ({ ctx: { id } }),
-      list: { getSnapshot: () => ({ byId: { 'topic-1': { title: 'Vectors', parentId: 'main' } } }) },
+      list: { getSnapshot: () => ({ byId: { 'topic-1': { title: 'session-86524729-b3af-469f-b800-b34668db', parentId: 'main' } } }) },
     },
     resources: {
       pin: (_address: string, signal: AbortSignal) => { pins.push(signal) },
@@ -224,7 +224,8 @@ test('a direct-send preset never inherits a reused blank under the new-Topic pol
 })
 
 test('New Topic, starters, Explain, and Ask share one workspace without delivering any prompt', async () => {
-  const { controller, prompts, quotes, counts, close, pins } = host()
+  // The quote names the Topic by its catalog row, never by the host Session title (DSH's cut first prompt).
+  const { controller, prompts, quotes, counts, close, pins } = host(false, [{ ...emptyRow, topicId: 'topic-1', title: 'Vectors', turns: 1 }])
   controller.openHome('main')
   await controller.openActive('main', true)
   controller.starter('topic-1', 'Quiz me.')
@@ -250,7 +251,7 @@ test('only generated suggestions are stripped; a reader receipt with a literal p
   await controller.sendBack('topic-1', text)
   assert.equal(quotes[0], quote)
   assert.equal(quotes[1], 'Opening.\nClosing.')
-  assert.deepEqual(attempts[0]?.evidence, { kind: 'chat', text: quotes[1] })
+  assert.deepEqual(attempts[0]?.evidence, { kind: 'chat', text: quotes[1], own: true })
   assert.doesNotMatch(quotes[2]!, /queue|citer-next/u)
 })
 

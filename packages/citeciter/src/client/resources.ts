@@ -54,15 +54,6 @@ const PREFIX = `dsh-resource://${RESOURCE_PROTOCOL}/`
 export const BOARD_TAB_KIND = 'citeciter-board'
 
 /**
- * Address of a Topic's board tab.
- * @param topicId - the Topic Session id.
- * @returns `dsh-resource://citeciter/board/<encoded id>`.
- */
-export function topicBoardAddress(topicId: string): string {
-  return `${PREFIX}board/${encodeURIComponent(topicId)}`
-}
-
-/**
  * Read the kind of a Citer address.
  * @param address - any resource address.
  * @returns the first path segment when it is a known kind, else `undefined`.

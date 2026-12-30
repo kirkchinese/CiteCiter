@@ -22,9 +22,10 @@ import { withMigration } from './migration/remote.ts'
 import { withProfile } from './profile/remote.ts'
 import { withNotes } from './notes/remote.ts'
 import { withReader } from './reader/remote.ts'
+import { withReasoning } from './reasoning/remote.ts'
 import type { Config } from './settings.ts'
 import { withTeacher } from './teacher/remote.ts'
-import { TopicDeletionError, TopicRuntime } from './topics.ts'
+import { TopicDeletionError, TopicRuntime, type RuntimeConfig } from './topics.ts'
 import { workspaceFeature } from './workspace/feature.ts'
 
 /**
@@ -52,16 +53,16 @@ export class TopicRemote extends TypertRemoteService {
 
   /**
    * @param ctx - context inside Citer's private persistence domain.
-   * @param config - validated row configuration.
+   * @param config - validated row configuration, with the host root's `sessionData` from the host entry.
    */
-  constructor(ctx: Context, config: Config) {
+  constructor(ctx: Context, config: RuntimeConfig) {
     super(ctx, SERVICE)
     this.config = config
     this.runtime = new TopicRuntime(ctx, config)
     this.topicHost = this.runtime
     ctx.effect(() => () => this.runtime.close(), 'citeciter: resident Topics')
     const runtime = this.runtime
-    excludeTopics(ctx, sessionId => runtime.isTopic(sessionId))
+    excludeTopics(ctx, sessionId => runtime.ofTopic(sessionId))
     this.feature(optionFeature(config))
     this.feature(workspaceFeature(ctx, config))
     this.feature({ name: 'code', prompt: CODE_PROMPT, applies: record => record.code !== undefined })
@@ -167,4 +168,4 @@ export class TopicRemote extends TypertRemoteService {
 export type TopicRemoteClass = (new (...args: any[]) => TopicRemote) & { readonly inject: readonly string[] }
 
 /** The served class: the Topic core plus one mixin per feature. */
-export const CiteciterRemote = withNotes(withProfile(withTeacher(withBoard(withMigration(withReader(TopicRemote))))))
+export const CiteciterRemote = withReasoning(withNotes(withProfile(withTeacher(withBoard(withMigration(withReader(TopicRemote)))))))

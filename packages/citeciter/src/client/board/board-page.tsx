@@ -44,8 +44,8 @@ export interface BoardPageProps {
   ask?(sourceId: string, topicId: string, quote: string, summary: TopicQuoteSummary): Promise<TopicDraftResult>
   /** A standalone view has captions and local playback, never a composer or answer submission. */
   readonly viewer?: { toggleCaptions(): void }
-  /** DSH's own fullscreen for the board ("class mode"). */
-  readonly classMode: { readonly active: boolean; toggle(): void }
+  /** DSH's own fullscreen for the board ("class mode"). `entered`: Citer made it large, so Esc puts it back. */
+  readonly classMode: { readonly active: boolean; readonly entered?: boolean; toggle(): void }
   readonly portal: Portal
   readonly t: TranslateNS<'citeciterBoard' | 'citeciterBoardPage'>
 }
@@ -377,15 +377,21 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
   }
 
   const onKey = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === 'Escape' && props.classMode.entered && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      props.classMode.toggle()
+      return
+    }
     if (event.target !== event.currentTarget) return
     if (event.key === ' ') { event.preventDefault(); if (waiting) session.continue(); else session.toggle() }
     else if (event.key === 'ArrowRight') { event.preventDefault(); player.next() }
     else if (event.key === 'ArrowLeft') { event.preventDefault(); player.previous() }
   }
 
-  // Nothing is drawn at the start of a lecture, so a reopened board would look broken. Code and old boards show content at once.
-  const atStart = view.status === 'ready' && !view.empty && !code && !timeline.scenes[0]?.legacy && snapshot.state === 'paused' && snapshot.t === 0
-  const startTitle = sceneTitle(timeline.scenes[0]?.title) ?? props.topicTitle ?? names[0]
+  // Nothing is drawn at the start of a scene, so a board waiting there would look broken. Code and old boards show content at once.
+  const blank = snapshot.state === 'paused' && view.status === 'ready' && !view.empty && !code ? timeline.sceneStart.lastIndexOf(snapshot.t) : -1
+  const atStart = blank >= 0 && !timeline.scenes[blank]?.legacy
+  const startTitle = sceneTitle(timeline.scenes[blank]?.title) ?? props.topicTitle ?? names[Math.max(0, blank)]
   const status = statusLine(view, snapshot, t)
   return (
     <div className={css.container}><div className={css.layout} data-split={code && !editor || undefined}>
@@ -406,7 +412,7 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
             onClick={() => { board.current?.focus({ preventScroll: true }); session.play() }}>
             <span className={css.startIcon}><Glyph d={PLAY} /></span>
             <span className={css.startTitle}>{startTitle}</span>
-            <span className={css.startTime}>{clock(snapshot.duration)}</span>
+            <span className={css.startTime}>{clock(snapshot.duration - snapshot.t)}</span>
           </button>}
         </div>
       </div>

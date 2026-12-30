@@ -1,4 +1,4 @@
-import { CHANGES_CONFIRM, type ChangedFile, type CodeChanges, type ExplainInput, type ExplainResult } from '../../shared/code.ts'
+import { CHANGES_CONFIRM, CHANGES_LIMIT, preselect, type ChangedFile, type CodeChanges, type ExplainInput, type ExplainResult } from '../../shared/code.ts'
 import type { TopicSummary } from '../../shared/protocol.ts'
 import { modelLabel, type ModelDirectorySnapshot } from '../model.ts'
 
@@ -21,7 +21,22 @@ export function selectable(file: ChangedFile): boolean {
 }
 
 export function initialSelection(summary: ChangeSummary): number[] {
-  return summary.files.filter(file => file.omitted === undefined).map(file => file.index)
+  return preselect(summary.files)
+}
+
+/** Reasons a listed file cannot be ticked, by how often they occur, so that the picker names only these. */
+export type Blocked = Exclude<NonNullable<ChangedFile['omitted']>, 'generated' | 'unselected' | 'limit'>
+export function blockedReasons(files: readonly ChangedFile[]): [Blocked, number][] {
+  const counts = new Map<Blocked, number>()
+  for (const file of files) if (!selectable(file)) counts.set(file.omitted as Blocked, (counts.get(file.omitted as Blocked) ?? 0) + 1)
+  return [...counts].sort((a, b) => b[1] - a[1])
+}
+
+/** Changed lines of the ticked files, and whether they still make one lecture (a single file always does). */
+export function load(files: readonly ChangedFile[], selected: ReadonlySet<number>): { lines: number; over: boolean } {
+  const ticked = files.filter(file => selected.has(file.index))
+  const lines = ticked.reduce((sum, file) => sum + file.added + file.deleted, 0)
+  return { lines, over: ticked.length > 1 && (ticked.length > CHANGES_LIMIT.files || lines > CHANGES_LIMIT.lines) }
 }
 
 /** A live comparison and a rebuilt one may use different indexes. Never transfer a tick by position. */

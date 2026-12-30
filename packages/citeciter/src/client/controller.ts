@@ -4,7 +4,7 @@
  * configured to send (product rule 1); nothing runs on a timer.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { SessionBinding, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SyncedConfigRef } from '@deepseek-ai/dsh-client-config/types'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -13,10 +13,11 @@ import type { PrepareResult, TopicSummary } from '../shared/protocol.ts'
 import type { TopicDraftRequest, TopicDraftResult } from './host-seams.ts'
 import { withoutFollowUps } from './follow-ups.ts'
 import { createDraftIndex, draftMarker, reusableTopic, type DraftIndex, type DraftMarker } from './drafts.ts'
-import { askRoute, attributedQuote, readPresets, type CiterPreset } from './model.ts'
+import { askRoute, readPresets, type CiterPreset } from './model.ts'
 import { createWorkspaces } from './workspace.ts'
 import type { TopicFeeds } from './topic-feed.ts'
-import { failureText } from './streams.ts'
+import { failureReason } from './streams.ts'
+import { busySince, placeOf, restorePlace, type PlaceDocument, type UserPlace } from './user-place.ts'
 
 /** Synced Host Config fields (`.volatile()` fields of the Citer row) by name; any field may be absent or `undefined`. */
 export type SyncedFields = Readonly<Partial<Record<string, SyncedConfigRef<unknown>>>>
@@ -51,6 +52,8 @@ export interface CiterController {
   starter(topicId: string, prompt: string): void
   ask(request: AskRequest): Promise<void>
   draft(request: TopicDraftRequest): Promise<TopicDraftResult>
+  /** Put a prepared question into a new Topic of `sourceId` (an unused blank one is reused), one at a time per source. Never sends. Resolves the Topic once the composer holds it. */
+  compose(request: { readonly sourceId: string; readonly standalone?: true | undefined; readonly prompt: string; readonly title?: string | undefined; readonly quote?: string | undefined }): Promise<string | undefined>
   /** Open the source's active Topic, creating a blank one when none exists, and focus its composer. */
   openActive(sourceId: string, fresh: boolean): Promise<void>
   sendBack(topicId: string, text: string): Promise<void>
@@ -91,36 +94,19 @@ function resourceLive(ctx: Context, address: string, signal: AbortSignal): Promi
 }
 
 /**
- * Release a reference once some other owner retains the same Session, so a quote put in a background conversation's
- * composer survives until that conversation is shown.
- * @param ctx - Client context injecting `sessions`.
- * @param reference - the held reference.
- */
-function releaseWhenShared(ctx: Context, reference: SessionReference): void {
-  const info = ctx.sessions.retainInfo(reference.sessionId)
-  const check = (): boolean => {
-    if (info.getSnapshot().referenceCount < 2) return false
-    unsubscribe()
-    reference.release()
-    return true
-  }
-  const unsubscribe = info.subscribe(() => { check() })
-  check()
-}
-
-/**
  * Create the controller.
  * @param ctx - Client context injecting remote, sessions, resources, sidebarRight, conversation and contextMenus.
  * @param t - Citer translator.
  * @param config - synced Host Config fields.
  * @param catalog - all Topics, including the selected archived Topic, for quote provenance.
  * @param drafts - browser-owned draft flags and window-local previews.
+ * @param doc - the page document, read only for the user's selection and focus when a late draft lands.
  * @returns the controller.
  */
 export function createController(ctx: Context, t: TranslateNS<'citeciter'>, config: SyncedFields, catalog: TopicFeeds,
-  drafts: DraftIndex = createDraftIndex()): CiterController {
+  drafts: DraftIndex = createDraftIndex(), doc: PlaceDocument | undefined = globalThis.document): CiterController {
   const notify = (text: string, success = false): void => { ctx.contextMenus.notify(text, success) }
-  const failed = (error: unknown): void => { notify(t('notice.actionFailed', { message: failureText(error) })) }
+  const failed = (error: unknown): void => { notify(t('notice.actionFailed', { message: failureReason(t, error) })) }
 
   const workspace = createWorkspaces(ctx)
   // Serialise the entire handoff per source. In particular the next pin must not abort a pending insert.
@@ -140,9 +126,9 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
     if (edited) activate(sourceId, topicId)
   }
 
-  /** Open the Topic tab and wait for its Session binding. */
-  const bindTopic = async (sourceId: string, topicId: string): Promise<SessionBinding | undefined> => {
-    workspace.show(sourceId, topicId)
+  /** Open the Topic tab and wait for its Session binding; `talk` when its composer is about to be filled. */
+  const bindTopic = async (sourceId: string, topicId: string, talk?: boolean): Promise<SessionBinding | undefined> => {
+    workspace.show(sourceId, topicId, talk)
     const signal = workspace.get(sourceId).signal(topicId)
     if (signal === undefined || !(await resourceLive(ctx, topicAddress(topicId), signal)) || signal.aborted) return undefined
     return ctx.sessions.binding(topicId as SessionId)
@@ -157,15 +143,15 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
     }
   }
 
-  const draft: CiterController['draft'] = async (request) => {
-    // Feature-owned drafts, especially reader receipts, must remain byte-for-byte identical. Generated answer
-    // fences are removed at the Ask, Explain and Send-back boundaries before reaching this generic insertion.
+  /**
+   * Put a draft into a bound Topic's composer. DSH's composer takes focus and the selection on every insert; when the
+   * user started something else since `before` (a new selection, another field), both are given back.
+   */
+  const fill = (binding: SessionBinding, request: TopicDraftRequest, before: UserPlace | undefined): TopicDraftResult => {
     const quote = request.quote
     const quoted = quote.trim() !== ''
     const prompt = request.prompt?.trim() ?? ''
-    if (!quoted && prompt === '') return { ok: false, reason: 'refused' }
-    const binding = await bindTopic(request.sourceId, request.topicId)
-    if (binding === undefined) return { ok: false, reason: 'unavailable' }
+    const keep = before !== undefined && doc !== undefined ? busySince(before, placeOf(doc)) : undefined
     const input = ctx.conversation.input.for(binding.ctx)
     if (quoted && !input.insertQuote(quote, request.summary)) return { ok: false, reason: 'refused' }
     if (request.references !== undefined && request.references.length > 0) {
@@ -173,14 +159,30 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
     }
     // Without a quote the prompt is the whole draft, so a refused prompt is a refused draft.
     if (prompt !== '' && !appendPrompt(binding, prompt) && !quoted) return { ok: false, reason: 'refused' }
-    input.focus()
+    if (keep === undefined || doc === undefined) input.focus()
+    else {
+      // The editor may apply its focus in a later microtask; give the place back after that too.
+      restorePlace(doc, keep)
+      queueMicrotask(() => { restorePlace(doc, keep) })
+    }
     return { ok: true }
   }
+
+  const land = async (request: TopicDraftRequest, before: UserPlace | undefined): Promise<TopicDraftResult> => {
+    // Feature-owned drafts, especially reader receipts, must remain byte-for-byte identical. Generated answer
+    // fences are removed at the Ask, Explain and Send-back boundaries before reaching this generic insertion.
+    if (request.quote.trim() === '' && (request.prompt?.trim() ?? '') === '') return { ok: false, reason: 'refused' }
+    const binding = await bindTopic(request.sourceId, request.topicId, true)
+    if (binding === undefined) return { ok: false, reason: 'unavailable' }
+    return fill(binding, request, before)
+  }
+
+  const draft: CiterController['draft'] = request => land(request, doc === undefined ? undefined : placeOf(doc))
 
   const prepare = async (input: Parameters<Context['remote']['citeciter']['prepare']>[0]): Promise<PrepareResult | undefined> => {
     try {
       const reuse = input.target === 'new' && input.evidence === undefined
-        ? reusableTopic(catalog.get(input.sourceId).getSnapshot().topics.topics, drafts.state.getSnapshot()) : undefined
+        ? reusableTopic(catalog.get(input.sourceId).getSnapshot().topics.topics.filter(row => row.standalone === input.standalone), drafts.state.getSnapshot()) : undefined
       let blankCandidate: string | undefined
       if (reuse !== undefined) {
         // Shared hints cannot authorize a write. Check the actual, retained native editor before using the row.
@@ -193,16 +195,25 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
       }
       const result = await ctx.remote.citeciter.prepare(blankCandidate ? { ...input, blankCandidate } : input)
       if (result.ok) return result.value
-      notify(t('notice.prepareFailed', { message: result.error.message }))
+      notify(t('notice.prepareFailed', { message: failureReason(t, result.error) }))
     } catch (error: unknown) {
-      notify(t('notice.prepareFailed', { message: failureText(error) }))
+      notify(t('notice.prepareFailed', { message: failureReason(t, error) }))
     }
     return undefined
   }
 
+  /** Topics on their way to be the active one of their source; until the Host has said so, a quote follows this. */
+  const activating = new Map<string, string>()
+  /**
+   * Make a Topic the one its source's next quote goes to. Opening it or typing in it is no request for this, and the
+   * next visit or keystroke does it again, so a failure (a lost connection) stays quiet.
+   */
   const activate = (sourceId: string, topicId: string): void => {
     const state = catalog.get(sourceId).getSnapshot().topics
-    if (state.activeTopicId !== topicId && !rowOf(sourceId, topicId)?.archived) void prepare({ sourceId, target: { topicId } })
+    if (state.activeTopicId === topicId || rowOf(sourceId, topicId)?.archived) return
+    activating.set(sourceId, topicId)
+    void ctx.remote.citeciter.prepare({ sourceId, target: { topicId } }).catch((_withdrawn: unknown) => undefined)
+      .finally(() => { if (activating.get(sourceId) === topicId) activating.delete(sourceId) })
   }
 
   const defaults = (): readonly CiterPreset[] => [
@@ -210,6 +221,11 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
     { id: 'example', label: t('preset.example'), prompt: t('preset.examplePrompt'), delivery: 'draft' },
     { id: 'check', label: t('preset.check'), prompt: t('preset.checkPrompt'), delivery: 'draft' },
   ]
+
+  const lent = { ctx, t, drafts, workspace, notify, failed, rowOf }
+  const actions = () => import('./topic-actions.ts')
+  /** A chunk that does not load is a failed action the user hears about, never a dialog that waits forever. */
+  const unloaded = (error: unknown): false => { failed(error); return false }
 
   return {
     notify,
@@ -225,6 +241,7 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
     },
     openSeparate(sourceId, topicId) {
       activate(sourceId, topicId)
+      if (workspace.claims(sourceId, topicId)) return
       ctx.sidebarRight.openResourceIn(sourceId as SessionId, topicAddress(topicId), { kind: TOPIC_TAB_KIND, preferNewPane: true })
       workspace.get(sourceId).clear(topicId)
     },
@@ -235,6 +252,17 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
       ctx.conversation.input.for(binding.ctx).focus()
     },
     draft,
+    async compose({ sourceId, standalone, prompt, title, quote = '' }) {
+      let done: string | undefined
+      await enqueue(sourceId, async () => {
+        const prepared = await prepare({ sourceId, target: 'new', ...title && { title }, ...standalone && { standalone } })
+        if (prepared === undefined) return
+        const outcome = await draft({ sourceId, topicId: prepared.topicId, quote, prompt })
+        if (outcome.ok) done = prepared.topicId
+        else notify(t(outcome.reason === 'refused' ? 'notice.refused' : 'notice.unavailable'))
+      })
+      return done
+    },
     async ask(request) {
       const text = withoutFollowUps(request.text)
       if (!text.trim()) return notify(t('notice.noReply'))
@@ -243,15 +271,36 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
         notify(t('notice.noSource'))
         return
       }
+      const before = doc === undefined ? undefined : placeOf(doc)
+      const preset = request.preset
+      // A quote of the Topic's own answer: the Host looks for it in the Topic, not in the main conversation.
+      const own = request.origin.topic && typeof route.target === 'object' && route.target.topicId === request.origin.sessionId
+      const evidence = { kind: 'chat' as const, text, ...request.messageId === undefined ? {} : { messageId: request.messageId }, ...own && { own: true as const } }
+      // A Topic that is open and bound here takes the quote at once, as DSH's own 引用 does: waiting for the Host first
+      // left the selection the user made meanwhile to the composer's late focus. Quotes still on their way keep their
+      // order, so only a source without one takes this path; the Host records the evidence afterwards, off the queue.
+      const known = typeof route.target === 'object' ? route.target.topicId
+        : route.target === 'active' ? activating.get(route.sourceId) ?? catalog.get(route.sourceId).getSnapshot().topics.activeTopicId ?? undefined : undefined
+      const bound = known === undefined ? undefined : ctx.sessions.binding(known as SessionId)
+      if (known !== undefined && bound !== undefined && preset?.delivery !== 'send' && !handoffs.has(route.sourceId)
+        && !rowOf(route.sourceId, known)?.archived) {
+        const topicId = known
+        // After the pill cleared its selection, in the same task as the click.
+        await Promise.resolve()
+        workspace.show(route.sourceId, topicId, true)
+        const outcome = fill(bound, { sourceId: route.sourceId, topicId, quote: text, prompt: preset?.prompt }, undefined)
+        if (!outcome.ok) return notify(t(outcome.reason === 'refused' ? 'notice.refused' : 'notice.unavailable'))
+        await prepare({ sourceId: route.sourceId, target: { topicId }, evidence })
+        return
+      }
       return enqueue(route.sourceId, async () => {
       const prepared = await prepare({
         sourceId: route.sourceId,
         target: route.target,
-        evidence: { kind: 'chat', text, ...request.messageId === undefined ? {} : { messageId: request.messageId } },
+        evidence,
       })
       if (prepared === undefined) return
       const { topicId } = prepared
-      const preset = request.preset
       if (preset?.delivery === 'send') {
         workspace.show(route.sourceId, topicId)
         try {
@@ -264,7 +313,7 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
         return
       }
       // The Host may return the quote it resolved in the source; the chat quote stays the exact selection otherwise.
-      const outcome = await draft({ sourceId: route.sourceId, topicId, quote: prepared.draft?.quote ?? text, prompt: preset?.prompt })
+      const outcome = await land({ sourceId: route.sourceId, topicId, quote: prepared.draft?.quote ?? text, prompt: preset?.prompt }, before)
       if (!outcome.ok) notify(t(outcome.reason === 'refused' ? 'notice.refused' : 'notice.unavailable'))
       })
     },
@@ -277,102 +326,11 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
       else ctx.conversation.input.for(binding.ctx).focus()
       })
     },
-    async sendBack(topicId, text) {
-      const clean = withoutFollowUps(text)
-      if (!clean.trim()) return notify(t('notice.noReply'))
-      const session = ctx.sessions.list.getSnapshot().byId[topicId as SessionId]
-      const sourceId = session?.parentId
-      if (sourceId === undefined) {
-        notify(t('notice.noSource'))
-        return
-      }
-      let binding = ctx.sessions.binding(sourceId)
-      let held: SessionReference | undefined
-      if (binding === undefined) {
-        held = ctx.sessions.retain(sourceId, { source: 'citeciterSource', connection: false })
-        binding = held.binding
-      }
-      const input = ctx.conversation.input.for(binding.ctx)
-      const row = rowOf(sourceId, topicId)
-      const title = row?.title.trim() || session?.title?.trim() || t('topic.untitled')
-      const ok = input.insertQuote(attributedQuote(title, clean, new Date()))
-      if (held !== undefined) {
-        if (ok) releaseWhenShared(ctx, held)
-        else held.release()
-      }
-      if (!ok) {
-        notify(t('notice.sendBackFailed'))
-        return
-      }
-      if (held === undefined) input.focus()
-      notify(t('notice.sentBack'), true)
-    },
-    async rename(topicId, title) {
-      try {
-        const result = await ctx.remote.citeciter.rename({ topicId, title })
-        if (result.ok) return true
-        failed(result.error)
-      } catch (error: unknown) {
-        failed(error)
-      }
-      return false
-    },
-    async setArchived(topic, archived) {
-      try {
-        const result = await ctx.remote.citeciter.archive({ topicId: topic.topicId, archived })
-        if (!result.ok) {
-          failed(result.error)
-          return
-        }
-        if (archived) drafts.note(topic.topicId, undefined)
-        ctx.contextMenus.notify(t(archived ? 'notice.archived' : 'notice.restored'), true, archived
-          ? {
-              label: t('notice.undo'),
-              failureLabel: t('notice.actionFailed', { message: '' }),
-              run: async () => {
-                const undo = await ctx.remote.citeciter.archive({ topicId: topic.topicId, archived: false })
-                if (!undo.ok) throw undo.error
-              },
-            }
-          : undefined)
-      } catch (error: unknown) {
-        failed(error)
-      }
-    },
-    async remove(topic) {
-      // Eviction ends the lease before the delete RPC resolves. Unmount its native provider first.
-      const selection = workspace.get(topic.sourceId)
-      const selected = selection.getSnapshot() === topic.topicId
-      selection.clear(topic.topicId)
-      let pending = false
-      try {
-        const result = await ctx.remote.citeciter.delete({ topicId: topic.topicId, confirm: topic.topicId })
-        if (!result.ok) {
-          failed(result.error)
-          return false
-        }
-        if (!result.value.deleted) {
-          if (result.value.state === 'intact') {
-            if (selected && selection.getSnapshot() === undefined && workspace.isOpen(topic.sourceId)) {
-              workspace.select(topic.sourceId, topic.topicId)
-            }
-            notify(t('notice.deleteIntact'))
-            return false
-          }
-          pending = true
-        }
-      } catch (error: unknown) {
-        failed(error)
-        return false
-      }
-      const address = topicAddress(topic.topicId)
-      drafts.note(topic.topicId, undefined)
-      for (const tab of ctx.sidebarRight.tabsIn(topic.sourceId as SessionId)) {
-        if (tab.contentId === address) ctx.sidebarRight.closeIn(topic.sourceId as SessionId, tab.id)
-      }
-      notify(t(pending ? 'notice.deletePending' : 'notice.deleted'), !pending)
-      return true
-    },
+    // Verbs that run only after a click load with their first use, outside the entry script.
+    sendBack: (...args) => actions().then(module => module.sendBack(lent, ...args)).catch(failed),
+    rename: (...args) => actions().then(module => module.rename(lent, ...args)).catch(unloaded),
+    setArchived: (...args) => actions().then(module => module.setArchived(lent, ...args)).catch(failed),
+    remove: (...args) => actions().then(module => module.remove(lent, ...args)).catch(unloaded),
     presets() {
       return readPresets(config.presets?.get()) ?? defaults()
     },
