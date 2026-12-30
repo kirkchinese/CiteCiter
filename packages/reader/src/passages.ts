@@ -66,9 +66,10 @@ export function pageLines(page: PageShard): PageLine[] {
 function project(text: string) {
   const norm = normalize(text), offsets: number[] = []
   // A line ending in "English-" can be a soft wrap or a hard compound. Ignore only
-  // between-letter hyphens on both sides; never drop numeric minus signs or ranges.
-  const ignored = /\s|(?<=\p{Script=Latin})[-‐](?=\p{Script=Latin})/gu
-  const compact = norm.text.replace(ignored, '')
+  // between-letter hyphens on both sides, also at a line's end; never drop numeric minus signs or ranges.
+  // Curly and straight quotation marks are one sign, and some PDFs write a double one as two single ones.
+  const ignored = /\s|(?<=\p{Script=Latin})[-‐](?=\s*\p{Script=Latin})|(?<=‘)‘|(?<=’)’|(?<=`)`/gu
+  const compact = norm.text.replace(ignored, '').replace(/[‘’‛“”„‟"`´]/gu, "'")
   let i = 0
   for (const token of norm.text.matchAll(ignored)) {
     while (i < token.index) offsets.push(i++)

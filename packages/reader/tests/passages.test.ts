@@ -42,3 +42,19 @@ test('column ordering and ligature folding do not widen a quote across interleav
   assert.deepEqual(checked.parts.map(p => p.quote?.exact), [rows[0], rows[2]])
   assert.throws(() => locatePassage(edition, page, lines, [0, 2], 'An efficient operation'), /Invalid line/u)
 })
+
+test('a quote typed with straight quotation marks finds the printed ones; signs and primes still count', () => {
+  const rows = ['In contrast, ‘‘direct’’ social contact pre-', 'dicted participants’ mood, a non-', 'English sample, B = -.15 and “f” is f’(x)']
+  const text = rows.join('\n') + '\n'
+  let offset = 0
+  const page: PageShard = { page: 1, text, textHash: textHash(text), quality: 'text', rotate: 0, userUnit: 1, view: [0, 0, 600, 800],
+    runs: rows.map((line, i) => { const start = offset, end = start + line.length; offset = end + 1; return { item: i, dir: 'ltr', start, end, eol: true, box: [.1, .1 + i * .04, .9, .12 + i * .04] } }) }
+  const { lines } = pageLayout(page)
+  const find = (quote: string) => locatePassage(edition, page, lines, [1, 3], quote).anchor.parts.map(part => part.quote?.exact).join('|')
+  assert.equal(find('"direct" social contact predicted participants\' mood'), "‘‘direct’’ social contact pre-\ndicted participants’ mood")
+  assert.equal(find('“direct” social'), '‘‘direct’’ social')
+  assert.equal(find('a non-English sample'), 'a non-\nEnglish sample')
+  assert.equal(find("f'(x)"), 'f’(x)')
+  assert.throws(() => find('f(x)'), /Quote not found/u)
+  assert.throws(() => find('B = .15'), /Quote not found/u)
+})

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs'
-import { anchor, pagePart } from './anchor.ts'
+import { anchor, litBoxes, pagePart } from './anchor.ts'
 import type { ByteSource } from './bytes.ts'
 import { PDF_PROJECTION, type Affine, type Anchor, type Box, type Fixed, type PageShard, type PdfInfo, type ReadingPlace } from './model.ts'
 import { clamp, pdfInfo, type projectPage } from './pdf.ts'
@@ -149,7 +149,8 @@ interface PageProps {
   priority: number
   surfaces: Map<number, Surface>
   measure(index: number, height: number): void
-  highlight: Box[]
+  /** Cited parts on this page. */
+  highlight: Fixed[]
   pin(index: number): void
 }
 
@@ -157,6 +158,7 @@ function Page(args: PageProps) {
   const { open, props, number, top, width, height, zoom, rotation, surfaces, measure, highlight, priority } = args
   const [page, setPage] = useState<PDFPageProxy>()
   const [layout, setLayout] = useState<Pick<PageLayer, 'text' | 'columns'>>()
+  const [length, setLength] = useState<number>()
   const measured = useRef<PageShard | undefined>(undefined)
   const [error, setError] = useState<Error>()
   const [generation, setGeneration] = useState(0)
@@ -214,6 +216,7 @@ function Page(args: PageProps) {
         surfaces.set(number, { root: root.current!, shard, rotation: angle })
         if (measured.current !== shard) {
           measured.current = shard
+          setLength(shard.text.length)
           const text = textBounds(shard)
           setLayout(text ? { text, ...(current.current.props.renderPage && { columns: pageLayout(shard).columns }) } : undefined)
         }
@@ -244,7 +247,7 @@ function Page(args: PageProps) {
       <div ref={root} className="cr-surface" style={ratio === 1 ? undefined : {
         width: w / ratio, height: h / ratio, transformOrigin: '0 0', transform: `scale(${ratio})`,
       }} />
-      {highlight.map((box, i) => <div key={i} className="cr-box" style={boxStyle(rotateBox(box, angle))} />)}
+      {highlight.flatMap(part => litBoxes(part, length)).map((box, i) => <div key={i} className="cr-box" style={boxStyle(rotateBox(box, angle))} />)}
     </div></div>
     {page && props.renderPage?.({ number, angle, width: w, height: h, origin, visible: shown, visibleHeight: shownHeight, ...layout })}
     {props.region && <div className="cr-clip"><div style={whole}><Region submit={region} /></div></div>}
@@ -317,7 +320,7 @@ function Pages({ open, props }: { open: OpenBook; props: PdfViewerProps }) {
     onPointerCancel={() => state.setPin(undefined)}>
     <div className="cr-track" style={{ height: state.heights.top(count) + 12 }}>
       {state.width > 0 && state.rows.map(i => <Page key={i} number={i + 1} props={props} open={open}
-        highlight={highlight?.parts.flatMap(p => p.kind === 'page' && p.page === i + 1 ? p.boxes : []) ?? []}
+        highlight={highlight?.parts.filter((p): p is Fixed => p.kind === 'page' && p.page === i + 1) ?? []}
         priority={overview && i !== state.current ? 3 : i >= state.first && i <= state.last ? 0 : 2}
         width={Math.max(1, state.width - Math.max(0, props.gutter ?? 0))} height={state.heights.height(i)}
         top={state.heights.top(i) + 12} zoom={zoom} rotation={rotation} pin={state.setPin} surfaces={surfaces} measure={state.measure} />)}

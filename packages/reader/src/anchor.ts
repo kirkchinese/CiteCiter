@@ -1,5 +1,5 @@
-import { AnchorSchema, PDF_PROJECTION, PRIOR_PDF_PROJECTION, type Anchor, type Box, type Edition, type Fixed, type Flow, type FlowShard, type PageShard, type Rev, type Run, type Shard, type Span, type Unit } from './model.ts'
-import { quote, textHash } from './text.ts'
+import { AnchorSchema, MAX_BOXES, MAX_QUOTE, PDF_PROJECTION, PRIOR_PDF_PROJECTION, type Anchor, type Box, type Edition, type Fixed, type Flow, type FlowShard, type PageShard, type Rev, type Run, type Shard, type Span, type Unit } from './model.ts'
+import { boundary, quote, textHash } from './text.ts'
 
 export function sameRevision(a: Rev, b: Rev): boolean {
   return a.documentId === b.documentId && a.revision === b.revision && a.rendition === b.rendition
@@ -62,6 +62,26 @@ export function flowPart(shard: FlowShard, span: Span): Flow {
     source: { absoluteStart: shard.absoluteStart + span.start, absoluteEnd: shard.absoluteStart + span.end } }
 }
 
+/**
+ * The longest start of a span that fits into one anchor. A whole page may not: a dense two-column page has more lines
+ * than an anchor holds boxes. Cite this part of a longer reading; an anchor of all of it would be refused.
+ */
+export function citable(shard: Shard, { start, end }: Span): Span {
+  let last = Math.min(end, start + MAX_QUOTE)
+  while (last < end && last > start + 1 && !boundary(shard.text, last)) last--
+  if (!('page' in shard)) return { start, end: last }
+  const runs = covered(shard, { start, end: last })
+  const fits = (count: number) => lineBoxes(runs.slice(0, count).map(run => measuredBox(run, { start, end: last }))).length <= MAX_BOXES
+  if (fits(runs.length)) return { start, end: last }
+  let low = 1, high = runs.length
+  while (high - low > 1) {
+    const middle = (low + high) >> 1
+    if (fits(middle)) low = middle
+    else high = middle
+  }
+  return { start, end: Math.min(last, runs[low - 1]!.end) }
+}
+
 /** A continuous selection maps to a single source range per block, including intervening Markdown delimiters. */
 export function flowSelection(block: FlowShard, leaves: Iterable<Span>): Flow | undefined {
   let start = block.text.length, end = 0
@@ -78,6 +98,20 @@ export function flowSelection(block: FlowShard, leaves: Iterable<Span>): Flow | 
 
 function wholePage([left, top, right, bottom]: Box) {
   return (right - left) * (bottom - top) >= 0.98
+}
+
+/** Lines a passage may have before it is compared with its page: painting all of a page this short hides nothing. */
+const FEW_LINES = 8
+
+/**
+ * The boxes to paint for a cited place. A place that is most of its page gets none, because the jump already shows the
+ * page and paint over all of its text marks nothing.
+ * @param part - the cited part of one page.
+ * @param length - characters of the page's text; `undefined` until the page has been read, when a long passage waits.
+ */
+export function litBoxes(part: Fixed, length: number | undefined): Box[] {
+  if (!part.quote) return part.boxes.filter(box => !wholePage(box))
+  return part.boxes.length > FEW_LINES && (length === undefined || part.quote.exact.length > length * 0.6) ? [] : part.boxes
 }
 
 /** A text rectangle is a highlight hint, never crop authority. Keep it within one run line plus font metric tolerance. */

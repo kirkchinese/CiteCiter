@@ -84,7 +84,8 @@ export async function projectPage(page: PDFPageProxy, signal?: AbortSignal, meas
   const content: TextContent = { items: [], styles: Object.create(null), lang: null }
   const runs: Run[] = []
   let text = '', suspect = false
-  const cancel = () => { void reader.cancel().catch((_streamAlreadyClosed: unknown) => undefined) }
+  // PDF.js ignores a cancel without an Error: its worker would go on reading the page and send into the closed stream.
+  const cancel = () => { void reader.cancel(new Error('Page no longer needed')).catch((_streamAlreadyClosed: unknown) => undefined) }
   signal?.addEventListener('abort', cancel, { once: true })
   try {
     while (true) {

@@ -62,10 +62,12 @@ export function useRows(props: ReaderProps, count: number, estimate: number, max
     wasScrolled.current = false
     const { props, toUnit, zoom, rotation, locateOffset } = latest.current
     const { documentId, revision, rendition } = props.edition
-    const y = scroller.current?.scrollTop ?? 0
-    const index = heights.at(y)
+    const node = scroller.current
+    const y = node?.scrollTop ?? 0
+    // The page that counts as read is the one `current` names: after a jump, rounding leaves the last pixel of the page before.
+    const index = heights.at(y + (props.edition.layout === 'fixed' ? Math.min(64, (node?.clientHeight ?? 0) / 4) : 0))
     const yFraction = Math.max(0, Math.min(1, (y - heights.top(index)) / heights.height(index)))
-    const offset = scroller.current ? locateOffset?.(scroller.current, index) : undefined
+    const offset = node ? locateOffset?.(node, index) : undefined
     props.onPlace?.({ documentId, revision, rendition, unit: toUnit(index), offset, yFraction, zoom, rotation, updatedAt: Date.now() })
   }, [heights])
   useLayoutEffect(() => {

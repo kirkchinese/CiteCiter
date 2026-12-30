@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  AnchorSchema, BoxSchema, ByteWindows, CHUNK, EditionSchema, FLOW_PROJECTION, Heights, LexiconSchema, MemoryIndex,
-  PDF_PROJECTION, anchor, buildFlow, decodeFlow, find, flowCoordinates, flowPart, flowSelection, indexShard, normalize, pagePart, planCrop,
+  AnchorSchema, BoxSchema, ByteWindows, CHUNK, EditionSchema, FLOW_PROJECTION, Heights, LexiconSchema, MAX_BOXES, MAX_QUOTE, MemoryIndex,
+  PDF_PROJECTION, anchor, buildFlow, citable, decodeFlow, find, flowCoordinates, flowPart, flowSelection, indexShard, litBoxes, normalize, pagePart, planCrop,
   quote, reanchor, resolvePage, rotateBox, textHash, validateAnchor, type Box, type Edition, type PageShard,
 } from '../src/index.ts'
 
@@ -228,4 +228,31 @@ test('window reads are coalesced, split, concurrency limited and abortable', asy
   windows.close()
   await assert.rejects(windows.read(0, 4), /abort/iu)
   await assert.rejects(new ByteWindows({ ...source, read: async () => new Uint8Array(1) }).read(0, 3), /reply/u)
+})
+test('a dense two-column page has more lines than one anchor holds: the citation keeps what fits and stays valid', async () => {
+  // Two columns of 75 lines, as in a printed paper; reading such a page whole once failed on its citation.
+  const lines = Array.from({ length: 150 }, (_, i) => `line ${i} of a dense page\n`)
+  let at = 0
+  const runs = lines.map((line, i) => {
+    const start = at, top = 0.05 + (i % 75) * 0.012, left = i < 75 ? 0.08 : 0.55
+    at += line.length
+    return { start, end: at, item: i, box: [left, top, left + 0.37, top + 0.01] as Box, dir: 'ltr' as const, eol: true }
+  })
+  const dense: PageShard = { ...shard(2, lines.join('')), runs }, whole = { start: 0, end: dense.text.length }
+  assert.throws(() => anchor(edition, [pagePart(dense, whole)]), /128/u)
+  const cited = citable(dense, whole), part = pagePart(dense, cited)
+  assert.equal(cited.start, 0); assert.equal(part.boxes.length, MAX_BOXES); assert.equal(cited.end, runs[MAX_BOXES - 1]!.end)
+  const valid = anchor(edition, [part])
+  assert.deepEqual(await validateAnchor(valid, edition, () => dense), valid)
+  assert.deepEqual(citable(dense, { start: 10, end: 400 }), { start: 10, end: 400 })
+  // A place that is most of its page is shown by the jump alone; a passage in it is painted once the page's text is known.
+  const { length } = dense.text, passage = pagePart(dense, { start: runs[20]!.start, end: runs[39]!.end }), line = pagePart(dense, { start: 0, end: runs[0]!.end })
+  assert.deepEqual(litBoxes(part, length), [])
+  assert.equal(litBoxes(passage, length).length, 20)
+  assert.deepEqual([litBoxes(part, undefined), litBoxes(passage, undefined)], [[], []])
+  assert.equal(litBoxes(line, undefined).length, 1)
+  assert.deepEqual(litBoxes({ kind: 'page', page: 2, boxes: [[0, 0, 1, 1]] }, length), [])
+  assert.deepEqual(litBoxes({ kind: 'page', page: 2, boxes: [box] }, undefined), [box])
+  const long = 'x'.repeat(MAX_QUOTE + 500)
+  assert.equal(citable({ unit: 'u0', line: 1, absoluteStart: 0, text: long, textHash: textHash(long) } as Parameters<typeof citable>[0], { start: 0, end: long.length }).end, MAX_QUOTE)
 })
