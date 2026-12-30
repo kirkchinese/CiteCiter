@@ -7,7 +7,7 @@ on:
 
 jobs:
   checks:
-    name: ${{ matrix.os }} / Node 24 / DSH 0.3.0-rc.4
+    name: ${{ matrix.os }} / Node 24
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

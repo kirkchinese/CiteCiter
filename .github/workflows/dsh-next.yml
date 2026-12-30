@@ -1,0 +1,28 @@
+name: DSH next
+
+# Daily: Citer's type check and tests against the DSH versions npm calls `latest` and `alpha`,
+# so a breaking DSH release shows up before a user meets it. Manual start from the Actions tab.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+jobs:
+  compat:
+    name: DSH ${{ matrix.tag }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [latest, alpha]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.21.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node packages/citeciter/scripts/test-compat.mjs ${{ matrix.tag }}
+        env:
+          CITER_COMPAT_DIR: ${{ runner.temp }}/citer-compat
