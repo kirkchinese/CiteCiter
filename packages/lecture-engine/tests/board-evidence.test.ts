@@ -76,6 +76,17 @@ test('inspection names the solved point and reports no collision at its former l
   assert.equal(center(item.box)[0], 240)
 })
 
+test('inspection lists every element and names the moments it did not inspect', () => {
+  const writes = Array.from({ length: 50 }, (_, i) => ({ op: 'write', el: { id: `t${i}`, text: `第${i}条`, pos: [40 + (i % 10) * 150, 60 + Math.floor(i / 10) * 120], anchor: 'topLeft' } }))
+  const beats = Array.from({ length: 5 }, (_, i) => ({ do: writes.slice(i * 10, i * 10 + 10) }))
+  const { state, outcomes } = run([{ beats } as unknown as BoardLectureArgs])
+  assert.equal(outcomes[0]!.rejection, undefined, JSON.stringify(outcomes[0]!.rejection))
+  const report = inspect(timeScene(sceneModel(state.scenes[0]!)), ['end', 'b1', 'b1:start', 'b2:start', 'b2'])
+  for (let i = 0; i < 50; i++) assert.match(report.text, new RegExp(`\\bt${i}\\s+text.*"第${i}条"`, 'u'))
+  assert.doesNotMatch(report.text, /more$/mu)
+  assert.match(report.text, /^Not inspected: b2\. Ask for them in another board_inspect call\.$/mu)
+})
+
 test('a long id is separated from its kind and cell', () => {
   const { state } = run([moving])
   assert.match(inspect(timeScene(sceneModel(state.scenes[0]!))).text, /movingPoint\s+geo\s+/u)
@@ -145,6 +156,23 @@ test('style mistakes warn but missing positions, geometry and invalid answers ar
   assert.match(attempt({ op: 'draw', shape: 'dot', poits: [[1, 2]] }).rejection!.message, /points/u)
   assert.equal(attempt({ op: 'write', text: 'word', cels: 'A2' }).accepted, 0)
   assert.equal(run([{ beats: [{ then: { check: { ask: '?', choices: ['a', 'b'], answer: 2 } } }] }]).outcomes[0]!.accepted, 0)
+})
+
+test('a key one level off or beside the narration costs nothing', () => {
+  // Keys real models wrote one level off or beside the narration; each cost all later beats before.
+  const beat = (value: object) => run([{ beats: [{ say: 'One [[1]]two.', ...value } as never, { say: 'Next.' }] }]).outcomes[0]!
+  const cue = beat({ at: 1, do: [{ op: 'write', el: { id: 'a', text: 'a' } }, { op: 'write', el: { id: 'b', text: 'b' } }] })
+  assert.equal(cue.accepted, 2)
+  assert.deepEqual(cue.state.scenes[0]!.beats[0]!.spec.do?.map(action => action.at), [1, undefined])
+  const then = beat({ do: [{ op: 'write', el: { text: 'a' } }, { op: 'write', el: { text: 'b' }, then: 'wait' }] })
+  assert.equal(then.accepted, 2); assert.equal(then.state.scenes[0]!.beats[0]!.then, 'wait')
+  const stray = beat({ why: 'because', name: 'x' })
+  assert.equal(stray.accepted, 2); assert.match(stray.warnings.join(' '), /ignored beat key why, name/u)
+  assert.equal(beat({ actions: [{ op: 'write', el: { text: 'a' } }] }).accepted, 0, 'a list may be the drawing itself')
+  assert.equal(run([{ beats: [{ text: 'the narration under another name' } as never] }]).outcomes[0]!.accepted, 0)
+  const loose = beat({ do: [{ op: 'write', el: { id: 'a', text: 'a', cells: 'B2' } }, { op: 'write', el: { id: 'b', text: 'b', near: 'a', dir: 'right' } }, { op: 'arrow', from: 'a', to: 'b', bend: -3 }] })
+  assert.equal(loose.rejection, undefined)
+  assert.equal(loose.state.scenes[0]!.beats[0]!.spec.do?.[2]?.bend, -1)
 })
 
 test('multiple points draw all dots; fixed arity shapes never silently drop extra points', () => {

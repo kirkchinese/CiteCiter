@@ -70,7 +70,7 @@ export function boardLectureParameters(options: SchemaOptions = {}): DshParamete
     properties: {
       op: {
         type: 'string', required: true, enum: ['write', 'draw', 'show', 'mark', 'arrow', 'point', 'focus', 'move', 'morph', 'erase', 'camera', 'set', 'trace', 'wait'],
-        description: 'write text/math/list/code/table; draw shape/axes/plot/geo/svg; show fades in; mark target as; arrow from to; point at target ("off"); focus targets ("off"); move target to place; morph target into; erase targets, "all" or "region:<id>"; camera target, "panel:N" or "reset"; set param value; trace target along; wait ms.',
+        description: 'write text/math/list/code/table; draw shape/axes/plot/geo/svg; show fades in; mark target as; arrow from to, its text in label; point at target ("off"); focus targets ("off"); move target to place; morph target into; erase targets, "all" or "region:<id>"; camera target, "panel:N" or "reset"; set param value; trace target along; wait ms.',
       },
       el: element,
       target, targets: { type: 'json', description: 'Targets, "all" or "region:<id>".' },

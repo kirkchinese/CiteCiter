@@ -173,11 +173,13 @@ export function inspect(timed: TimedScene, at: readonly string[] = ['end']): Ins
       // The board's own ids (`_t4`) are not stable across calls, so elements written without an id are listed as such.
       rows.push(`  ${pad(m.id.startsWith('_') ? '(no id)' : m.id, 8)}${pad(m.kind, 6)}${pad(cellRange(item.box), 8)}${summary(m)}${notes.length > 0 ? `   ${notes.join(', ')}` : ''}`)
     }
-    lines.push(...rows.slice(0, 40))
-    if (rows.length > 40) lines.push(`  … ${rows.length - 40} more`)
+    // Every element: a scene holds as many as its beats draw, and the model checks the one it is about to move.
+    lines.push(...rows)
     lines.push(`Issues: ${overlaps} overlap${overlaps === 1 ? '' : 's'} · smallest text ${smallest === null ? '-' : Math.round(smallest)} · off-board ${offBoard}`)
     moments.push({ address, t, visible: items.map(i => model.elements.get(i.key)?.id ?? i.key), overlaps, offBoard, smallestText: smallest, occupancy: occ })
   }
+  // Each moment may come with a rendered frame, so one call inspects at most four.
+  if (at.length > 4) lines.push(`Not inspected: ${at.slice(4).join(', ')}. Ask for them in another board_inspect call.`)
   const timing: string[] = []
   model.beats.forEach((b, i) => {
     const tm = timed.timings[i]!
@@ -189,6 +191,6 @@ export function inspect(timed: TimedScene, at: readonly string[] = ['end']): Ins
   })
   const checks = model.beats.filter(b => typeof b.then === 'object').length
   if (model.beats.length >= 8 && checks === 0) timing.push(`no check question in ${model.beats.length} beats`)
-  if (timing.length > 0) lines.push(`Timing: ${timing.slice(0, 8).join(' · ')}`)
+  if (timing.length > 0) lines.push(`Timing: ${timing.join(' · ')}`)
   return { text: lines.join('\n'), moments }
 }

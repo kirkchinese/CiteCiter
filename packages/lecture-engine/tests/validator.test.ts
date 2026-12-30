@@ -23,7 +23,27 @@ test('accepts a prefix and names the first rejected beat with its path', () => {
   assert.match(text, /accepted b1 of 3/u)
   assert.match(text, /b2 rejected: do\[0\]\.target/u)
   assert.match(text, /Not applied: beats 3-3/u)
+  // Accepted beats stay, so the rest goes on in the same scene: a resent scene would start a second board.
+  assert.match(text, /again in a new call, corrected and without scene/u)
   assert.equal(outcome.meta.accepted, 1)
+})
+
+test('a call that kept nothing is sent again whole, its scene included', () => {
+  const outcome = acceptCall(EMPTY_LECTURE, { scene, beats: [{ say: 'one', do: [{ op: 'mark', target: 'nope', as: 'circle' }] }] }, options)
+  assert.equal(outcome.accepted, 0)
+  assert.equal(outcome.newScene, false)
+  assert.match(renderCallResult(outcome), /Nothing of this call was applied: send the whole call again, corrected, with its scene if it had one\./u)
+  assert.match(renderCallResult(outcome, 'part'), /with its part if it had one/u)
+})
+
+test('the result names every visible element and every warning, and a refusal lists every id on the board', () => {
+  const beats = Array.from({ length: 5 }, (_, b) => ({ say: `第${b}步`, do: Array.from({ length: 10 }, (_, i) =>
+    ({ op: 'write', el: { id: `z${b * 10 + i}`, text: `第${b * 10 + i}条` } })) }))
+  const outcome = acceptCall(EMPTY_LECTURE, { scene, beats: [...beats, { say: '指', do: [{ op: 'mark', target: '没有', as: 'circle' }] }] }, options)
+  const text = renderCallResult(outcome)
+  assert.match(text, /Visible at end: z0, z1, .*, z49 \(50\)/u)
+  assert.doesNotMatch(text, /more/u)
+  assert.match(outcome.rejection?.message ?? '', /visible: z0, .*z49\)/u)
 })
 
 test('checks cues, content keys, duplicate ids, TeX and geometry', () => {

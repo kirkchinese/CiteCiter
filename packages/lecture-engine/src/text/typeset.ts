@@ -13,16 +13,35 @@ export type RichSegment =
   | { readonly t: 'text'; readonly s: string; readonly bold: boolean; readonly o: number }
   | { readonly t: 'math'; readonly tex: string; readonly o: number }
 
+const blank = (ch: string | undefined): boolean => ch === undefined || /\s/u.test(ch)
+/** Length of the run of asterisks that starts at `at`. */
+const stars = (source: string, at: number): number => { let n = 0; while (source[at + n] === '*') n += 1; return n }
+
+/**
+ * Whether a run of asterisks opens bold text: a word follows, and a run at least as long closes it later. Asterisks
+ * behind a number are significance marks (`.08*** and .31***`), so a pair with a digit before both ends opens nothing.
+ */
+function opensBold(source: string, at: number, count: number): boolean {
+  if (count > 3 || blank(source[at + count])) return false
+  for (let i = source.indexOf('**', at + count); i >= 0;) {
+    const n = stars(source, i)
+    if (n >= count && !blank(source[i - 1])) return !(/\d/u.test(source[at - 1] ?? '') && /\d/u.test(source[i - 1]!))
+    i = source.indexOf('**', i + n)
+  }
+  return false
+}
+
 /** Parse rich text into lines of segments. Offsets index the plain text (markup removed, TeX kept). */
 export function parseRich(source: string): { readonly lines: readonly (readonly RichSegment[])[]; readonly plain: string } {
   const lines: RichSegment[][] = [[]]
   let plain = ''
-  let bold = false
+  /** Asterisks that opened the bold text; 0 outside it. */
+  let bold = 0
   let i = 0
   let buffer = ''
   let bufferStart = 0
   const flush = () => {
-    if (buffer !== '') lines[lines.length - 1]!.push({ t: 'text', s: buffer, bold, o: bufferStart })
+    if (buffer !== '') lines[lines.length - 1]!.push({ t: 'text', s: buffer, bold: bold > 0, o: bufferStart })
     buffer = ''
   }
   const add = (ch: string) => {
@@ -35,15 +54,25 @@ export function parseRich(source: string): { readonly lines: readonly (readonly 
     if (ch === '\\' && (source[i + 1] === '$' || source[i + 1] === '*')) { add(source[i + 1]!); i += 2; continue }
     if (ch === '\r') { i += 1; continue }
     if (ch === '\n') { flush(); lines.push([]); plain += '\n'; i += 1; continue }
-    if (ch === '*' && source[i + 1] === '*') { flush(); bold = !bold; i += 2; continue }
+    if (ch === '*' && source[i + 1] === '*') {
+      const count = stars(source, i)
+      const closes = bold > 0 && count >= bold && !blank(source[i - 1])
+      const opens = bold === 0 && opensBold(source, i, count)
+      for (let k = closes ? bold : opens ? count : 0; k < count; k += 1) add('*')
+      if (closes || opens) { flush(); bold = closes ? 0 : count }
+      i += count
+      continue
+    }
     if (ch === '$') {
-      const end = source.indexOf('$', i + 1)
-      if (end > i + 1) {
+      // `$$…$$` inside text is the same formula in a line.
+      const mark = source[i + 1] === '$' ? '$$' : '$'
+      const end = source.indexOf(mark, i + mark.length)
+      if (end > i + mark.length) {
         flush()
-        const tex = source.slice(i + 1, end)
+        const tex = source.slice(i + mark.length, end)
         lines[lines.length - 1]!.push({ t: 'math', tex, o: plain.length })
         plain += tex
-        i = end + 1
+        i = end + mark.length
         continue
       }
     }

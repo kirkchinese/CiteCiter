@@ -61,6 +61,8 @@ export class CanvasRenderer {
   readonly #canvas: AnyCanvas
   readonly #ctx: Ctx
   #theme: Theme
+  /** The list being drawn has no chalk look ({@link DisplayList.plain}). */
+  #plain = false
   /** Settled ink without grain, appended to incrementally. */
   #static: AnyCanvas | null = null
   /** `#static` with the grain applied once over all of it; recomputed whenever `#static` changes. */
@@ -122,7 +124,7 @@ export class CanvasRenderer {
   }
 
   #grainPattern(ctx: Ctx): CanvasPattern | null {
-    if (this.#theme.grain <= 0) return null
+    if (this.#theme.grain <= 0 || this.#plain) return null
     if (this.#grain !== null) return this.#grain
     const size = 128
     const c = makeCanvas(size, size)
@@ -236,7 +238,7 @@ export class CanvasRenderer {
     } else if (op.prefix < 0.999) ctx.setLineDash([shown, total])
     ctx.lineWidth = op.width
     ctx.stroke(path)
-    if (this.#theme.grain > 0 && op.alpha >= 0.99) {
+    if (this.#theme.grain > 0 && !this.#plain && op.alpha >= 0.99) {
       // A thinner second pass, offset by a seeded sub-pixel amount, roughens the edge like chalk.
       const rand = seeded(op.seed)
       ctx.globalAlpha *= 0.35
@@ -333,10 +335,11 @@ export class CanvasRenderer {
   render(list: DisplayList): RenderStats {
     const start = performance.now()
     const ctx = this.#ctx
+    this.#plain = list.plain === true
     const { s, ox, oy } = this.#view(list.camera)
     const settled = list.elements.filter(e => e.settled)
     const active = list.elements.filter(e => !e.settled)
-    const cameraSig = `${list.camera.join(',')}|${this.#canvas.width}x${this.#canvas.height}|${this.#theme.id}`
+    const cameraSig = `${list.camera.join(',')}|${this.#canvas.width}x${this.#canvas.height}|${this.#theme.id}|${this.#plain}`
     const sigOf = (e: ElementOp) => `${e.key}#${e.rev}@${e.tx.toFixed(1)},${e.ty.toFixed(1)},${e.sx.toFixed(3)},${e.sy.toFixed(3)},${e.alpha.toFixed(3)}`
     const keys = settled.map(sigOf)
     let rebuilt = false

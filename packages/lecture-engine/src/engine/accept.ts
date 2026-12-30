@@ -159,7 +159,7 @@ class Draft {
 
   visibleIds(): string {
     const ids = [...this.live.keys()].filter(id => !id.startsWith('_'))
-    return ids.length === 0 ? 'nothing yet' : ids.slice(0, 24).join(', ') + (ids.length > 24 ? ', …' : '')
+    return ids.length === 0 ? 'nothing yet' : ids.join(', ')
   }
 
   need(id: Id, path: string): LiveElement {

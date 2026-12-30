@@ -11,6 +11,7 @@ import { codeSizer, mathSizer, tableSizer, textSizer, type Built } from '../engi
 import { placeholderBuilt, svgSizer } from '../engine/build-graphics.ts'
 import { parseSvg } from '../geometry/svg-subset.ts'
 import { parseCssColor } from '../util/colors.ts'
+import { CHALK_THEME } from '../engine/style.ts'
 import { sceneRegions } from '../layout/grid.ts'
 import { textMathProvider } from '../math/provider.ts'
 import { roundRect, unionAll, intersection } from '../util/rect.ts'
@@ -61,8 +62,10 @@ function fontSizeOf(value: string | undefined): number {
 }
 
 function markdownToText(md: string): string {
-  return md.replace(/\r/gu, '').split('\n').map(line => line
-    .replace(/^#{1,6}\s+/u, '**').replace(/^(\*\*.*)$/u, (m) => m.startsWith('**') && !m.endsWith('**') ? `${m}**` : m)
+  return md.replace(/\r/gu, '').split('\n').filter(line => !/^\s*\|[\s:|-]+\|\s*$/u.test(line)).map(line => line
+    // A table inside other text keeps its cells, without the bars around them.
+    .replace(/^\s*\|(.*)\|\s*$/u, (_row, cells: string) => cells.split('|').map(cell => cell.trim()).join('  ·  '))
+    .replace(/^#{1,6}\s+(.+)$/u, (_line, title: string) => `**${title.replaceAll('**', '').trim()}**`)
     .replace(/^\s*[-*+]\s+/u, '• ')
     .replace(/`([^`]*)`/gu, '$1')
     .replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1')).join('\n')
@@ -77,12 +80,23 @@ function recolor(inks: readonly Ink[], color: InkColor | null): Ink[] {
   return inks.map(ink => ink.t === 'glyphs' ? { ...ink, run: { ...ink.run, color } } : ink.t === 'stroke' && ink.color === 'chalk' ? { ...ink, color } : ink)
 }
 
-function buildLegacy(e: V4Element, options: EngineOptions): { readonly built: Built; readonly kind: ElementKind } {
+/** Relative luminance of a color (WCAG 2). */
+function luminance(color: string): number {
+  const [r, g, b] = (parseCssColor(color) ?? [0, 0, 0]).map(c => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }) as [number, number, number]
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+const BOARD_LUMINANCE = luminance(CHALK_THEME.background)
+/** Text colors of the old light canvas that would vanish on today's dark board. */
+const vanishes = (color: string): boolean => (luminance(color) + 0.05) / (BOARD_LUMINANCE + 0.05) < 2.2
+
+/** @param onPicture - the element stands on a drawing, which brings its own background. */
+function buildLegacy(e: V4Element, options: EngineOptions, onPicture: boolean): { readonly built: Built; readonly kind: ElementKind } {
   const box = legacyBox(e)
   const size = fontSizeOf(e.fontSize)
   const math = options.math ?? textMathProvider
   const style = { font: 'print' as const, size, color: 'chalk' as ColorToken, align: 'start' as const }
-  const color = hexOf(e.color)
+  const own = hexOf(e.color)
+  const color = own !== null && !onPicture && vanishes(own) ? null : own
   try {
     switch (e.kind) {
       case 'text': case 'markdown': {
@@ -91,7 +105,8 @@ function buildLegacy(e: V4Element, options: EngineOptions): { readonly built: Bu
         return { built: { ...built, inks: recolor(built.inks, color) }, kind: 'text' }
       }
       case 'math': {
-        const sizer = mathSizer(math.layout(e.content, true), e.content, { ...style, size: size * 1.2 })
+        const tex = e.content.trim().replace(/^\$\$?([\s\S]+?)\$\$?$/u, '$1')
+        const sizer = mathSizer(math.layout(tex, true), tex, { ...style, size: size * 1.2 })
         const built = sizer.build(box[2], box[3])
         return { built: { ...built, inks: recolor(built.inks, color) }, kind: 'math' }
       }
@@ -194,7 +209,8 @@ export function appendLegacyBatch(lecture: LectureState, call: LegacyBoardCall, 
     generations.set(id, generation)
     const key = `${id}:${generation}`
     const box = roundRect(legacyBox(merged))
-    const { built, kind } = buildLegacy(merged, options)
+    const onPicture = [...live.values()].some(el => (el.model.kind === 'svg' || el.model.kind === 'image') && intersection(el.box, box) !== null)
+    const { built, kind } = buildLegacy(merged, options, onPicture)
     const model: ElementModel = { key, id, kind, role: 'content', box, panel: 1, inks: built.inks, reveal: 'fade', color: 'chalk', text: built.text, parts: built.parts, ...(built.minSize === undefined ? {} : { minSize: built.minSize }) }
     SOURCES.set(model, merged)
     elements.set(key, model)

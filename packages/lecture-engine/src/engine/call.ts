@@ -222,25 +222,33 @@ export function acceptCall(state: LectureState, args: unknown, options: EngineOp
 
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`
 
-/** Model-visible result text (compact; meta stays out of the model's view). */
-export function renderCallResult(outcome: CallOutcome): string {
+/**
+ * Model-visible result text (compact; meta stays out of the model's view). A rejection says how to go on, because the
+ * next call depends on it: accepted beats stay, so the rest continues without a header; a call that kept nothing is
+ * sent again whole, header included.
+ * @param header - the call's header field: `scene` on the board, `part` in a code lecture.
+ */
+export function renderCallResult(outcome: CallOutcome, header = 'scene'): string {
   const lines: string[] = []
+  const name = `${header.charAt(0).toUpperCase()}${header.slice(1)} ${outcome.sceneId ?? '-'}`
   const title = outcome.sceneTitle === '' ? '' : ` "${outcome.sceneTitle}"`
   const range = outcome.beatIds.length === 0 ? 'no beats' : outcome.beatIds.length === 1 ? outcome.beatIds[0]! : `${outcome.beatIds[0]}-${outcome.beatIds[outcome.beatIds.length - 1]}`
   if (outcome.rejection === undefined) {
-    lines.push(`Scene ${outcome.sceneId ?? '-'}${title}: accepted ${range} of ${outcome.total} (${seconds(outcome.durationMs)}).`)
+    lines.push(`${name}${title}: accepted ${range} of ${outcome.total} (${seconds(outcome.durationMs)}).`)
   } else {
     const r = outcome.rejection
-    lines.push(`Scene ${outcome.sceneId ?? '-'}${title}: accepted ${outcome.accepted === 0 ? 'nothing' : range} of ${outcome.total}.`)
+    lines.push(`${name}${title}: accepted ${outcome.accepted === 0 ? 'nothing' : range} of ${outcome.total}.`)
     const where = r.beat < 0 ? r.path : `${r.beatId ?? `beats[${r.beat}]`} rejected: ${r.path.replace(/^beats\[\d+\]\.?/u, '') || 'beat'}`
     lines.push(`${where}${r.beat < 0 ? ':' : ''} ${r.message}.`.replace(/\.\.$/u, '.'))
-    if (r.beat >= 0 && outcome.total > r.beat + 1) lines.push(`Not applied: beats ${r.beat + 2}-${outcome.total}. Send the rejected beat and the rest again, corrected.`)
-    else if (r.beat >= 0) lines.push('Send it again, corrected.')
+    if (outcome.accepted === 0) lines.push(`Nothing of this call was applied: send the whole call again, corrected, with its ${header} if it had one.`)
+    else if (outcome.total > r.beat + 1) lines.push(`Not applied: beats ${r.beat + 2}-${outcome.total}. Send the rejected beat and the rest again in a new call, corrected and without ${header}, so they continue this ${header}.`)
+    else lines.push(`Send it again in a new call, corrected and without ${header}, so it continues this ${header}.`)
   }
   const visible = outcome.visible
   const unnamed = outcome.unnamed === 0 ? '' : `; ${outcome.unnamed} more without an id, which cannot be targeted`
-  lines.push(`Visible at end: ${visible.length === 0 ? 'nothing named' : visible.slice(0, 40).join(', ')} (${visible.length})${unnamed}.`)
-  if (outcome.warnings.length > 0) lines.push(`Warnings: ${outcome.warnings.slice(0, 12).join('; ')}${outcome.warnings.length > 12 ? `; +${outcome.warnings.length - 12} more` : ''}.`)
+  // Every name and warning: a name left out could not be targeted next, a warning left out could not be fixed.
+  lines.push(`Visible at end: ${visible.length === 0 ? 'nothing named' : visible.join(', ')} (${visible.length})${unnamed}.`)
+  if (outcome.warnings.length > 0) lines.push(`Warnings: ${outcome.warnings.join('; ')}.`)
   return lines.join('\n')
 }
 

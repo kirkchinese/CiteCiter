@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { acceptCall, acceptCodeCall, checkMeta, CodeCall, codeOutline, EMPTY_LECTURE, fromLectureDocument, LectureProjection, toLectureDocument, describeMoment, displayList, frameAt, inspect, sceneModel, timeScene, type CodeSlice, type CodeSource } from '../src/index.ts'
+import { acceptCall, acceptCodeCall, checkMeta, CodeCall, codeOutline, EMPTY_LECTURE, fromLectureDocument, LectureProjection, toLectureDocument, describeMoment, displayList, frameAt, inspect, renderCallResult, sceneModel, timeScene, type CodeSlice, type CodeSource } from '../src/index.ts'
 
 const sheet: CodeSlice = { file: 'f1', hunk: 'h1', path: 'x.ts', lang: 'ts', rows: [
   { kind: 'remove', old: 32, text: 'const old = 1' }, { kind: 'add', new: 32, text: 'const next = 2' },
@@ -96,6 +96,29 @@ test('checked effects can supply their own narration and are never used as unche
   assert.deepEqual(result.meta.repairs, ['part.effects → effects', 'effects → beats'])
   assert.equal(result.meta.compiled?.beats[0]?.say, effect.text)
   assert.equal(result.meta.compiled?.beats[0]?.code?.look?.from, 33)
+})
+
+test('an effect left out by the resolver is a warning; the part and the beats of the other effects stay', async () => {
+  const effects = [{ at: 'x.ts:33', verdict: 'check', text: 'Verify the caller' }, { at: 'README.md:30', verdict: 'ok', text: 'Docs' }]
+  const resolver: CodeSource = {
+    ...source, async prepare({ part }) { return { part: part!, effects: [{ file: 'f1', path: 'x.ts', line: 33, verdict: 'check', text: effects[0]!.text }], left: [{ index: 1, reason: 'README.md:30 reads "x", without "load"' }] } },
+    slice(ref) { assert.equal(ref.path, 'x.ts', 'no beat is made from the left-out effect'); return ref.from ? { ...sheet, rows: sheet.rows.slice(-1) } : sheet },
+  }
+  const result = await acceptCodeCall(EMPTY_LECTURE, { part: { kind: 'effect', title: 'Effects', effects } }, {}, resolver)
+  assert.equal(result.accepted, 1)
+  assert.equal(result.total, 1)
+  assert.equal(result.rejection, undefined)
+  assert.match(renderCallResult(result), /Warnings: Left out effects\[1\] README\.md:30: README\.md:30 reads "x", without "load"\./u)
+  const written = await acceptCodeCall(EMPTY_LECTURE, { part: { kind: 'effect', title: 'Effects' }, effects, beats: [{ say: 'Only the caller matters.' }] }, {}, resolver)
+  assert.equal(written.accepted, 1)
+  assert.deepEqual(written.warnings, ['Left out effects[1] README.md:30: README.md:30 reads "x", without "load"'])
+  // Beats made from effects show the verified file, not the path as written: `README.md` may stand for another folder's.
+  const shown: (string | undefined)[] = []
+  const moved = await acceptCodeCall(EMPTY_LECTURE, { part: { kind: 'effect', title: 'Effects', effects: [effects[1], { ...effects[0], at: 'x.ts:33' }] } }, {}, {
+    ...source, async prepare({ part }) { return { part: part!, effects: [{ file: 'f1', path: 'E:/other/x.ts', line: 33, verdict: 'check', text: 'Verify the caller' }], left: [{ index: 0, reason: 'no' }] } },
+    slice(ref) { shown.push(ref.path); return { ...sheet, path: 'E:/other/x.ts', rows: ref.from ? sheet.rows.slice(-1) : sheet.rows } },
+  })
+  assert.equal(moved.accepted, 1, renderCallResult(moved)); assert.deepEqual([...new Set(shown)], ['E:/other/x.ts'])
 })
 
 test('inspection, description and display use the current sheet even after seeking backward', async () => {

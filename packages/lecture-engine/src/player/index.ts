@@ -78,6 +78,8 @@ export interface LecturePosition {
   readonly scene: Id
   readonly beat: Id
   readonly fraction: number
+  /** The newest round the lecture had then, so a reopened board can tell that another one was written since. */
+  readonly round?: number
   /** Only same-player reconnects retain user intent. A bookmark saved on close has none. */
   readonly resume?: 'play' | 'follow' | 'question'
 }
@@ -99,6 +101,8 @@ interface Timeline {
   readonly sceneStart: readonly number[]
   /** Global beats in order. */
   readonly beats: readonly { readonly scene: number; readonly local: number; readonly start: number; readonly timing: BeatTiming; readonly then: FeedScene['beats'][number]['spec']['then']; readonly info: PlayerBeatInfo; readonly chapter?: string; readonly provisional: boolean }[]
+  /** Where each answer of the teacher begins; one entry while the student asked once. */
+  readonly rounds: readonly { readonly round: number; readonly start: number }[]
   readonly duration: number
 }
 
@@ -127,6 +131,8 @@ export class LecturePlayer {
   #streaming = false
   /** Only natural playback at the tail follows a later append. A seek or manual pause opts out. */
   #followTail = false
+  /** The newest round this player has dealt with. */
+  #round = -1
   #passedHold = -1
   #timeline: Timeline | null = null
   readonly #overrides = new Map<string, BeatTiming>()
@@ -231,6 +237,7 @@ export class LecturePlayer {
     this.#clearTimers()
     this.#passedHold = -1
     this.#state = this.timeline().beats.length > 0 ? 'paused' : 'idle'
+    this.#round = this.timeline().rounds.at(-1)?.round ?? -1
     this.#sendLecture()
     this.#sendClock()
     this.#emit()
@@ -243,37 +250,62 @@ export class LecturePlayer {
     this.#feed = this.#feed.commit(call)
     this.#timeline = null
     this.#channel?.send({ type: 'commit', call: { callId: call.callId, args: call.args, meta: call.meta } })
-    this.#resumeIfWaiting()
+    if (!this.#startRound()) this.#resumeIfWaiting()
   }
 
-  /** A provisional beat from the live stream. */
-  live(beat: LiveBeat, autoplay = true): void {
+  /** A provisional beat from the live stream. `settled`: it belongs to a lecture being loaded, {@link open} decides what plays. */
+  live(beat: LiveBeat, settled = false): void {
     this.#streaming = true
     this.#liveBeats.push(beat)
     this.#feed = this.#feed.live(beat)
     this.#timeline = null
     this.#channel?.send({ type: 'live', beat })
+    if (settled) {
+      if (this.#state === 'idle') this.#state = 'paused'
+      this.#round = this.timeline().rounds.at(-1)?.round ?? -1
+      this.#sendClock()
+      this.#emit()
+    } else if (!this.#startRound()) this.#resumeIfWaiting()
+  }
+
+  /**
+   * The student asked again and the first beat of the answer arrived: play it from there, wherever the earlier part was
+   * left. A lecture that is playing goes on and reaches the new round by itself.
+   * @returns whether the clock moved.
+   */
+  #startRound(): boolean {
+    const newest = this.timeline().rounds.at(-1)
+    if (newest === undefined || newest.round <= this.#round) return false
+    this.#round = newest.round
+    if (this.#state === 'playing' || this.#state === 'buffering') return false
+    if (this.#state === 'idle') this.#state = 'paused'
+    this.seek(newest.start)
     // Silent autoplay waits until the stage becomes visible.
-    if (this.#state === 'idle') {
-      this.#state = 'paused'
-      if (autoplay) this.play()
-    }
-    this.#resumeIfWaiting()
+    this.play()
+    return true
   }
 
   /** The stream for a call was abandoned: drop its provisional beats and return to the last committed beat. */
   abort(callId: string): void {
     // Read the clock before the lecture shrinks: now() clamps to the new, shorter duration.
     const raw = this.#state === 'playing' ? this.#t0 + (this.#opts.now() - this.#at) * this.#rate : this.#t0
+    const following = this.#state === 'playing' || this.#state === 'buffering' || this.#state === 'waiting-teacher'
     this.#liveBeats = this.#liveBeats.filter(beat => beat.callId !== callId)
     this.#feed = this.#feed.abort(callId)
     this.#timeline = null
     this.#channel?.send({ type: 'abort', callId })
     const tl = this.timeline()
+    // The corrected call starts its round again.
+    this.#round = Math.min(this.#round, tl.rounds.at(-1)?.round ?? -1)
     if (raw > tl.duration - 0.5) {
       this.pause()
       if (tl.beats.length === 0) this.#state = 'idle'
       this.seek(tl.duration)
+      if (following && this.#streaming && tl.beats.length > 0) {
+        this.#followTail = true
+        this.#state = 'waiting-teacher'
+        this.#sendClock()
+      }
     }
     this.#emit()
   }
@@ -299,6 +331,7 @@ export class LecturePlayer {
     const scenes = this.#feed.scenes
     const sceneStart: number[] = []
     const beats: Timeline['beats'][number][] = []
+    const rounds: Timeline['rounds'][number][] = []
     let t = 0
     scenes.forEach((scene, s) => {
       sceneStart.push(t)
@@ -308,11 +341,13 @@ export class LecturePlayer {
         // Audio timing applies only to the text it was measured on; a rewritten beat with the same id falls back.
         const override = this.#overrideText.get(key) === b.narration.text ? this.#overrides.get(key) : undefined
         const timing = override ?? { beat: b.id, source: 'canonical' as const, sayMs: b.resolved.sayMs, cues: b.resolved.cues, actions: b.resolved.actions, ms: b.resolved.ms }
+        const round = scene.beats[i]?.round ?? 0
+        if (round > (rounds.at(-1)?.round ?? -1)) rounds.push({ round, start: t })
         beats.push({ scene: s, local: i, start: t, timing, then: b.then, info: { scene: s, sceneId: scene.id, beat: b.id, index: i, text: b.narration.text, cues: b.narration.cues }, ...(b.chapter === undefined ? {} : { chapter: b.chapter }), provisional: scene.beats[i]?.provisional === true })
         t += timing.ms
       })
     })
-    this.#timeline = { scenes, sceneStart, beats, duration: t }
+    this.#timeline = { scenes, sceneStart, beats, rounds, duration: t }
     return this.#timeline
   }
 
@@ -581,7 +616,11 @@ export class LecturePlayer {
   play(): void {
     if (this.#disposed || this.timeline().beats.length === 0) return
     this.#followTail = false
-    if (this.#state === 'ended' || (this.#state !== 'waiting-student' && this.now() >= this.timeline().duration - 0.5 && !this.#streaming)) { this.#t0 = 0; this.#passedHold = -1 }
+    // At the end, play again what the student asked last. Beats appended behind a clock that stands still are not the end.
+    if (this.#state !== 'waiting-student' && this.now() >= this.timeline().duration - 0.5 && !this.#streaming) {
+      this.#t0 = this.timeline().rounds.at(-1)?.start ?? 0
+      this.#passedHold = -1
+    }
     if (this.#state === 'waiting-student') {
       this.#passedHold = this.#t0
       if (this.#t0 >= this.timeline().duration) {
@@ -659,7 +698,22 @@ export class LecturePlayer {
     const resume = this.#resumeOnShow || this.#state === 'playing' || this.#state === 'buffering' ? 'play'
       : this.#followTail ? 'follow' : this.#state === 'waiting-student' ? 'question' : undefined
     return { scene: beat.info.sceneId, beat: beat.info.beat, fraction: (t - beat.start) / Math.max(1, beat.timing.ms),
-      ...(reconnecting && resume ? { resume } : {}) }
+      ...(this.#round >= 0 ? { round: this.#round } : {}), ...(reconnecting && resume ? { resume } : {}) }
+  }
+
+  /**
+   * Show a lecture just loaded: where the student left it, or at the newest round when one was written since.
+   * @param position - where this board was left, if it was open before.
+   * @param writing - the teacher is writing the newest round now, so it plays by itself.
+   */
+  open(position: LecturePosition | undefined, writing: boolean): void {
+    const newest = this.timeline().rounds.at(-1)
+    const seen = position !== undefined && (newest === undefined || (position.round ?? newest.round) >= newest.round)
+    // Playback a lost connection interrupted goes on, as it does while connected.
+    if (position !== undefined && (seen || position.resume === 'play')) { this.restore(position); return }
+    if (newest === undefined) return
+    this.seek(newest.start)
+    if (writing) this.play()
   }
 
   /** Restore a closed board paused, or restore live intent after a reconnect. */
@@ -667,7 +721,7 @@ export class LecturePlayer {
     this.pause()
     const tl = this.timeline()
     const beat = tl.beats.find(b => b.info.sceneId === position.scene && b.info.beat === position.beat)
-    if (!beat) { this.seek(0); return }
+    if (!beat) { this.seek(tl.rounds.at(-1)?.start ?? 0); return }
     const end = beat.start + beat.timing.ms
     const at = Math.min(end - (HOLD(beat.then) && !position.resume ? 1 : 0), beat.start + beat.timing.ms * position.fraction)
     this.seek(at)
@@ -765,6 +819,7 @@ export class LecturePlayer {
       this.play()
       return
     }
+    if (this.#state === 'ended' && this.#t0 < this.timeline().duration - 0.5) this.#state = 'paused'
     this.#sendClock()
     this.#emit()
   }

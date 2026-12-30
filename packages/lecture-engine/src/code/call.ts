@@ -3,9 +3,9 @@ import { LiveCall, argsBytes, type CallOutcome, type Rejection } from '../engine
 import type { BeatOutcome, BeatRejected } from '../engine/accept.ts'
 import type { EngineOptions, LectureState, SceneState } from '../engine/state.ts'
 import { LIMITS } from '../protocol/limits.ts'
-import { firstIssue, type ShapeIssue } from '../protocol/schema.ts'
+import { dropStray, firstIssue, type ShapeIssue } from '../protocol/schema.ts'
 import type { ActionSpec, BeatSpec, BoardLectureArgs, SceneSpec, Vec2 } from '../protocol/types.ts'
-import type { CodeBeatSpec, CodeHeader, CodeLectureArgs, CodeLook, CodeScene, CodeShot, CodeSlice, CodeSource } from './types.ts'
+import type { CodeBeatSpec, CodeEffect, CodeHeader, CodeLectureArgs, CodeLook, CodeScene, CodeShot, CodeSlice, CodeSource } from './types.ts'
 import { codeBeatSchema, headerSchema, parseCodeRef, parseLook, resolveLook } from './schema.ts'
 import { textMathProvider } from '../math/provider.ts'
 import { typeset } from '../text/typeset.ts'
@@ -216,6 +216,9 @@ export class CodeCall {
   #rejection?: Rejection
   readonly #beats: BeatSpec[] = []
   readonly #repairs: string[] = []
+  #warnings: readonly string[] = []
+  #left: readonly number[] = []
+  #effects: readonly CodeEffect[] = []
   #lastLook: string | undefined
 
   constructor(base: LectureState, options: EngineOptions, source: CodeSource) {
@@ -226,6 +229,10 @@ export class CodeCall {
   get state(): LectureState { return this.#call.state }
   get rejected(): boolean { return this.#rejection !== undefined || this.#call.rejected }
   get accepted() { return this.#call.accepted }
+  /** Indexes of the sent effects that the part left out. */
+  get left(): readonly number[] { return this.#left }
+  /** The effects the part keeps, in the order they were sent. */
+  get effects(): readonly CodeEffect[] { return this.#effects }
 
   async begin(value: unknown): Promise<Rejection | null> {
     const parsed = headerSchema.safeParse(normalize(value, this.#repairs))
@@ -234,6 +241,10 @@ export class CodeCall {
     if (!header.part && !this.state.scenes.at(-1)?.spec.code) return this.#rejection = { beat: -1, path: 'part', message: 'before beats add "part": {"kind":"change","title":"…"}' }
     const checked = await this.#source.prepare(header as Pick<CodeLectureArgs, 'part' | 'plan' | 'effects'>)
     if (typeof checked === 'string') return this.#rejection = { beat: -1, path: 'part', message: checked }
+    const left = checked.left ?? []
+    this.#left = left.map(item => item.index)
+    this.#effects = checked.effects ?? []
+    this.#warnings = left.map(({ index, reason }) => `Left out effects[${index}] ${header.effects?.[index]?.at ?? ''}: ${reason}`)
     const scene = partScene(this.state, checked)
     if (scene) this.#scene = scene
     return this.#call.begin(scene, replaceFrom)
@@ -246,7 +257,8 @@ export class CodeCall {
       this.#rejection = { beat: index, ...issue }
       return { ok: false, ...issue }
     }
-    const parsed = codeBeatSchema.safeParse(value)
+    const parsed = codeBeatSchema.safeParse(value && typeof value === 'object' && !Array.isArray(value)
+      ? dropStray(value as Record<string, unknown>, CODE_BEAT_KEYS, message => { this.#repairs.push(`${path}: ${message}`) }) : value)
     if (!parsed.success) return reject(firstIssue(path, parsed.error))
     const scene = this.state.scenes.at(-1)!
     let beat = parsed.data as CodeBeatSpec
@@ -289,10 +301,12 @@ export class CodeCall {
     const result = this.#call.finish(total ?? this.#beats.length + Number(this.#rejection !== undefined && this.#rejection.beat >= 0))
     const compiled: BoardLectureArgs = { ...(this.#scene && result.newScene ? { scene: this.#scene } : {}),
       ...(result.meta.replaceFrom ? { replaceFrom: result.meta.replaceFrom } : {}), beats: this.#beats }
-    return { ...result, ...(this.#rejection ? { rejection: this.#rejection } : {}), meta: { ...result.meta, compiled,
+    return { ...result, warnings: [...this.#warnings, ...result.warnings], ...(this.#rejection ? { rejection: this.#rejection } : {}), meta: { ...result.meta, compiled,
       ...(this.#repairs.length ? { repairs: this.#repairs } : {}) } }
   }
 }
+
+const CODE_BEAT_KEYS: ReadonlySet<string> = new Set(Object.keys(codeBeatSchema.shape))
 
 function normalize(args: unknown, repairs: string[], complete = false): unknown {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return args
@@ -325,9 +339,15 @@ export async function acceptCodeCall(state: LectureState, args: unknown, options
   if (!Array.isArray(beats) || !beats.length || beats.length > LIMITS.beatsPerCall) return refuse(`give 1–${LIMITS.beatsPerCall} beats at the top level: {"part":{"kind":"change","title":"…"},"beats":[{"code":"h1","say":"…"}]}`)
   const call = new CodeCall(state, options, source)
   let total = beats.length
-  if (!await call.begin(header)) for (const beat of beats) {
+  const generated = repairs.includes('effects → beats')
+  let kept = 0
+  if (!await call.begin(header)) for (const [i, beat] of beats.entries()) {
+    // A beat made from an effect that was left out would show that unverified place.
+    if (generated && call.left.includes(i)) { total--; continue }
+    // The verified path, not the written one: `README.md` may stand for a file of another folder.
+    const place = generated ? call.effects[kept++] : undefined
     const count = call.accepted.length
-    if (!(await call.beat(beat)).ok) break
+    if (!(await call.beat(place ? { ...beat, code: `${place.path}:${place.line}` } : beat)).ok) break
     if (count === call.accepted.length) total--
   }
   const result = call.finish(total)

@@ -14,6 +14,8 @@ export interface FeedBeat {
   readonly resolved: ResolvedBeat
   readonly narration: Narration
   readonly provisional: boolean
+  /** See {@link FeedCall.round}. */
+  readonly round?: number | undefined
 }
 
 export interface FeedScene {
@@ -29,6 +31,8 @@ export interface FeedCall {
   readonly callId: string
   readonly args: BoardLectureArgs
   readonly meta: LectureCallMeta
+  /** Which question of the student this call answers. Calls of one answer share the number, later answers have larger ones. */
+  readonly round?: number | undefined
 }
 
 /** A live beat accepted by the host's tap (provisional until its call commits). */
@@ -39,6 +43,8 @@ export interface LiveBeat {
   readonly replaceFrom?: Id
   readonly spec: BeatSpec
   readonly resolved: ResolvedBeat
+  /** See {@link FeedCall.round}. */
+  readonly round?: number | undefined
 }
 
 function beatModel(b: FeedBeat, index: number): BeatModel {
@@ -75,7 +81,7 @@ export class LectureFeed {
       const first = beat.callId !== call
       call = beat.callId
       const header = first ? { newScene: beat.scene !== undefined, ...(beat.scene === undefined ? {} : { scene: beat.scene }), ...(beat.replaceFrom === undefined ? {} : { replaceFrom: beat.replaceFrom }) } : { newScene: false }
-      scenes = applyCall(scenes, header, [{ id: beat.resolved.id, spec: beat.spec, resolved: beat.resolved, narration: parseNarration(beat.spec.say), provisional: true }])
+      scenes = applyCall(scenes, header, [{ id: beat.resolved.id, spec: beat.spec, resolved: beat.resolved, narration: parseNarration(beat.spec.say), provisional: true, round: beat.round }])
     }
     this.scenes = scenes
   }
@@ -86,7 +92,7 @@ export class LectureFeed {
     const beats: FeedBeat[] = []
     for (let i = 0; i < accepted; i += 1) {
       const spec = (call.args.beats[i] ?? {}) as BeatSpec
-      beats.push({ id: call.meta.beats[i]!.id, spec, resolved: call.meta.beats[i]!, narration: parseNarration(spec.say), provisional: false })
+      beats.push({ id: call.meta.beats[i]!.id, spec, resolved: call.meta.beats[i]!, narration: parseNarration(spec.say), provisional: false, round: call.round })
     }
     const committed = applyCall(this.committed, { newScene: call.meta.newScene, ...(call.args.scene === undefined ? {} : { scene: call.args.scene }), ...(call.meta.replaceFrom === undefined ? {} : { replaceFrom: call.meta.replaceFrom }) }, beats)
     return new LectureFeed(committed, this.#live.filter(b => b.callId !== call.callId))

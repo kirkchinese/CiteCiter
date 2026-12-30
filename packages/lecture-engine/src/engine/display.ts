@@ -62,6 +62,8 @@ export interface DisplayList {
   readonly elements: readonly ElementOp[]
   readonly pointer: { readonly at: Vec2; readonly tap: number; readonly alpha: number; readonly writing: boolean } | null
   readonly eraser: { readonly at: Vec2; readonly alpha: number } | null
+  /** A converted earlier board: filled panels and small print, drawn without chalk grain. */
+  readonly plain?: true
 }
 
 const flatCache = new Map<string, Flat>()
@@ -238,5 +240,5 @@ export function displayList(timed: TimedScene, frame: FrameState): DisplayList {
     const op = elementOp(timed, item)
     if (op !== null && op.ops.length > 0 && op.alpha > 0.001) elements.push(op)
   }
-  return { camera: frame.camera, elements, pointer: frame.pointer, eraser: frame.eraser }
+  return { camera: frame.camera, elements, pointer: frame.pointer, eraser: frame.eraser, ...timed.model.legacy === true && { plain: true } }
 }

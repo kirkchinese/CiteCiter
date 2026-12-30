@@ -203,11 +203,18 @@ const plainObject = (value: unknown): value is Record<string, unknown> => value 
 
 /** Alignment words models use for the board's `start`/`center`/`end`. */
 const ALIGN: Readonly<Record<string, string>> = { left: 'start', right: 'end', middle: 'center', top: 'start', bottom: 'end' }
+/** Direction words models use for the board's compass points. */
+const DIRECTION: Readonly<Record<string, string>> = {
+  right: 'e', left: 'w', up: 'n', above: 'n', top: 'n', down: 's', below: 's', bottom: 's',
+  'top-right': 'ne', 'bottom-right': 'se', 'bottom-left': 'sw', 'top-left': 'nw',
+}
 
-/** An element or placement with its alignment word mapped, when it used another one. */
+/** An element or placement with its alignment and direction words mapped, when it used other ones. */
 function alignNormalized(value: Record<string, unknown>): Record<string, unknown> {
-  const align = value['align']
-  return typeof align === 'string' && Object.hasOwn(ALIGN, align) ? { ...value, align: ALIGN[align] } : value
+  const { align, dir } = value
+  const side = typeof align === 'string' && Object.hasOwn(ALIGN, align) ? ALIGN[align] : undefined
+  const toward = typeof dir === 'string' && Object.hasOwn(DIRECTION, dir) ? DIRECTION[dir] : undefined
+  return side === undefined && toward === undefined ? value : { ...value, ...side && { align: side }, ...toward && { dir: toward } }
 }
 
 /**
@@ -220,6 +227,7 @@ function alignNormalized(value: Record<string, unknown>): Record<string, unknown
 function normalizeAction(action: unknown): unknown {
   if (!plainObject(action)) return action
   const op = action['op']
+  if (typeof action['bend'] === 'number' && Math.abs(action['bend']) > 1) return normalizeAction({ ...action, bend: Math.sign(action['bend']) })
   // One target where the op takes one, a list where it takes several.
   if (SINGLE_TARGET.has(op as string) && action['target'] === undefined && action['targets'] !== undefined) {
     const targets = action['targets']
@@ -322,12 +330,51 @@ function styles(value: unknown, schema: typeof actionSchema | typeof elementSche
   return out
 }
 
-/** A beat with its actions normalized by {@link normalizeAction} and multi-target marks expanded. */
+const BEAT_KEYS: ReadonlySet<string> = new Set([...Object.keys(beatSchema.shape), 'code'])
+
+/**
+ * Drop short stray keys of a beat that has its narration, with a warning: a note beside `say` must not cost the rest of
+ * the lecture. A key that holds a list or an object may be the drawing itself and stays an error, as in a beat without `say`.
+ * @param beat - one raw beat.
+ * @param known - the beat's own keys.
+ * @param warn - told about the dropped keys.
+ * @returns the beat without them.
+ */
+export function dropStray(beat: Record<string, unknown>, known: ReadonlySet<string>, warn: (message: string) => void): Record<string, unknown> {
+  if (typeof beat['say'] !== 'string' || beat['say'] === '') return beat
+  const stray = Object.keys(beat).filter(key => !known.has(key) && (beat[key] === null || typeof beat[key] !== 'object'))
+  if (stray.length === 0) return beat
+  warn(`ignored beat key ${stray.map(key => key.slice(0, 24)).join(', ')}`)
+  return Object.fromEntries(Object.entries(beat).filter(([key]) => !stray.includes(key)))
+}
+
+/** Keys written one level off: a cue beside `do` starts its first action, a `then` on an action belongs to the beat. */
+function levelled(beat: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(beat['do'])) return beat
+  const out = { ...beat }
+  let actions = beat['do'] as unknown[]
+  const first = actions[0]
+  if (out['at'] !== undefined && plainObject(first)) {
+    if (first['at'] === undefined && first['with'] === undefined) actions = [{ ...first, at: out['at'] }, ...actions.slice(1)]
+    delete out['at']
+  }
+  actions = actions.map(action => {
+    if (!plainObject(action) || action['then'] === undefined) return action
+    const { then, ...rest } = action
+    out['then'] ??= then
+    return rest
+  })
+  return { ...out, do: actions }
+}
+
+/** A beat with misplaced keys moved, its actions normalized by {@link normalizeAction} and multi-target marks expanded. */
 function normalizeBeat(value: unknown, warnings: string[]): unknown {
-  if (!plainObject(value) || !Array.isArray(value['do'])) return value
-  const actions = value['do'] as unknown[]
+  if (!plainObject(value)) return value
+  const beat = dropStray(levelled(value), BEAT_KEYS, message => { warnings.push(message) })
+  if (!Array.isArray(beat['do'])) return beat
+  const actions = beat['do'] as unknown[]
   const normalized = actions.flatMap(expandMarks).map(action => styles(normalizeAction(action), actionSchema, warnings))
-  return { ...value, do: normalized }
+  return { ...beat, do: normalized }
 }
 
 /** Check one beat's shape. @returns the parsed beat or the first issue. */

@@ -109,6 +109,8 @@ export interface CodeHeader {
   readonly reason?: CodeReason
   readonly plan?: readonly string[]
   readonly effects?: readonly CodeEffect[]
+  /** Effects that did not verify, by index in the sent `effects`; the part keeps the others. */
+  readonly left?: readonly { readonly index: number; readonly reason: string }[]
 }
 
 /** The reason of a change. `quoted` is true only when the text stands in the named message. */
@@ -132,7 +134,7 @@ export interface CodeEffect {
 export interface CodeSource {
   /** Resolve a bare file name only when it names exactly one change and one hunk. Otherwise say which to choose. */
   match?(path: string): CodeRef | string
-  /** Check a header and load the files it names. A string is the message for the model. */
+  /** Check a header and load the files it names. A string refuses the part and is the message for the model. */
   prepare(header: Pick<CodeLectureArgs, 'part' | 'plan' | 'effects'>): Promise<CodeHeader | string>
   /** Load the file of a path reference; `undefined` when everything is at hand. */
   need(ref: CodeRef): Promise<void> | undefined

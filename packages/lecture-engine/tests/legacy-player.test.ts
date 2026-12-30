@@ -36,6 +36,27 @@ test('v4 boards become a read-only legacy scene, one beat per batch', () => {
   assert.match(first, />Oldboard</u)
 })
 
+test('earlier boards stay readable on the dark board', () => {
+  const old = (ops: object[]) => {
+    const state = convertLegacyBoard([{ callId: 'a', args: { ops } }], options)
+    const timed = timeScene(sceneModel(state.scenes[0]!)), list = displayList(timed, frameAt(timed, timed.duration))
+    return { list, svg: toSvg(list), live: state.scenes[0]!.live }
+  }
+  const text = { op: 'set', id: 't', kind: 'text', content: 'Dark', x: 5, y: 5, w: 40, h: 8, style: { color: '#1f2a6b' } }
+  const card = { op: 'set', id: 's', kind: 'svg', content: '<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="white"/></svg>', x: 0, y: 0, w: 60, h: 60 }
+  assert.equal(old([text]).list.plain, true, 'no chalk grain in filled panels')
+  assert.doesNotMatch(old([text]).svg, /#1f2a6b/u, 'dark text would vanish on the dark board')
+  assert.match(old([card, text]).svg, /#1f2a6b/u, 'on a light card it stays dark')
+  assert.match(old([{ ...text, style: { color: '#ffcc00' } }]).svg, /#ffcc00/u)
+  const table = old([{ op: 'set', id: 'm', kind: 'markdown', content: 'Before\n| a | b |\n|---|---|\n| 1 | 2 |', x: 5, y: 5, w: 60, h: 30 }])
+  assert.equal(table.live.get('m')!.model.text, 'Before\na  ·  b\n1  ·  2')
+  assert.doesNotMatch(old([{ op: 'set', id: 'f', kind: 'math', content: '$y=2x$', x: 5, y: 5, w: 40, h: 10 }]).live.get('f')!.model.text, /\$/u)
+  const words = old([{ op: 'set', id: 'w', kind: 'markdown', content: '## A **title**\n**Result:** both ran\n$$y=2x$$', x: 5, y: 5, w: 60, h: 30 }])
+  assert.equal(words.live.get('w')!.model.text, 'A title\nResult: both ran\ny=2x')
+  const today = timeScene(sceneModel(run([{ scene: { title: 'New' }, beats: [{ say: 'Hi.' }] }]).state.scenes[0]!))
+  assert.equal(displayList(today, frameAt(today, 0)).plain, undefined)
+})
+
 test('inspect reports visible elements, cells and issues', () => {
   const { state } = run([{ scene: { title: 'Check', layout: 'full' }, beats: [{ do: [
     { op: 'write', el: { id: 'a', text: 'Overlap A', pos: [300, 300], size: 'xl' } },
@@ -269,6 +290,102 @@ test('a late live append resumes at the new beat only after a natural end', asyn
       assert.equal(player.getSnapshot().beat?.id, 'b2')
     } else assert.equal(clock.pending(), 0)
     player.dispose()
+  }
+})
+
+/** Two answers in one lecture: the calls of a later question carry a larger round. */
+function twoRounds() {
+  const calls = [
+    { scene: { title: 'One' }, beats: [{ say: 'First answer.' }, { say: 'Is this clear?', then: 'wait' as const }] },
+    { scene: { title: 'Two' }, beats: [{ say: 'Second answer.' }, { say: 'And its end.' }] },
+  ]
+  const { outcomes } = run(calls)
+  return calls.map((args, i) => ({ callId: `r${i}`, args, meta: outcomes[i]!.meta, round: i + 1 }))
+}
+const liveBeats = (call: ReturnType<typeof twoRounds>[number]) =>
+  call.args.beats.map((spec, i) => ({ callId: call.callId, round: call.round, ...(i ? {} : { scene: call.args.scene }), spec, resolved: call.meta.beats[i]! }))
+
+test('the answer to a new question plays from its own first beat, wherever the earlier one was left', async () => {
+  const [first, second] = twoRounds()
+  for (const mode of ['ended', 'skipped', 'paused', 'question', 'fresh', 'hidden', 'whole call']) {
+    const clock = fakeClock()
+    const player = new LecturePlayer(clock)
+    player.load([first!])
+    const { duration } = player.timeline()
+    if (mode !== 'fresh') player.play()
+    if (mode === 'paused') { await clock.advance(300); player.pause() }
+    else if (mode === 'skipped') player.seek(duration)
+    else if (mode !== 'fresh') await clock.advance(duration)
+    if (mode === 'ended') { player.continue(); assert.equal(player.getSnapshot().state, 'ended') }
+    if (mode === 'question') assert.equal(player.getSnapshot().state, 'waiting-student')
+    if (mode === 'hidden') player.setVisible(false)
+    if (mode !== 'whole call') { player.streamStarted(); for (const beat of liveBeats(second!)) player.live(beat) }
+    player.commit(second!)
+    if (mode === 'hidden') { assert.equal(clock.pending(), 0); player.setVisible(true) }
+    assert.equal(player.getSnapshot().state, 'playing', mode)
+    assert.equal(player.now(), duration, mode)
+    assert.equal(player.getSnapshot().scene?.title, 'Two', mode)
+    player.streamEnded()
+    await clock.advance(player.timeline().duration)
+    assert.equal(player.getSnapshot().state, 'ended')
+    // 重播 repeats what was asked last, not the whole board.
+    player.play()
+    assert.equal(player.now(), duration, mode)
+    player.dispose()
+  }
+})
+
+test('a new answer never cuts into one that is still playing', async () => {
+  const [first, second] = twoRounds()
+  const clock = fakeClock()
+  const player = new LecturePlayer(clock)
+  player.load([first!]); player.play()
+  await clock.advance(200)
+  player.streamStarted(); for (const beat of liveBeats(second!)) player.live(beat)
+  assert.equal(player.now(), 200)
+  assert.equal(player.getSnapshot().state, 'playing')
+  player.dispose()
+})
+
+test('a rejected first call of a new answer waits for the corrected one and then plays it', async () => {
+  const [first, second] = twoRounds()
+  const clock = fakeClock()
+  const player = new LecturePlayer(clock)
+  player.load([first!])
+  const { duration } = player.timeline()
+  player.streamStarted()
+  player.live({ ...liveBeats(second!)[0]!, callId: 'bad' })
+  await clock.advance(50)
+  player.abort('bad')
+  assert.equal(player.getSnapshot().state, 'waiting-teacher')
+  for (const beat of liveBeats(second!)) player.live(beat)
+  assert.equal(player.getSnapshot().state, 'playing')
+  assert.equal(player.now(), duration)
+  player.dispose()
+})
+
+test('a board that opens starts at an answer it has not shown yet, and returns to the old place otherwise', () => {
+  const [first, second] = twoRounds()
+  const player = new LecturePlayer(fakeClock())
+  player.load([first!])
+  const { duration } = player.timeline()
+  player.seek(100)
+  const left = player.position()!
+  for (const [calls, position, writing, at, state] of [
+    [[first!], undefined, false, 0, 'paused'],
+    [[first!], left, false, 100, 'paused'],
+    [[first!, second!], left, false, duration, 'paused'],
+    [[first!, second!], undefined, false, duration, 'paused'],
+    [[first!, second!], { ...left, round: 2 }, false, 100, 'paused'],
+    [[first!, second!], left, true, duration, 'playing'],
+  ] as const) {
+    const board = new LecturePlayer(fakeClock())
+    board.load(calls)
+    if (writing) board.streamStarted()
+    board.open(position, writing)
+    assert.equal(Math.round(board.now()), at)
+    assert.equal(board.getSnapshot().state, state)
+    board.dispose()
   }
 })
 
