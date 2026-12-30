@@ -1,6 +1,6 @@
 # CiteCiter
 
-CiteCiter is an external DSH plugin (npm `@kirkchinese/dsh-citeciter`, UI name Citer), not the DSH monorepo. It supports DSH 0.3.0 and later only. [CONTRIBUTING.md](CONTRIBUTING.md) owns commands, layout and release steps; [docs/product.zh.md](docs/product.zh.md) owns product rules. For DSH design rules read the installed DSH's `docs/architecture.md` and the dsh-doc skill references, and check APIs against the installed DSH version rather than `master`.
+CiteCiter is an external DSH plugin (npm `@kirkchinese/dsh-citeciter`, UI name Citer), not the DSH monorepo. Only the newest DSH is maintained. `engines.dsh` in the plugin manifest is the one place that says which DSH versions may install it; differences between them are probed at run time, never read from a version number. [CONTRIBUTING.md](CONTRIBUTING.md) owns commands, layout and release steps; [docs/product.zh.md](docs/product.zh.md) owns product rules. For DSH design rules read the installed DSH's `docs/architecture.md` and the dsh-doc skill references, and check APIs against the installed DSH version rather than `master`.
 
 ## Packages
 

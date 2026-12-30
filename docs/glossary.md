@@ -38,7 +38,6 @@
 | 我的档案 | My profile |
 | 关于我 | About me |
 | 整理档案 | Review profile |
-| 也参考主 Agent 的记忆 | Also use the main agent’s memory |
 | 学科笔记 | Subjects |
 | 已掌握 | Understood |
 | 仍困惑 | Still unclear |
@@ -75,7 +74,6 @@
 | 显示 | Show |
 | 隐藏 | Hide |
 | 删除 | Delete |
-| 用量上限 | Usage limit |
 | 换小一点的范围 | Try a smaller range |
 | 换几页再试 | Try other pages |
 | 换个文件夹再试 | Try another folder |

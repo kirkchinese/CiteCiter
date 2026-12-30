@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Targets DSH `>=0.3.0-rc.4 <0.3.1-0`.
+Targets DSH `>=0.3.0-rc.4 <0.5.0-0`.
 
 ### Changed
 
@@ -59,6 +59,73 @@ Targets DSH `>=0.3.0-rc.4 <0.3.1-0`.
 - New Topics now work in the folder the conversation uses at that moment, not the one it started in.
 - Kept every reader control reachable in narrow panes. Controls that do not fit move into the More tools menu.
 - Raised the PDF limit to 5,000 pages, explained why a file cannot open, and stopped indexing scans by their headers or footers alone.
+
+### Changed since 1.0.0-alpha.3
+
+- A Topic now works like any DSH conversation. It runs the preset of its source conversation, with the same tools, skills and project instructions, and only DSH's permissions decide what it may do. Before, a Topic had seven host tools, no shell and no skills, also with full access. What you wrote as the persona of a preset applies in its Topics too.
+- A new Topic takes the permission of its conversation, and its model also when that conversation is closed. Before, new Topics started read-only; the setting Start new Topics read-only brings that back.
+- The left navigation opens Citer as a page: documents with covers, the Topics of all conversations, your profile, and a Topic with its document, board or code lecture large beside the conversation.
+- A further lecture in a Topic starts at its own first step instead of playing the earlier one again. Replay repeats the newest lecture.
+- A small slip of the model beside one step no longer stops the rest of a lecture. Significance stars such as .08*** appear as written instead of losing two of three.
+- Boards converted from earlier versions are readable again: filled panels have no chalk grain, dark titles no longer vanish on the dark board, and formulas and tables show without their markup.
+- The first message of a Topic tells the model where the source conversation works and which files it changed last, so it no longer explains a file of the same name in another repository.
+- The model can read the whole of any document quoted, asked about or opened in a Topic, without a limit per turn. It also knows which document is open beside the Topic and at which page, so "explain this page" works without a quote.
+- A memory plugin such as Recollect now works in Topics as in any conversation. The switch "Also use the main agent's memory" is gone, because it did the same thing a second time.
+- Key points and code comparisons no longer estimate tokens or stop by themselves. A run shows the tokens used so far, as DSH counts them, next to the stop button.
+- A code comparison says why a passage has no counterpart. When most passages have none, it also says whether the folder looks like the code of the document.
+- Scheduled tasks can target a closed Topic. Closing a tab no longer stops the subagents and background jobs of a Topic.
+- Explain these changes now covers files outside the working folder and turns that changed documents. A file that cannot be explained says why, with the line that looks like a credential. Its Topic takes the permission of new Topics; before, it was always read-only.
+- Plain sentences in Markdown such as "Token: at most 256 per image" no longer count as credentials.
+- Key points and code comparisons started from a file preview now always appear. They show the page being read and a stop button, and a second click shows the running job instead of starting another.
+- A Topic has the same title everywhere, taken from its quote or first message until the title model writes one.
+- Leaving a full-screen blackboard by any route restores the layout it was opened from. Jumping to a source message keeps the sidebar open beside it.
+- Ask a Topic to find and open a document, such as "find that survey and walk me through it". It looks in paths the conversation named, the library and the project folders, and opens the document beside the Topic.
+- The button Read with Citer in a file preview now carries its name, and a new Topic offers a starter for opening a document.
+- Page numbers in answers are links. A click turns the reader to the cited passage. A document opens at the page you ask about.
+- Key points and code comparisons run in the Topic the reader names, started by a button or in words. The reader header names that Topic, and the Topic header opens its document. Deleting marks keeps the conversation. A Topic that an earlier version made for one run is an ordinary Topic now and takes further runs, questions and lectures.
+- A document shows the marks of every run and conversation together, the newest on each page. Each run can be hidden, shown alone or deleted, and hidden runs stay hidden when the document opens again.
+- Steps in a Topic read as plain sentences such as "Read pages 1–4", and a click goes to that place.
+- A Topic can show pictures in its answers, also from outside the working folder.
+- After a restart, reader tabs show the names of their documents at once, and file previews open again.
+
+### Changed since 1.0.0-alpha.4
+
+- Citer runs on DSH 0.4 as well as 0.3, from one package. Topics made on DSH 0.3 open as before. DSH 0.4 converts its own storage, so a DSH home that 0.4 has opened cannot go back to 0.3.
+- The model can read all of the conversation a Topic belongs to, with every message in full, also the reports of subagents, scheduled messages and your answers to question cards. Before, it got 24 KB at a time, about 8,000 Chinese characters, long messages were cut, and there was no way to the rest.
+- The model can open the pictures and files you sent in the main conversation. Before, a Topic did not know of them.
+- A region framed in a PDF goes to the model as a picture with your question. Before, the model had to fetch it in an extra step.
+- The model gets more of everything else it reads too, and never a part that looks like the whole. One read of a document brings up to 45,000 characters; before, it was about 11,000 Chinese ones. Outlines, lists and lecture reports are complete, and where a text is still cut, the model is told how to read the rest.
+- A quote from the beginning of a very long conversation is located too. Before, Citer searched only the last 4,096 events and called it unverified.
+- A Topic can start a subagent that inherits its conversation. Before, that failed.
+- Quoting a second passage right after the first works. In an open Topic, Ask Citer puts the quote into the message box at once and no longer takes away the text you are selecting. Before, a late quote took it, and the button for the second one never appeared.
+- In a Topic, the button also appears when a selection starts or ends just outside an answer, for example on the line below it.
+- A Chinese passage of up to 18,000 characters can be selected in the reader. Before, it was refused above about 6,800.
+- Quoting more than 20,000 characters says that only the beginning was quoted. Before, the rest was dropped without a word.
+- The message box of a Topic takes your text wherever the Topic is open. Before, with the same Topic open beside the conversation and on Citer's page, you could type into one of the two boxes, but the text never arrived and could not be sent.
+- A picture or file dragged into the window goes to one message box: the Topic's when you drop it on the Topic's side, else the conversation's. A mark shows the Topic's side while you drag. Before, both boxes took it, also a Topic hidden behind another tab.
+- Going back from Citer's page to the conversation keeps the Topic open beside it. Before, the tab fell back to the list of Topics.
+- A link to a whole page only turns to that page. Before, it tinted all the text on it, also over the marks.
+- A lecture or document made for your question opens and plays by itself on a slow computer too, and after a short loss of the connection. Before, a page that learned of it late showed nothing or left the board paused. Reopening an old Topic still opens nothing by itself.
+- A Topic that stopped updating after a short loss of the connection now goes on by itself. Before, only a reload helped, although the model kept working.
+- A document stays usable after a loss of the connection. Before, quoting from it failed until the page was reloaded.
+- When the connection to DSH is down, Citer says so in plain words, and only for something you asked for. Before, it showed DSH's diagnostic text as soon as you clicked into a Topic.
+- In DSH Web opened from another computer over plain http, documents open and import, and key points and code lectures start. Before, those clicks did nothing.
+- A closed Topic stays loaded for one more minute, so switching back is immediate. The time can be changed in the advanced settings; 0 releases it at once, as before.
+- Branch into a new conversation, below a Topic answer, opens an ordinary conversation with the history up to that answer, in the model and permission of the Topic. Before, nothing happened.
+- DSH's optional translation of the model's thinking works in Topics too. The translation is kept with the Topic and shows again without a new request. Before, every Topic said that translation was unavailable.
+- Long messages of yours in a Topic start folded to their first lines. Expand shows the whole text. The main conversation still shows them in full, as DSH does.
+- The model knows when you quote its own answer from the same Topic. Before, Citer searched the source conversation for it and called the quote unverified.
+- A question asked on Citer's page, or a document opened there, can stand beside no conversation. Before, it was tied to DSH's unused new session and turned up beside whatever conversation came next.
+- Key points are no longer refused because the PDF prints other quotation marks than the model types.
+- Citer's page lists archived Topics too, so that one archived there can be restored there.
+- A floating board gives a code lecture more height, so the code stays large enough to read.
+- A lecture part that fails the check says so in plain words, and the model sends only the missing part again.
+- Answers and the question of a Teacher mode review quote words of the conversation instead of its internal numbers.
+- The next steps above the message box start with the page you see. They go on to the next page only after an answer about it.
+- After you pick a suggestion, a line above the message box says that its text was filled in and not sent yet.
+- Compare code is offered only when the working folder or the repository of the document holds code.
+- A first question without a chosen model waits in the message box and says so. Before, it failed with an error of the model provider.
+- A note saved to Obsidian that is longer than 2 MB names the Topic that holds the rest.
 
 ## 0.9.0 — 2026-09-28 to 2026-12-08
 

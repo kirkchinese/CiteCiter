@@ -1,99 +1,119 @@
+<img src="packages/citeciter/assets/citeciter-mascot.png" alt="" width="72" align="right" />
+
 # CiteCiter
 
-[中文](README.md) · [User guide](docs/guide.en.md) · [Changelog](CHANGELOG.md)
+[中文](README.md) · [User guide](docs/guide.en.md) · [Changelog](CHANGELOG.md) · [QQ group 1108040435](#community)
 
-Citer is a [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) plugin. Say autosave replaced your latest draft with an older one. To find out why:
+Your agent finished the job. Now you want to understand how it did it.
 
-1. Select the explanation and choose **Ask Citer**.
-2. Ask follow-ups in a sidebar Topic without interrupting the main conversation.
-3. Ask for a Blackboard timeline of the two save requests.
-4. Check a reference by selecting a passage in the Reader.
-5. Put the conclusion back in your main draft.
+CiteCiter (called Citer in the interface) is a plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Select a sentence the assistant wrote in the main conversation and choose **Ask Citer**: the right sidebar opens a conversation of its own, which Citer calls a Topic. Keep asking there, and when you want to see how it happens, have the model draw it on a blackboard, step by step.
 
-![Ask Citer appears beside the selected explanation of an autosave race](assets/docs/select.en.webp)
+These follow-ups stay out of the main conversation. The Topic knows where in the main conversation your quote came from; in a code lecture, Citer takes the lines from the change itself; when you read a paper, each page number in an answer takes you back to the source.
+
+![Selecting “Cause: responses come back in a different order than the requests went out” in the main conversation, choosing Ask Citer, and asking the Topic beside it to draw both requests on the Blackboard, which then shows two timelines](assets/docs/demo.en.gif)
+
+<sub>The board was drawn by DeepSeek Flash; its 40-second lecture is cut to a few seconds here.</sub>
 
 ## Install
 
-Use DSH 0.3.0 with a working model. Support starts at 0.3.0-rc.4 and excludes 0.3.1 prereleases.
+You need DSH 0.3.0-rc.4 or later, before 0.5, and a working model. Use the newest DSH if you can: Citer is maintained for that version only. Citer 1.0 is still a prerelease, so install it with `@next`.
 
-**Desktop:** Install `@kirkchinese/dsh-citeciter@next` from the DSH Plugins page.
+**Desktop:** install `@kirkchinese/dsh-citeciter@next` from the DSH Plugins page.
 
-**Web:** This command installs Citer in the Web profile only, not in Desktop.
+**Web:** this command installs Citer into the Web profile only; Desktop does not see it.
 
 ```sh
 dsh plugin --profile web add @kirkchinese/dsh-citeciter@next
 ```
 
-Restart and refresh the page when DSH prompts you. **First time? Choose a model in the main composer, then open the right sidebar → Citer → New Topic.** You can ask there without sending a message in the main conversation first.
+Restart when DSH asks you to (on Web, also refresh the page). Citer then has two entrances: **Citer** in the left navigation opens the large page, and **Citer** in a conversation's right sidebar opens Topics beside it.
 
-## Open Citer
+While the main conversation is still empty, choose a model in its composer first, then open **Right sidebar → Citer → New Topic** and ask. The first time, Citer asks how it should explain: **Engineering** gives the conclusion first, **Learning** starts from the beginning, and skipping picks **Balanced**.
 
-In an existing conversation, choose **Citer** in the header to see its Topics. For a whole reply, choose **Explain in Citer** below it. File previews offer **Read with Citer**. The [guide](docs/guide.en.md) also lists keyboard shortcuts.
+If you upgrade from an earlier Citer, the Topic list offers to convert its data. Conversion copies; the originals stay as they are.
 
-## Ask in a Topic
+To stop using it, remove it on the DSH Plugins page. Citer's data stays in `$DSH_HOME/citeciter/v1/` until you delete that folder.
 
-Create and switch Topics in one Citer tab. Click the title to search titles and quotes. To compare two Topics side by side, choose **Open in new tab** from the Topic menu.
+## When to use it
 
-New Topics start read-only. Starters such as **Explain the latest answer** only fill a draft. Send your question yourself or use an action set to **Send**. **Send to main conversation** inserts a quote with its Topic title and time.
+### You don't quite believe an explanation
 
-Turn on [suggested follow-ups](docs/guide.en.md#use-suggested-follow-ups) for ideas about what to ask next. They're off by default.
+Select the sentence and choose **Ask Citer**. The right sidebar opens the Topic you used last (or a new one), with your sentence already in the composer as a quote that remembers its place in the main conversation. Add your question, such as “You said a request got lost. Which log entry shows that?”
 
-![A sidebar Topic explains how to reproduce out-of-order requests with two promises](assets/docs/topic.en.webp)
+A Topic stays out of the session list; otherwise it is an ordinary DSH conversation. It has the same tools, skills and project instructions as the main conversation, so it can read files and run commands, with the same permission.
 
-## Choose a teaching style
+To see how it happens, say “Draw it on the Blackboard.” The model explains while the board writes, and you can pause or drag back. **Ask about this moment** puts the current step into the Topic's composer without sending it.
 
-Choose **Engineering** for the conclusion first or **Learning** to start from scratch. You can skip this choice or change it under **Settings → Citer → Teaching**. Edit learning notes shared across Topics in **My profile**.
+Once it is clear, choose **Send to main conversation**. The conclusion goes into the main composer as a quote, and you decide whether to send it.
 
-[Connect an Obsidian vault](docs/guide.en.md#connect-an-obsidian-vault) for read-only lookup. The provider receives the path and excerpts read. Enable **Save to Obsidian** separately to save lectures and board images without tokens.
+### The assistant changed code and you lost track
 
-## Follow a Blackboard lecture
+Below a reply that edited files, DSH lists the changed files, and under that list is **Explain these changes**. It opens a new Topic. The model names the file and lines to explain, and Citer takes the code from that turn's change and shows it on the Blackboard or in the Editor.
 
-Try “Draw both requests on the Blackboard and show which one wrote first.” Make the window taller and select a step in the outline. Question cards advance when you answer or the countdown ends.
+The lecture has two links. **Why this change?** jumps to the words in the main conversation that explain it, and appears only when Citer can verify them. **Affected code** lists callers that may need to change too, each marked **Check** or **No change needed** by the model. Citer checks the line numbers and the quoted words; the explanation and the judgement are still the model's.
 
-Use the speaker button for narration, billed per character. Reopen a closed board from the Topic header. With DSH on this computer, you can [watch on a second screen](docs/guide.en.md#watch-the-blackboard-on-a-second-screen).
-
-![Two Blackboard timelines show how the older request overwrites the newer draft](assets/docs/board.en.webp)
-
-## Explain a code change
-
-Choose **Explain these changes** below the edited files. Small changes start immediately, so choose **Select files** first to check the model and scope. The new Topic's model receives selected changes and conversation excerpts, not protected file contents.
-
-Follow real code on the board or in the Editor. **Why this change?** links to the original message, and **Affected code** shows callers to check.
+With fewer than 12 files and fewer than 800 lines added and deleted, the lecture starts at once, which sends code to the model and uses tokens. To check the scope and the model first, choose **Select files** next to it.
 
 ![The Blackboard strikes out the old autosave check and points at the new line that only the newest save passes](assets/docs/change-board.en.webp)
 
-## Check a source in the Reader
+### You need to read a paper
 
-Import a PDF, Markdown document or text file from Citer's **Library**. Select text or a PDF area. **Quote** shares just the selection; **Ask Citer** also grants access to the selected pages or blocks. Citation buttons below a reply take you back to the source.
+Import a PDF into Citer's **Library** (in the Topic list, or on the large page), or choose **Read with Citer** in a file preview. Select a sentence or draw a box around an area and choose **Ask Citer**. Page numbers in the answer are links back to that place in the paper.
 
-![The Reader shows the scope of Ask and Quote for a selected sentence about an oscillator](assets/docs/reader.en.webp)
+**Key points** marks methods, results and limits on the original pages, with cards beside them. **Compare code** puts formulas next to the lines that implement them. From their buttons, both show the range and the model first and run only when you choose **Start**. You can also just say in the Topic, “Mark the key points of the first three pages.”
 
-In a PDF, choose **Key points** to see methods, results and limits beside the page. **Compare code** connects formulas to implementation lines. Both show the scope, model and estimated tokens before you start.
+![The page that Citer in the left navigation opens: a paper with cards for its key points on the left, and a conversation about the same page with page links on the right](assets/docs/page.en.webp)
 
-![Marked sentences on the original page of a paper, with a card explaining one of the results](assets/docs/paper-marks.en.webp)
+<sub>Paper shown: Kross et al. (2013), [*Facebook Use Predicts Declines in Subjective Well-Being in Young Adults*](https://doi.org/10.1371/journal.pone.0069841), PLOS ONE, CC BY.</sub>
 
-Paper shown: Kross et al. (2013), [*Facebook Use Predicts Declines in Subjective Well-Being in Young Adults*](https://doi.org/10.1371/journal.pone.0069841), PLOS ONE, CC BY.
+### And also
 
-## Review with Teacher mode
+- The model records your background and what is still unclear to you in one learning profile that all Topics share. You can edit it, delete entries or stop the model from updating it.
+- With an Obsidian vault connected, the model looks in your notes before it answers. A Blackboard lecture with its questions and answers can be saved as a note, without a model call.
+- The Blackboard can read its narration aloud; this is off by default.
+- When DSH runs on your own computer, the Blackboard can open in a browser that you drag to a second screen.
+- Teacher mode (off by default) marks moments in the main conversation worth a second look, such as a command that failed and then worked. It does this on your computer, without a model. After **Review** you decide whether to ask about them.
 
-Enable **Settings → Citer → More → Teacher mode** and keep a Citer tab open. Local rules flag events such as a command failing and then succeeding. Choose **Review** to see the evidence before asking a question. Marking events never calls a model.
+The [user guide](docs/guide.en.md) explains each of them.
 
-## Convert earlier data
+## Cost
 
-If you have earlier data, choose **Start conversion** in the Topic list to copy Topics, boards and documents. Originals stay intact. The prompt disappears after conversion. Check **Settings → Citer → More → Earlier Citer data** for unresolved items, reasons and a retry option.
+The model runs when you act: sending a message, choosing **Explain these changes**, choosing **Start** in the panel of **Key points** or **Compare code**, or using a selection action you set to send directly (by default it only fills the composer). Goals and scheduled tasks you set in a Topic run when you scheduled them.
 
-## Data and privacy
+Your model provider bills it like any conversation, and repeated parts mostly hit the provider's cache. Some runs we measured:
 
-Citer stores Topic logs, citations, your profile and the Library under `$DSH_HOME/citeciter/v1/` on the DSH host. Topics stay out of the usual session list. The host can still see loaded Topics, for example in `@` suggestions.
+- A Blackboard lecture like the one above with DeepSeek Flash: about 80,000 tokens, nearly all from the cache.
+- A lecture on a change of 4 files, 49 lines added and 1 deleted, with DeepSeek-V4.1-Flash: about 250,000 tokens, 90 % from the cache, with the material ready after 36 seconds.
+- Key points on 4 pages of a paper with DeepSeek-V4-Pro: about 186,000 tokens in 3 minutes 18 seconds. While it runs, the Reader shows the tokens used next to **Stop**.
 
-By default, the model provider receives a list of changed files. For sensitive repositories, [turn off codebase change reports](docs/guide.en.md#control-codebase-change-reports) first.
+Voice narration is billed per character on top. Suggested follow-ups (two or three questions at the end of an answer) use a few more tokens. Both are off by default. Saving to Obsidian and the marks of Teacher mode call no model.
 
-Review [data and permissions](docs/guide.en.md#understand-data-and-permissions) before sending.
+## Data and permissions
 
-## Limits
+The model provider receives your questions, your quotes, and the conversation, files and tool results the model reads to answer. The first message of a new Topic also carries the working folders, branch and last changed files of the main conversation. Your learning background and matching profile entries go along with your questions. With Obsidian connected, it also gets the vault path and the notes read.
 
-For scans, select an area and use a model that accepts images. Check PDF numbers and signs against the page. Changes rebuilt from chat after a restart omit shell edits. Citer checks code lines and quotes, but the model's explanations can be wrong.
+By default each message also carries the list of changed files in your repository: names and line counts, no code. This is called codebase change reports. If the repository holds sensitive material, [turn it off](docs/guide.en.md#control-codebase-change-reports) before you send the first message.
 
-## Feedback
+Even a read-only Topic can read as much as the main conversation, because DSH's read-only mode only stops changes. See [data and permissions](docs/guide.en.md#understand-data-and-permissions).
 
-Report the DSH and Citer versions, steps to reproduce and expected result on [GitHub Issues](https://github.com/kirkchinese/CiteCiter/issues). Hide credentials and private conversations in screenshots.
+Citer keeps its data under `$DSH_HOME/citeciter/v1/` on the machine that runs DSH, which is the remote machine for a remote DSH. Citer never writes into your main conversation. While a Topic is open, it may show up when you type `@`.
+
+## Known limits
+
+- Scanned pages have no text layer: draw a box to ask, and use a model that accepts images.
+- A PDF's text layer sometimes gets minus signs or decimal points wrong, so check important numbers against the page.
+- After a DSH restart, **Explain these changes** rebuilds the change from the conversation log, which misses files the assistant changed with shell commands.
+- The quotes and places Citer checked matched the page, but the model's explanations can be wrong. In a sample, about one in ten key points by Flash was imprecise, for example mistaking correlation for causation.
+
+## Community
+
+<table>
+<tr>
+<td width="236"><img src="assets/docs/qq-group.png" alt="QR code of the QQ group DSH-Citeciter 交流群" width="220" /></td>
+<td>QQ group: DSH-Citeciter 交流群<br />Group number: 1108040435<br /><br />On a phone you can't scan your own screen; search for the number in QQ instead.</td>
+</tr>
+</table>
+
+Questions and ideas are also welcome on [GitHub Issues](https://github.com/kirkchinese/CiteCiter/issues), in English or Chinese. Please give your DSH and Citer versions, the steps you took, what you expected and what you saw. Hide keys and private conversations in screenshots.
+
+Developer notes are in [CONTRIBUTING.md](CONTRIBUTING.md). MIT license.

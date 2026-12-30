@@ -26,6 +26,12 @@ pnpm --dir packages/citeciter pack --pack-destination "$RUNNER_TEMP/pack"
 git diff --check
 ```
 
+## DSH versions
+
+Only the newest DSH is maintained, because nobody was found on older ones. The repository's dev packages are that version, so `pnpm typecheck` and `pnpm test` check it. `engines.dsh` may admit older versions as long as they keep working by themselves; host differences are probed at run time, never read from a version number. `pnpm test:compat` runs the type check and the tests against the version npm calls `latest`, or against the versions and dist-tags you name, such as `pnpm test:compat 0.3.0-rc.5 alpha`, and prints one table. Each run uses a private copy outside the repository, so the shared `node_modules` stays untouched. [DSH next](.github/workflows/dsh-next.yml) does that daily for `latest` and `alpha`.
+
+When DSH publishes a version, run `pnpm test:compat`, fix what breaks, and move the dev packages to it. For a new minor line, raise the upper bound of `engines.dsh` to the next minor's `-0` floor. When keeping an old version alive costs code, raise the lower bound and delete that code. The `@deepseek-ai/dsh-*` peers stay `*`, because DSH reads only `engines.dsh` and one range is easier to keep right.
+
 ## Repository layout
 
 | Package | Responsibility |
@@ -33,31 +39,30 @@ git diff --check
 | [citeciter](packages/citeciter/) | Published plugin: `src/host`, `src/client`, `src/shared`, tests and build scripts. |
 | [lecture-engine](packages/lecture-engine/) | Lecture protocol, layout, timing, rendering and playback. |
 | [reader](packages/reader/) | Document extraction, anchors, search and viewers. |
-| [lab](packages/lab/) | Private Windows harness for browser and real-model checks. |
+| [lab](packages/lab/) | Private Windows harness: `pnpm lab walk`, its scripted model and fixture. |
 
 Use `pnpm --dir packages/citeciter` for package commands because the root Git entry has the same package name.
 
 ## Verify in DSH
 
-Use Windows, Edge and an isolated DSH Web profile. Set `CITER_LAB_DIR` to a dedicated directory and `CITER_LAB_DSH` to the installed CLI. The lab uses `<CITER_LAB_DIR>/home`, not your normal DSH home. See [lab settings](packages/lab/src/env.ts).
-
-Check ownership before starting: two hosts sharing one home can corrupt session data. Install only with the lab stopped.
+`pnpm lab walk` uses Citer the way a person does and costs no tokens. Run it before a release, on the newest DSH, with the tarball you will publish; a change in between needs it only when you want to see a flow end to end, because a walk takes a few minutes. Without `--package` it runs `pnpm run build` in `packages/citeciter` and packs the result, so it rewrites the tracked `lib/`. It makes a throw-away DSH home below `CITER_LAB_DIR` (default `E:\dsh-citer-lab`) on its own port in 56481–56489, installs the plugin and a [scripted model](packages/lab/script-model/), and drives headless Edge through a local proxy that can cut the page's sockets. Computer use is off in that home, and its default workspace and DSH's `TEMP` lie inside its folder, so DSH writes nothing outside it. Keep manual lab hosts off 56481–56489: a walk refuses a taken port, and it stops only the host it started itself. When it ends, it stops that host and deletes the home; a walk that died without cleaning up (a closed terminal, a killed process) is cleaned up by the next walk.
 
 ```sh
-pnpm lab status
-pnpm lab install --build
-pnpm lab start
+pnpm lab walk
+pnpm lab walk --only quote,tidy --keep
+pnpm lab walk --dsh <path to dsh.cmd> --package <plugin.tgz>
 ```
 
-Use the address printed by `pnpm lab url` to open the Web UI. Keep it private because it contains an access token. Leave a disposable source conversation with an assistant reply open in the lab browser profile.
+- The [steps](packages/lab/src/steps.ts) cover a first visit, asking, a PDF with page links, marks, code comparison, a lecture, quotes from the conversation and from Citer, sending back, dropping pictures on either side, branching, a code lecture, a long message, typing after a model switch in a Topic open in two places, a lost connection, a host restart, renaming to deleting, a Topic reading a very long conversation in full, and 30 idle seconds. `--only` runs the named steps and the steps they build on.
+- The report is `packages/lab/.artifacts/walk/<time>/index.html`: one line per step with a picture, then page errors, host warnings and idle traffic. The same list prints in the terminal, and the exit code is 1 when a step failed.
+- `--dsh` walks on another DSH, such as a 0.4 CLI installed with npm; the default is `CITER_LAB_DSH`, else the Desktop app's CLI. The steps accept both versions' words and markup, with no version check. `--package` installs a ready tarball instead of building; the tarball's `engines.dsh` must admit that DSH.
+- `--keep` leaves the host running and prints its folder; its address with the token is in the folder's `web.log`, and the host's process id in `walk.json`. Later walks leave a kept folder alone, so delete it yourself. `--dark` walks in the dark scheme.
 
-- `pnpm lab smoke --idle 60000` checks activation, the home tab and one minute of idle traffic.
-- `pnpm lab topics` exercises a real turn, restarts the host and deletes its test Topic. `pnpm lab board --count 1` exercises one lecture. Configure a model and get permission first, since both scenarios spend tokens.
-- Exercise the changed flow. Compare `pnpm lab snapshot before` and `pnpm lab snapshot after` around it to check file ownership. Finish with `pnpm lab stop`.
+The walk does not judge what a real model writes, how lectures and marks read, voice, other window widths and seats, the English interface, conversion of older data, or system dialogs such as adding a workspace. Look at those yourself in an isolated home after changing them, with a model you are allowed to spend on.
 
 ## Prepare a release
 
-1. Set `version` in [the plugin manifest](packages/citeciter/package.json) only. Check `engines.dsh` and the DSH peers against the tested SDK. Use the next line's `-0` floor as the upper bound to exclude its prereleases.
+1. Set `version` in [the plugin manifest](packages/citeciter/package.json) only. Check that `pnpm test:compat` passes.
 2. Run `pnpm sync:git-entry` to regenerate the root installation metadata. Refresh the lockfile with `pnpm install` if dependencies changed.
 3. Update the [Chinese](README.md) and [English](README.en.md) pages together. Confirm the install tag matches the intended npm channel. Run `pnpm sync:readme` after every version or README change.
 4. Check the package READMEs: English becomes `README.md` on npm and Chinese becomes `README.zh.md`. The [generator](packages/citeciter/scripts/sync-readme.mjs) points repository links and images at `v<version>`.

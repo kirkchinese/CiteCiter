@@ -12,7 +12,7 @@ If the main conversation is empty, choose a model in its composer, then open **R
 
 For a whole reply, choose **Explain in Citer** below it. This uses the **Explain** action, which prepares a draft by default. Long replies get trimmed, so select the relevant passage directly if it's near the end.
 
-Ask the model to check the source conversation and cite the relevant entries. It can read nearby records without including the entire history in every question. A quote that Citer couldn't locate is an excerpt, not proof of origin.
+The first message of a new Topic carries a short briefing: the folders the source conversation works in, their branches and the files it changed last. When the model needs more, it reads the source conversation itself, so the entire history doesn't go into every question. If you ask, it reads all of it, and long messages aren't cut. A quote that Citer couldn't locate is an excerpt, not proof of origin.
 
 ## Choose a teaching style
 
@@ -47,15 +47,37 @@ A new Topic keeps the source conversation's working folder at creation, even if 
 
 Before the first reply in the main conversation, **What does this project do?** and **Teach a concept on the blackboard** fill the draft. **Open a PDF or notes** opens the Library directly.
 
-Once there's a reply, a new Topic offers **Explain the latest answer**, **Teach it on the blackboard**, **Find potential problems** and **Quiz me**. These starters only append to the draft, regardless of your selection action settings.
+Once there's a reply, a new Topic offers **Explain the latest answer**, **Teach it on the blackboard**, **Find potential problems**, **Quiz me** and **Find a document and walk me through it**. These starters only append to the draft, regardless of your selection action settings.
 
 To start fresh each time, choose **New Topic** under **Settings → Citer → Topics → Where to ask**. This affects **Ask Citer** and **Explain in Citer** in the main conversation.
+
+Long messages you send in a Topic show only their first lines. Choose **Expand** below the message to read all of it and **Collapse** to fold it again. A message you expanded stays open until the page reloads. DSH draws the main conversation and doesn't fold messages there.
 
 ## Find a Topic or its original quote
 
 Click the title to switch Topics or the back arrow to see the list. Both search titles and the beginning of each Topic's first submitted quote, not full transcripts. If a Topic seems missing, check the source conversation and the **Archived** filter.
 
 The header shows details such as start time, turns, duration and token usage. Duration measures time from creation to the last activity, not model compute time. A **From … ↗** link takes you back to the quoted message in the main conversation.
+
+## Read documents and watch the Blackboard on the full page
+
+Choose **Citer** in the left navigation and the whole window becomes Citer's page. It shows the same Topics, documents and boards as the sidebar, only larger.
+
+- **Home**: ask at the top, or drop a PDF there. The line below the field names the conversation your question belongs to; click it to pick another or **Beside no conversation**. The Library below shows how far you read each document. Under it are the Topics of all conversations, with a search. **My profile** is at the top right.
+- **Topic**: the document, Blackboard or code on the left, the conversation on the right. Opening a document returns to the Topic that read it last. The first time, Citer creates a Topic named after it, without calling a model.
+- **Page, Marks or Code**: switch above the document. The numbers say how many there are. Key point cards stand beside the page; in a narrow window they open when you select a mark.
+- **Next steps**: suggestions above the message box. The first is the page you see, such as “Explain page 3”. After an answer about it, it becomes “Go on with page 4”. Selecting one only fills the box, so you can edit it before sending.
+- **One place, lit everywhere**: point at a page link in an answer and its mark and card light up. Point at a card and the link lights up.
+
+The model knows which document is open beside the conversation and at which page, so you can simply ask “explain this page”.
+
+The icon at the top right of the conversation folds it away and leaves the document or Blackboard alone. A dot shows that a new answer has arrived. **Back to chat** returns to where you were. Next time Citer opens where you left it.
+
+## Translate the model's thinking in a Topic
+
+With DSH's plugin **Machine translation of reasoning** enabled, the thinking you expand in a Topic is translated as in the main conversation. Choose the service and the language on that plugin's page.
+
+The translation is kept in the Topic, so it shows at once after you fold it, reload the page or reopen the Topic, without another request. If a translation fails, you see the original text and can try again.
 
 ## Check a Topic's context statistics
 
@@ -95,7 +117,11 @@ Choose **Settings → Citer → Topics → Default model** to pick a model for n
 
 If you see **Choose a model**, open the Topic and select an available model in the composer. Citer doesn't silently replace an unavailable model.
 
-New Topics start read-only. Disable **Start new Topics read-only** to inherit the source conversation's permissions when available. You can change permissions in each Topic's composer. DSH sandbox and approval rules still apply.
+A Topic is an ordinary DSH conversation plus Citer. It uses the preset of its source conversation, with the same tools, skills, `AGENTS.md` and `CLAUDE.md`. You can ask it to run the tests, read `git log`, start subagents, work toward a goal, or “ask me three questions tomorrow at eight”. Only the permissions you give in DSH decide what it may do. Citer adds no limits of its own.
+
+A new Topic takes the permission of its source conversation: where the main conversation may change files, so may the Topic. Change that in the composer. To let new Topics only read and look things up, enable **Settings → Citer → Topic → Start new Topics read-only**.
+
+Because it carries the same context as an ordinary conversation, the first request of a Topic is slightly larger than one there. After that, most of it comes from the cache.
 
 ## Control codebase change reports
 
@@ -107,7 +133,7 @@ Open **Settings → Citer → Topics → Codebase changes** or use the Topic men
 | --- | --- |
 | Off | No workspace check or change report. |
 | Files (default) | A file list without code. The model can still request diffs for listed files by name. |
-| Diffs | The list plus excerpts of code before and after changes. This uses more tokens, and long reports are cut short. |
+| Diffs | The list plus excerpts of code before and after changes. This uses more tokens. The model can read the rest with a tool. |
 
 The check runs only when you send a Topic message. The first successful Git check sets a baseline. Citer then compares net changes between messages, not every save. The check doesn't modify your repository.
 
@@ -135,6 +161,24 @@ Choose **Send to main conversation** below a Topic reply, or select a passage an
 
 For example, quote “Both requests read the old value” and add “Please verify that with a concurrency test.” Inserting the quote does not start work in the main conversation.
 
+To turn a discussion into a task of its own, choose **Branch into a new conversation** below a reply. It opens an ordinary DSH conversation with the history up to that reply, in the model and permission of the Topic. The Topic itself stays as it is. Page links open a document only inside Citer; in the branched conversation they lead nowhere.
+
+## Follow each step in a Topic
+
+When the model reads a document, looks back at the main conversation or marks key points, each step appears as one plain line, such as **Read pages 1–4 · Show**, **Searched the text for “energy”: 2 found · Show**, **Marked 4 key points on page 2 · See the marks** or **Looked back at the main conversation near message 12 · Go there**.
+
+Choose **Show**, **See the marks**, **See the pairs**, **Open** or **Go there** at the end of the line to reach that place. The Reader turns to the page and highlights the passage; a look back at the main conversation jumps to that message.
+
+A step that failed says why, for example that a file isn't there or a page has no text. To see what the model actually sent and received, expand the line for the raw input and output.
+
+## See pictures in a Topic
+
+Ask for a picture directly, such as “Show me the loss curve in the results folder.” The model puts it in the reply with its full path on the DSH host, and the picture shows inline. Pictures outside the working folder show too.
+
+If the reply contains only a path and no picture, ask the model to show the picture in its reply.
+
+To show the model a picture or a file, drag it into the window. Drop it on the Topic's side to add it to that Topic, or anywhere else to add it to the main conversation. You can also click a message box and paste. If the model reads only text, DSH asks you to choose one that accepts images.
+
 ## Follow a Blackboard lecture and ask about a step
 
 Ask in a Topic: “Draw two timelines on the Blackboard. Show each read and write in order.” Each stretch of narration and its drawing actions form a beat. Playback can start as the model produces beats.
@@ -143,11 +187,13 @@ Ask in a Topic: “Draw two timelines on the Blackboard. Show each read and writ
 
 Click a narrow docked canvas to enlarge it. Choose **Class mode** for a full-screen view and **Leave class mode** to return. Drag a corner of the floating window to resize it. Make it taller and choose a step in the **Lecture outline** to jump there.
 
+When a later question brings another lecture, the Blackboard starts at the first step of the new one and doesn't repeat what came before. Earlier lectures stay on the timeline, so you can drag back to them.
+
 - Drag the timeline or choose **Previous step** and **Next step**. With the Blackboard focused, press Space to toggle playback or the left and right arrow keys to move between beats.
 - **Ask about this moment** pauses playback. Check the beat, time, narration and visible board summary in the draft, then add your question.
 - Under **Settings → Citer → Blackboard**, adjust automatic opening, captions, speed and motion. **Reduced** keeps the sequence but uses fades and cuts instead of continuous movement.
 
-After closing the Blackboard, reopen it from the Topic header or list. The board button appears only for Topics with a lecture. In the same window, the lecture reopens paused where you left it. After a page reload it returns to the start; press the play button in the middle of the board to watch it again. To replay one particular explanation, choose **Play on the board** on its card.
+After closing the Blackboard, reopen it from the Topic header or list. The board button appears only for Topics with a lecture. In the same window, the lecture reopens paused where you left it. After a page reload it waits at the start of the latest lecture; press the play button in the middle of the board to watch it again. To replay one particular explanation, choose **Play on the board** on its card.
 
 ## Turn on voice narration
 
@@ -185,8 +231,14 @@ Suppose the assistant fixed autosave. Which line stops a late response from over
 Find the reply in the main conversation. When DSH recorded file changes, **Explain these changes** appears below the file list. **For small changes, clicking it immediately starts a new Topic and sends code to the model, using tokens.** Choose **Select files** first to check the scope and model.
 
 1. Check the files, line counts and model. The picker opens automatically for 12 or more files or 800 or more lines added and deleted combined. Generated files start unchecked; you can select them.
-2. Select the changes to explain and choose **Start lecture**. Each lecture can include up to 40 files and 1,500 changed lines. Long changes may be cut short.
-3. The model receives selected code changes and excerpts from that turn. The list shows only names and line counts for unchecked, protected, binary or oversized files. To find affected callers, the model can read other workspace code. **Unchecking a file isn't an access restriction.**
+2. Select the changes to explain and choose **Start lecture**. Each lecture can include up to 40 files and 1,500 changed lines, and the footer shows the lines selected, such as **171 of 1,500 changed lines**. When more changed, Citer ticks the files that fit in list order, and you can swap them. Over the limit, **Start lecture** is disabled and the panel says why. Citer tells the model which changes don't fit, and the model can read them in the files.
+3. The model receives selected code changes and excerpts from that turn. The list shows only names and line counts for unchecked files and files that can't be explained. To find affected callers, the model reads other files as needed. **Unchecking a file isn't an access restriction.**
+
+Changes outside the working folder can be explained too. The picker says **All in …**.
+
+Each file that can't be explained shows why, such as **Line 24 looks like a key**, **Credentials file**, **Binary file**, **Too large**, **Link to elsewhere**, **Not a regular file** or **File is gone**. The footer sums them up, such as **Left out: 2 with keys, 1 binary.** If no file can be explained, the panel suggests starting a Topic and asking in your own words.
+
+When the turn changed Markdown or other documents, the model explains what the text now says, not the markup line by line.
 
 The lecture displays code saved when the lecture started. **Changed sections only** means the saved copy doesn't include the entire file.
 
@@ -221,7 +273,7 @@ Under **Subjects**, open a subject to see **Still unclear** first. Points show d
 
 **Review profile** prepares a draft in a new Topic. When sent, it asks the model to list duplicates and contradictions and wait for your approval before editing. **Delete profile and focus** doesn't erase subject notes. Deleting points doesn't rewrite earlier conversations.
 
-**Also use the main agent’s memory** is off by default. When enabled, Citer searches only the current project's user and feedback notes. Matching excerpts go to the Topic model and use extra tokens. Access is read-only. You can't turn it on where Citer finds no project memory, but you can always turn it off.
+**The main agent’s memory needs no switch.** A memory plugin such as [Recollect](https://github.com/kirkchinese/DSH-Recollect) works in a Topic as in any conversation and is controlled by its own settings.
 
 ## Connect an Obsidian vault
 
@@ -229,7 +281,7 @@ Under **Subjects**, open a subject to see **Still unclear** first. Points show d
 2. Choose a detected vault or enter the absolute path of its folder on the DSH host. Choose **Save**.
 3. Try “Check my notes first, explain sampling frequency and link to the note.” You can follow the link if your local Obsidian app can access that path.
 
-The model can look up notes but cannot edit them. Citer doesn't copy or index the whole vault. **The model provider receives the vault path and excerpts the model reads.** Connect only a vault you're willing to share with that provider.
+When a question touches something you may have studied or written down, the model looks in your notes first. It changes a note only when you ask, and DSH's permissions decide whether it may. Citer doesn't copy or index the whole vault. **The model provider receives the vault path and excerpts the model reads.** Connect only a vault you're willing to share with that provider.
 
 Choose **Disconnect** in the same settings when you're done. Excerpts already sent remain in the Topic history.
 
@@ -241,13 +293,13 @@ Choose **Disconnect** in the same settings when you're done. Excerpts already se
 2. Choose **Open in Obsidian** after saving. The note is a Markdown file. Board images go in the `attachments` subfolder beside it.
 3. To keep a newer version, choose **Save another copy**. Citer creates files without overwriting existing notes.
 
-Each scene includes the board, narration, code locations, questions and recorded answers where available. Your conversation follows, without tool calls or reasoning. Paper Topics and other Topics without a board save just the conversation. The note flags missing images or omitted text.
+Each scene includes the board, narration, code locations, questions and recorded answers where available. Your conversation follows, without tool calls or reasoning. Topics without a board save just the conversation. The note flags missing images or omitted text.
 
 ## Open and annotate a document
 
 Open **Library** from the Topic list or an open Topic's menu. Choose **Import** and select a PDF, Markdown document or text file. Importing copies the file to the DSH host. Later edits to the original won't change this copy.
 
-For a workspace file, choose **Read with Citer** in the file menu or preview header. Previewing alone doesn't add it to the Library. Citer saves a copy when you ask, quote, annotate, start marking key points or select passages for comparison. You can also choose **Save copy**.
+For a workspace file, choose **Read with Citer** in the file menu or preview header. Previewing alone doesn't add it to the Library. Citer saves a copy when you ask, quote, annotate, start marking key points, select passages for comparison or when the model opens it in a Topic. You can also choose **Save copy**. If the Library already holds the same content, the preview opens that copy, with its marks and reading position.
 
 PDFs can have up to 5,000 pages and be up to 128 MiB. If a PDF won't open, check the Reader's message for encryption, copying restrictions or damage.
 
@@ -255,34 +307,61 @@ Use **Contents** and **Find** to navigate. In PDFs, jump by page number or label
 
 Select a passage and choose **Highlight**. To add your thoughts, choose **Note**, enter text and choose **Save note**. Open **Annotations** to revisit or delete a mark. The Library saves your reading position.
 
-## Control what the model can read
+## Ask a Topic to find and open a document
 
-Select text in the Reader, or choose **Select area** and drag a rectangle on a PDF. Check the excerpt or image preview and the listed pages or blocks. Review Markdown excerpts for source text such as link destinations before sending.
+Tell the Topic which document you want, such as “Find that survey, open it and walk me through it.” Mention the folder or file name if you know it, so the search hits the right file.
 
-Choose the recent Topic or a new one, then choose an action:
+The model looks for PDFs, Markdown and text files in this order: document paths named in the main conversation, the Library, the Topic's working folder, then other folders where the main conversation changed files. It searches by file name only and skips hidden folders and DSH's own folder. If there are too many files to check, it says that it searched only part of them.
 
-| Action | Document access after sending |
-| --- | --- |
-| Quote | Shares only the excerpt or selected image, without surrounding content. |
-| Ask Citer | Also permits reading the selected PDF pages or text blocks. Even a single sentence can grant access to other text on its page. |
+- One clear match: it opens at once. If a file has several versions, such as `_v1` and `_v2`, the newest one opens.
+- Several close matches: it lists their titles, paths and page counts and asks which one you mean.
+- Nothing found: it names the places it searched. Give it the full path then.
 
-Both actions prepare a draft. Access takes effect only when you send the matching quote. **Quote** doesn't revoke earlier grants in that Topic. To separate two readings, start a new Topic.
+Once a document opens, the Topic shows steps such as **Opened “…”, 16 pages** and **Read pages 1–4**, and the document opens beside the Topic. If the sidebar is too narrow, the document floats to the left of the Topic without covering the conversation. When both the board and a document float, the later one sits below the earlier one's title bar so you can drag either.
 
-Diagrams and scans need a model that accepts images. A selected image is linked to its quote, not shown as an ordinary attachment. Keep the Reader visible if the model needs another view of the page so it can be rendered.
+Page numbers in the reply, such as “page 3”, are links. Click one to turn the Reader to that page with the passage highlighted. A link to a whole page only turns to it. You can also say “Go to page 5.”
 
-Ask the model for a document citation. If the reply contains a verifiable citation, choose its button below the reply to return to the source. The highlighted evidence may be longer than your original selection.
+The document opens by itself only while you are looking at that Topic. After you close it, the same document won't reopen by itself for ten minutes, and replaying earlier messages never opens it. Choose **Open** on that step or the document button in the Topic header at any time. Turning off **Settings → Citer → Blackboard → Open the board and documents by themselves** also stops documents from opening by themselves.
+
+The model can read the whole of any document quoted, asked about or opened in this Topic, not just one page. Your question decides how much it reads.
+
+Files the model opens go into the Library, with identical content stored once. Open the file later from any conversation to see all its marks.
+
+## Keep a document and its Topic together
+
+The Reader header has a button with the Topic's name. Choose it to go back to that conversation. Use the arrow beside it to pick another Topic of this source conversation or **New Topic**. In a narrow Reader, the button shows only an icon; hover over it to see the Topic's name.
+
+**Ask Citer**, **Quote**, **Ask about this** on a card, key points and code comparisons started from the Reader all go to that Topic.
+
+A document opened from a Topic belongs to that Topic. When you open a document from the Library or a file preview, the button names the Topic most recently used to ask about, open or mark that document. If there is none, the button says **New Topic**, and the next question or run creates a Topic named after the document.
+
+The Topic header has a button for its document in turn. Choose it to open the document beside the Topic.
+
+## Ask about or quote a document
+
+Select text in the Reader, or choose **Select area** and drag a rectangle on a PDF. Check the excerpt or image preview. Review Markdown excerpts for source text such as link destinations before sending.
+
+The draft goes to the Topic named in the Reader header. To change it, use **Send draft to** in the selection menu; it lists the same Topics as the header.
+
+**Quote** and **Ask Citer** both prepare a draft, and sending shares only your words and the selected content. After that the model may read other parts of the document to answer well.
+
+Diagrams and scans need a model that accepts images. The area you select goes to the model as a picture with your question. Keep the Reader visible if the model needs another view of the page so it can be rendered.
+
+Page numbers in a reply are links back to the source. Citations not written into the text appear as buttons below the reply. The highlighted evidence may be longer than your original selection. A link to a place this conversation never cited only shows **This place is not among the cited passages of this conversation.**
 
 ## Find the key points in a paper
 
 Suppose you want to know what an experiment measured and when its conclusions apply. Start with the pages covering the experiment and results, not the whole paper.
 
+The simplest way is to say it in the Topic: “Mark the key points of the first three pages.” If the document isn't open yet, the model finds and opens it first. You can also use the Reader:
+
 1. In the PDF Reader, choose **Key points**. If there are already marks, use **⋯ → Mark another part…** instead. Choose **This page**, **This section**, **Pages** or **Whole document**, up to 40 pages per run. Without a usable outline, start with the current page.
-2. Check the pages, model, pages without text, token estimate and usage limit. **Choosing Start creates a Topic and calls the model.**
+2. The panel names the Topic it will use, such as **In “Survey notes”**. Choose **Use a new Topic** to start fresh. Then check the pages, the model and the pages without text. **Choosing Start calls the model**, and the Topic shows a message such as “Mark what matters on pages 1–2 of “…”.”
 3. Marks appear on the original pages as they are read. Select a mark to expand its numbered card, or a card to return to the passage. Press `J` for the next mark and `K` for the previous one.
 
-**Key points** and **Compare code** both show two token counts. The first estimates usage, usually within a third of the actual total. A run can use twice the estimate, for example when the model keeps searching the code. The second is the limit for this run. Citer stops automatically at the limit and keeps the marks or matches so far.
+While a run works, the Reader header shows the page being read, the pages done, the results and the tokens used, next to **Stop** and **Open conversation**. Choosing the button again shows the running job instead of starting another. While the Topic is answering, a run can't start, and the panel says to wait until it is done.
 
-On one paper, Flash used about 20,000 tokens for one page and 190,000 for 15 pages. These totals include cached input and output, not a fixed rate per page.
+The token number shown while a run works is what has really been used, the same number DSH shows in the conversation. Citer makes no estimate and never stops a run by itself.
 
 Blue marks methods and definitions; orange marks questions, reasons and pitfalls. Green indicates details or examples, magenta results or theorems, and grey limits or terms. Each card also names its category. Numbers link cards to passages, not importance.
 
@@ -292,23 +371,21 @@ Compare important numbers and claims with the original page. When you see **Chec
 
 | Card action | Result |
 | --- | --- |
-| Ask about this | Quotes the passage in the Topic that created these marks. Add your own question. |
+| Ask about this | Quotes the passage in the Topic named in the Reader header. Add your own question. |
 | Save to my notes | Adds the card to this document's **Annotations**, not Obsidian. |
-| Explain on the board | Puts the passage and a request for a lecture in a Topic draft for you to send. |
+| Explain on the board | Puts the passage and a request for a lecture in that Topic's draft for you to send. |
 
 **Stop** keeps marks already made. If nothing on these pages needed a mark, choose **Try other pages**.
 
-Open **⋯ → Mark another part…**. Under **Saved marks**, each group lists its pages, count and date. Choose **Show** to view a group. **Hide** returns to the original page without switching to another group.
-
-You can delete each group separately. Check its pages and count before confirming: **this also deletes the Topic and its conversation**, not the document.
-
 ## Compare a paper with code
 
-The paper specifies a sample standard deviation. Does the implementation divide by `n` or `n − 1`? Open the PDF from a conversation with a local working folder and choose **Compare code**.
+The paper specifies a sample standard deviation. Does the implementation divide by `n` or `n − 1`? Open the PDF from a conversation with a local working folder and choose **Compare code**. You can also say in the Topic: “Compare the formula on page 4 with the code.”
 
 1. Choose **Start comparing** to open the panel, then select a section or page range. Alternatively, select text and choose **Compare code** from the selection actions. You can pick up to 12 passages.
-2. Select the folder containing the implementation. **This is a starting point, not an access boundary.** The model can read other workspace code.
-3. Check the range, model, token estimate and limit, then choose **Start comparing**. Each run covers up to 40 pages. For picked passages, the model can read only the pages they touch. Picking pages 2 and 30 grants access to those two whole pages, not the pages between them.
+2. Select the folder containing the implementation. If the document lies in another repository, choose between **Working folder of this conversation** and **Repository of the document**. **This is a starting point, not an access boundary.** When the code lies elsewhere, the model can look there too.
+3. Check the Topic, range and model, then choose **Start comparing**. Each run covers up to 40 pages.
+
+When neither folder holds code, the Reader doesn't show **Compare code**. If the code lies elsewhere, name its folder in the Topic.
 
 Matching colors connect the passage to code. Choose **Open** to see the workspace file. Citer checks the passage location, file and line numbers. The model judges whether they match.
 
@@ -317,16 +394,38 @@ Matching colors connect the passage to code. Choose **Open** to see the workspac
 | Same | The implementation follows this passage. |
 | Written differently | The model thinks the two forms do the same thing. |
 | Differs | The model sees a discrepancy. Compare the conditions and parameters on the indicated lines. |
-| Not found | No match in the files searched. Expand the list to check coverage before concluding that the project lacks an implementation. |
+| Not found | The card first says which case it is: the passage isn't code at all, code is expected but isn't in this folder, or the model searched and is unsure. Expand the list of files to check coverage before concluding that the project lacks an implementation. |
 | Not in the paper | The implementation adds a step the selected text doesn't describe. |
 
-At the usage limit, Citer keeps existing matches. Choose **Try a smaller range**. If no files were readable, check the folder and read access, then choose **Try another folder**. If no implementation was found, expand **Files checked** to see whether to search a different folder.
-
-Under **Saved comparisons**, you can show, hide or delete individual groups. Deleting a group removes its Topic and conversation, not your code or the document.
+When most passages have no match, read what the model says about the folder: whether it looks like the code of this paper at all. If you picked the wrong one, choose **Try another folder**.
 
 ![A sentence about 168-minute windows in the paper, next to lines 8 to 12 of sampling.py that implement it](../assets/docs/paper-code.en.webp)
 
 Paper shown: Kross et al. (2013), [*Facebook Use Predicts Declines in Subjective Well-Being in Young Adults*](https://doi.org/10.1371/journal.pone.0069841), PLOS ONE, CC BY.
+
+## Manage several runs of marks and comparisons
+
+You can mark the same document several times, and the marks may come from different Topics or even different main conversations. Each page shows the newest run that covers it, numbered in reading order.
+
+Open **⋯ → Mark another part…**. Under **Saved marks**, each run lists its pages, count, date and origin, such as **From “Survey notes”**. **Saved comparisons** in the Compare code panel works the same way.
+
+| State | Meaning |
+| --- | --- |
+| Showing | The run is on the page. |
+| Covered by newer runs | A newer run covers these pages, so this one is out of view. |
+| Hidden | You hid this run. |
+| Shown alone | Only this run is on the page. |
+
+| Button | Result |
+| --- | --- |
+| Hide, Show | Put the run away or bring it back. Hiding it reveals an older run it covered. |
+| Only this, Show all | Show just this run, or every run again. |
+| Chat | Open the Topic that made the run. If it came from another main conversation, Citer switches to that conversation first. |
+| Delete | Delete this run. |
+
+**Page** and **Marks** turn all runs off and on at once. If every run is hidden, **Marks** brings them all back. A run you just started always shows.
+
+Check the pages and count before deleting. **Deleting marks doesn't delete the conversation**, and the document and code stay unchanged.
 
 ## Review with Teacher mode
 
@@ -349,9 +448,11 @@ Open a converted Topic. When available, **Restore draft text** puts recovered te
 
 ## Organize or delete data
 
-Open a Topic's menu in the list. Renaming prevents automatic titles from replacing your choice. Archiving moves the Topic to **Archived**, where **Restore** brings it back.
+Open a Topic's menu in the list. Renaming prevents automatic titles from replacing your choice. Archiving moves the Topic to **Archived**, where **Restore** brings it back. On the home of the full page, right-click a Topic for this menu; **Archived** is beside the search field. A Topic beside no conversation can be found again only there.
 
-**Deleting a Topic is permanent.** Citer removes that Topic's log, assets and pending answers and keeps a deletion record. The source conversation, other Topics, shared subject notes, Library and DSH-managed caches are unaffected.
+**Deleting a Topic is permanent.** Citer removes that Topic's log, assets and pending answers and keeps a deletion record. The source conversation, other Topics, shared subject notes, Library and DSH-managed caches are unaffected. DSH stores the subagents a Topic used, so their logs stay with DSH.
+
+The marks and comparisons that Topic made on documents go with it; the documents stay in the Library.
 
 Deleting a Library copy removes its annotations. Topics that cited it keep their excerpts and stored image selections, but citations can no longer reopen the deleted copy.
 
@@ -363,20 +464,24 @@ The DSH composer saves the full draft. For Topics without sent messages, Citer s
 
 Topics stay out of the ordinary session list and search results. The host can see a Topic while its tab or Blackboard is open, or while a turn is running. It may appear in `@` suggestions or session tools.
 
-Returning to the list or switching Topics normally unloads the previous Topic immediately. A separate tab, open Blackboard, second-screen session or running turn keeps it loaded. **Settings → Citer → More → Advanced** lets you extend that time. Unloading doesn't erase the conversation.
+After you return to the list or switch Topics, the previous Topic stays loaded for one more minute by default. A short loss of the connection or switching right back then needs no reload. A separate tab, open Blackboard, second-screen session, running answer, subagent or background job keeps it loaded. **Settings → Citer → More → Advanced** changes that time; 0 unloads at once. Unloading doesn't erase the conversation.
 
-Citer excludes Topics from DSH session-log uploads and session telemetry. That doesn't make a conversation offline. When you send a question, the model service still receives the question, quotes, relevant history and tool results.
+Citer excludes Topics and their subagents from DSH session-log uploads and session telemetry. That doesn't make a conversation offline. When you send a question, the model service still receives the question, quotes, relevant history and tool results.
+
+A conversation branched from a Topic is an ordinary DSH conversation, no longer a Topic. DSH's own settings decide its session-log upload and telemetry.
 
 **For sensitive repositories, [turn off codebase change reports](#control-codebase-change-reports) before sending.** Citer keeps comparison snapshots on the host when enabled. Even in **Files** mode, the model can request diffs.
 
 Files with detected passwords, keys or tokens appear by name only. Detection can miss secrets, and filenames can be sensitive too.
 
-Ordinary Topics can look up only their own source conversation. Document grants limit the Reader, not other DSH tools. Turning off codebase change reports doesn't block these tasks when you start them explicitly.
+**A Topic can read as much as the main conversation.** DSH's permissions restrict changing files, not reading them, also in read-only mode. Keep that in mind when a Topic reads documents from outside: a document may contain text that tells the model to do something else.
 
-| New Topic | What the model can receive or read | What Citer keeps with the Topic |
+Turning off codebase change reports doesn't block these tasks when you start them explicitly.
+
+| Task | What the model can receive or read | What Citer keeps with the Topic |
 | --- | --- | --- |
-| Code lecture | Selected code changes, turn excerpts and file list. It can read source messages and workspace code, but not the web. Writes require a permission change in this Topic. | Saved changes and related files. Citer may keep whole files when verified, otherwise only changed sections. |
-| Key points | Text in the chosen edition and page range, plus page images when supported. No source conversation or workspace access. | Marks, locations and cards. |
-| Compare code | Selected pages and workspace code found. Picking passages grants only their pages, including both pages if a passage spans two. No writes or web access. | Passage locations, code lines and verdicts. |
+| Code lecture, in a new Topic | Selected code changes, turn excerpts and file list. As needed, it reads the source conversation and other code. | Saved changes and related files. Citer may keep whole files when verified, otherwise only changed sections. |
+| Key points, in the current Topic | Text of the chosen pages, plus page images when supported. | Marks, locations and cards. |
+| Compare code, in the current Topic | The chosen pages and the code it finds. Files that look like keys and `.env` files are never shown in a comparison. | Passage locations, code lines and verdicts. |
 
-The profile stores points, dates and supporting evidence. Relevant entries accompany your question to the model. With main agent memory enabled, this includes matching user and feedback notes from the project. Deleting a Topic leaves exported notes and images in your Obsidian vault.
+The profile stores points, dates and supporting evidence. Relevant entries accompany your question to the model. Deleting a Topic leaves exported notes and images in your Obsidian vault.
