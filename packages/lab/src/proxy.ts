@@ -1,0 +1,52 @@
+/**
+ * A TCP proxy between the page and its host, so a walk can cut every open socket the way a lost network does.
+ * Playwright's `context.setOffline` leaves an open WebSocket alive, which is why this exists.
+ */
+import net from 'node:net'
+
+/** A running proxy. */
+export interface PageProxy {
+  /** Close every open connection and refuse new ones for `ms`. */
+  cut(ms: number): void
+  close(): Promise<void>
+}
+
+/**
+ * Listen on `listen` and forward every connection to `target` on 127.0.0.1.
+ * @param listen - proxy port.
+ * @param target - host port.
+ * @returns the proxy.
+ */
+export async function startProxy(listen: number, target: number): Promise<PageProxy> {
+  const open = new Set<net.Socket>()
+  let downUntil = 0
+  const server = net.createServer((client) => {
+    if (Date.now() < downUntil) {
+      client.destroy()
+      return
+    }
+    const upstream = net.connect(target, '127.0.0.1')
+    for (const socket of [client, upstream]) {
+      open.add(socket)
+      socket.on('close', () => open.delete(socket))
+      // A reset on either side ends the pair; the page reconnects by itself.
+      socket.on('error', (_reset: Error) => { client.destroy(); upstream.destroy() })
+    }
+    client.pipe(upstream)
+    upstream.pipe(client)
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(listen, '127.0.0.1', resolve)
+  })
+  return {
+    cut(ms) {
+      downUntil = Date.now() + ms
+      for (const socket of open) socket.destroy()
+    },
+    close: () => new Promise<void>((resolve) => {
+      for (const socket of open) socket.destroy()
+      server.close(() => resolve())
+    }),
+  }
+}

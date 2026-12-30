@@ -1,6 +1,5 @@
 /** Child process helpers for Windows commands (`.cmd` files need a shell since Node 24). */
 import { spawnSync } from 'node:child_process'
-import { labHome } from './env.ts'
 
 /** Result of a finished command. */
 export interface CommandResult {
@@ -11,12 +10,11 @@ export interface CommandResult {
 /**
  * Run a command line through the shell and capture its output.
  * @param command - the complete command line, quoted by the caller.
- * @param options - working directory and whether DSH commands target the lab home.
+ * @param options - working directory.
  * @returns exit status and combined output.
  */
-export function run(command: string, options: { cwd?: string; labHome?: boolean } = {}): CommandResult {
-  const env = options.labHome === true ? { ...process.env, DSH_HOME: labHome } : process.env
-  const result = spawnSync(command, { cwd: options.cwd, env, shell: true, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 })
+export function run(command: string, options: { cwd?: string } = {}): CommandResult {
+  const result = spawnSync(command, { cwd: options.cwd, shell: true, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 })
   if (result.error !== undefined) throw result.error
   return { status: result.status ?? 1, output: `${result.stdout}${result.stderr}` }
 }

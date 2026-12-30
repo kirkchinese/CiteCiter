@@ -1,0 +1,13 @@
+{
+  "name": "@local/dsh-script-model",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "description": "Throw-away lab homes only: a model that answers from a script, streamed through DSH's own agent loop",
+  "engines": { "dsh": ">=0.3.0-rc.4 <0.5.0-0" },
+  "main": "index.js",
+  "exports": { ".": "./index.js", "./package.json": "./package.json", "./cordis.patch.yml": "./cordis.patch.yml" },
+  "peerDependencies": { "@deepseek-ai/dsh-llm": "*" },
+  "dsh": { "manifestVersion": 1, "bundle": { "patch": "./cordis.patch.yml" } },
+  "files": ["index.js", "scenes.mjs", "cordis.patch.yml"]
+}

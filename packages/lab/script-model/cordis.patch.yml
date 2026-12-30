@@ -1,0 +1,3 @@
+- insert:
+    - id: script-model
+      name: '@local/dsh-script-model'

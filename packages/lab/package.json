@@ -2,7 +2,7 @@
   "name": "@citeciter/lab",
   "version": "0.0.0",
   "private": true,
-  "description": "Isolated DSH lab for Citer: install the packed plugin, run the lab host, drive Edge and check traffic budgets.",
+  "description": "pnpm lab walk: uses Citer like a person in a throw-away DSH home with a scripted model, and reports with pictures.",
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
