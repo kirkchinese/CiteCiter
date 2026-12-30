@@ -2,7 +2,6 @@ window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.
 var module = { exports: {} }; var exports = module.exports;
 const require_page = require('./client.page.js');
 
-//#region node_modules/pdfjs-dist/legacy/build/pdf.mjs
 var __webpack_modules__ = {
 	9306(module, __unused_webpack_exports, __webpack_require__) {
 		var isCallable = __webpack_require__(4901);
@@ -27593,8 +27592,6 @@ globalThis.pdfjsLib = {
 	XfaLayer
 };
 
-//#endregion
-//#region ../reader/src/browser-pdf.ts
 const resources = {
 	cMapUrl: "cmaps",
 	standardFontDataUrl: "standard_fonts",
@@ -27801,7 +27798,6 @@ async function crop(doc, page, box, signal, detail = "detail") {
 	});
 }
 
-//#endregion
 exports.crop = crop;
 exports.openBrowserPdf = openBrowserPdf;
 exports.paint = paint;

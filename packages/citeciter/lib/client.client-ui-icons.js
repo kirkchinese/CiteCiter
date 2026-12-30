@@ -2,7 +2,6 @@ window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.
 var module = { exports: {} }; var exports = module.exports;
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region src/client/ui/icons.tsx
 function Glyph({ children }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
 		viewBox: "0 0 16 16",
@@ -60,7 +59,6 @@ function BoardIcon() {
 	}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 10.4v1.4M5.4 13.4 8 11.8l2.6 1.6" })] });
 }
 
-//#endregion
 Object.defineProperty(exports, 'BoardIcon', {
   enumerable: true,
   get: function () {

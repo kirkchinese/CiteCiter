@@ -4,7 +4,6 @@ const require_notes = require('./client.shared-notes.js');
 const require_src = require('./client.workspace-lecture-engine-src-version.js');
 const require_session = require('./client.workspace-lecture-engine-src-player-feed.js');
 
-//#region src/client/notes/pictures.ts
 async function endFrame(player, end, signal) {
 	const stop = new AbortController();
 	const timeout = setTimeout(() => stop.abort(), 15e3);
@@ -60,6 +59,5 @@ async function* pictures(remote, topicId, scenes, signal) {
 	}
 }
 
-//#endregion
 exports.pictures = pictures;
 return module.exports; } });

@@ -3,11 +3,8 @@ var module = { exports: {} }; var exports = module.exports;
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region \0citeciter-css:src/client/notes/save.module.css.mjs
 var save_module_css_default = { "row": "aEO2Kq_row" };
 
-//#endregion
-//#region src/client/notes/locale.ts
 const en = {
 	saving: "Saving note…",
 	pictures: "Saving board image {current} of {total}…",
@@ -49,8 +46,6 @@ const dictionaries = {
 	zh
 };
 
-//#endregion
-//#region src/client/notes/save.tsx
 function url(path) {
 	return `obsidian://open?path=${encodeURIComponent(path)}`;
 }
@@ -235,7 +230,6 @@ function createNotes(ctx, t, enabled) {
 	};
 }
 
-//#endregion
 exports.createNotes = createNotes;
 exports.dictionaries = dictionaries;
 return module.exports; },

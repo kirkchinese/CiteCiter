@@ -3,7 +3,6 @@ var module = { exports: {} }; var exports = module.exports;
 const require_src = require('./client.workspace-lecture-engine-src-version.js');
 const require_render_canvas = require('./client.render-canvas.js');
 
-//#region ../lecture-engine/src/worker/host.ts
 var RenderHost = class {
 	#env;
 	#options;
@@ -399,6 +398,5 @@ var RenderHost = class {
 	}
 };
 
-//#endregion
 exports.RenderHost = RenderHost;
 return module.exports; } });

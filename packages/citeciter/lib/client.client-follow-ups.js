@@ -1,6 +1,5 @@
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-follow-ups.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-//#region src/client/follow-ups.ts
 const FOLLOW_UPS = "citer-next";
 function withoutFollowUps(text) {
 	if (!/citer-next/iu.test(text)) return text;
@@ -31,8 +30,6 @@ function withoutFollowUps(text) {
 	return clean === text ? text : clean.trimEnd();
 }
 
-//#endregion
-//#region src/client/model.ts
 function modelLabel(model, groups) {
 	const group = groups?.find((entry) => entry.id === model.provider);
 	const name = group?.models.find((entry) => entry.id === model.model)?.name;
@@ -125,7 +122,6 @@ function askRoute(session, fresh) {
 	};
 }
 
-//#endregion
 Object.defineProperty(exports, 'FOLLOW_UPS', {
   enumerable: true,
   get: function () {

@@ -2,12 +2,10 @@ window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.
 var module = { exports: {} }; var exports = module.exports;
 let zod = require("zod");
 
-//#region src/shared/ids.ts
 const PACKAGE = "@kirkchinese/dsh-citeciter";
 const SERVICE = "citeciter";
 const sessionIdSchema = zod.z.string().min(1).max(200).regex(/^[^/\\\u0000-\u001f]+$/u);
 
-//#endregion
 Object.defineProperty(exports, 'PACKAGE', {
   enumerable: true,
   get: function () {
@@ -32,7 +30,6 @@ var module = { exports: {} }; var exports = module.exports;
 const require_ids = require('./client.shared-ids.js');
 let zod = require("zod");
 
-//#region src/shared/code.ts
 const count = zod.z.int().nonnegative();
 const line = zod.z.int().positive();
 const path = zod.z.string().min(1).max(4096);
@@ -41,12 +38,18 @@ const hunkId = zod.z.string().regex(/^h\d{1,4}$/u);
 const omitted = zod.z.enum([
 	"binary",
 	"oversized",
+	"secret",
+	"private",
+	"link",
+	"special",
+	"missing",
 	"protected",
 	"generated",
 	"unselected",
 	"limit",
 	"unavailable"
 ]);
+const home = zod.z.string().min(1).max(4096).optional();
 const requested = zod.z.discriminatedUnion("kind", [
 	zod.z.strictObject({
 		kind: zod.z.literal("turn"),
@@ -78,7 +81,8 @@ const changedFile = zod.z.strictObject({
 	path,
 	added: count,
 	deleted: count,
-	omitted: omitted.optional()
+	omitted: omitted.optional(),
+	line: line.optional()
 });
 const changes = zod.z.discriminatedUnion("state", [zod.z.strictObject({
 	state: zod.z.literal("ready"),
@@ -88,6 +92,7 @@ const changes = zod.z.discriminatedUnion("state", [zod.z.strictObject({
 		model: zod.z.string()
 	}).optional(),
 	files: zod.z.array(changedFile).max(500),
+	home,
 	total: count,
 	added: count,
 	deleted: count
@@ -132,12 +137,15 @@ const codeFile = zod.z.strictObject({
 		"none"
 	]),
 	omitted: omitted.optional(),
+	line: line.optional(),
 	hunks: zod.z.array(hunk).max(2e3)
 });
 const material = zod.z.strictObject({
 	id: zod.z.uuid(),
 	origin,
 	files: zod.z.array(codeFile).max(600),
+	home,
+	folders: zod.z.array(path).max(16).optional(),
 	total: count,
 	added: count,
 	deleted: count
@@ -197,13 +205,53 @@ const CHANGES_CONFIRM = {
 	files: 12,
 	lines: 800
 };
+const CHANGES_LIMIT = {
+	files: 40,
+	lines: 1500
+};
+function preselect(files) {
+	const open = files.filter((file) => file.omitted === void 0);
+	const picked = [];
+	let used = 0;
+	for (const file of open) {
+		const lines = file.added + file.deleted;
+		if (picked.length < CHANGES_LIMIT.files && used + lines <= CHANGES_LIMIT.lines) {
+			picked.push(file.index);
+			used += lines;
+		}
+	}
+	return picked.length || !open.length ? picked : [open[0].index];
+}
+const absolute = /^(?:[a-z]:)?\//iu;
+function pathView(paths, home) {
+	const tilde = (path) => home && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path;
+	if (!paths.length || !paths.every((path) => absolute.test(path))) return { short: (path) => absolute.test(path) ? tilde(path) : path };
+	let common = paths[0].split("/").slice(0, -1);
+	for (const path of paths) {
+		const parts = path.split("/");
+		let i = 0;
+		while (i < common.length && i < parts.length - 1 && common[i] === parts[i]) i++;
+		common = common.slice(0, i);
+	}
+	if (common.length < 2 || common.length === 2 && common[0] === "" && common[1] === "") return { short: tilde };
+	const base = common.join("/");
+	return {
+		base: tilde(base),
+		short: (path) => path.startsWith(`${base}/`) ? path.slice(base.length + 1) : tilde(path)
+	};
+}
 const CODE_TOOL = "code_lecture";
 
-//#endregion
 Object.defineProperty(exports, 'CHANGES_CONFIRM', {
   enumerable: true,
   get: function () {
     return CHANGES_CONFIRM;
+  }
+});
+Object.defineProperty(exports, 'CHANGES_LIMIT', {
+  enumerable: true,
+  get: function () {
+    return CHANGES_LIMIT;
   }
 });
 Object.defineProperty(exports, 'CODE_METHODS', {
@@ -242,12 +290,23 @@ Object.defineProperty(exports, 'codeRow', {
     return codeRow;
   }
 });
+Object.defineProperty(exports, 'pathView', {
+  enumerable: true,
+  get: function () {
+    return pathView;
+  }
+});
+Object.defineProperty(exports, 'preselect', {
+  enumerable: true,
+  get: function () {
+    return preselect;
+  }
+});
 return module.exports; } });
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.workspace-reader-src-model.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 let zod = require("zod");
 
-//#region ../reader/src/model.ts
 const MAX_PAGES = 5e3;
 const MAX_PDF_BYTES = 134217728;
 const MAX_FLOW_BYTES = 16777216;
@@ -460,7 +519,6 @@ const EvidenceSchema = zod.z.strictObject({
 	origin: zod.z.enum(["user", "tool"])
 });
 
-//#endregion
 Object.defineProperty(exports, 'AnchorSchema', {
   enumerable: true,
   get: function () {
@@ -582,7 +640,6 @@ const require_ids = require('./client.shared-ids.js');
 const require_model = require('./client.workspace-reader-src-model.js');
 let zod = require("zod");
 
-//#region ../reader/src/search.ts
 const scope = zod.z.union([
 	zod.z.strictObject({
 		first: zod.z.int().positive(),
@@ -616,10 +673,9 @@ const LexiconSchema = zod.z.strictObject({
 	})).max(2048)
 });
 
-//#endregion
-//#region src/shared/reader.ts
 const UPLOAD_CHUNK = 262144;
 const BYTE_WINDOW = 1048576;
+const READER_HANDLE_GONE = "Reader handle unavailable";
 const id = zod.z.uuid();
 const digest = zod.z.string().regex(/^[a-f0-9]{64}$/u);
 const offset = zod.z.int().nonnegative();
@@ -635,6 +691,7 @@ const document = zod.z.strictObject({
 	documentId: id,
 	revision: digest
 });
+const documentPointerSchema = document.extend({ title });
 const upload = zod.z.strictObject({ uploadId: id });
 const span = zod.z.strictObject({
 	start: offset,
@@ -652,7 +709,10 @@ const row = zod.z.strictObject({
 	edition: require_model.EditionSchema,
 	progress,
 	folder: readerFolder.optional(),
-	readAt: offset.optional()
+	readAt: offset.optional(),
+	page: zod.z.int().positive().optional(),
+	cover: zod.z.literal(true).optional(),
+	indexing: zod.z.literal(true).optional()
 });
 const entry = row.extend({
 	handle: id,
@@ -677,7 +737,32 @@ const readerCitationSchema = zod.z.strictObject({
 const documentEvidenceSchema = zod.z.strictObject({
 	kind: zod.z.literal("document"),
 	selectionId: id,
-	intent: zod.z.enum(["ask", "quote"])
+	intent: zod.z.enum(["ask", "quote"]),
+	label: zod.z.string().max(200).optional()
+});
+const receiptLink = zod.z.strictObject({
+	citationId: zod.z.string().regex(/^C[A-Za-z0-9_-]{16}$/u),
+	hash: digest
+});
+const toolPlace = zod.z.strictObject({
+	title,
+	anchor: require_model.AnchorSchema
+});
+const readerCitationsMetaSchema = zod.z.strictObject({
+	kind: zod.z.literal("reader-citations"),
+	links: zod.z.array(receiptLink).max(10),
+	place: toolPlace.optional()
+});
+const readerOpenMetaSchema = zod.z.strictObject({
+	kind: zod.z.literal("reader-open"),
+	link: receiptLink.optional(),
+	doc: zod.z.string().regex(/^D[a-f0-9]{8}$/u).optional(),
+	documentId: id,
+	revision: digest,
+	title,
+	format: require_model.EditionSchema.shape.format,
+	page: zod.z.int().positive().optional(),
+	anchor: require_model.AnchorSchema.optional()
 });
 const READER_SCHEMAS = {
 	ReaderEmpty: zod.z.strictObject({}),
@@ -766,11 +851,14 @@ const READER_SCHEMAS = {
 		note: require_model.AnnotationSchema.nullable()
 	}),
 	ReaderNotes: zod.z.strictObject({ notes: zod.z.array(require_model.AnnotationSchema) }),
-	ReaderCitations: zod.z.strictObject({
+	ReaderCitations: zod.z.union([zod.z.strictObject({
 		topicId: require_ids.sessionIdSchema,
 		messageId: zod.z.string().min(1).max(200)
-	}),
-	ReaderLinks: zod.z.strictObject({ citations: zod.z.array(readerCitationSchema).max(24) }),
+	}), zod.z.strictObject({
+		topicId: require_ids.sessionIdSchema,
+		citationIds: zod.z.array(citationId).min(1).max(10)
+	})]),
+	ReaderLinks: zod.z.strictObject({ citations: zod.z.array(readerCitationSchema.extend({ linked: zod.z.literal(true).optional() })).max(24) }),
 	ReaderJob: zod.z.discriminatedUnion("type", [
 		zod.z.strictObject({ type: zod.z.literal("ready") }),
 		zod.z.strictObject({
@@ -789,7 +877,9 @@ const READER_SCHEMAS = {
 	ReaderCrop: handle.extend({
 		jobId: id,
 		png: base64.nullable()
-	})
+	}),
+	ReaderDocument: document,
+	ReaderCoverPut: document.extend({ base64: zod.z.string().min(1).max(4 * Math.ceil(262144 / 3)).base64() })
 };
 const READER_METHODS = {
 	library: {
@@ -888,6 +978,17 @@ const READER_METHODS = {
 		mode: "unary",
 		input: "ReaderHandle",
 		result: "ReaderAck"
+	},
+	readerCover: {
+		mode: "unary",
+		input: "ReaderDocument",
+		result: "ReaderBinary",
+		bytes: true
+	},
+	readerCoverPut: {
+		mode: "unary",
+		input: "ReaderCoverPut",
+		result: "ReaderAck"
 	}
 };
 function readerFormat(name) {
@@ -896,11 +997,16 @@ function readerFormat(name) {
 	if (/\.txt$/iu.test(name)) return "text";
 }
 
-//#endregion
 Object.defineProperty(exports, 'BYTE_WINDOW', {
   enumerable: true,
   get: function () {
     return BYTE_WINDOW;
+  }
+});
+Object.defineProperty(exports, 'READER_HANDLE_GONE', {
+  enumerable: true,
+  get: function () {
+    return READER_HANDLE_GONE;
   }
 });
 Object.defineProperty(exports, 'READER_METHODS', {
@@ -921,10 +1027,22 @@ Object.defineProperty(exports, 'documentEvidenceSchema', {
     return documentEvidenceSchema;
   }
 });
+Object.defineProperty(exports, 'documentPointerSchema', {
+  enumerable: true,
+  get: function () {
+    return documentPointerSchema;
+  }
+});
 Object.defineProperty(exports, 'readerFormat', {
   enumerable: true,
   get: function () {
     return readerFormat;
+  }
+});
+Object.defineProperty(exports, 'readerOpenMetaSchema', {
+  enumerable: true,
+  get: function () {
+    return readerOpenMetaSchema;
   }
 });
 return module.exports; } });
@@ -935,7 +1053,6 @@ const require_code = require('./client.shared-code.js');
 const require_reader = require('./client.workspace-reader-src-search.js');
 let zod = require("zod");
 
-//#region src/shared/teacher.ts
 const MARKER_LIMIT = 6;
 const id = zod.z.string().regex(/^[a-f0-9]{16}$/u);
 const marker = zod.z.strictObject({
@@ -977,8 +1094,6 @@ const TEACHER_METHODS = { teacher: {
 	result: "TeacherFrame"
 } };
 
-//#endregion
-//#region src/shared/protocol.ts
 const titleSchema = zod.z.string().max(500);
 const titleSourceSchema = zod.z.enum([
 	"excerpt",
@@ -997,7 +1112,8 @@ const topicFacts = {
 	lecture: zod.z.object({
 		scenes: zod.z.number().int().nonnegative(),
 		beats: zod.z.number().int().nonnegative()
-	}).optional()
+	}).optional(),
+	standalone: zod.z.literal(true).optional()
 };
 const topicSummarySchema = zod.z.object({
 	topicId: require_ids.sessionIdSchema,
@@ -1014,12 +1130,13 @@ const topicSummarySchema = zod.z.object({
 	code: require_code.codeOriginSchema.optional(),
 	document: zod.z.object({
 		documentId: zod.z.string().min(1).max(200),
-		title: titleSchema
+		title: titleSchema,
+		revision: zod.z.string().regex(/^[a-f0-9]{64}$/u).optional()
 	}).optional(),
 	...topicFacts
 });
 const topicsInputSchema = zod.z.object({
-	sourceId: require_ids.sessionIdSchema,
+	sourceId: require_ids.sessionIdSchema.optional(),
 	includeArchived: zod.z.boolean()
 });
 const topicsFrameSchema = zod.z.discriminatedUnion("type", [
@@ -1044,7 +1161,8 @@ const topicsFrameSchema = zod.z.discriminatedUnion("type", [
 const chatEvidenceSchema = zod.z.object({
 	kind: zod.z.literal("chat"),
 	text: zod.z.string().min(1).max(2e4),
-	messageId: zod.z.string().min(1).max(200).optional()
+	messageId: zod.z.string().min(1).max(200).optional(),
+	own: zod.z.literal(true).optional()
 });
 const evidenceInputSchema = zod.z.discriminatedUnion("kind", [
 	chatEvidenceSchema,
@@ -1059,6 +1177,8 @@ const prepareInputSchema = zod.z.object({
 		zod.z.object({ topicId: require_ids.sessionIdSchema })
 	]),
 	blankCandidate: require_ids.sessionIdSchema.optional(),
+	standalone: zod.z.literal(true).optional(),
+	document: require_reader.documentPointerSchema.optional(),
 	evidence: evidenceInputSchema.optional(),
 	title: titleSchema.optional()
 });
@@ -1116,8 +1236,6 @@ const deleteResultSchema = zod.z.discriminatedUnion("deleted", [zod.z.object({ d
 	state: zod.z.enum(["intact", "pending"])
 })]);
 
-//#endregion
-//#region src/shared/addresses.ts
 const HOME_TAB_KIND = "citeciter";
 const TOPIC_TAB_KIND = "citeciter-topic";
 const DOC_TAB_KIND = "citeciter-doc";
@@ -1140,7 +1258,6 @@ function parseTopicAddress(address) {
 }
 const TOPIC_ADDRESS_PATTERN = `${TOPIC_PREFIX}**`;
 
-//#endregion
 Object.defineProperty(exports, 'DOC_TAB_KIND', {
   enumerable: true,
   get: function () {
@@ -1276,7 +1393,6 @@ Object.defineProperty(exports, 'topicsInputSchema', {
 return module.exports; } });
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-follow-ups.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-//#region src/client/follow-ups.ts
 const FOLLOW_UPS = "citer-next";
 function withoutFollowUps(text) {
 	if (!/citer-next/iu.test(text)) return text;
@@ -1307,8 +1423,6 @@ function withoutFollowUps(text) {
 	return clean === text ? text : clean.trimEnd();
 }
 
-//#endregion
-//#region src/client/model.ts
 function modelLabel(model, groups) {
 	const group = groups?.find((entry) => entry.id === model.provider);
 	const name = group?.models.find((entry) => entry.id === model.model)?.name;
@@ -1401,7 +1515,6 @@ function askRoute(session, fresh) {
 	};
 }
 
-//#endregion
 Object.defineProperty(exports, 'FOLLOW_UPS', {
   enumerable: true,
   get: function () {
@@ -1465,7 +1578,6 @@ Object.defineProperty(exports, 'withoutFollowUps', {
 return module.exports; } });
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-drafts.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-//#region src/client/drafts.ts
 const KEY = "citeciter.draft.v1.";
 const LIMIT = 128;
 const PREVIEW = 80;
@@ -1517,7 +1629,6 @@ function createDraftIndex(storage) {
 	};
 }
 
-//#endregion
 Object.defineProperty(exports, 'createDraftIndex', {
   enumerable: true,
   get: function () {
@@ -1539,19 +1650,27 @@ Object.defineProperty(exports, 'reusableTopic', {
 return module.exports; } });
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-streams.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-//#region src/client/streams.ts
 function carrierLost(message) {
 	return Object.assign(new Error(message), { code: "gateway/carrier-lost" });
 }
 function failureText(error) {
 	return error instanceof Error ? error.message : String(error);
 }
+const unreachable = (error) => /^client api: \S+ (?:failed: |has no active Connection)/u.test(failureText(error));
+function failureReason(t, error) {
+	return unreachable(error) ? t("notice.unreachable") : failureText(error);
+}
 
-//#endregion
 Object.defineProperty(exports, 'carrierLost', {
   enumerable: true,
   get: function () {
     return carrierLost;
+  }
+});
+Object.defineProperty(exports, 'failureReason', {
+  enumerable: true,
+  get: function () {
+    return failureReason;
   }
 });
 Object.defineProperty(exports, 'failureText', {
@@ -1560,13 +1679,18 @@ Object.defineProperty(exports, 'failureText', {
     return failureText;
   }
 });
+Object.defineProperty(exports, 'unreachable', {
+  enumerable: true,
+  get: function () {
+    return unreachable;
+  }
+});
 return module.exports; } });
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-ui-buttons.module.css.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region \0citeciter-css:src/client/ui/buttons.module.css.mjs
 var buttons_module_css_default = {
 	"button": "_3dN5iW_button",
 	"citer-fade-in": "_3dN5iW_citer-fade-in",
@@ -1582,8 +1706,6 @@ var buttons_module_css_default = {
 	"tooltip": "_3dN5iW_tooltip"
 };
 
-//#endregion
-//#region src/client/ui/buttons.tsx
 function classes(...names) {
 	return names.filter((name) => typeof name === "string" && name !== "").join(" ");
 }
@@ -1694,7 +1816,6 @@ function IconButton({ label, icon, portal, look = "toolbar", tooltipSide = "bott
 	});
 }
 
-//#endregion
 Object.defineProperty(exports, 'Button', {
   enumerable: true,
   get: function () {
@@ -1728,7 +1849,6 @@ var module = { exports: {} }; var exports = module.exports;
 const require_ids = require('./client.shared-ids.js');
 let zod = require("zod");
 
-//#region src/shared/profile.ts
 const PROFILE_BYTES = 4096;
 const SUBJECT_BYTES = 8192;
 const profileName = zod.z.string().min(1).max(64).regex(/^[^<>:"/\\|?*\u0000-\u001f]+$/u).refine((name) => name === name.trim() && !/^\.|\.$|^(?:con|aux|nul|prn|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(name));
@@ -1747,8 +1867,6 @@ const path = zod.z.string().max(1024);
 const PROFILE_SCHEMAS = {
 	ProfileEmpty: zod.z.strictObject({}),
 	ProfileList: zod.z.strictObject({ files: zod.z.array(entry) }),
-	ProfileSource: zod.z.strictObject({ sourceId: require_ids.sessionIdSchema }),
-	ProfileMemory: zod.z.strictObject({ available: zod.z.boolean() }),
 	ProfileVaults: zod.z.strictObject({ vaults: zod.z.array(path) }),
 	ProfileVault: zod.z.strictObject({ folder: path }),
 	ProfileFile: file,
@@ -1775,11 +1893,6 @@ const PROFILE_METHODS = {
 		mode: "unary",
 		input: "ProfileEmpty",
 		result: "ProfileList"
-	},
-	profileMemory: {
-		mode: "unary",
-		input: "ProfileSource",
-		result: "ProfileMemory"
 	},
 	profileVaults: {
 		mode: "unary",
@@ -1822,7 +1935,6 @@ function readProfile(text) {
 	};
 }
 
-//#endregion
 Object.defineProperty(exports, 'FOCUS', {
   enumerable: true,
   get: function () {
@@ -1868,7 +1980,6 @@ let react = require("react");
 let _deepseek_ai_dsh_client_store = require("@deepseek-ai/dsh-client-store");
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region src/client/locale-loader.ts
 function lazyLocale(ctx, name, parent) {
 	let disposed = false;
 	let translate;
@@ -1887,12 +1998,10 @@ function lazyLocale(ctx, name, parent) {
 	};
 }
 
-//#endregion
-//#region src/client/profile/index.tsx
 function createProfile(ctx, config, draft) {
 	const register = lazyLocale(ctx, "citeciterProfile");
 	const Editor = (0, react.lazy)(async () => {
-		const editor = await require.async("./client.profile-editor.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-ui-controls.module.css.js"] });
+		const editor = await require.async("./client.profile-editor.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-ui-controls.module.css.js","./client.shared-profile-points.js"] });
 		const t = register(editor.dictionaries);
 		return { default: (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(editor.default, {
 			...props,
@@ -1907,7 +2016,6 @@ function createProfile(ctx, config, draft) {
 	let folder = () => "";
 	let connect = (_path) => Promise.resolve(false);
 	let setUpdates = (_enabled) => Promise.resolve(false);
-	let setMemory = (_enabled) => Promise.resolve(false);
 	ctx.inject(["configForms"], (scope) => {
 		const form = scope.configForms.get("citeciter");
 		folder = () => {
@@ -1916,7 +2024,6 @@ function createProfile(ctx, config, draft) {
 		};
 		connect = (path) => form.set("obsidianVault", path);
 		setUpdates = (enabled) => scope.configForms.get("citeciter").set("profileUpdates", enabled);
-		setMemory = (enabled) => scope.configForms.get("citeciter").set("profileMemory", enabled);
 	});
 	const read = async (name) => {
 		const result = await ctx.remote.citeciter.profileRead({ name });
@@ -1949,27 +2056,18 @@ function createProfile(ctx, config, draft) {
 			subscribe: (listener) => config.profileUpdates?.subscribe(listener) ?? (() => {})
 		},
 		setUpdates: (enabled) => setUpdates(enabled),
-		memory: {
-			getSnapshot: () => config.profileMemory?.get() === true,
-			subscribe: (listener) => config.profileMemory?.subscribe(listener) ?? (() => {})
-		},
-		setMemory: (enabled) => setMemory(enabled),
-		async memoryAvailable() {
-			const sourceId = ctx.sidebarRight.mounted.getSnapshot();
-			if (!sourceId) return false;
-			const result = await ctx.remote.citeciter.profileMemory({ sourceId });
-			if (!result.ok) throw new Error(result.error.message);
-			return result.value.available;
+		notify: (text) => {
+			ctx.contextMenus.notify(text, true);
 		},
 		async tidy(title, prompt) {
-			const sourceId = ctx.sidebarRight.mounted.getSnapshot();
+			const sourceId = ctx.sidebarRight.mounted?.getSnapshot();
 			if (!sourceId || !draft) return false;
 			const result = await ctx.remote.citeciter.prepare({
 				sourceId,
 				target: "new",
 				title
 			});
-			if (!result.ok || ctx.sidebarRight.mounted.getSnapshot() !== sourceId) return false;
+			if (!result.ok || ctx.sidebarRight.mounted?.getSnapshot() !== sourceId) return false;
 			return (await draft({
 				sourceId,
 				topicId: result.value.topicId,
@@ -2070,7 +2168,6 @@ function ProfileSettings(props) {
 	});
 }
 
-//#endregion
 Object.defineProperty(exports, 'FocusCard', {
   enumerable: true,
   get: function () {
@@ -2098,7 +2195,6 @@ Object.defineProperty(exports, 'lazyLocale', {
 return module.exports; } });
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-entries.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-//#region src/client/entries.ts
 const ENTRY_KEYS = [
 	"selection",
 	"reply",
@@ -2114,7 +2210,6 @@ function readEntries(value) {
 	return Object.fromEntries(ENTRY_KEYS.map((key) => [key, entryEnabled(value, key)]));
 }
 
-//#endregion
 Object.defineProperty(exports, 'ENTRY_KEYS', {
   enumerable: true,
   get: function () {
@@ -2134,11 +2229,23 @@ Object.defineProperty(exports, 'readEntries', {
   }
 });
 return module.exports; } });
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-topic-title.js", factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+function topicTitle(row, untitled) {
+	return row?.title.trim() || untitled;
+}
+
+Object.defineProperty(exports, 'topicTitle', {
+  enumerable: true,
+  get: function () {
+    return topicTitle;
+  }
+});
+return module.exports; } });
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-ui-icons.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region src/client/ui/icons.tsx
 function Glyph({ children }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
 		viewBox: "0 0 16 16",
@@ -2196,7 +2303,6 @@ function BoardIcon() {
 	}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M8 10.4v1.4M5.4 13.4 8 11.8l2.6 1.6" })] });
 }
 
-//#endregion
 Object.defineProperty(exports, 'BoardIcon', {
   enumerable: true,
   get: function () {
@@ -2246,1841 +2352,34 @@ Object.defineProperty(exports, 'SendBackIcon', {
   }
 });
 return module.exports; } });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shared-notes.js", deps: ["./client.shared-ids.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-new-id.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-const require_ids = require('./client.shared-ids.js');
-let zod = require("zod");
-
-//#region src/shared/notes.ts
-const PICTURE_BYTES = 2097152;
-const PICTURE_COUNT = 40;
-function reservedName(name) {
-	return /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/iu.test(name);
+function newId() {
+	const bytes = crypto.getRandomValues(/* @__PURE__ */ new Uint8Array(16));
+	bytes[6] = bytes[6] & 15 | 64;
+	bytes[8] = bytes[8] & 63 | 128;
+	return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("").replace(/^(.{8})(.{4})(.{4})(.{4})/u, "$1-$2-$3-$4-");
 }
-function validNotesFolder(value) {
-	return value.length <= 200 && value.split(/[\\/]/u).every((part) => !!part && part === part.trim() && !/^[.]|[.]$|[:*?"<>|\p{Cc}]|~\d+(?:\.|$)/u.test(part) && !reservedName(part));
-}
-const saveId = zod.z.uuid();
-const scene = zod.z.string().min(1).max(80);
-const refused = zod.z.strictObject({ refused: zod.z.enum([
-	"disabled",
-	"vault",
-	"folder",
-	"full",
-	"empty",
-	"expired",
-	"failed"
-]) });
-const begin = zod.z.strictObject({
-	topicId: require_ids.sessionIdSchema,
-	language: zod.z.enum(["zh", "en"]),
-	offset: zod.z.int().min(-840).max(840)
-});
-const started = zod.z.strictObject({
-	saveId,
-	scenes: zod.z.array(zod.z.strictObject({
-		key: scene,
-		title: zod.z.string().max(512)
-	})).max(40),
-	earlier: zod.z.iso.date().optional()
-});
-const picture = zod.z.strictObject({
-	saveId,
-	scene,
-	png: zod.z.string().min(1).max(4 * Math.ceil(PICTURE_BYTES / 3)).base64()
-});
-const finish = zod.z.strictObject({
-	saveId,
-	cancel: zod.z.boolean().optional()
-});
-const saved = zod.z.strictObject({
-	path: zod.z.string().min(1).max(2048),
-	omitted: zod.z.boolean()
-});
-const NOTES_SCHEMAS = {
-	NotesBegin: begin,
-	NotesStarted: zod.z.union([started, refused]),
-	NotesPicture: picture,
-	NotesReceived: zod.z.union([zod.z.strictObject({}), refused]),
-	NotesFinish: finish,
-	NotesSaved: zod.z.union([saved, refused])
-};
-const NOTES_METHODS = {
-	notesBegin: {
-		mode: "unary",
-		input: "NotesBegin",
-		result: "NotesStarted"
-	},
-	notesPicture: {
-		mode: "unary",
-		input: "NotesPicture",
-		result: "NotesReceived"
-	},
-	notesFinish: {
-		mode: "unary",
-		input: "NotesFinish",
-		result: "NotesSaved"
-	}
-};
 
-//#endregion
-Object.defineProperty(exports, 'NOTES_METHODS', {
+Object.defineProperty(exports, 'newId', {
   enumerable: true,
   get: function () {
-    return NOTES_METHODS;
-  }
-});
-Object.defineProperty(exports, 'NOTES_SCHEMAS', {
-  enumerable: true,
-  get: function () {
-    return NOTES_SCHEMAS;
-  }
-});
-Object.defineProperty(exports, 'PICTURE_BYTES', {
-  enumerable: true,
-  get: function () {
-    return PICTURE_BYTES;
-  }
-});
-Object.defineProperty(exports, 'validNotesFolder', {
-  enumerable: true,
-  get: function () {
-    return validNotesFolder;
+    return newId;
   }
 });
 return module.exports; } });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-follow-ups.js","./client.client-drafts.js","./client.client-streams.js","./client.client-locale-loader.js","./client.client-entries.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-profile.js","./client.shared-notes.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shared-board.js", deps: ["./client.shared-ids.js","./client.shared-code.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 const require_ids = require('./client.shared-ids.js');
 const require_code = require('./client.shared-code.js');
-const require_model = require('./client.workspace-reader-src-model.js');
-const require_reader = require('./client.workspace-reader-src-search.js');
-const require_addresses = require('./client.shared-teacher.js');
-const require_model$1 = require('./client.client-follow-ups.js');
-const require_drafts = require('./client.client-drafts.js');
-const require_streams = require('./client.client-streams.js');
-const require_profile = require('./client.client-locale-loader.js');
-const require_entries = require('./client.client-entries.js');
-const require_icons = require('./client.client-ui-icons.js');
-const require_buttons = require('./client.client-ui-buttons.module.css.js');
-const require_profile$1 = require('./client.shared-profile.js');
-const require_notes = require('./client.shared-notes.js');
-let react = require("react");
 let zod = require("zod");
-let _deepseek_ai_dsh_client_store = require("@deepseek-ai/dsh-client-store");
-let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region src/client/workspace.ts
-var Selection = class {
-	#listeners = /* @__PURE__ */ new Set();
-	#held;
-	getSnapshot = () => this.#held?.topicId;
-	signal(topicId) {
-		return this.#held?.topicId === topicId ? this.#held.owner.signal : void 0;
-	}
-	subscribe = (listener) => {
-		this.#listeners.add(listener);
-		return () => {
-			this.#listeners.delete(listener);
-		};
-	};
-	select(topicId, pin) {
-		if (this.#held?.topicId === topicId) return;
-		const owner = new AbortController();
-		pin(require_addresses.topicAddress(topicId), owner.signal);
-		this.#held?.owner.abort();
-		this.#held = {
-			topicId,
-			owner
-		};
-		for (const listener of this.#listeners) listener();
-	}
-	clear(only) {
-		if (this.#held === void 0 || only !== void 0 && this.#held.topicId !== only) return;
-		this.#held.owner.abort();
-		this.#held = void 0;
-		for (const listener of this.#listeners) listener();
-	}
-};
-function createWorkspaces(ctx) {
-	const selections = /* @__PURE__ */ new Map();
-	const { openTabs } = ctx.sidebarRight;
-	const isOpen = (sourceId) => openTabs.getSnapshot().some((tab) => tab.kind === "citeciter" && tab.sessionId === sourceId);
-	const get = (sourceId) => {
-		let selection = selections.get(sourceId);
-		if (selection === void 0) selections.set(sourceId, selection = new Selection());
-		return selection;
-	};
-	const select = (sourceId, topicId) => {
-		get(sourceId).select(topicId, (address, signal) => {
-			ctx.resources.pin(address, signal);
-		});
-	};
-	ctx.effect(() => {
-		const unsubscribe = openTabs.subscribe(() => {
-			for (const [sourceId, selection] of selections) if (!isOpen(sourceId)) selection.clear();
-		});
-		return () => {
-			unsubscribe();
-			for (const selection of selections.values()) selection.clear();
-			selections.clear();
-		};
-	}, "citeciter: workspace Topic pins");
-	return {
-		get,
-		select,
-		isOpen,
-		show(sourceId, topicId) {
-			const source = sourceId;
-			const existing = ctx.sidebarRight.tabsIn(source).find((tab) => tab.kind === require_addresses.HOME_TAB_KIND);
-			if (existing !== void 0 && ctx.sidebarRight.mounted.getSnapshot() === source) {
-				if (!ctx.sidebarRight.isExpanded()) ctx.sidebarRight.toggleExpanded();
-				ctx.sidebarRight.focus(existing.id);
-			} else ctx.sidebarRight.openTabIn(source, require_addresses.HOME_TAB_KIND);
-			if (!ctx.sidebarRight.tabsIn(source).some((tab) => tab.kind === "citeciter")) return;
-			if (topicId === void 0) get(source).clear();
-			else select(source, topicId);
-		}
-	};
-}
-
-//#endregion
-//#region src/client/controller.ts
-function resourceLive(ctx, address, signal) {
-	if (signal.aborted) return Promise.resolve(false);
-	const source = ctx.resources.source(address);
-	return new Promise((resolve) => {
-		let unsubscribe;
-		let settled = false;
-		const check = () => {
-			const { status } = source.getSnapshot();
-			if (settled || !signal.aborted && status === "loading") return;
-			settled = true;
-			signal.removeEventListener("abort", check);
-			unsubscribe?.();
-			resolve(!signal.aborted && status === "live");
-		};
-		signal.addEventListener("abort", check, { once: true });
-		unsubscribe = source.subscribe(check);
-		if (settled) unsubscribe();
-		else check();
-	});
-}
-function releaseWhenShared(ctx, reference) {
-	const info = ctx.sessions.retainInfo(reference.sessionId);
-	const check = () => {
-		if (info.getSnapshot().referenceCount < 2) return false;
-		unsubscribe();
-		reference.release();
-		return true;
-	};
-	const unsubscribe = info.subscribe(() => {
-		check();
-	});
-	check();
-}
-function createController(ctx, t, config, catalog, drafts = require_drafts.createDraftIndex()) {
-	const notify = (text, success = false) => {
-		ctx.contextMenus.notify(text, success);
-	};
-	const failed = (error) => {
-		notify(t("notice.actionFailed", { message: require_streams.failureText(error) }));
-	};
-	const workspace = createWorkspaces(ctx);
-	const handoffs = /* @__PURE__ */ new Map();
-	const enqueue = (sourceId, action) => {
-		const pending = (handoffs.get(sourceId) ?? Promise.resolve()).then(action).catch(failed);
-		handoffs.set(sourceId, pending);
-		return pending.finally(() => {
-			if (handoffs.get(sourceId) === pending) handoffs.delete(sourceId);
-		});
-	};
-	const rowOf = (sourceId, topicId) => catalog.get(sourceId).getSnapshot().topics.topics.find((row) => row.topicId === topicId);
-	const observeDraft = (sourceId, topicId, marker, edited) => {
-		const row = rowOf(sourceId, topicId);
-		if (row === void 0) return;
-		drafts.note(topicId, row.turns === 0 && !row.archived && !row.running ? marker : void 0);
-		if (edited) activate(sourceId, topicId);
-	};
-	const bindTopic = async (sourceId, topicId) => {
-		workspace.show(sourceId, topicId);
-		const signal = workspace.get(sourceId).signal(topicId);
-		if (signal === void 0 || !await resourceLive(ctx, require_addresses.topicAddress(topicId), signal) || signal.aborted) return void 0;
-		return ctx.sessions.binding(topicId);
-	};
-	const appendPrompt = (binding, prompt) => {
-		try {
-			return ctx.conversation.input.requestDraftInitialization(binding, {
-				prompt,
-				whenDraftExists: "append"
-			}) === "applied";
-		} catch (_staleGeneration) {
-			return false;
-		}
-	};
-	const draft = async (request) => {
-		const quote = request.quote;
-		const quoted = quote.trim() !== "";
-		const prompt = request.prompt?.trim() ?? "";
-		if (!quoted && prompt === "") return {
-			ok: false,
-			reason: "refused"
-		};
-		const binding = await bindTopic(request.sourceId, request.topicId);
-		if (binding === void 0) return {
-			ok: false,
-			reason: "unavailable"
-		};
-		const input = ctx.conversation.input.for(binding.ctx);
-		if (quoted && !input.insertQuote(quote, request.summary)) return {
-			ok: false,
-			reason: "refused"
-		};
-		if (request.references !== void 0 && request.references.length > 0) input.addReferences(request.references.map(({ appearance, ...rest }) => appearance === void 0 ? rest : {
-			...rest,
-			appearance
-		}));
-		if (prompt !== "" && !appendPrompt(binding, prompt) && !quoted) return {
-			ok: false,
-			reason: "refused"
-		};
-		input.focus();
-		return { ok: true };
-	};
-	const prepare = async (input) => {
-		try {
-			const reuse = input.target === "new" && input.evidence === void 0 ? require_drafts.reusableTopic(catalog.get(input.sourceId).getSnapshot().topics.topics, drafts.state.getSnapshot()) : void 0;
-			let blankCandidate;
-			if (reuse !== void 0) {
-				const binding = await bindTopic(input.sourceId, reuse);
-				if (binding === void 0) return void 0;
-				const marker = require_drafts.draftMarker(ctx.conversation.input.for(binding.ctx).state.getSnapshot());
-				const row = rowOf(input.sourceId, reuse);
-				if (marker !== null) observeDraft(input.sourceId, reuse, marker);
-				else if (row && require_drafts.reusableTopic([row], drafts.state.getSnapshot()) === reuse) blankCandidate = reuse;
-			}
-			const result = await ctx.remote.citeciter.prepare(blankCandidate ? {
-				...input,
-				blankCandidate
-			} : input);
-			if (result.ok) return result.value;
-			notify(t("notice.prepareFailed", { message: result.error.message }));
-		} catch (error) {
-			notify(t("notice.prepareFailed", { message: require_streams.failureText(error) }));
-		}
-	};
-	const activate = (sourceId, topicId) => {
-		if (catalog.get(sourceId).getSnapshot().topics.activeTopicId !== topicId && !rowOf(sourceId, topicId)?.archived) prepare({
-			sourceId,
-			target: { topicId }
-		});
-	};
-	const defaults = () => [
-		{
-			id: "explain",
-			label: t("preset.explain"),
-			prompt: t("preset.explainPrompt"),
-			delivery: "draft"
-		},
-		{
-			id: "example",
-			label: t("preset.example"),
-			prompt: t("preset.examplePrompt"),
-			delivery: "draft"
-		},
-		{
-			id: "check",
-			label: t("preset.check"),
-			prompt: t("preset.checkPrompt"),
-			delivery: "draft"
-		}
-	];
-	return {
-		notify,
-		workspace,
-		drafts,
-		observeDraft,
-		openTopic(sourceId, topicId) {
-			activate(sourceId, topicId);
-			workspace.show(sourceId, topicId);
-		},
-		openHome(sourceId) {
-			workspace.show(sourceId);
-		},
-		openSeparate(sourceId, topicId) {
-			activate(sourceId, topicId);
-			ctx.sidebarRight.openResourceIn(sourceId, require_addresses.topicAddress(topicId), {
-				kind: require_addresses.TOPIC_TAB_KIND,
-				preferNewPane: true
-			});
-			workspace.get(sourceId).clear(topicId);
-		},
-		starter(topicId, prompt) {
-			const binding = ctx.sessions.binding(topicId);
-			if (binding === void 0) return notify(t("notice.unavailable"));
-			if (!appendPrompt(binding, prompt)) return notify(t("notice.refused"));
-			ctx.conversation.input.for(binding.ctx).focus();
-		},
-		draft,
-		async ask(request) {
-			const text = require_model$1.withoutFollowUps(request.text);
-			if (!text.trim()) return notify(t("notice.noReply"));
-			const route = require_model$1.askRoute(request.origin, request.fresh === true || !request.origin.topic && config.askTarget?.get() === "new");
-			if (route === void 0) {
-				notify(t("notice.noSource"));
-				return;
-			}
-			return enqueue(route.sourceId, async () => {
-				const prepared = await prepare({
-					sourceId: route.sourceId,
-					target: route.target,
-					evidence: {
-						kind: "chat",
-						text,
-						...request.messageId === void 0 ? {} : { messageId: request.messageId }
-					}
-				});
-				if (prepared === void 0) return;
-				const { topicId } = prepared;
-				const preset = request.preset;
-				if (preset?.delivery === "send") {
-					workspace.show(route.sourceId, topicId);
-					try {
-						const result = await ctx.remote.citeciter.deliver({
-							topicId,
-							preset: preset.id,
-							text
-						});
-						if (!result.ok) failed(result.error);
-						else if (!result.value.accepted) notify(t("notice.deliverRefused"));
-					} catch (error) {
-						failed(error);
-					}
-					return;
-				}
-				const outcome = await draft({
-					sourceId: route.sourceId,
-					topicId,
-					quote: prepared.draft?.quote ?? text,
-					prompt: preset?.prompt
-				});
-				if (!outcome.ok) notify(t(outcome.reason === "refused" ? "notice.refused" : "notice.unavailable"));
-			});
-		},
-		async openActive(sourceId, fresh) {
-			return enqueue(sourceId, async () => {
-				const prepared = await prepare({
-					sourceId,
-					target: fresh || config.askTarget?.get() === "new" ? "new" : "active"
-				});
-				if (prepared === void 0) return;
-				const binding = await bindTopic(sourceId, prepared.topicId);
-				if (binding === void 0) notify(t("notice.unavailable"));
-				else ctx.conversation.input.for(binding.ctx).focus();
-			});
-		},
-		async sendBack(topicId, text) {
-			const clean = require_model$1.withoutFollowUps(text);
-			if (!clean.trim()) return notify(t("notice.noReply"));
-			const session = ctx.sessions.list.getSnapshot().byId[topicId];
-			const sourceId = session?.parentId;
-			if (sourceId === void 0) {
-				notify(t("notice.noSource"));
-				return;
-			}
-			let binding = ctx.sessions.binding(sourceId);
-			let held;
-			if (binding === void 0) {
-				held = ctx.sessions.retain(sourceId, {
-					source: "citeciterSource",
-					connection: false
-				});
-				binding = held.binding;
-			}
-			const input = ctx.conversation.input.for(binding.ctx);
-			const title = rowOf(sourceId, topicId)?.title.trim() || session?.title?.trim() || t("topic.untitled");
-			const ok = input.insertQuote(require_model$1.attributedQuote(title, clean, /* @__PURE__ */ new Date()));
-			if (held !== void 0) {
-				if (ok) releaseWhenShared(ctx, held);
-				else held.release();
-			}
-			if (!ok) {
-				notify(t("notice.sendBackFailed"));
-				return;
-			}
-			if (held === void 0) input.focus();
-			notify(t("notice.sentBack"), true);
-		},
-		async rename(topicId, title) {
-			try {
-				const result = await ctx.remote.citeciter.rename({
-					topicId,
-					title
-				});
-				if (result.ok) return true;
-				failed(result.error);
-			} catch (error) {
-				failed(error);
-			}
-			return false;
-		},
-		async setArchived(topic, archived) {
-			try {
-				const result = await ctx.remote.citeciter.archive({
-					topicId: topic.topicId,
-					archived
-				});
-				if (!result.ok) {
-					failed(result.error);
-					return;
-				}
-				if (archived) drafts.note(topic.topicId, void 0);
-				ctx.contextMenus.notify(t(archived ? "notice.archived" : "notice.restored"), true, archived ? {
-					label: t("notice.undo"),
-					failureLabel: t("notice.actionFailed", { message: "" }),
-					run: async () => {
-						const undo = await ctx.remote.citeciter.archive({
-							topicId: topic.topicId,
-							archived: false
-						});
-						if (!undo.ok) throw undo.error;
-					}
-				} : void 0);
-			} catch (error) {
-				failed(error);
-			}
-		},
-		async remove(topic) {
-			const selection = workspace.get(topic.sourceId);
-			const selected = selection.getSnapshot() === topic.topicId;
-			selection.clear(topic.topicId);
-			let pending = false;
-			try {
-				const result = await ctx.remote.citeciter.delete({
-					topicId: topic.topicId,
-					confirm: topic.topicId
-				});
-				if (!result.ok) {
-					failed(result.error);
-					return false;
-				}
-				if (!result.value.deleted) {
-					if (result.value.state === "intact") {
-						if (selected && selection.getSnapshot() === void 0 && workspace.isOpen(topic.sourceId)) workspace.select(topic.sourceId, topic.topicId);
-						notify(t("notice.deleteIntact"));
-						return false;
-					}
-					pending = true;
-				}
-			} catch (error) {
-				failed(error);
-				return false;
-			}
-			const address = require_addresses.topicAddress(topic.topicId);
-			drafts.note(topic.topicId, void 0);
-			for (const tab of ctx.sidebarRight.tabsIn(topic.sourceId)) if (tab.contentId === address) ctx.sidebarRight.closeIn(topic.sourceId, tab.id);
-			notify(t(pending ? "notice.deletePending" : "notice.deleted"), !pending);
-			return true;
-		},
-		presets() {
-			return require_model$1.readPresets(config.presets?.get()) ?? defaults();
-		}
-	};
-}
-
-//#endregion
-//#region src/client/settings/edit-queue.ts
-function editQueue(read, write) {
-	let pending = Promise.resolve();
-	return (change) => {
-		const result = pending.then(() => write(change(read())));
-		pending = result.then(() => void 0, () => void 0);
-		return result;
-	};
-}
-
-//#endregion
-//#region src/client/tabs.tsx
-const workspaceStore = (0, _deepseek_ai_dsh_client_store.defineStore)({
-	persist: "citeciter.workspace",
-	init: () => ({
-		tab: "",
-		topic: null
-	}),
-	actions: { remember(state, tab, topic) {
-		state.tab = tab;
-		state.topic = topic;
-	} }
-});
-let preparing;
-let ready;
-const load = () => preparing ??= require.async("./client.home-tab.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-drafts.js","./client.client-ui-buttons.module.css.js","./client.shared-profile.js","./client.client-locale-loader.js","./client.client-ui-icons.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"] }).then((module) => ready = module);
-function preloadWorkspace() {
-	if (preparing === void 0) load().catch(() => {
-		preparing = void 0;
-	});
-}
-const Page = (0, react.lazy)(() => load().then((module) => ({ default: module.HomeTab })));
-const Separate = (0, react.lazy)(() => load().then((module) => ({ default: module.TopicTab })));
-const TopicDialogBody = (0, react.lazy)(() => load().then((module) => ({ default: module.TopicDialogBody })));
-const loading = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-	"aria-busy": "true",
-	style: { height: 40 }
-});
-function HomeTab(props) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
-		fallback: loading,
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Page, { ...props })
-	});
-}
-function TopicTab(props) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
-		fallback: loading,
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Separate, { ...props })
-	});
-}
-function TopicConversation(props) {
-	return ready === void 0 ? loading : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ready.TopicConversation, { ...props });
-}
-function FollowUps(props) {
-	return ready === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: props.children }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ready.FollowUps, { ...props });
-}
-function HomeTitle() {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-		style: {
-			display: "inline-flex",
-			gap: 6,
-			alignItems: "center"
-		},
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.CiterIcon, {}), "Citer"]
-	});
-}
-function TopicTitle({ useTabInfo, useTopics, useSessions, t }) {
-	const topicId = require_addresses.parseTopicAddress(useTabInfo().tab.contentId);
-	const catalog = useTopics((snapshot) => snapshot.topics.topics.find((topic) => topic.topicId === topicId)?.title);
-	const session = useSessions((state) => topicId === void 0 ? void 0 : state.byId[topicId]?.title);
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: catalog?.trim() || session?.trim() || t("topic.untitled") });
-}
-
-//#endregion
-//#region \0citeciter-css:src/client/entry/actions.module.css.mjs
-var actions_module_css_default = {
-	"jumpLabel": "GIZmgG_jumpLabel",
-	"pillAction": "GIZmgG_pillAction",
-	"pillChevron": "GIZmgG_pillChevron",
-	"replyAnchor": "GIZmgG_replyAnchor",
-	"userAnchor": "GIZmgG_userAnchor"
-};
-
-//#endregion
-//#region src/client/entry/actions.tsx
-const MAX_QUOTE = 2e4;
-function useSessionFacts(props) {
-	const { sessionId, useSession, useSessions } = props;
-	const subagent = useSession((session) => session.subagent !== null);
-	const topic = useSessions((state) => require_model$1.isTopicSession(state.byId[sessionId]));
-	const side = useSessions((state) => state.byId[sessionId]?.origin === "side");
-	const parentId = useSessions((state) => state.byId[sessionId]?.parentId);
-	return {
-		visible: !subagent && (topic || !side),
-		origin: {
-			sessionId,
-			topic,
-			parentId
-		}
-	};
-}
-function AskAction(props) {
-	const { readText, clearSelection, dismiss, ask, openAskMenu, t } = props;
-	const facts = useSessionFacts(props);
-	const opener = (0, react.useId)();
-	const enabled = props.useEntries((value) => require_entries.entryEnabled(value, "selection"));
-	if (!facts.visible || !enabled) return null;
-	const read = () => {
-		const text = readText();
-		if (text === null || text.trim() === "") {
-			dismiss();
-			return;
-		}
-		return text.slice(0, MAX_QUOTE);
-	};
-	const keep = (event) => {
-		event.preventDefault();
-	};
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-		type: "button",
-		className: actions_module_css_default.pillAction,
-		onPointerEnter: preloadWorkspace,
-		onFocus: preloadWorkspace,
-		onPointerDown: keep,
-		onClick: () => {
-			const text = read();
-			if (text === void 0) return;
-			ask({
-				origin: facts.origin,
-				text
-			});
-			clearSelection();
-			dismiss();
-		},
-		children: t("ask.button")
-	}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-		type: "button",
-		className: `${actions_module_css_default.pillAction} ${actions_module_css_default.pillChevron}`,
-		"aria-label": t("ask.more"),
-		"aria-haspopup": "menu",
-		onPointerDown: keep,
-		onClick: (event) => {
-			const text = read();
-			if (text === void 0) return;
-			const rect = event.currentTarget.getBoundingClientRect();
-			openAskMenu({
-				origin: facts.origin,
-				text,
-				done: () => {
-					clearSelection();
-					dismiss();
-				}
-			}, {
-				x: rect.left,
-				y: rect.bottom + 4
-			}, opener);
-		},
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.ChevronDownIcon, {})
-	})] });
-}
-function SendBackSelection(props) {
-	const { readText, clearSelection, dismiss, sendBack, sessionId, useSessions, t } = props;
-	if (!useSessions((state) => require_model$1.isTopicSession(state.byId[sessionId]))) return null;
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-		type: "button",
-		className: actions_module_css_default.pillAction,
-		onPointerDown: (event) => {
-			event.preventDefault();
-		},
-		onClick: () => {
-			const text = readText();
-			if (text === null || text.trim() === "") {
-				dismiss();
-				return;
-			}
-			sendBack(sessionId, text.slice(0, MAX_QUOTE));
-			clearSelection();
-			dismiss();
-		},
-		children: t("sendBack.button")
-	});
-}
-function SourceAnchor({ sessionId, messageId, registerAnchor, children, t }) {
-	const label = (0, react.useRef)(null);
-	const user = children === void 0;
-	const mount = (0, react.useMemo)(() => {
-		let remove;
-		let fade;
-		return (node) => {
-			remove?.();
-			fade?.cancel();
-			if (node === null) return;
-			remove = registerAnchor(sessionId, messageId, (reason) => {
-				node.scrollIntoView({
-					block: "center",
-					inline: "nearest",
-					behavior: "instant"
-				});
-				node.focus({ preventScroll: true });
-				const status = label.current;
-				if (status === null) return;
-				fade?.cancel();
-				status.textContent = t(reason ? "source.reason" : user ? "source.question" : "source.answer");
-				const reduced = node.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches === true;
-				fade = status.animate([
-					{ opacity: 1 },
-					{
-						opacity: 1,
-						offset: .94
-					},
-					{ opacity: reduced ? 1 : 0 }
-				], { duration: 3e3 });
-				fade.onfinish = () => {
-					status.textContent = "";
-				};
-			});
-		};
-	}, [
-		sessionId,
-		messageId,
-		registerAnchor,
-		user,
-		t
-	]);
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-		ref: mount,
-		tabIndex: -1,
-		className: user ? actions_module_css_default.userAnchor : actions_module_css_default.replyAnchor,
-		children: [children, /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-			ref: label,
-			role: "status",
-			"aria-atomic": "true",
-			className: actions_module_css_default.jumpLabel
-		})]
-	});
-}
-function ReplyAction(props) {
-	const { messageId, useChat, useDocumentPortal, ask, sendBack, explainPreset, notify, t } = props;
-	const facts = useSessionFacts(props);
-	const nodes = useChat((snapshot) => snapshot.nodes);
-	const portal = useDocumentPortal();
-	const enabled = props.useEntries((value) => require_entries.entryEnabled(value, "reply"));
-	if (!facts.visible) return null;
-	const text = () => {
-		const found = require_model$1.replyText(nodes.values(), messageId);
-		if (found === void 0) notify(t("notice.noReply"));
-		return found?.slice(0, MAX_QUOTE);
-	};
-	if (facts.origin.topic) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
-		look: "message",
-		label: t("sendBack.action"),
-		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.SendBackIcon, {}),
-		portal,
-		tooltipSide: "top",
-		onClick: () => {
-			const found = text();
-			if (found !== void 0) sendBack(facts.origin.sessionId, found);
-		}
-	});
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SourceAnchor, {
-		sessionId: props.sessionId,
-		messageId,
-		registerAnchor: props.registerAnchor,
-		t,
-		children: enabled && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
-			look: "message",
-			label: t("explain.action"),
-			icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.ExplainIcon, {}),
-			portal,
-			tooltipSide: "top",
-			onPointerEnter: preloadWorkspace,
-			onFocus: preloadWorkspace,
-			onClick: () => {
-				const found = text();
-				if (found !== void 0) ask({
-					origin: facts.origin,
-					text: found,
-					messageId,
-					preset: explainPreset()
-				});
-			}
-		})
-	});
-}
-function HeaderButton({ sessionId, useSession, useSessions, useEntries, useDocumentPortal, openHome, t }) {
-	const subagent = useSession((session) => session.subagent !== null);
-	const topic = useSessions((state) => require_model$1.isTopicSession(state.byId[sessionId]));
-	const portal = useDocumentPortal();
-	const enabled = useEntries((value) => require_entries.entryEnabled(value, "header"));
-	if (subagent || topic || !enabled) return null;
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
-		label: t("header.open"),
-		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.CiterIcon, {}),
-		portal,
-		onPointerEnter: preloadWorkspace,
-		onFocus: preloadWorkspace,
-		onClick: () => {
-			openHome(sessionId);
-		}
-	});
-}
-function ReadAction({ absolutePath, sessionId, useDocumentPortal, useEntries, canRead, openWorkspace, t }) {
-	const portal = useDocumentPortal();
-	if (!useEntries((value) => require_entries.entryEnabled(value, "file")) || !canRead(absolutePath)) return null;
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
-		label: t("reader.open"),
-		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.BookIcon, {}),
-		portal,
-		onClick: () => {
-			openWorkspace(sessionId, absolutePath);
-		}
-	});
-}
-
-//#endregion
-//#region src/client/entry/source-links.ts
-function sourceLinks(ctx, t) {
-	const anchors = /* @__PURE__ */ new Map();
-	const key = (sessionId, id) => `${sessionId}\n${id}`;
-	return {
-		register(sessionId, id, reveal) {
-			const address = key(sessionId, id);
-			anchors.set(address, reveal);
-			return () => {
-				if (anchors.get(address) === reveal) anchors.delete(address);
-			};
-		},
-		async jump(sourceId, quote, reason = false) {
-			const binding = ctx.sessions.binding(sourceId);
-			const unavailable = () => {
-				ctx.contextMenus.notify(t("notice.missingMessage"), false);
-			};
-			if (ctx.sidebarRight.mounted.getSnapshot() !== sourceId || binding === void 0) return unavailable();
-			const find = () => {
-				const id = quote.messageId ?? (quote.seq === void 0 ? void 0 : require_model$1.messageAt(ctx.uiConversation.binding(binding).target("chat").getSnapshot()?.nodes.values() ?? [], quote.seq));
-				return id === void 0 ? void 0 : anchors.get(key(sourceId, id));
-			};
-			if (find() === void 0 && quote.seq !== void 0) try {
-				await binding.session.loadThrough(quote.seq);
-			} catch (_historyFailed) {
-				return unavailable();
-			}
-			if (ctx.sidebarRight.mounted.getSnapshot() !== sourceId) return unavailable();
-			if (ctx.sidebarRight.isFullscreen()) ctx.sidebarRight.toggleExpanded();
-			requestAnimationFrame(() => {
-				const reveal = find();
-				if (reveal === void 0 || ctx.sidebarRight.mounted.getSnapshot() !== sourceId) unavailable();
-				else reveal(reason);
-			});
-		}
-	};
-}
-
-//#endregion
-//#region src/client/i18n.ts
-const LOCALE_NAMESPACE = "citeciter";
-const en$1 = {
-	"home.title": "Citer",
-	"home.guide": "Topics of this conversation",
-	"home.loading": "Loading Topics…",
-	"home.empty": "Select text in the conversation and choose “Ask Citer”, or start a Topic to ask in your own words.",
-	"home.emptyTitle": "No Topics yet",
-	"home.search": "Search titles and quotes",
-	"home.clear": "Clear search",
-	"home.noMatches": "No matching Topics.",
-	"home.emptyArchived": "No archived Topics.",
-	"home.failed": "Topics could not be loaded: {message}",
-	"home.active": "Topics",
-	"home.totalTokens": "All Topics · {count} tokens",
-	"home.knownTokens": "Known usage · {count} tokens (some Topics have no count yet)",
-	"topic.context": "Context statistics",
-	"topic.chat": "Back to chat",
-	"home.archivedTab": "Archived",
-	"home.new": "New Topic",
-	"home.library": "Library",
-	"home.more": "More actions for {title}",
-	"home.running": "Running",
-	"home.attention": "Needs attention",
-	"home.chooseModel": "Choose a model",
-	"home.renameLabel": "Topic title",
-	"time.now": "just now",
-	"time.minutes": "{count} min ago",
-	"time.hours": "{count} h ago",
-	"time.days": "{count} d ago",
-	"topic.untitled": "New Topic",
-	"topic.back": "Back to Topics",
-	"topic.switch": "Switch Topic",
-	"topic.turns": "{count} turns",
-	"topic.oneTurn": "1 turn",
-	"topic.started": "Started {time}",
-	"topic.duration": "Duration {time}",
-	"topic.source": "From “{title}”",
-	"topic.main": "Main conversation",
-	"source.answer": "You quoted this answer",
-	"source.question": "You quoted this message",
-	"source.reason": "Reason for this change",
-	"changes.explain": "Explain these changes",
-	"changes.recipient": "Start a new Topic and send the code to {model}.",
-	"changes.unknown": "Start a new Topic and send the code to its model.",
-	"changes.tooMany": "Over 1,500 changed lines. Select fewer files.",
-	"changes.excluded": "No code to explain: {reason}. Select other files.",
-	"changes.open": "Already explained · Open",
-	"changes.pick": "Select files",
-	"changes.start": "Start lecture",
-	"changes.again": "Explain again",
-	"changes.starting": "Starting…",
-	"changes.loading": "Loading files…",
-	"changes.title": "Changes in turn {turn}",
-	"changes.selected": "Files selected: {selected} of {total}",
-	"changes.send": "Send the selected changes and excerpts from this turn to {model} in a new Topic. This uses tokens. The model can also read other code in this workspace to find what is affected.",
-	"changes.names": "Files you leave out are not explained. The list gives only their names and line counts.",
-	"changes.limitHint": "Up to 40 files and 1,500 changed lines. Large changes may be cut short.",
-	"changes.binary": "Binary",
-	"changes.oversized": "Too large",
-	"changes.protected": "Protected",
-	"changes.generated": "Generated",
-	"changes.unselected": "Not selected",
-	"changes.limit": "Over the limit",
-	"changes.unavailable": "Unavailable",
-	"changes.gone": "DSH no longer has this comparison, and the conversation log contains no recoverable file edits.",
-	"changes.changed": "The file list changed. Choose again.",
-	"changes.rebuilt": "Rebuilt from the conversation log. Changes made by shell commands are not included.",
-	"changes.nothing": "No code to explain. Files may be protected, binary, unselected or over the limit of 1,500 changed lines per lecture.",
-	"changes.model-unavailable": "The Topic model is unavailable.",
-	"changes.failed": "Could not start the lecture.",
-	"changes.manual": "Open Topic to send manually",
-	"changes.draft": "Explain the changes in this Topic using the saved code.",
-	"changes.uncertain": "No confirmation received. Retry to check the same request.",
-	"home.draft": "Draft",
-	"home.deletionPending": "Deletion incomplete",
-	"home.retry": "Retry",
-	"topic.usage": "{count} tokens",
-	"topic.purpose": "What would you like to explore?",
-	"topic.starter.explain": "Explain the latest answer",
-	"topic.starter.board": "Teach it on the blackboard",
-	"topic.starter.check": "Find potential problems",
-	"topic.starter.quiz": "Quiz me",
-	"topic.prompt.explain": "Explain the latest answer in the main conversation. Walk me through the reasoning.",
-	"topic.prompt.board": "Use the blackboard to walk me through the latest answer in the main conversation.",
-	"topic.prompt.check": "Check the latest answer in the main conversation for potential problems, with evidence.",
-	"topic.prompt.quiz": "Quiz me on the latest answer in the main conversation, one question at a time.",
-	"topic.loading": "Opening Topic…",
-	"topic.failed": "This Topic could not be opened: {message}",
-	"menu.open": "Open",
-	"menu.separate": "Open in new tab",
-	"menu.rename": "Rename",
-	"menu.archive": "Archive",
-	"menu.restore": "Restore",
-	"menu.delete": "Delete…",
-	"menu.board": "Open board",
-	"menu.boardLabel": "Board",
-	"notes.save": "Save to Obsidian",
-	"ask.button": "Ask Citer",
-	"ask.more": "More ways to ask Citer",
-	"ask.newTopic": "Ask in new Topic",
-	"explain.action": "Explain in Citer",
-	"sendBack.action": "Send to main conversation",
-	"sendBack.button": "Send to main",
-	"header.open": "Citer",
-	"reader.open": "Read with Citer",
-	"reader.title": "Reader",
-	"panel.title": "Citer Topics",
-	"shortcut.open": "Open Citer",
-	"shortcut.ask": "Ask Citer in the active Topic",
-	"notice.prepareFailed": "Citer could not prepare the Topic: {message}",
-	"notice.unavailable": "The Topic could not be opened.",
-	"notice.refused": "The Topic is sending a message; try again when it finishes.",
-	"notice.noReply": "This reply is not loaded; scroll to it and try again.",
-	"notice.sentBack": "Added to the main conversation’s input.",
-	"notice.sendBackFailed": "The main conversation’s input is busy.",
-	"notice.noSource": "The main conversation of this Topic is not open.",
-	"notice.missingMessage": "The quoted message is unavailable. Open Chat in the main conversation and try again.",
-	"notice.archived": "Topic archived.",
-	"notice.restored": "Topic restored.",
-	"notice.undo": "Undo",
-	"notice.deleted": "Topic deleted.",
-	"notice.deletePending": "Deletion is incomplete. Retry from the Topic list.",
-	"notice.deleteIntact": "Deletion could not start. The Topic and its files are unchanged.",
-	"notice.actionFailed": "Citer could not finish: {message}",
-	"notice.deliverRefused": "Citer did not send: the Topic is busy or its model is unavailable.",
-	"dialog.cancel": "Cancel",
-	"dialog.close": "Close",
-	"dialog.renameTitle": "Rename Topic",
-	"dialog.renameConfirm": "Rename",
-	"dialog.deleteTitle": "Delete this Topic?",
-	"dialog.deleteBody": "Citer removes this Topic’s conversation and files from its own folder. The main conversation and other Topics stay unchanged. This cannot be undone.",
-	"dialog.deleteId": "Topic ID: {id}",
-	"dialog.deleteConfirm": "Delete",
-	"settings.title": "Citer",
-	"settings.changeStyle": "Change this anytime in Settings → Citer → Teaching.",
-	"settings.questions": "How often to ask me questions",
-	"settings.focus": "Use teaching style",
-	"settings.often": "Often",
-	"settings.few": "Rarely",
-	"settings.none": "Never",
-	"settings.answersOne": "1 answer",
-	"settings.answersCount": "{count} answers",
-	"settings.profileUpdates": "Allow Citer to update my learning notes",
-	"settings.profileUpdatesHint": "Turning this off keeps your existing notes. You can still edit them yourself.",
-	"starter.project": "What does this project do?",
-	"starter.concept": "Teach a concept on the blackboard",
-	"starter.library": "Open a PDF or notes",
-	"starter.projectDraft": "What does this project do? Explain its main parts and where to start reading.",
-	"starter.conceptDraft": "Use the blackboard to explain this concept: ",
-	"settings.followUps": "Suggested follow-ups",
-	"settings.workspaceChanges": "Codebase changes",
-	"settings.files": "Files",
-	"settings.diffs": "Diffs",
-	"settings.off": "Off",
-	"settings.saveFailed": "Could not save: {message}",
-	"preset.explain": "Explain",
-	"preset.explainPrompt": "Explain this passage.",
-	"preset.example": "Give an example",
-	"preset.examplePrompt": "Give a concrete example of this.",
-	"preset.check": "Check it",
-	"preset.checkPrompt": "Is this correct? Check it against the conversation.",
-	"profile.title": "My profile",
-	"profile.loadError": "Could not open your profile.",
-	"profile.retry": "Retry"
-};
-const zh$1 = {
-	"home.title": "Citer",
-	"home.guide": "当前对话的 Topic",
-	"home.loading": "正在加载 Topic…",
-	"home.empty": "在主对话中选中文字，点“问 Citer”，也可以新建 Topic 直接提问。",
-	"home.emptyTitle": "还没有 Topic",
-	"home.search": "搜索标题和引用",
-	"home.clear": "清除搜索",
-	"home.noMatches": "没有找到匹配的 Topic。",
-	"home.emptyArchived": "没有已归档的 Topic。",
-	"home.failed": "无法加载 Topic：{message}",
-	"home.active": "Topic",
-	"home.totalTokens": "本对话全部 Topic · {count} token",
-	"home.knownTokens": "已统计 {count} token，部分 Topic 暂无用量",
-	"topic.context": "上下文统计",
-	"topic.chat": "返回对话",
-	"home.archivedTab": "已归档",
-	"home.new": "新 Topic",
-	"home.library": "文库",
-	"home.more": "“{title}”的更多操作",
-	"home.running": "运行中",
-	"home.attention": "需要你处理",
-	"home.chooseModel": "需选择模型",
-	"home.renameLabel": "Topic 标题",
-	"time.now": "刚刚",
-	"time.minutes": "{count} 分钟前",
-	"time.hours": "{count} 小时前",
-	"time.days": "{count} 天前",
-	"topic.untitled": "新 Topic",
-	"topic.back": "返回 Topic 列表",
-	"topic.switch": "切换 Topic",
-	"topic.turns": "{count} 轮",
-	"topic.oneTurn": "1 轮",
-	"topic.started": "{time}开始",
-	"topic.duration": "时长 {time}",
-	"topic.source": "来自「{title}」",
-	"topic.main": "主对话",
-	"source.answer": "你引用的回答",
-	"source.question": "你引用的提问",
-	"source.reason": "这次改动的原因",
-	"changes.explain": "讲讲这次改动",
-	"changes.recipient": "在新 Topic 里讲解，代码会发给 {model}。",
-	"changes.unknown": "在新 Topic 里讲解，代码会发给该 Topic 的模型。",
-	"changes.tooMany": "改动超过 1,500 行，请选择更少的文件。",
-	"changes.excluded": "没有可讲的代码：{reason}。请选择其他文件。",
-	"changes.open": "讲过这次改动 · 打开",
-	"changes.pick": "选择文件",
-	"changes.start": "开始讲解",
-	"changes.again": "重新讲",
-	"changes.starting": "正在开讲…",
-	"changes.loading": "正在读取文件清单…",
-	"changes.title": "讲讲第 {turn} 轮改动",
-	"changes.selected": "已选 {selected} / {total} 个文件",
-	"changes.send": "将在新 Topic 中把选中的改动和本轮对话摘录发送给 {model}，消耗 token。模型还能只读查看工作区里的其他代码，用来找出受影响的地方。",
-	"changes.names": "没勾选的文件不讲，清单里只写文件名和增删行数。",
-	"changes.limitHint": "最多包含 40 个文件、1,500 行改动。内容过长会截断。",
-	"changes.binary": "二进制",
-	"changes.oversized": "文件过大",
-	"changes.protected": "受保护",
-	"changes.generated": "自动生成",
-	"changes.unselected": "未选择",
-	"changes.limit": "超出上限",
-	"changes.unavailable": "不可用",
-	"changes.gone": "DSH 已不再保留这次对比，对话记录中也没有能还原的文件改动。",
-	"changes.changed": "文件列表变了，请重新选择。",
-	"changes.rebuilt": "按对话记录还原，不含命令行做的改动。",
-	"changes.nothing": "没有可讲的代码。文件可能受保护、是二进制文件、未选中或超出每次 1,500 行改动的上限。",
-	"changes.model-unavailable": "当前 Topic 的模型不可用。",
-	"changes.failed": "未能开始讲解。",
-	"changes.manual": "打开 Topic 手动发送",
-	"changes.draft": "请用这个 Topic 保存的代码讲讲这次改动。",
-	"changes.uncertain": "没有收到确认。重试会核对同一次请求。",
-	"home.draft": "草稿",
-	"home.deletionPending": "删除未完成",
-	"home.retry": "重试",
-	"topic.usage": "{count} token",
-	"topic.purpose": "想深入了解哪一点？",
-	"topic.starter.explain": "解释最近一轮回答",
-	"topic.starter.board": "用黑板讲一遍",
-	"topic.starter.check": "找出可能的问题",
-	"topic.starter.quiz": "考考我",
-	"topic.prompt.explain": "请解释主对话最近一轮回答，讲清楚其中的推理过程。",
-	"topic.prompt.board": "请用黑板把主对话最近一轮回答讲一遍。",
-	"topic.prompt.check": "请核对主对话最近一轮回答，找出可能的问题并给出依据。",
-	"topic.prompt.quiz": "请围绕主对话最近一轮回答考考我，每次只问一个问题。",
-	"topic.loading": "正在打开 Topic…",
-	"topic.failed": "无法打开这个 Topic：{message}",
-	"menu.open": "打开",
-	"menu.separate": "在新标签页中打开",
-	"menu.rename": "重命名",
-	"menu.archive": "归档",
-	"menu.restore": "恢复",
-	"menu.delete": "删除…",
-	"menu.board": "打开黑板",
-	"menu.boardLabel": "黑板",
-	"notes.save": "存进 Obsidian",
-	"ask.button": "问 Citer",
-	"ask.more": "更多提问方式",
-	"ask.newTopic": "在新 Topic 中提问",
-	"explain.action": "在 Citer 中讲解",
-	"sendBack.action": "回传主对话",
-	"sendBack.button": "回传主对话",
-	"header.open": "Citer",
-	"reader.open": "用 Citer 阅读",
-	"reader.title": "阅读器",
-	"panel.title": "Citer Topic",
-	"shortcut.open": "打开 Citer",
-	"shortcut.ask": "在当前 Topic 中问 Citer",
-	"notice.prepareFailed": "Citer 无法准备 Topic：{message}",
-	"notice.unavailable": "无法打开这个 Topic。",
-	"notice.refused": "Topic 正在发送消息，请在完成后再试。",
-	"notice.noReply": "这条回答尚未加载，请滚动到它再试。",
-	"notice.sentBack": "已放入主对话的输入框。",
-	"notice.sendBackFailed": "主对话的输入框正忙。",
-	"notice.noSource": "这个 Topic 的主对话没有打开。",
-	"notice.missingMessage": "未能定位这条引用，请在主对话中打开聊天视图后重试。",
-	"notice.archived": "Topic 已归档。",
-	"notice.restored": "Topic 已恢复。",
-	"notice.undo": "撤销",
-	"notice.deleted": "Topic 已删除。",
-	"notice.deletePending": "删除未完成，请在 Topic 列表中重试。",
-	"notice.deleteIntact": "未能开始删除，Topic 和文件均保持原样。",
-	"notice.actionFailed": "Citer 未能完成操作：{message}",
-	"notice.deliverRefused": "Citer 没有发送：Topic 正忙，或其模型不可用。",
-	"dialog.cancel": "取消",
-	"dialog.close": "关闭",
-	"dialog.renameTitle": "重命名 Topic",
-	"dialog.renameConfirm": "重命名",
-	"dialog.deleteTitle": "删除这个 Topic？",
-	"dialog.deleteBody": "Citer 会从自己的目录中删除这个 Topic 的对话和文件。主对话和其他 Topic 不受影响。此操作无法撤销。",
-	"dialog.deleteId": "Topic ID：{id}",
-	"dialog.deleteConfirm": "删除",
-	"settings.title": "Citer",
-	"settings.changeStyle": "以后可以在「设置 → Citer → 讲解」中修改。",
-	"settings.questions": "提问频率",
-	"settings.focus": "跟随讲解方式",
-	"settings.often": "经常",
-	"settings.few": "偶尔",
-	"settings.none": "不提问",
-	"settings.answersOne": "1 个回答",
-	"settings.answersCount": "{count} 个回答",
-	"settings.profileUpdates": "允许 Citer 更新学习笔记",
-	"settings.profileUpdatesHint": "关闭后保留已有笔记，你仍可以自己编辑。",
-	"starter.project": "讲讲这个项目是做什么的",
-	"starter.concept": "用黑板讲一个概念",
-	"starter.library": "打开一份 PDF 或笔记",
-	"starter.projectDraft": "请介绍这个项目的用途、主要组成部分，以及从哪里开始阅读。",
-	"starter.conceptDraft": "请用黑板讲解这个概念：",
-	"settings.followUps": "建议追问",
-	"settings.workspaceChanges": "代码库感知",
-	"settings.files": "文件清单",
-	"settings.diffs": "逐行改动",
-	"settings.off": "关闭",
-	"settings.saveFailed": "无法保存：{message}",
-	"preset.explain": "讲解",
-	"preset.explainPrompt": "请讲解这段内容。",
-	"preset.example": "举个例子",
-	"preset.examplePrompt": "请为这段内容举一个具体的例子。",
-	"preset.check": "帮我核对",
-	"preset.checkPrompt": "这段内容对吗？请对照对话核对。",
-	"profile.title": "我的档案",
-	"profile.loadError": "无法打开档案。",
-	"profile.retry": "重试"
-};
-const DICTIONARIES = {
-	en: en$1,
-	zh: zh$1
-};
-
-//#endregion
-//#region src/client/resources.ts
-const KNOWN_KINDS = /* @__PURE__ */ new Set([
-	"topic",
-	"board",
-	"doc"
-]);
-const PREFIX = `dsh-resource://${require_addresses.RESOURCE_PROTOCOL}/`;
-const BOARD_TAB_KIND$1 = "citeciter-board";
-function resourceKindOf(address) {
-	if (!address.startsWith(PREFIX)) return void 0;
-	const rest = address.slice(PREFIX.length);
-	const end = rest.indexOf("/");
-	const kind = end < 0 ? rest : rest.slice(0, end);
-	return KNOWN_KINDS.has(kind) ? kind : void 0;
-}
-async function resourceFailure(message) {
-	const { RemoteError } = await require.async("./client.lib.js");
-	return {
-		ok: false,
-		error: new RemoteError("gateway/internal", message, {})
-	};
-}
-function createCiteciterResources() {
-	const routes = /* @__PURE__ */ new Map();
-	const waiters = /* @__PURE__ */ new Map();
-	function routeOf(kind, signal) {
-		const present = routes.get(kind);
-		if (present !== void 0 || signal.aborted) return Promise.resolve(present);
-		return new Promise((resolve) => {
-			const waiting = waiters.get(kind) ?? /* @__PURE__ */ new Set();
-			waiters.set(kind, waiting);
-			const settle = () => {
-				waiting.delete(settle);
-				signal.removeEventListener("abort", settle);
-				resolve(routes.get(kind));
-			};
-			waiting.add(settle);
-			signal.addEventListener("abort", settle, { once: true });
-		});
-	}
-	return {
-		provider: {
-			protocol: require_addresses.RESOURCE_PROTOCOL,
-			async *open(address, ctx) {
-				const kind = resourceKindOf(address);
-				if (kind === void 0) {
-					yield resourceFailure(`citeciter: unknown resource address "${address}"`);
-					return;
-				}
-				const route = await routeOf(kind, ctx.signal);
-				if (route === void 0 || ctx.signal.aborted) return;
-				for await (const frame of route(address, ctx)) {
-					yield frame.ok ? {
-						ok: true,
-						value: {
-							kind,
-							value: frame.value
-						}
-					} : frame;
-					if (ctx.signal.aborted) return;
-				}
-			}
-		},
-		route(kind, open) {
-			if (routes.has(kind)) throw new Error(`citeciter: resource kind "${kind}" already has a route`);
-			const erased = open;
-			routes.set(kind, erased);
-			for (const settle of [...waiters.get(kind) ?? []]) settle();
-			return () => {
-				if (routes.get(kind) === erased) routes.delete(kind);
-			};
-		}
-	};
-}
-
-//#endregion
-//#region src/client/menus.tsx
-function createMenuStores() {
-	return {
-		dialog: (0, _deepseek_ai_dsh_client_store.createSnapshotStore)(null),
-		renameRequest: (0, _deepseek_ai_dsh_client_store.createSnapshotStore)(null)
-	};
-}
-function registerMenus(ctx, deps) {
-	const { t, controller, stores, feeds, reader, openBoard } = deps;
-	let renameSeq = 0;
-	const topicActions = (topic) => [
-		...topic.surface === "home" || topic.surface === "tab" ? [{
-			id: "citeciter.open",
-			label: t("menu.open"),
-			run: () => {
-				controller.openTopic(topic.sourceId, topic.topicId);
-			}
-		}] : [],
-		{
-			id: "citeciter.rename",
-			label: t("menu.rename"),
-			run: () => {
-				if (topic.surface === "home") stores.renameRequest.set({
-					topicId: topic.topicId,
-					seq: renameSeq += 1
-				});
-				else stores.dialog.set({
-					kind: "rename",
-					topic
-				});
-			}
-		},
-		{
-			id: "citeciter.archive",
-			label: t(topic.archived ? "menu.restore" : "menu.archive"),
-			run: () => controller.setArchived(topic, !topic.archived)
-		},
-		...topic.surface === "separate" ? [] : [{
-			id: "citeciter.separate",
-			label: t("menu.separate"),
-			run: () => {
-				controller.openSeparate(topic.sourceId, topic.topicId);
-			}
-		}],
-		...topic.surface === "workspace" || topic.surface === "separate" ? [
-			...topic.toggleContext ? [{
-				id: "citeciter.context",
-				label: t(topic.context ? "topic.chat" : "topic.context"),
-				run: topic.toggleContext
-			}] : [],
-			{
-				id: "citeciter.library",
-				label: t("home.library"),
-				separatorBefore: true,
-				run: () => {
-					reader.openLibrary(topic.sourceId);
-				}
-			},
-			{
-				id: "citeciter.profile",
-				label: t("profile.title"),
-				run: deps.openProfile
-			}
-		] : [],
-		{
-			id: "citeciter.delete",
-			label: t("menu.delete"),
-			danger: true,
-			separatorBefore: true,
-			run: () => {
-				stores.dialog.set({
-					kind: "delete",
-					topic
-				});
-			}
-		}
-	];
-	ctx.effect(() => ctx.contextMenus.register({
-		id: "citeciter.ask",
-		target: "citeciterAsk",
-		order: 0,
-		observe: () => [deps.entries],
-		resolve: (request) => !require_entries.entryEnabled(deps.entries.getSnapshot(), "selection") ? [] : [...controller.presets().map((preset) => ({
-			id: `citeciter.preset.${preset.id}`,
-			label: preset.label,
-			run: () => {
-				controller.ask({
-					origin: request.origin,
-					text: request.text,
-					preset
-				});
-				request.done();
-			}
-		})), {
-			id: "citeciter.ask.new",
-			label: t("ask.newTopic"),
-			separatorBefore: true,
-			run: () => {
-				controller.ask({
-					origin: request.origin,
-					text: request.text,
-					fresh: true
-				});
-				request.done();
-			}
-		}]
-	}), "citeciter: Ask menu");
-	ctx.effect(() => ctx.contextMenus.register({
-		id: "citeciter.topic",
-		target: "citeciterTopic",
-		order: 0,
-		resolve: topicActions
-	}), "citeciter: Topic menu");
-	ctx.effect(() => ctx.contextMenus.register({
-		id: "citeciter.tab",
-		target: "tab",
-		order: 50,
-		resolve: ({ sessionId, tab }) => {
-			if (tab.kind !== "citeciter-topic") return [];
-			const topicId = require_addresses.parseTopicAddress(tab.contentId);
-			if (topicId === void 0) return [];
-			const row = feeds.get(sessionId).getSnapshot().topics.topics.find((topic) => topic.topicId === topicId);
-			const target = {
-				topicId,
-				sourceId: sessionId,
-				title: row?.title ?? ctx.sessions.list.getSnapshot().byId[topicId]?.title ?? "",
-				archived: row?.archived ?? false,
-				surface: "separate"
-			};
-			return [...row?.lecture === void 0 || ctx.sidebarRightTabs.get("citeciter-board") === void 0 ? [] : [{
-				id: "citeciter.board",
-				label: t("menu.board"),
-				run: () => {
-					openBoard(sessionId, topicId);
-				}
-			}], ...topicActions(target)];
-		}
-	}), "citeciter: Topic tab menu");
-	ctx.effect(() => ctx.contextMenus.register({
-		id: "citeciter.read",
-		target: "file",
-		order: 60,
-		observe: () => [deps.entries],
-		resolve: ({ sessionId, path }) => require_entries.entryEnabled(deps.entries.getSnapshot(), "file") && reader.canRead(path) ? [{
-			id: "citeciter.read",
-			label: t("reader.open"),
-			run: () => {
-				reader.openWorkspace(sessionId, path);
-			}
-		}] : []
-	}), "citeciter: file menu");
-	ctx.effect(() => ctx.contextMenus.register({
-		id: "citeciter.header",
-		target: "sessionHeader",
-		order: 60,
-		observe: () => [deps.entries],
-		resolve: ({ sessionId }) => !require_entries.entryEnabled(deps.entries.getSnapshot(), "header") ? [] : [{
-			id: "citeciter.open",
-			label: t("shortcut.open"),
-			run: () => {
-				controller.openHome(sessionId);
-			}
-		}]
-	}), "citeciter: header menu");
-}
-function DialogHost(props) {
-	const dialog = props.useDialog((value) => value);
-	if (dialog === null) return null;
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
-		fallback: null,
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TopicDialogBody, {
-			...props,
-			dialog
-		}, `${dialog.topic.topicId}:${dialog.kind}`)
-	});
-}
-
-//#endregion
-//#region src/client/migration/run.ts
-var Conversion = class {
-	#open;
-	#changed;
-	#tabs = /* @__PURE__ */ new Map();
-	#listeners = /* @__PURE__ */ new Set();
-	#current;
-	#state;
-	constructor(open, changed) {
-		this.#open = open;
-		this.#changed = changed;
-	}
-	bindTab(sourceId, signal) {
-		this.#tabs.set(sourceId, signal);
-		return () => {
-			if (this.#tabs.get(sourceId) === signal) this.#tabs.delete(sourceId);
-		};
-	}
-	snapshot = () => this.#state;
-	subscribe = (listener) => {
-		this.#listeners.add(listener);
-		return () => {
-			this.#listeners.delete(listener);
-		};
-	};
-	#set(state) {
-		this.#state = state;
-		for (const listener of this.#listeners) listener();
-	}
-	stop() {
-		this.#current?.abort();
-	}
-	async start(owner) {
-		if (this.#current) return;
-		const lifetime = typeof owner === "string" ? this.#tabs.get(owner) : owner;
-		if (!lifetime || lifetime.aborted) {
-			this.#set({ type: "failed" });
-			return;
-		}
-		this.#current = new AbortController();
-		const signal = AbortSignal.any([lifetime, this.#current.signal]);
-		this.#set({ type: "discovering" });
-		try {
-			for await (const frame of this.#open(signal)) {
-				if (signal.aborted) break;
-				this.#set(frame);
-				if (frame.type === "done") {
-					this.#changed();
-					return;
-				}
-			}
-		} catch (_streamLost) {} finally {
-			this.#current = void 0;
-		}
-		this.#set({ type: signal.aborted ? "paused" : "failed" });
-	}
-};
-
-//#endregion
-//#region src/client/migration/index.tsx
-function registerMigration(ctx, host, reader) {
-	const register = require_profile.lazyLocale(ctx, "citeciterMigration");
-	let translate;
-	const t = (key, params) => translate(key, params);
-	const views = async () => {
-		const module = await require.async("./client.views.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] });
-		translate = register(module.dictionaries);
-		return module;
-	};
-	const Card = (0, react.lazy)(() => views().then((module) => ({ default: module.Card })));
-	const Report = (0, react.lazy)(() => views().then((module) => ({ default: module.Report })));
-	const Notice = (0, react.lazy)(() => views().then((module) => ({ default: module.Notice })));
-	const service = ctx.remote.citeciter;
-	const listeners = /* @__PURE__ */ new Set();
-	const changed = () => {
-		for (const listener of listeners) listener();
-	};
-	const run = new Conversion((signal) => service.migration({ action: "copy" }, signal), changed);
-	ctx.effect(() => () => {
-		run.stop();
-	}, "citeciter: migration progress");
-	const client = {
-		run,
-		changed,
-		status: (signal) => service.migrationStatus({}, signal),
-		issues: (signal) => service.migrationIssues({}, signal),
-		dismiss: () => service.migrationDismiss({}),
-		subscribe(listener) {
-			listeners.add(listener);
-			return () => {
-				listeners.delete(listener);
-			};
-		}
-	};
-	const details = (topicId, signal) => service.migrationDetails({ topicId }, signal);
-	return {
-		Lifetime({ sourceId, signal }) {
-			(0, react.useEffect)(() => run.bindTab(sourceId, signal), [sourceId, signal]);
-			return null;
-		},
-		HomeCard: ({ sourceId }) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
-			fallback: null,
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Card, {
-				sourceId,
-				t,
-				client
-			})
-		}),
-		Settings: () => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
-			fallback: null,
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Report, {
-				t,
-				client
-			})
-		}),
-		TopicNotice: ({ sourceId, topicId }) => !topicId.startsWith("citeciter-") ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
-			fallback: null,
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Notice, {
-				t,
-				topicId,
-				sourceId,
-				details,
-				open: reader.openDocument,
-				draft: host.draft
-			}, topicId)
-		})
-	};
-}
-
-//#endregion
-//#region src/client/notes/index.tsx
-function registerNotes(ctx, config) {
-	const t = ctx.locale.bind("citeciter");
-	const register = require_profile.lazyLocale(ctx, "citeciterNotes");
-	const enabled = () => config.notesEnabled?.get() === true && !!config.obsidianVault?.get();
-	const subscribe = (changed) => {
-		const off = [config.notesEnabled, config.obsidianVault].map((field) => field?.subscribe(changed));
-		return () => {
-			for (const stop of off) stop?.();
-		};
-	};
-	const create = () => require.async("./client.save.js").then((module) => module.createNotes(ctx, register(module.dictionaries), enabled));
-	let instance;
-	const load = () => instance ??= create();
-	const Button = (0, react.lazy)(async () => ({ default: (await load()).Button }));
-	ctx.effect(() => ctx.contextMenus.register({
-		id: "citeciter.notes",
-		target: "citeciterTopic",
-		order: -2,
-		resolve: (topic) => enabled() && (topic.surface === "workspace" || topic.surface === "separate") ? [{
-			id: "citeciter.saveNote",
-			label: t("notes.save"),
-			run: () => {
-				load().then((client) => client.start(topic.topicId, true)).catch((error) => {
-					instance = void 0;
-					ctx.contextMenus.notify(t("notice.actionFailed", { message: String(error) }), false);
-				});
-			}
-		}] : []
-	}), "citeciter: save a note");
-	return function SaveNote({ topicId }) {
-		return (0, react.useSyncExternalStore)(subscribe, enabled) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
-			fallback: null,
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, { topicId })
-		}) : null;
-	};
-}
-
-//#endregion
-//#region src/client/reader/index.tsx
-const prefix = `dsh-resource://${require_addresses.RESOURCE_PROTOCOL}/doc/`;
-const id$1 = "@kirkchinese/dsh-citeciter/reader";
-function readerTitleKey(address) {
-	return address === prefix + "library" ? "home.library" : "reader.title";
-}
-function ReaderTitle({ useTabInfo, t, subscribeTitle, getTitle }) {
-	const { tab } = useTabInfo();
-	const value = (0, react.useSyncExternalStore)(subscribeTitle, () => getTitle(tab.contentId)) ?? t(readerTitleKey(tab.contentId));
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-		title: value,
-		"data-citer-doc-title": "",
-		style: {
-			overflow: "hidden",
-			textOverflow: "ellipsis",
-			whiteSpace: "nowrap"
-		},
-		children: value
-	});
-}
-function registerReader(ctx, host) {
-	const t = ctx.locale.bind(LOCALE_NAMESPACE);
-	const workspaces = /* @__PURE__ */ new Map();
-	const anchors = /* @__PURE__ */ new Map();
-	const names = /* @__PURE__ */ new Map();
-	const listeners = /* @__PURE__ */ new Set();
-	const titles = {
-		getTitle: (address) => names.get(address),
-		setTitle(address, title) {
-			if (names.get(address) === title) return;
-			names.set(address, title);
-			for (const listener of listeners) listener();
-		},
-		subscribeTitle(listener) {
-			listeners.add(listener);
-			return () => {
-				listeners.delete(listener);
-			};
-		}
-	};
-	const open = (sourceId, address) => {
-		ctx.sidebarRight.openResourceIn(sourceId, address, { kind: require_addresses.DOC_TAB_KIND });
-	};
-	const entry = {
-		canRead: (path) => require_reader.readerFormat(path) !== void 0,
-		openWorkspace(sourceId, path) {
-			if (!entry.canRead(path)) return;
-			const address = prefix + "workspace/" + crypto.randomUUID();
-			workspaces.set(address, {
-				sourceId,
-				path
-			});
-			titles.setTitle(address, path.split(/[\\/]/u).at(-1));
-			open(sourceId, address);
-		},
-		openLibrary(sourceId) {
-			open(sourceId, prefix + "library");
-		},
-		openDocument(sourceId, documentId, revision, anchor, title) {
-			const address = `${prefix}${documentId}/${revision}`;
-			if (title) titles.setTitle(address, title);
-			if (anchor) anchors.set(address, anchor);
-			else anchors.delete(address);
-			open(sourceId, address);
-		}
-	};
-	ctx.effect(() => host.routeResources("doc", async function* (address) {
-		if (!address.startsWith(prefix)) yield resourceFailure("Invalid reader address");
-		else yield {
-			ok: true,
-			value: { address }
-		};
-	}), "citeciter: document resources");
-	ctx.effect(() => ctx.sidebarRightTabs.register({
-		id: id$1,
-		kind: require_addresses.DOC_TAB_KIND,
-		patterns: [`${prefix}**`],
-		title: (address) => titles.getTitle(address) ?? t(readerTitleKey(address))
-	}), "citeciter: reader tab type");
-	ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({
-		name: "sidebar.right.pane.tab.title",
-		key: id$1,
-		locale: LOCALE_NAMESPACE,
-		inject: () => titles
-	}, ReaderTitle));
-	const injected = {
-		entry,
-		isTopic: host.isTopicSession,
-		setTitle: titles.setTitle,
-		modelGroups: host.modelGroups,
-		openFile: host.openFile,
-		route(sourceId, address) {
-			const workspace = workspaces.get(address);
-			if (workspace?.sourceId === sourceId) return {
-				sourceId,
-				path: workspace.path
-			};
-			const [documentId, revision] = address.slice(prefix.length).split("/");
-			if (!documentId || !revision || documentId === "workspace") return void 0;
-			return {
-				sourceId,
-				documentId,
-				revision
-			};
-		},
-		destination: (address) => anchors.get(address),
-		forget(address) {
-			names.delete(address);
-			anchors.delete(address);
-			workspaces.delete(address);
-		}
-	};
-	let disposed = false;
-	ctx.effect(() => () => {
-		disposed = true;
-	}, "citeciter: reader lifetime");
-	const load = async () => {
-		const surface = await require.async("./client.surface.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-streams.js","./client.client-ui-buttons.module.css.js"] });
-		if (disposed) throw new Error("Reader was unloaded");
-		ctx.effect(() => ctx.locale.register("citeciterReader", surface.dictionaries), "citeciter: reader dictionary");
-		return {
-			surface,
-			client: surface.makeClient(ctx, host),
-			t: ctx.locale.bind("citeciterReader")
-		};
-	};
-	let loaded;
-	const reader = () => loaded ??= load();
-	const Tab = (0, react.lazy)(async () => {
-		const { surface, client, t } = await reader();
-		return { default: (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(surface.ReaderTab, {
-			...props,
-			client,
-			t
-		}) };
-	});
-	const Links = (0, react.lazy)(async () => {
-		const { surface, client, t } = await reader();
-		return { default: (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(surface.Citations, {
-			...props,
-			client,
-			t
-		}) };
-	});
-	function ReaderTab(props) {
-		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
-			fallback: null,
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Tab, { ...props })
-		});
-	}
-	function Citations(props) {
-		return props.useSessions((state) => props.isTopic(state.byId[props.sessionId])) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
-			fallback: null,
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Links, { ...props })
-		}) : null;
-	}
-	ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({
-		name: "sidebar.right.pane.tab",
-		key: id$1,
-		locale: LOCALE_NAMESPACE,
-		inject: () => injected
-	}, ReaderTab));
-	ctx.slots.inject("conversation.chat.assistant-actions", () => ctx.slots.register({
-		name: "conversation.chat.assistant-actions",
-		id: "citeciter.citations",
-		order: 32,
-		locale: LOCALE_NAMESPACE,
-		inject: () => injected
-	}, Citations));
-	return entry;
-}
-
-//#endregion
-//#region src/shared/board.ts
 const callId = zod.z.string().min(1).max(200);
 const record = zod.z.record(zod.z.string(), zod.z.unknown());
+const turn = zod.z.int().nonnegative().optional();
 const feedCall = zod.z.strictObject({
 	callId,
+	turn,
 	args: record,
 	meta: record
 });
@@ -4090,6 +2389,7 @@ const legacyCall = zod.z.strictObject({
 });
 const liveBeat = zod.z.strictObject({
 	callId,
+	turn,
 	scene: record.optional(),
 	replaceFrom: zod.z.string().min(1).max(40).optional(),
 	spec: record,
@@ -4132,6 +2432,7 @@ const screenOptions = zod.z.strictObject({
 		scene: zod.z.string().max(40),
 		beat: zod.z.string().max(40),
 		fraction: zod.z.number().min(0).max(1),
+		round: turn,
 		resume: zod.z.enum([
 			"play",
 			"follow",
@@ -4314,8 +2615,1861 @@ const BOARD_TOOLS = {
 	inspect: "board_inspect"
 };
 
-//#endregion
-//#region src/client/board/board-client.ts
+Object.defineProperty(exports, 'BOARD_ADDRESS_PATTERN', {
+  enumerable: true,
+  get: function () {
+    return BOARD_ADDRESS_PATTERN;
+  }
+});
+Object.defineProperty(exports, 'BOARD_METHODS', {
+  enumerable: true,
+  get: function () {
+    return BOARD_METHODS;
+  }
+});
+Object.defineProperty(exports, 'BOARD_SCHEMAS', {
+  enumerable: true,
+  get: function () {
+    return BOARD_SCHEMAS;
+  }
+});
+Object.defineProperty(exports, 'BOARD_TAB_KIND', {
+  enumerable: true,
+  get: function () {
+    return BOARD_TAB_KIND;
+  }
+});
+Object.defineProperty(exports, 'BOARD_TOOLS', {
+  enumerable: true,
+  get: function () {
+    return BOARD_TOOLS;
+  }
+});
+Object.defineProperty(exports, 'boardAddress', {
+  enumerable: true,
+  get: function () {
+    return boardAddress;
+  }
+});
+Object.defineProperty(exports, 'parseBoardAddress', {
+  enumerable: true,
+  get: function () {
+    return parseBoardAddress;
+  }
+});
+return module.exports; } });
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-board-board-placement.js", factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+const READABLE_BOARD_WIDTH = 640;
+function openingPlacement(preference, alreadyOpen) {
+	if (!alreadyOpen && preference === "float") return {
+		destination: "float",
+		adjust: false
+	};
+	return {
+		preferNewPane: true,
+		adjust: !alreadyOpen
+	};
+}
+const CHROME_HEIGHT = 136;
+const CODE_CHROME_HEIGHT = 346;
+const PADDING = 24;
+const MARGIN = 16;
+const TOP = 56;
+function readableFloatRect(viewport, columnLeft, code = false) {
+	const widest = Math.max(320, viewport.width - 32);
+	const room = columnLeft === void 0 ? 0 : columnLeft - 32;
+	let width = Math.min(widest, Math.max(640, Math.round(viewport.width * .6)));
+	const beside = room >= 640;
+	if (beside) width = Math.min(width, room);
+	const tallest = Math.max(240, viewport.height - TOP - MARGIN);
+	if ((width - PADDING) * 9 / 16 + CHROME_HEIGHT > tallest) width = Math.max(320, Math.round((tallest - CHROME_HEIGHT) * 16 / 9 + PADDING));
+	const height = Math.min(tallest, Math.round((width - PADDING) * 9 / 16 + (code ? CODE_CHROME_HEIGHT : CHROME_HEIGHT)));
+	return {
+		x: beside ? Math.max(MARGIN, columnLeft - MARGIN - width) : Math.max(MARGIN, Math.round((viewport.width - width) / 2)),
+		y: TOP,
+		width,
+		height
+	};
+}
+
+Object.defineProperty(exports, 'openingPlacement', {
+  enumerable: true,
+  get: function () {
+    return openingPlacement;
+  }
+});
+Object.defineProperty(exports, 'readableFloatRect', {
+  enumerable: true,
+  get: function () {
+    return readableFloatRect;
+  }
+});
+return module.exports; } });
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shared-notes.js", deps: ["./client.shared-ids.js"], factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+const require_ids = require('./client.shared-ids.js');
+let zod = require("zod");
+
+const PICTURE_BYTES = 2097152;
+const PICTURE_COUNT = 40;
+function reservedName(name) {
+	return /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/iu.test(name);
+}
+function validNotesFolder(value) {
+	return value.length <= 200 && value.split(/[\\/]/u).every((part) => !!part && part === part.trim() && !/^[.]|[.]$|[:*?"<>|\p{Cc}]|~\d+(?:\.|$)/u.test(part) && !reservedName(part));
+}
+const saveId = zod.z.uuid();
+const scene = zod.z.string().min(1).max(80);
+const refused = zod.z.strictObject({ refused: zod.z.enum([
+	"disabled",
+	"vault",
+	"folder",
+	"full",
+	"empty",
+	"expired",
+	"failed"
+]) });
+const begin = zod.z.strictObject({
+	topicId: require_ids.sessionIdSchema,
+	language: zod.z.enum(["zh", "en"]),
+	offset: zod.z.int().min(-840).max(840)
+});
+const started = zod.z.strictObject({
+	saveId,
+	scenes: zod.z.array(zod.z.strictObject({
+		key: scene,
+		title: zod.z.string().max(512)
+	})).max(40),
+	earlier: zod.z.iso.date().optional()
+});
+const picture = zod.z.strictObject({
+	saveId,
+	scene,
+	png: zod.z.string().min(1).max(4 * Math.ceil(PICTURE_BYTES / 3)).base64()
+});
+const finish = zod.z.strictObject({
+	saveId,
+	cancel: zod.z.boolean().optional()
+});
+const saved = zod.z.strictObject({
+	path: zod.z.string().min(1).max(2048),
+	omitted: zod.z.boolean()
+});
+const NOTES_SCHEMAS = {
+	NotesBegin: begin,
+	NotesStarted: zod.z.union([started, refused]),
+	NotesPicture: picture,
+	NotesReceived: zod.z.union([zod.z.strictObject({}), refused]),
+	NotesFinish: finish,
+	NotesSaved: zod.z.union([saved, refused])
+};
+const NOTES_METHODS = {
+	notesBegin: {
+		mode: "unary",
+		input: "NotesBegin",
+		result: "NotesStarted"
+	},
+	notesPicture: {
+		mode: "unary",
+		input: "NotesPicture",
+		result: "NotesReceived"
+	},
+	notesFinish: {
+		mode: "unary",
+		input: "NotesFinish",
+		result: "NotesSaved"
+	}
+};
+
+Object.defineProperty(exports, 'NOTES_METHODS', {
+  enumerable: true,
+  get: function () {
+    return NOTES_METHODS;
+  }
+});
+Object.defineProperty(exports, 'NOTES_SCHEMAS', {
+  enumerable: true,
+  get: function () {
+    return NOTES_SCHEMAS;
+  }
+});
+Object.defineProperty(exports, 'PICTURE_BYTES', {
+  enumerable: true,
+  get: function () {
+    return PICTURE_BYTES;
+  }
+});
+Object.defineProperty(exports, 'validNotesFolder', {
+  enumerable: true,
+  get: function () {
+    return validNotesFolder;
+  }
+});
+return module.exports; } });
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-follow-ups.js","./client.client-drafts.js","./client.client-streams.js","./client.client-locale-loader.js","./client.client-entries.js","./client.client-topic-title.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-profile.js","./client.client-new-id.js","./client.shared-board.js","./client.client-board-board-placement.js","./client.shared-notes.js"], factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+const require_ids = require('./client.shared-ids.js');
+const require_code = require('./client.shared-code.js');
+const require_model = require('./client.workspace-reader-src-model.js');
+const require_reader = require('./client.workspace-reader-src-search.js');
+const require_addresses = require('./client.shared-teacher.js');
+const require_model$1 = require('./client.client-follow-ups.js');
+const require_drafts = require('./client.client-drafts.js');
+const require_streams = require('./client.client-streams.js');
+const require_profile = require('./client.client-locale-loader.js');
+const require_entries = require('./client.client-entries.js');
+const require_title = require('./client.client-topic-title.js');
+const require_icons = require('./client.client-ui-icons.js');
+const require_buttons = require('./client.client-ui-buttons.module.css.js');
+const require_profile$1 = require('./client.shared-profile.js');
+const require_new_id = require('./client.client-new-id.js');
+const require_board = require('./client.shared-board.js');
+const require_board_placement = require('./client.client-board-board-placement.js');
+const require_notes = require('./client.shared-notes.js');
+let react = require("react");
+let zod = require("zod");
+let _deepseek_ai_dsh_client_store = require("@deepseek-ai/dsh-client-store");
+let react_jsx_runtime = require("react/jsx-runtime");
+
+var Selection = class {
+	#listeners = /* @__PURE__ */ new Set();
+	#held;
+	getSnapshot = () => this.#held?.topicId;
+	signal(topicId) {
+		return this.#held?.topicId === topicId ? this.#held.owner.signal : void 0;
+	}
+	subscribe = (listener) => {
+		this.#listeners.add(listener);
+		return () => {
+			this.#listeners.delete(listener);
+		};
+	};
+	select(topicId, pin) {
+		if (this.#held?.topicId === topicId) return;
+		const owner = new AbortController();
+		pin(require_addresses.topicAddress(topicId), owner.signal);
+		this.#held?.owner.abort();
+		this.#held = {
+			topicId,
+			owner
+		};
+		for (const listener of this.#listeners) listener();
+	}
+	clear(only) {
+		if (this.#held === void 0 || only !== void 0 && this.#held.topicId !== only) return;
+		this.#held.owner.abort();
+		this.#held = void 0;
+		for (const listener of this.#listeners) listener();
+	}
+};
+function createWorkspaces(ctx) {
+	const selections = /* @__PURE__ */ new Map();
+	const { openTabs } = ctx.sidebarRight;
+	const isOpen = (sourceId) => openTabs.getSnapshot().some((tab) => tab.kind === "citeciter" && tab.sessionId === sourceId);
+	const get = (sourceId) => {
+		let selection = selections.get(sourceId);
+		if (selection === void 0) selections.set(sourceId, selection = new Selection());
+		return selection;
+	};
+	const select = (sourceId, topicId) => {
+		get(sourceId).select(topicId, (address, signal) => {
+			ctx.resources.pin(address, signal);
+		});
+	};
+	ctx.effect(() => {
+		const unsubscribe = openTabs.subscribe(() => {
+			for (const [sourceId, selection] of selections) if (!isOpen(sourceId)) selection.clear();
+		});
+		return () => {
+			unsubscribe();
+			for (const selection of selections.values()) selection.clear();
+			selections.clear();
+		};
+	}, "citeciter: workspace Topic pins");
+	const workspaces = {
+		seats: {},
+		claims: (_sourceId, _topicId, _talk) => false,
+		get,
+		select,
+		isOpen,
+		show(sourceId, topicId, talk) {
+			const source = sourceId;
+			if (workspaces.claims(sourceId, topicId, talk)) {
+				if (topicId !== void 0) select(source, topicId);
+				return;
+			}
+			const existing = ctx.sidebarRight.tabsIn(source).find((tab) => tab.kind === require_addresses.HOME_TAB_KIND);
+			if (existing !== void 0 && ctx.sidebarRight.mounted.getSnapshot() === source) {
+				if (!ctx.sidebarRight.isExpanded()) ctx.sidebarRight.toggleExpanded();
+				ctx.sidebarRight.focus(existing.id);
+			} else ctx.sidebarRight.openTabIn(source, require_addresses.HOME_TAB_KIND);
+			if (!ctx.sidebarRight.tabsIn(source).some((tab) => tab.kind === "citeciter")) return;
+			if (topicId === void 0) get(source).clear();
+			else select(source, topicId);
+		}
+	};
+	return workspaces;
+}
+
+function placeOf(doc) {
+	const selection = doc.getSelection();
+	return {
+		range: selection !== null && selection.rangeCount > 0 && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : void 0,
+		active: doc.activeElement
+	};
+}
+const same = (a, b) => a.startContainer === b.startContainer && a.startOffset === b.startOffset && a.endContainer === b.endContainer && a.endOffset === b.endOffset;
+const editable = (element) => element !== null && (element.isContentEditable === true || element.tagName === "INPUT" || element.tagName === "TEXTAREA" || element.tagName === "SELECT");
+function busySince(before, now) {
+	const selected = now.range !== void 0 && (before.range === void 0 || !same(before.range, now.range));
+	const typing = editable(now.active) && now.active !== before.active;
+	return selected || typing ? now : void 0;
+}
+function restorePlace(doc, place) {
+	const active = place.active;
+	if (active !== null && active !== doc.body) {
+		if (doc.activeElement !== active) active.focus({ preventScroll: true });
+	} else doc.activeElement?.blur?.();
+	if (place.range === void 0) return;
+	const selection = doc.getSelection();
+	if (selection === null) return;
+	selection.removeAllRanges();
+	selection.addRange(place.range);
+}
+
+function resourceLive(ctx, address, signal) {
+	if (signal.aborted) return Promise.resolve(false);
+	const source = ctx.resources.source(address);
+	return new Promise((resolve) => {
+		let unsubscribe;
+		let settled = false;
+		const check = () => {
+			const { status } = source.getSnapshot();
+			if (settled || !signal.aborted && status === "loading") return;
+			settled = true;
+			signal.removeEventListener("abort", check);
+			unsubscribe?.();
+			resolve(!signal.aborted && status === "live");
+		};
+		signal.addEventListener("abort", check, { once: true });
+		unsubscribe = source.subscribe(check);
+		if (settled) unsubscribe();
+		else check();
+	});
+}
+function createController(ctx, t, config, catalog, drafts = require_drafts.createDraftIndex(), doc = globalThis.document) {
+	const notify = (text, success = false) => {
+		ctx.contextMenus.notify(text, success);
+	};
+	const failed = (error) => {
+		notify(t("notice.actionFailed", { message: require_streams.failureReason(t, error) }));
+	};
+	const workspace = createWorkspaces(ctx);
+	const handoffs = /* @__PURE__ */ new Map();
+	const enqueue = (sourceId, action) => {
+		const pending = (handoffs.get(sourceId) ?? Promise.resolve()).then(action).catch(failed);
+		handoffs.set(sourceId, pending);
+		return pending.finally(() => {
+			if (handoffs.get(sourceId) === pending) handoffs.delete(sourceId);
+		});
+	};
+	const rowOf = (sourceId, topicId) => catalog.get(sourceId).getSnapshot().topics.topics.find((row) => row.topicId === topicId);
+	const observeDraft = (sourceId, topicId, marker, edited) => {
+		const row = rowOf(sourceId, topicId);
+		if (row === void 0) return;
+		drafts.note(topicId, row.turns === 0 && !row.archived && !row.running ? marker : void 0);
+		if (edited) activate(sourceId, topicId);
+	};
+	const bindTopic = async (sourceId, topicId, talk) => {
+		workspace.show(sourceId, topicId, talk);
+		const signal = workspace.get(sourceId).signal(topicId);
+		if (signal === void 0 || !await resourceLive(ctx, require_addresses.topicAddress(topicId), signal) || signal.aborted) return void 0;
+		return ctx.sessions.binding(topicId);
+	};
+	const appendPrompt = (binding, prompt) => {
+		try {
+			return ctx.conversation.input.requestDraftInitialization(binding, {
+				prompt,
+				whenDraftExists: "append"
+			}) === "applied";
+		} catch (_staleGeneration) {
+			return false;
+		}
+	};
+	const fill = (binding, request, before) => {
+		const quote = request.quote;
+		const quoted = quote.trim() !== "";
+		const prompt = request.prompt?.trim() ?? "";
+		const keep = before !== void 0 && doc !== void 0 ? busySince(before, placeOf(doc)) : void 0;
+		const input = ctx.conversation.input.for(binding.ctx);
+		if (quoted && !input.insertQuote(quote, request.summary)) return {
+			ok: false,
+			reason: "refused"
+		};
+		if (request.references !== void 0 && request.references.length > 0) input.addReferences(request.references.map(({ appearance, ...rest }) => appearance === void 0 ? rest : {
+			...rest,
+			appearance
+		}));
+		if (prompt !== "" && !appendPrompt(binding, prompt) && !quoted) return {
+			ok: false,
+			reason: "refused"
+		};
+		if (keep === void 0 || doc === void 0) input.focus();
+		else {
+			restorePlace(doc, keep);
+			queueMicrotask(() => {
+				restorePlace(doc, keep);
+			});
+		}
+		return { ok: true };
+	};
+	const land = async (request, before) => {
+		if (request.quote.trim() === "" && (request.prompt?.trim() ?? "") === "") return {
+			ok: false,
+			reason: "refused"
+		};
+		const binding = await bindTopic(request.sourceId, request.topicId, true);
+		if (binding === void 0) return {
+			ok: false,
+			reason: "unavailable"
+		};
+		return fill(binding, request, before);
+	};
+	const draft = (request) => land(request, doc === void 0 ? void 0 : placeOf(doc));
+	const prepare = async (input) => {
+		try {
+			const reuse = input.target === "new" && input.evidence === void 0 ? require_drafts.reusableTopic(catalog.get(input.sourceId).getSnapshot().topics.topics.filter((row) => row.standalone === input.standalone), drafts.state.getSnapshot()) : void 0;
+			let blankCandidate;
+			if (reuse !== void 0) {
+				const binding = await bindTopic(input.sourceId, reuse);
+				if (binding === void 0) return void 0;
+				const marker = require_drafts.draftMarker(ctx.conversation.input.for(binding.ctx).state.getSnapshot());
+				const row = rowOf(input.sourceId, reuse);
+				if (marker !== null) observeDraft(input.sourceId, reuse, marker);
+				else if (row && require_drafts.reusableTopic([row], drafts.state.getSnapshot()) === reuse) blankCandidate = reuse;
+			}
+			const result = await ctx.remote.citeciter.prepare(blankCandidate ? {
+				...input,
+				blankCandidate
+			} : input);
+			if (result.ok) return result.value;
+			notify(t("notice.prepareFailed", { message: require_streams.failureReason(t, result.error) }));
+		} catch (error) {
+			notify(t("notice.prepareFailed", { message: require_streams.failureReason(t, error) }));
+		}
+	};
+	const activating = /* @__PURE__ */ new Map();
+	const activate = (sourceId, topicId) => {
+		if (catalog.get(sourceId).getSnapshot().topics.activeTopicId === topicId || rowOf(sourceId, topicId)?.archived) return;
+		activating.set(sourceId, topicId);
+		ctx.remote.citeciter.prepare({
+			sourceId,
+			target: { topicId }
+		}).catch((_withdrawn) => void 0).finally(() => {
+			if (activating.get(sourceId) === topicId) activating.delete(sourceId);
+		});
+	};
+	const defaults = () => [
+		{
+			id: "explain",
+			label: t("preset.explain"),
+			prompt: t("preset.explainPrompt"),
+			delivery: "draft"
+		},
+		{
+			id: "example",
+			label: t("preset.example"),
+			prompt: t("preset.examplePrompt"),
+			delivery: "draft"
+		},
+		{
+			id: "check",
+			label: t("preset.check"),
+			prompt: t("preset.checkPrompt"),
+			delivery: "draft"
+		}
+	];
+	const lent = {
+		ctx,
+		t,
+		drafts,
+		workspace,
+		notify,
+		failed,
+		rowOf
+	};
+	const actions = () => require.async("./client.topic-actions.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-follow-ups.js","./client.client-topic-title.js"] });
+	const unloaded = (error) => {
+		failed(error);
+		return false;
+	};
+	return {
+		notify,
+		workspace,
+		drafts,
+		observeDraft,
+		openTopic(sourceId, topicId) {
+			activate(sourceId, topicId);
+			workspace.show(sourceId, topicId);
+		},
+		openHome(sourceId) {
+			workspace.show(sourceId);
+		},
+		openSeparate(sourceId, topicId) {
+			activate(sourceId, topicId);
+			if (workspace.claims(sourceId, topicId)) return;
+			ctx.sidebarRight.openResourceIn(sourceId, require_addresses.topicAddress(topicId), {
+				kind: require_addresses.TOPIC_TAB_KIND,
+				preferNewPane: true
+			});
+			workspace.get(sourceId).clear(topicId);
+		},
+		starter(topicId, prompt) {
+			const binding = ctx.sessions.binding(topicId);
+			if (binding === void 0) return notify(t("notice.unavailable"));
+			if (!appendPrompt(binding, prompt)) return notify(t("notice.refused"));
+			ctx.conversation.input.for(binding.ctx).focus();
+		},
+		draft,
+		async compose({ sourceId, standalone, prompt, title, quote = "" }) {
+			let done;
+			await enqueue(sourceId, async () => {
+				const prepared = await prepare({
+					sourceId,
+					target: "new",
+					...title && { title },
+					...standalone && { standalone }
+				});
+				if (prepared === void 0) return;
+				const outcome = await draft({
+					sourceId,
+					topicId: prepared.topicId,
+					quote,
+					prompt
+				});
+				if (outcome.ok) done = prepared.topicId;
+				else notify(t(outcome.reason === "refused" ? "notice.refused" : "notice.unavailable"));
+			});
+			return done;
+		},
+		async ask(request) {
+			const text = require_model$1.withoutFollowUps(request.text);
+			if (!text.trim()) return notify(t("notice.noReply"));
+			const route = require_model$1.askRoute(request.origin, request.fresh === true || !request.origin.topic && config.askTarget?.get() === "new");
+			if (route === void 0) {
+				notify(t("notice.noSource"));
+				return;
+			}
+			const before = doc === void 0 ? void 0 : placeOf(doc);
+			const preset = request.preset;
+			const own = request.origin.topic && typeof route.target === "object" && route.target.topicId === request.origin.sessionId;
+			const evidence = {
+				kind: "chat",
+				text,
+				...request.messageId === void 0 ? {} : { messageId: request.messageId },
+				...own && { own: true }
+			};
+			const known = typeof route.target === "object" ? route.target.topicId : route.target === "active" ? activating.get(route.sourceId) ?? catalog.get(route.sourceId).getSnapshot().topics.activeTopicId ?? void 0 : void 0;
+			const bound = known === void 0 ? void 0 : ctx.sessions.binding(known);
+			if (known !== void 0 && bound !== void 0 && preset?.delivery !== "send" && !handoffs.has(route.sourceId) && !rowOf(route.sourceId, known)?.archived) {
+				const topicId = known;
+				await Promise.resolve();
+				workspace.show(route.sourceId, topicId, true);
+				const outcome = fill(bound, {
+					sourceId: route.sourceId,
+					topicId,
+					quote: text,
+					prompt: preset?.prompt
+				}, void 0);
+				if (!outcome.ok) return notify(t(outcome.reason === "refused" ? "notice.refused" : "notice.unavailable"));
+				await prepare({
+					sourceId: route.sourceId,
+					target: { topicId },
+					evidence
+				});
+				return;
+			}
+			return enqueue(route.sourceId, async () => {
+				const prepared = await prepare({
+					sourceId: route.sourceId,
+					target: route.target,
+					evidence
+				});
+				if (prepared === void 0) return;
+				const { topicId } = prepared;
+				if (preset?.delivery === "send") {
+					workspace.show(route.sourceId, topicId);
+					try {
+						const result = await ctx.remote.citeciter.deliver({
+							topicId,
+							preset: preset.id,
+							text
+						});
+						if (!result.ok) failed(result.error);
+						else if (!result.value.accepted) notify(t("notice.deliverRefused"));
+					} catch (error) {
+						failed(error);
+					}
+					return;
+				}
+				const outcome = await land({
+					sourceId: route.sourceId,
+					topicId,
+					quote: prepared.draft?.quote ?? text,
+					prompt: preset?.prompt
+				}, before);
+				if (!outcome.ok) notify(t(outcome.reason === "refused" ? "notice.refused" : "notice.unavailable"));
+			});
+		},
+		async openActive(sourceId, fresh) {
+			return enqueue(sourceId, async () => {
+				const prepared = await prepare({
+					sourceId,
+					target: fresh || config.askTarget?.get() === "new" ? "new" : "active"
+				});
+				if (prepared === void 0) return;
+				const binding = await bindTopic(sourceId, prepared.topicId);
+				if (binding === void 0) notify(t("notice.unavailable"));
+				else ctx.conversation.input.for(binding.ctx).focus();
+			});
+		},
+		sendBack: (...args) => actions().then((module) => module.sendBack(lent, ...args)).catch(failed),
+		rename: (...args) => actions().then((module) => module.rename(lent, ...args)).catch(unloaded),
+		setArchived: (...args) => actions().then((module) => module.setArchived(lent, ...args)).catch(failed),
+		remove: (...args) => actions().then((module) => module.remove(lent, ...args)).catch(unloaded),
+		presets() {
+			return require_model$1.readPresets(config.presets?.get()) ?? defaults();
+		}
+	};
+}
+
+function editQueue(read, write) {
+	let pending = Promise.resolve();
+	return (change) => {
+		const result = pending.then(() => write(change(read())));
+		pending = result.then(() => void 0, () => void 0);
+		return result;
+	};
+}
+
+const workspaceStore = (0, _deepseek_ai_dsh_client_store.defineStore)({
+	persist: "citeciter.workspace",
+	init: () => ({
+		tab: "",
+		topic: null
+	}),
+	actions: { remember(state, tab, topic) {
+		state.tab = tab;
+		state.topic = topic;
+	} }
+});
+let preparing;
+let ready;
+let words;
+let slots;
+let reasoning;
+function setTopicWords(value, own, translate) {
+	words = value;
+	slots = own;
+	reasoning = translate;
+	if (ready !== void 0) start(ready);
+}
+const translate$1 = (module) => words(module.dictionaries);
+const start = (module) => {
+	translate$1(module);
+	module.registerDock(slots);
+	module.registerReasoning(slots, reasoning);
+};
+const load = () => preparing ??= require.async("./client.home-tab.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-board.js","./client.client-ui-controls.module.css.js","./client.shared-teacher.js","./client.client-drafts.js","./client.shared-profile.js","./client.client-locale-loader.js","./client.client-topic-title.js","./client.client-topic-icons.js","./client.client-home-focus.js","./client.client-settings-choices.js","./client.client-follow-ups.js","./client.client-entries.js","./client.shared-notes.js","./client.client-settings-values.js"] }).then((module) => {
+	start(module);
+	return ready = module;
+}).catch((error) => {
+	preparing = void 0;
+	throw error;
+});
+const topicOptions = (form) => load().then((module) => module.optionActions(form, translate$1(module)));
+const topicWords = () => load().then(translate$1);
+const callWatch = () => load().then((module) => module.citerCallWatch);
+function preloadWorkspace() {
+	load().catch((_unloaded) => void 0);
+}
+function seat(name) {
+	return (0, react.lazy)(() => load().then((module) => ({ default: (props) => (0, react.createElement)(module[name], {
+		...props,
+		t: translate$1(module)
+	}) })));
+}
+const Page = seat("HomeTab");
+const Separate = seat("TopicTab");
+const TopicDialogBody = seat("TopicDialogBody");
+const loading = /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+	"aria-busy": "true",
+	style: { height: 40 }
+});
+function HomeTab(props) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+		fallback: loading,
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Page, { ...props })
+	});
+}
+function TopicTab(props) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+		fallback: loading,
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Separate, { ...props })
+	});
+}
+function TopicConversation(props) {
+	return ready === void 0 ? loading : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ready.TopicConversation, { ...props });
+}
+function FollowUps(props) {
+	return ready === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: props.children }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ready.FollowUps, { ...props });
+}
+function HomeTitle() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+		style: {
+			display: "inline-flex",
+			gap: 6,
+			alignItems: "center"
+		},
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.CiterIcon, {}), "Citer"]
+	});
+}
+function TopicTitle({ useTabInfo, useTopics, t }) {
+	const topicId = require_addresses.parseTopicAddress(useTabInfo().tab.contentId);
+	const row = useTopics((snapshot) => snapshot.topics.topics.find((topic) => topic.topicId === topicId));
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: require_title.topicTitle(row, t("topic.untitled")) });
+}
+
+var actions_module_css_default = {
+	"jumpLabel": "GIZmgG_jumpLabel",
+	"pillAction": "GIZmgG_pillAction",
+	"pillChevron": "GIZmgG_pillChevron",
+	"read": "GIZmgG_read",
+	"replyAnchor": "GIZmgG_replyAnchor",
+	"userAnchor": "GIZmgG_userAnchor"
+};
+
+const MAX_QUOTE = 2e4;
+function quoted$1(text, cut) {
+	if (text.length <= 2e4) return text;
+	cut();
+	return text.slice(0, MAX_QUOTE).replace(/[\uD800-\uDBFF]$/u, "");
+}
+
+const quoted = (text, notify, t) => quoted$1(text, () => notify(t("notice.quoteCut")));
+function useSessionFacts(props) {
+	const { sessionId, useSession, useSessions } = props;
+	const subagent = useSession((session) => session.subagent !== null);
+	const topic = useSessions((state) => require_model$1.isTopicSession(state.byId[sessionId]));
+	const side = useSessions((state) => state.byId[sessionId]?.origin === "side");
+	const parentId = useSessions((state) => state.byId[sessionId]?.parentId);
+	return {
+		visible: !subagent && (topic || !side),
+		origin: {
+			sessionId,
+			topic,
+			parentId
+		}
+	};
+}
+function AskAction(props) {
+	const { readText, clearSelection, dismiss, ask, openAskMenu, notify, t } = props;
+	const facts = useSessionFacts(props);
+	const opener = (0, react.useId)();
+	const enabled = props.useEntries((value) => require_entries.entryEnabled(value, "selection"));
+	if (!facts.visible || !enabled) return null;
+	const read = () => {
+		const text = readText();
+		if (text === null || text.trim() === "") {
+			dismiss();
+			return;
+		}
+		return quoted(text, notify, t);
+	};
+	const keep = (event) => {
+		event.preventDefault();
+	};
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+		type: "button",
+		className: actions_module_css_default.pillAction,
+		onPointerEnter: preloadWorkspace,
+		onFocus: preloadWorkspace,
+		onPointerDown: keep,
+		onClick: () => {
+			const text = read();
+			if (text === void 0) return;
+			ask({
+				origin: facts.origin,
+				text
+			});
+			clearSelection();
+			dismiss();
+		},
+		children: t("ask.button")
+	}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+		type: "button",
+		className: `${actions_module_css_default.pillAction} ${actions_module_css_default.pillChevron}`,
+		"aria-label": t("ask.more"),
+		"aria-haspopup": "menu",
+		onPointerDown: keep,
+		onClick: (event) => {
+			const text = read();
+			if (text === void 0) return;
+			const rect = event.currentTarget.getBoundingClientRect();
+			openAskMenu({
+				origin: facts.origin,
+				text,
+				done: () => {
+					clearSelection();
+					dismiss();
+				}
+			}, {
+				x: rect.left,
+				y: rect.bottom + 4
+			}, opener);
+		},
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.ChevronDownIcon, {})
+	})] });
+}
+function SendBackSelection(props) {
+	const { readText, clearSelection, dismiss, sendBack, notify, sessionId, useSessions, t } = props;
+	if (!useSessions((state) => require_model$1.isTopicSession(state.byId[sessionId]))) return null;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+		type: "button",
+		className: actions_module_css_default.pillAction,
+		onPointerDown: (event) => {
+			event.preventDefault();
+		},
+		onClick: () => {
+			const text = readText();
+			if (text === null || text.trim() === "") {
+				dismiss();
+				return;
+			}
+			sendBack(sessionId, quoted(text, notify, t));
+			clearSelection();
+			dismiss();
+		},
+		children: t("sendBack.button")
+	});
+}
+function SourceAnchor({ sessionId, messageId, registerAnchor, children, t }) {
+	const label = (0, react.useRef)(null);
+	const user = children === void 0;
+	const mount = (0, react.useMemo)(() => {
+		let remove;
+		let fade;
+		return (node) => {
+			remove?.();
+			fade?.cancel();
+			if (node === null) return;
+			remove = registerAnchor(sessionId, messageId, (reason) => {
+				node.scrollIntoView({
+					block: "center",
+					inline: "nearest",
+					behavior: "instant"
+				});
+				node.focus({ preventScroll: true });
+				const status = label.current;
+				if (status === null) return;
+				fade?.cancel();
+				status.textContent = t(reason ? "source.reason" : user ? "source.question" : "source.answer");
+				const reduced = node.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches === true;
+				fade = status.animate([
+					{ opacity: 1 },
+					{
+						opacity: 1,
+						offset: .94
+					},
+					{ opacity: reduced ? 1 : 0 }
+				], { duration: 3e3 });
+				fade.onfinish = () => {
+					status.textContent = "";
+				};
+			});
+		};
+	}, [
+		sessionId,
+		messageId,
+		registerAnchor,
+		user,
+		t
+	]);
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+		ref: mount,
+		tabIndex: -1,
+		className: user ? actions_module_css_default.userAnchor : actions_module_css_default.replyAnchor,
+		children: [children, /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			ref: label,
+			role: "status",
+			"aria-atomic": "true",
+			className: actions_module_css_default.jumpLabel
+		})]
+	});
+}
+function ReplyAction(props) {
+	const { messageId, useChat, useDocumentPortal, ask, sendBack, explainPreset, notify, t } = props;
+	const facts = useSessionFacts(props);
+	const nodes = useChat((snapshot) => snapshot.nodes);
+	const portal = useDocumentPortal();
+	const enabled = props.useEntries((value) => require_entries.entryEnabled(value, "reply"));
+	if (!facts.visible) return null;
+	const text = () => {
+		const found = require_model$1.replyText(nodes.values(), messageId);
+		if (found === void 0) notify(t("notice.noReply"));
+		return found === void 0 ? void 0 : quoted(found, notify, t);
+	};
+	if (facts.origin.topic) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
+		look: "message",
+		label: t("sendBack.action"),
+		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.SendBackIcon, {}),
+		portal,
+		tooltipSide: "top",
+		onClick: () => {
+			const found = text();
+			if (found !== void 0) sendBack(facts.origin.sessionId, found);
+		}
+	});
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SourceAnchor, {
+		sessionId: props.sessionId,
+		messageId,
+		registerAnchor: props.registerAnchor,
+		t,
+		children: enabled && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
+			look: "message",
+			label: t("explain.action"),
+			icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.ExplainIcon, {}),
+			portal,
+			tooltipSide: "top",
+			onPointerEnter: preloadWorkspace,
+			onFocus: preloadWorkspace,
+			onClick: () => {
+				const found = text();
+				if (found !== void 0) ask({
+					origin: facts.origin,
+					text: found,
+					messageId,
+					preset: explainPreset()
+				});
+			}
+		})
+	});
+}
+function HeaderButton({ sessionId, useSession, useSessions, useEntries, useDocumentPortal, openHome, t }) {
+	const subagent = useSession((session) => session.subagent !== null);
+	const topic = useSessions((state) => require_model$1.isTopicSession(state.byId[sessionId]));
+	const portal = useDocumentPortal();
+	const enabled = useEntries((value) => require_entries.entryEnabled(value, "header"));
+	if (subagent || topic || !enabled) return null;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
+		label: t("header.open"),
+		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.CiterIcon, {}),
+		portal,
+		onPointerEnter: preloadWorkspace,
+		onFocus: preloadWorkspace,
+		onClick: () => {
+			openHome(sessionId);
+		}
+	});
+}
+function ReadAction({ absolutePath, sessionId, useEntries, canRead, openWorkspace, t }) {
+	if (!useEntries((value) => require_entries.entryEnabled(value, "file")) || !canRead(absolutePath)) return null;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+		size: "sm",
+		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.BookIcon, {}),
+		className: actions_module_css_default.read,
+		onClick: () => {
+			openWorkspace(sessionId, absolutePath);
+		},
+		children: t("reader.open")
+	});
+}
+
+function sourceLinks(ctx, t) {
+	const anchors = /* @__PURE__ */ new Map();
+	const key = (sessionId, id) => `${sessionId}\n${id}`;
+	return {
+		register(sessionId, id, reveal) {
+			const address = key(sessionId, id);
+			anchors.set(address, reveal);
+			return () => {
+				if (anchors.get(address) === reveal) anchors.delete(address);
+			};
+		},
+		async jump(sourceId, quote, reason = false) {
+			const binding = ctx.sessions.binding(sourceId);
+			const unavailable = () => {
+				ctx.contextMenus.notify(t("notice.missingMessage"), false);
+			};
+			if (ctx.sidebarRight.mounted.getSnapshot() !== sourceId || binding === void 0) return unavailable();
+			const find = () => {
+				const id = quote.messageId ?? (quote.seq === void 0 ? void 0 : require_model$1.messageAt(ctx.uiConversation.binding(binding).target("chat").getSnapshot()?.nodes.values() ?? [], quote.seq));
+				return id === void 0 ? void 0 : anchors.get(key(sourceId, id));
+			};
+			if (find() === void 0 && quote.seq !== void 0) try {
+				await binding.session.loadThrough(quote.seq);
+			} catch (_historyFailed) {
+				return unavailable();
+			}
+			if (ctx.sidebarRight.mounted.getSnapshot() !== sourceId) return unavailable();
+			if (ctx.sidebarRight.isFullscreen()) {
+				ctx.sidebarRight.exitFullscreen();
+				if (ctx.sidebarRight.isFullscreen()) ctx.sidebarRight.toggleExpanded();
+			}
+			requestAnimationFrame(() => {
+				const reveal = find();
+				if (reveal === void 0 || ctx.sidebarRight.mounted.getSnapshot() !== sourceId) unavailable();
+				else reveal(reason);
+			});
+		}
+	};
+}
+
+const LOCALE_NAMESPACE = "citeciter";
+const en$1 = {
+	"home.title": "Citer",
+	"home.guide": "Topics of this conversation",
+	"topic.context": "Context statistics",
+	"topic.chat": "Back to chat",
+	"home.library": "Library",
+	"topic.untitled": "New Topic",
+	"source.answer": "You quoted this answer",
+	"source.question": "You quoted this message",
+	"source.reason": "Reason for this change",
+	"changes.explain": "Explain these changes",
+	"menu.open": "Open",
+	"menu.separate": "Open in new tab",
+	"menu.rename": "Rename",
+	"menu.archive": "Archive",
+	"menu.restore": "Restore",
+	"menu.delete": "Delete…",
+	"menu.board": "Open board",
+	"notes.save": "Save to Obsidian",
+	"ask.button": "Ask Citer",
+	"ask.more": "More ways to ask Citer",
+	"ask.newTopic": "Ask in new Topic",
+	"explain.action": "Explain in Citer",
+	"sendBack.action": "Send to main conversation",
+	"sendBack.button": "Send to main",
+	"header.open": "Citer",
+	"reader.open": "Read with Citer",
+	"reader.title": "Reader",
+	"panel.title": "Citer Topics",
+	"shortcut.open": "Open Citer",
+	"shortcut.ask": "Ask Citer in the active Topic",
+	"notice.prepareFailed": "Citer could not prepare the Topic: {message}",
+	"notice.unavailable": "The Topic could not be opened.",
+	"notice.refused": "The Topic is sending a message; try again when it finishes.",
+	"notice.noReply": "This reply is not loaded; scroll to it and try again.",
+	"notice.quoteCut": "Only the first 20,000 characters of this text are quoted.",
+	"notice.sentBack": "Added to the main conversation’s input.",
+	"notice.sendBackFailed": "The main conversation’s input is busy.",
+	"notice.noSource": "The main conversation of this Topic is not open.",
+	"notice.sourceArchived": "That conversation is archived. Restore it on the left first.",
+	"notice.sourceClosed": "That conversation cannot be opened from here. Find it on the left.",
+	"notice.missingMessage": "The quoted message is unavailable. Open Chat in the main conversation and try again.",
+	"notice.archived": "Topic archived.",
+	"notice.restored": "Topic restored.",
+	"notice.undo": "Undo",
+	"notice.deleted": "Topic deleted.",
+	"notice.deletePending": "Deletion is incomplete. Retry from the Topic list.",
+	"notice.deleteIntact": "Deletion could not start. The Topic and its files are unchanged.",
+	"notice.actionFailed": "Citer could not finish: {message}",
+	"notice.unreachable": "the connection to DSH is down. Try again once it is back.",
+	"notice.deliverRefused": "Citer did not send: the Topic is busy or its model is unavailable.",
+	"settings.title": "Citer",
+	"preset.explain": "Explain",
+	"preset.explainPrompt": "Explain this passage.",
+	"preset.example": "Give an example",
+	"preset.examplePrompt": "Give a concrete example of this.",
+	"preset.check": "Check it",
+	"preset.checkPrompt": "Is this correct? Check it against the conversation.",
+	"profile.title": "My profile",
+	"profile.loadError": "Could not open your profile.",
+	"profile.retry": "Retry"
+};
+const zh$1 = {
+	"home.title": "Citer",
+	"home.guide": "当前对话的 Topic",
+	"topic.context": "上下文统计",
+	"topic.chat": "返回对话",
+	"home.library": "文库",
+	"topic.untitled": "新 Topic",
+	"source.answer": "你引用的回答",
+	"source.question": "你引用的提问",
+	"source.reason": "这次改动的原因",
+	"changes.explain": "讲讲这次改动",
+	"menu.open": "打开",
+	"menu.separate": "在新标签页中打开",
+	"menu.rename": "重命名",
+	"menu.archive": "归档",
+	"menu.restore": "恢复",
+	"menu.delete": "删除…",
+	"menu.board": "打开黑板",
+	"notes.save": "存进 Obsidian",
+	"ask.button": "问 Citer",
+	"ask.more": "更多提问方式",
+	"ask.newTopic": "在新 Topic 中提问",
+	"explain.action": "在 Citer 中讲解",
+	"sendBack.action": "回传主对话",
+	"sendBack.button": "回传主对话",
+	"header.open": "Citer",
+	"reader.open": "用 Citer 阅读",
+	"reader.title": "阅读器",
+	"panel.title": "Citer Topic",
+	"shortcut.open": "打开 Citer",
+	"shortcut.ask": "在当前 Topic 中问 Citer",
+	"notice.prepareFailed": "Citer 无法准备 Topic：{message}",
+	"notice.unavailable": "无法打开这个 Topic。",
+	"notice.refused": "Topic 正在发送消息，请在完成后再试。",
+	"notice.noReply": "这条回答尚未加载，请滚动到它再试。",
+	"notice.quoteCut": "这段文字超过 2 万字，只引用了前 2 万字。",
+	"notice.sentBack": "已放入主对话的输入框。",
+	"notice.sendBackFailed": "主对话的输入框正忙。",
+	"notice.noSource": "这个 Topic 的主对话没有打开。",
+	"notice.sourceArchived": "那个对话已归档，先在左侧恢复它。",
+	"notice.sourceClosed": "那个对话从这里打不开，请在左侧找到它。",
+	"notice.missingMessage": "未能定位这条引用，请在主对话中打开聊天视图后重试。",
+	"notice.archived": "Topic 已归档。",
+	"notice.restored": "Topic 已恢复。",
+	"notice.undo": "撤销",
+	"notice.deleted": "Topic 已删除。",
+	"notice.deletePending": "删除未完成，请在 Topic 列表中重试。",
+	"notice.deleteIntact": "未能开始删除，Topic 和文件均保持原样。",
+	"notice.actionFailed": "Citer 未能完成操作：{message}",
+	"notice.unreachable": "和 DSH 的连接断了，连上后再试一次。",
+	"notice.deliverRefused": "Citer 没有发送：Topic 正忙，或其模型不可用。",
+	"settings.title": "Citer",
+	"preset.explain": "讲解",
+	"preset.explainPrompt": "请讲解这段内容。",
+	"preset.example": "举个例子",
+	"preset.examplePrompt": "请为这段内容举一个具体的例子。",
+	"preset.check": "帮我核对",
+	"preset.checkPrompt": "这段内容对吗？请对照对话核对。",
+	"profile.title": "我的档案",
+	"profile.loadError": "无法打开档案。",
+	"profile.retry": "重试"
+};
+const DICTIONARIES = {
+	en: en$1,
+	zh: zh$1
+};
+
+const KNOWN_KINDS = /* @__PURE__ */ new Set([
+	"topic",
+	"board",
+	"doc"
+]);
+const PREFIX = `dsh-resource://${require_addresses.RESOURCE_PROTOCOL}/`;
+const BOARD_TAB_KIND = "citeciter-board";
+function resourceKindOf(address) {
+	if (!address.startsWith(PREFIX)) return void 0;
+	const rest = address.slice(PREFIX.length);
+	const end = rest.indexOf("/");
+	const kind = end < 0 ? rest : rest.slice(0, end);
+	return KNOWN_KINDS.has(kind) ? kind : void 0;
+}
+async function resourceFailure(message) {
+	const { RemoteError } = await require.async("./client.lib.js");
+	return {
+		ok: false,
+		error: new RemoteError("gateway/internal", message, {})
+	};
+}
+function createCiteciterResources() {
+	const routes = /* @__PURE__ */ new Map();
+	const waiters = /* @__PURE__ */ new Map();
+	function routeOf(kind, signal) {
+		const present = routes.get(kind);
+		if (present !== void 0 || signal.aborted) return Promise.resolve(present);
+		return new Promise((resolve) => {
+			const waiting = waiters.get(kind) ?? /* @__PURE__ */ new Set();
+			waiters.set(kind, waiting);
+			const settle = () => {
+				waiting.delete(settle);
+				signal.removeEventListener("abort", settle);
+				resolve(routes.get(kind));
+			};
+			waiting.add(settle);
+			signal.addEventListener("abort", settle, { once: true });
+		});
+	}
+	return {
+		provider: {
+			protocol: require_addresses.RESOURCE_PROTOCOL,
+			async *open(address, ctx) {
+				const kind = resourceKindOf(address);
+				if (kind === void 0) {
+					yield resourceFailure(`citeciter: unknown resource address "${address}"`);
+					return;
+				}
+				const route = await routeOf(kind, ctx.signal);
+				if (route === void 0 || ctx.signal.aborted) return;
+				for await (const frame of route(address, ctx)) {
+					yield frame.ok ? {
+						ok: true,
+						value: {
+							kind,
+							value: frame.value
+						}
+					} : frame;
+					if (ctx.signal.aborted) return;
+				}
+			}
+		},
+		route(kind, open) {
+			if (routes.has(kind)) throw new Error(`citeciter: resource kind "${kind}" already has a route`);
+			const erased = open;
+			routes.set(kind, erased);
+			for (const settle of [...waiters.get(kind) ?? []]) settle();
+			return () => {
+				if (routes.get(kind) === erased) routes.delete(kind);
+			};
+		}
+	};
+}
+
+function createMenuStores() {
+	return {
+		dialog: (0, _deepseek_ai_dsh_client_store.createSnapshotStore)(null),
+		renameRequest: (0, _deepseek_ai_dsh_client_store.createSnapshotStore)(null)
+	};
+}
+function registerMenus(ctx, deps) {
+	const { t, controller, stores, feeds, reader, openBoard } = deps;
+	let renameSeq = 0;
+	const topicActions = (topic) => [
+		...topic.surface === "home" || topic.surface === "tab" ? [{
+			id: "citeciter.open",
+			label: t("menu.open"),
+			run: () => {
+				controller.openTopic(topic.sourceId, topic.topicId);
+			}
+		}] : [],
+		{
+			id: "citeciter.rename",
+			label: t("menu.rename"),
+			run: () => {
+				if (topic.surface === "home") stores.renameRequest.set({
+					topicId: topic.topicId,
+					seq: renameSeq += 1
+				});
+				else stores.dialog.set({
+					kind: "rename",
+					topic
+				});
+			}
+		},
+		{
+			id: "citeciter.archive",
+			label: t(topic.archived ? "menu.restore" : "menu.archive"),
+			run: () => controller.setArchived(topic, !topic.archived)
+		},
+		...topic.surface === "separate" ? [] : [{
+			id: "citeciter.separate",
+			label: t("menu.separate"),
+			run: () => {
+				controller.openSeparate(topic.sourceId, topic.topicId);
+			}
+		}],
+		...topic.surface === "workspace" || topic.surface === "separate" ? [
+			...topic.toggleContext ? [{
+				id: "citeciter.context",
+				label: t(topic.context ? "topic.chat" : "topic.context"),
+				run: topic.toggleContext
+			}] : [],
+			{
+				id: "citeciter.library",
+				label: t("home.library"),
+				separatorBefore: true,
+				run: () => {
+					reader.openLibrary(topic.sourceId);
+				}
+			},
+			{
+				id: "citeciter.profile",
+				label: t("profile.title"),
+				run: deps.openProfile
+			}
+		] : [],
+		{
+			id: "citeciter.delete",
+			label: t("menu.delete"),
+			danger: true,
+			separatorBefore: true,
+			run: () => {
+				stores.dialog.set({
+					kind: "delete",
+					topic
+				});
+			}
+		}
+	];
+	ctx.effect(() => ctx.contextMenus.register({
+		id: "citeciter.ask",
+		target: "citeciterAsk",
+		order: 0,
+		observe: () => [deps.entries],
+		resolve: (request) => !require_entries.entryEnabled(deps.entries.getSnapshot(), "selection") ? [] : [...controller.presets().map((preset) => ({
+			id: `citeciter.preset.${preset.id}`,
+			label: preset.label,
+			run: () => {
+				controller.ask({
+					origin: request.origin,
+					text: request.text,
+					preset
+				});
+				request.done();
+			}
+		})), {
+			id: "citeciter.ask.new",
+			label: t("ask.newTopic"),
+			separatorBefore: true,
+			run: () => {
+				controller.ask({
+					origin: request.origin,
+					text: request.text,
+					fresh: true
+				});
+				request.done();
+			}
+		}]
+	}), "citeciter: Ask menu");
+	ctx.effect(() => ctx.contextMenus.register({
+		id: "citeciter.topic",
+		target: "citeciterTopic",
+		order: 0,
+		resolve: topicActions
+	}), "citeciter: Topic menu");
+	ctx.effect(() => ctx.contextMenus.register({
+		id: "citeciter.tab",
+		target: "tab",
+		order: 50,
+		resolve: ({ sessionId, tab }) => {
+			if (tab.kind !== "citeciter-topic") return [];
+			const topicId = require_addresses.parseTopicAddress(tab.contentId);
+			if (topicId === void 0) return [];
+			const row = feeds.get(sessionId).getSnapshot().topics.topics.find((topic) => topic.topicId === topicId);
+			const target = {
+				topicId,
+				sourceId: sessionId,
+				title: row?.title ?? "",
+				archived: row?.archived ?? false,
+				surface: "separate"
+			};
+			return [...row?.lecture === void 0 || ctx.sidebarRightTabs.get("citeciter-board") === void 0 ? [] : [{
+				id: "citeciter.board",
+				label: t("menu.board"),
+				run: () => {
+					openBoard(sessionId, topicId);
+				}
+			}], ...topicActions(target)];
+		}
+	}), "citeciter: Topic tab menu");
+	ctx.effect(() => ctx.contextMenus.register({
+		id: "citeciter.read",
+		target: "file",
+		order: 60,
+		observe: () => [deps.entries],
+		resolve: ({ sessionId, path }) => require_entries.entryEnabled(deps.entries.getSnapshot(), "file") && reader.canRead(path) ? [{
+			id: "citeciter.read",
+			label: t("reader.open"),
+			run: () => {
+				reader.openWorkspace(sessionId, path);
+			}
+		}] : []
+	}), "citeciter: file menu");
+	ctx.effect(() => ctx.contextMenus.register({
+		id: "citeciter.header",
+		target: "sessionHeader",
+		order: 60,
+		observe: () => [deps.entries],
+		resolve: ({ sessionId }) => !require_entries.entryEnabled(deps.entries.getSnapshot(), "header") ? [] : [{
+			id: "citeciter.open",
+			label: t("shortcut.open"),
+			run: () => {
+				controller.openHome(sessionId);
+			}
+		}]
+	}), "citeciter: header menu");
+}
+function DialogHost(props) {
+	const dialog = props.useDialog((value) => value);
+	if (dialog === null) return null;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+		fallback: null,
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TopicDialogBody, {
+			...props,
+			dialog
+		}, `${dialog.topic.topicId}:${dialog.kind}`)
+	});
+}
+
+var Conversion = class {
+	#open;
+	#changed;
+	#tabs = /* @__PURE__ */ new Map();
+	#listeners = /* @__PURE__ */ new Set();
+	#current;
+	#state;
+	constructor(open, changed) {
+		this.#open = open;
+		this.#changed = changed;
+	}
+	bindTab(sourceId, signal) {
+		this.#tabs.set(sourceId, signal);
+		return () => {
+			if (this.#tabs.get(sourceId) === signal) this.#tabs.delete(sourceId);
+		};
+	}
+	snapshot = () => this.#state;
+	subscribe = (listener) => {
+		this.#listeners.add(listener);
+		return () => {
+			this.#listeners.delete(listener);
+		};
+	};
+	#set(state) {
+		this.#state = state;
+		for (const listener of this.#listeners) listener();
+	}
+	stop() {
+		this.#current?.abort();
+	}
+	async start(owner) {
+		if (this.#current) return;
+		const lifetime = typeof owner === "string" ? this.#tabs.get(owner) : owner;
+		if (!lifetime || lifetime.aborted) {
+			this.#set({ type: "failed" });
+			return;
+		}
+		this.#current = new AbortController();
+		const signal = AbortSignal.any([lifetime, this.#current.signal]);
+		this.#set({ type: "discovering" });
+		try {
+			for await (const frame of this.#open(signal)) {
+				if (signal.aborted) break;
+				this.#set(frame);
+				if (frame.type === "done") {
+					this.#changed();
+					return;
+				}
+			}
+		} catch (_streamLost) {} finally {
+			this.#current = void 0;
+		}
+		this.#set({ type: signal.aborted ? "paused" : "failed" });
+	}
+};
+
+function registerMigration(ctx, host, reader) {
+	const register = require_profile.lazyLocale(ctx, "citeciterMigration");
+	let translate;
+	const t = (key, params) => translate(key, params);
+	const views = async () => {
+		const module = await require.async("./client.views.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-settings-settings.module.css.js"] });
+		translate = register(module.dictionaries);
+		return module;
+	};
+	const Card = (0, react.lazy)(() => views().then((module) => ({ default: module.Card })));
+	const Report = (0, react.lazy)(() => views().then((module) => ({ default: module.Report })));
+	const Notice = (0, react.lazy)(() => views().then((module) => ({ default: module.Notice })));
+	const service = ctx.remote.citeciter;
+	const listeners = /* @__PURE__ */ new Set();
+	const changed = () => {
+		for (const listener of listeners) listener();
+	};
+	const run = new Conversion((signal) => service.migration({ action: "copy" }, signal), changed);
+	ctx.effect(() => () => {
+		run.stop();
+	}, "citeciter: migration progress");
+	const client = {
+		run,
+		changed,
+		status: (signal) => service.migrationStatus({}, signal),
+		issues: (signal) => service.migrationIssues({}, signal),
+		dismiss: () => service.migrationDismiss({}),
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		}
+	};
+	const details = (topicId, signal) => service.migrationDetails({ topicId }, signal);
+	return {
+		Lifetime({ sourceId, signal }) {
+			(0, react.useEffect)(() => run.bindTab(sourceId, signal), [sourceId, signal]);
+			return null;
+		},
+		HomeCard: ({ sourceId }) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+			fallback: null,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Card, {
+				sourceId,
+				t,
+				client
+			})
+		}),
+		Settings: () => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+			fallback: null,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Report, {
+				t,
+				client
+			})
+		}),
+		TopicNotice: ({ sourceId, topicId }) => !topicId.startsWith("citeciter-") ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+			fallback: null,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Notice, {
+				t,
+				topicId,
+				sourceId,
+				details,
+				open: reader.openDocument,
+				draft: host.draft
+			}, topicId)
+		})
+	};
+}
+
+function registerNotes(ctx, config) {
+	const t = ctx.locale.bind("citeciter");
+	const register = require_profile.lazyLocale(ctx, "citeciterNotes");
+	const enabled = () => config.notesEnabled?.get() === true && !!config.obsidianVault?.get();
+	const subscribe = (changed) => {
+		const off = [config.notesEnabled, config.obsidianVault].map((field) => field?.subscribe(changed));
+		return () => {
+			for (const stop of off) stop?.();
+		};
+	};
+	const create = () => require.async("./client.save.js").then((module) => module.createNotes(ctx, register(module.dictionaries), enabled));
+	let instance;
+	const load = () => instance ??= create();
+	const Button = (0, react.lazy)(async () => ({ default: (await load()).Button }));
+	ctx.effect(() => ctx.contextMenus.register({
+		id: "citeciter.notes",
+		target: "citeciterTopic",
+		order: -2,
+		resolve: (topic) => enabled() && (topic.surface === "workspace" || topic.surface === "separate") ? [{
+			id: "citeciter.saveNote",
+			label: t("notes.save"),
+			run: () => {
+				load().then((client) => client.start(topic.topicId, true)).catch((error) => {
+					instance = void 0;
+					ctx.contextMenus.notify(t("notice.actionFailed", { message: String(error) }), false);
+				});
+			}
+		}] : []
+	}), "citeciter: save a note");
+	return function SaveNote({ topicId }) {
+		return (0, react.useSyncExternalStore)(subscribe, enabled) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+			fallback: null,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, { topicId })
+		}) : null;
+	};
+}
+
+const PAGE_ID = "citeciter";
+function registerPage(ctx, deps, conversation) {
+	const wants = (0, _deepseek_ai_dsh_client_store.createSnapshotStore)(void 0);
+	let layout;
+	let origin;
+	let seq = 0;
+	const shown = () => layout?.panelInfo.getSnapshot().activePanelId === PAGE_ID;
+	const want = (value) => shown() && (wants.set({
+		...value,
+		seq: ++seq
+	}), true);
+	ctx.effect(() => ctx.sidebarRight.mounted.subscribe(() => {
+		origin = ctx.sidebarRight.mounted.getSnapshot() ?? origin;
+	}));
+	ctx.inject(["layout"], (scope) => {
+		const own = layout = scope.get("layout");
+		const Shell = (0, react.lazy)(() => require.async("./client.load.js").then((bridge) => bridge.loadShell()).then((module) => ({ default: module.shell({
+			...deps(),
+			wants,
+			origin: () => origin,
+			layout: own,
+			conversation
+		}) })));
+		scope.slots.inject("main", () => scope.slots.register({
+			name: "main",
+			key: PAGE_ID,
+			children: { "citeciter.page.conversation": {
+				kind: "single",
+				scope: "session"
+			} },
+			inject: () => ({})
+		}, (props) => (0, react.createElement)(react.Suspense, null, (0, react.createElement)(Shell, props))));
+		scope.slots.inject("sidebar.panellist", () => scope.slots.register({
+			name: "sidebar.panellist",
+			id: PAGE_ID,
+			order: 40,
+			label: "Citer"
+		}, require_icons.CiterIcon));
+	});
+	return {
+		shown,
+		stage: want,
+		topic: (sourceId, topicId, talk) => want({
+			sourceId,
+			topicId,
+			talk
+		}),
+		leave() {
+			if (shown()) layout.selectPanel(null);
+		}
+	};
+}
+
+const KEY = "citeciter.reader.names";
+function storage() {
+	try {
+		return window.localStorage;
+	} catch (_blocked) {
+		return;
+	}
+}
+function storedNames(store) {
+	try {
+		const rows = JSON.parse(store?.getItem(KEY) ?? "[]");
+		return new Map(Array.isArray(rows) ? rows.filter((row) => typeof row?.[0] === "string" && typeof row[1] === "string") : []);
+	} catch (_corrupt) {
+		return /* @__PURE__ */ new Map();
+	}
+}
+function storeName(store, address, title) {
+	const names = storedNames(store);
+	names.delete(address);
+	if (title) names.set(address, title);
+	try {
+		store?.setItem(KEY, JSON.stringify([...names].slice(-60)));
+	} catch (_quota) {}
+}
+
+const prefix = `dsh-resource://${require_addresses.RESOURCE_PROTOCOL}/doc/`;
+const id$1 = "@kirkchinese/dsh-citeciter/reader";
+function readerTitleKey(address) {
+	return address === prefix + "library" ? "home.library" : "reader.title";
+}
+function ReaderTitle({ useTabInfo, t, subscribeTitle, getTitle }) {
+	const { tab } = useTabInfo();
+	const value = (0, react.useSyncExternalStore)(subscribeTitle, () => getTitle(tab.contentId)) ?? t(readerTitleKey(tab.contentId));
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+		title: value,
+		"data-citer-doc-title": "",
+		style: {
+			overflow: "hidden",
+			textOverflow: "ellipsis",
+			whiteSpace: "nowrap"
+		},
+		children: value
+	});
+}
+function registerReader(ctx, host, config, feeds, floats) {
+	const t = ctx.locale.bind(LOCALE_NAMESPACE);
+	const workspaces = /* @__PURE__ */ new Map();
+	const hints = /* @__PURE__ */ new Map();
+	const names = storedNames(storage());
+	const listeners = /* @__PURE__ */ new Set();
+	const titles = {
+		getTitle: (address) => names.get(address),
+		setTitle(address, title) {
+			if (names.get(address) === title) return;
+			names.set(address, title);
+			storeName(storage(), address, title);
+			for (const listener of listeners) listener();
+		},
+		subscribeTitle(listener) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		}
+	};
+	const open = (sourceId, address, beside) => {
+		ctx.sidebarRight.openResourceIn(sourceId, address, {
+			kind: require_addresses.DOC_TAB_KIND,
+			...beside !== void 0 && { preferNewPane: true }
+		});
+	};
+	const entry = {
+		canRead: (path) => require_reader.readerFormat(path) !== void 0,
+		openWorkspace(sourceId, path) {
+			if (!entry.canRead(path)) return;
+			const address = prefix + "workspace/" + require_new_id.newId();
+			workspaces.set(address, {
+				sourceId,
+				path
+			});
+			titles.setTitle(address, path.split(/[\\/]/u).at(-1));
+			open(sourceId, address);
+		},
+		openLibrary(sourceId) {
+			open(sourceId, prefix + "library");
+		},
+		openDocument(sourceId, documentId, revision, anchor, title, hint) {
+			const address = `${prefix}${documentId}/${revision}`;
+			if (title) titles.setTitle(address, title);
+			if (host.stage?.({
+				sourceId,
+				...hint?.topicId && { topicId: hint.topicId },
+				stage: "document",
+				document: {
+					documentId,
+					revision
+				},
+				title: title ?? titles.getTitle(address),
+				hint: {
+					anchor,
+					...hint
+				}
+			})) return;
+			hints.set(address, {
+				anchor,
+				...hint
+			});
+			open(sourceId, address, hint?.beside);
+		},
+		openBeside(...args) {
+			reader().then((loaded) => loaded.client.beside(entry, ...args)).catch((_unloaded) => void 0);
+		},
+		openCitation(...args) {
+			reader().then((loaded) => loaded.client.citation(entry, ...args)).catch((_unloaded) => void 0);
+		},
+		forgetTopic(topicId) {
+			loaded?.then((value) => value.client.links.forget(topicId)).catch((_unloaded) => void 0);
+		},
+		stage: () => reader().then((value) => ({
+			...value,
+			injected
+		}))
+	};
+	ctx.effect(() => host.routeResources("doc", async function* (address) {
+		if (!address.startsWith(prefix)) yield resourceFailure("Invalid reader address");
+		else yield {
+			ok: true,
+			value: { address }
+		};
+	}), "citeciter: document resources");
+	ctx.effect(() => ctx.sidebarRightTabs.register({
+		id: id$1,
+		kind: require_addresses.DOC_TAB_KIND,
+		patterns: [`${prefix}**`],
+		title: (address) => titles.getTitle(address) ?? t(readerTitleKey(address))
+	}), "citeciter: reader tab type");
+	ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({
+		name: "sidebar.right.pane.tab.title",
+		key: id$1,
+		locale: LOCALE_NAMESPACE,
+		inject: () => titles
+	}, ReaderTitle));
+	const injected = {
+		feeds,
+		floats,
+		entry,
+		isTopic: host.isTopicSession,
+		setTitle: titles.setTitle,
+		modelGroups: host.modelGroups,
+		openFile: host.openFile,
+		openTopic: host.openTopic,
+		route(sourceId, address) {
+			const workspace = workspaces.get(address);
+			if (workspace?.sourceId === sourceId) return {
+				sourceId,
+				path: workspace.path
+			};
+			const [documentId, revision] = address.slice(prefix.length).split("/");
+			if (!documentId || !revision || documentId === "workspace") return void 0;
+			return {
+				sourceId,
+				documentId,
+				revision
+			};
+		},
+		destination: (address) => hints.get(address),
+		forget(address) {
+			names.delete(address);
+			storeName(storage(), address);
+			hints.delete(address);
+			workspaces.delete(address);
+		}
+	};
+	let disposed = false;
+	ctx.effect(() => () => {
+		disposed = true;
+	}, "citeciter: reader lifetime");
+	const load = async () => {
+		const surface = await require.async("./client.surface.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-streams.js","./client.client-ui-buttons.module.css.js","./client.client-float-place.js"] });
+		if (disposed) throw new Error("Reader was unloaded");
+		ctx.effect(() => ctx.locale.register("citeciterReader", surface.dictionaries), "citeciter: reader dictionary");
+		return {
+			surface,
+			client: surface.makeClient(ctx, host, config),
+			t: ctx.locale.bind("citeciterReader")
+		};
+	};
+	let loaded;
+	const reader = () => loaded ??= load();
+	const Tab = (0, react.lazy)(async () => {
+		const { surface, client, t } = await reader();
+		return { default: (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(surface.ReaderTab, {
+			...props,
+			client,
+			t
+		}) };
+	});
+	const Links = (0, react.lazy)(async () => {
+		const { surface, client, t } = await reader();
+		return { default: (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(surface.Citations, {
+			...props,
+			client,
+			t
+		}) };
+	});
+	function ReaderTab(props) {
+		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+			fallback: null,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Tab, { ...props })
+		});
+	}
+	function Citations(props) {
+		return props.useSessions((state) => props.isTopic(state.byId[props.sessionId])) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+			fallback: null,
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Links, { ...props })
+		}) : null;
+	}
+	ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({
+		name: "sidebar.right.pane.tab",
+		key: id$1,
+		locale: LOCALE_NAMESPACE,
+		inject: () => injected
+	}, ReaderTab));
+	ctx.slots.inject("conversation.chat.assistant-actions", () => ctx.slots.register({
+		name: "conversation.chat.assistant-actions",
+		id: "citeciter.citations",
+		order: 32,
+		locale: LOCALE_NAMESPACE,
+		inject: () => injected
+	}, Citations));
+	return entry;
+}
+
+function createFloats() {
+	const panels = /* @__PURE__ */ new Map();
+	return {
+		taken: (sessionId) => [...panels.values()].filter((panel) => panel.sessionId === sessionId).map((panel) => panel.measure()).filter((rect) => rect !== void 0 && rect.width > 0),
+		report(sessionId, tabId, measure) {
+			if (measure === void 0) panels.delete(`${sessionId} ${tabId}`);
+			else panels.set(`${sessionId} ${tabId}`, {
+				sessionId,
+				measure
+			});
+		}
+	};
+}
+
 function boardClient(ctx) {
 	let writeVoice;
 	let writeSpeed;
@@ -4350,6 +4504,7 @@ function boardClient(ctx) {
 			return result.value;
 		},
 		played: /* @__PURE__ */ new Map(),
+		boards: /* @__PURE__ */ new Set(),
 		voice: (on) => writeVoice?.(on) ?? Promise.resolve(false),
 		speed: (rate) => writeSpeed?.(rate) ?? Promise.resolve(false),
 		async claimVoice(topicId) {
@@ -4370,42 +4525,6 @@ function boardClient(ctx) {
 	};
 }
 
-//#endregion
-//#region src/client/board/board-placement.ts
-const READABLE_BOARD_WIDTH = 640;
-function openingPlacement(preference, alreadyOpen) {
-	if (!alreadyOpen && preference === "float") return {
-		destination: "float",
-		adjust: false
-	};
-	return {
-		preferNewPane: true,
-		adjust: !alreadyOpen
-	};
-}
-const CHROME_HEIGHT = 136;
-const PADDING = 24;
-const MARGIN = 16;
-const TOP = 56;
-function readableFloatRect(viewport, columnLeft) {
-	const widest = Math.max(320, viewport.width - 32);
-	const room = columnLeft === void 0 ? 0 : columnLeft - 32;
-	let width = Math.min(widest, Math.max(640, Math.round(viewport.width * .6)));
-	const beside = room >= 640;
-	if (beside) width = Math.min(width, room);
-	const tallest = Math.max(240, viewport.height - TOP - MARGIN);
-	if ((width - PADDING) * 9 / 16 + CHROME_HEIGHT > tallest) width = Math.max(320, Math.round((tallest - CHROME_HEIGHT) * 16 / 9 + PADDING));
-	const height = Math.min(tallest, Math.round((width - PADDING) * 9 / 16 + CHROME_HEIGHT));
-	return {
-		x: beside ? Math.max(MARGIN, columnLeft - MARGIN - width) : Math.max(MARGIN, Math.round((viewport.width - width) / 2)),
-		y: TOP,
-		width,
-		height
-	};
-}
-
-//#endregion
-//#region src/client/board/locale.ts
 const en = {
 	title: "Board",
 	titleOf: "Board · {title}",
@@ -4416,7 +4535,7 @@ const en = {
 	cardWriting: "Writing on the board…",
 	cardSteps: "{scene} · {count} steps",
 	cardPartial: "{scene} · {accepted} of {total} steps",
-	cardFailed: "Rejected: {message}",
+	cardFailed: "This part did not pass the check and is not on the board",
 	cardStopped: "Stopped",
 	cardPlay: "Play on the board"
 };
@@ -4430,7 +4549,7 @@ const zh = {
 	cardWriting: "正在板书…",
 	cardSteps: "{scene} · {count} 步",
 	cardPartial: "{scene} · {accepted}/{total} 步",
-	cardFailed: "未采用：{message}",
+	cardFailed: "这一段没通过检查，没有上黑板",
 	cardStopped: "已停止",
 	cardPlay: "在黑板上播放"
 };
@@ -4440,8 +4559,6 @@ const dictionaries = {
 };
 const BOARD_LOCALE = "citeciterBoard";
 
-//#endregion
-//#region src/client/board/board-settings.ts
 const DEFAULTS = Object.freeze({
 	codeView: "board",
 	boardAutoOpen: true,
@@ -4494,18 +4611,13 @@ function boardSettings(config) {
 	};
 }
 
-//#endregion
-//#region src/client/board/index.tsx
 const BOARD_TAB_ID = "@kirkchinese/dsh-citeciter/board";
-const FLOAT_HEADER = 36;
-const AUTO_OPEN_QUIET_MS = 6e5;
 const LectureCard = (0, react.lazy)(() => require.async("./client.card.js", { deps: ["./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js"] }));
-function BoardTitle({ useTabInfo, useSceneTitles, useSessions, t }) {
-	const id = parseBoardAddress(useTabInfo().tab.contentId);
+function BoardTitle({ useTabInfo, useSceneTitles, useTopics, untitled, t }) {
+	const id = require_board.parseBoardAddress(useTabInfo().tab.contentId);
 	const scene = useSceneTitles((titles) => id === void 0 ? void 0 : titles[id]);
-	const topic = useSessions((state) => id === void 0 ? void 0 : state.byId[id]?.title);
-	const title = scene?.trim() || topic?.trim();
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: title ? t("titleOf", { title }) : t("title") });
+	const row = useTopics((snapshot) => snapshot.topics.topics.find((topic) => topic.topicId === id));
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: t("titleOf", { title: scene?.trim() || require_title.topicTitle(row, untitled()) }) });
 }
 function LectureCardRow(props) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
@@ -4513,120 +4625,51 @@ function LectureCardRow(props) {
 		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(LectureCard, { ...props })
 	});
 }
-function BoardTab(props) {
-	const { tab, panel, sidebar } = props.useTabInfo();
-	const topicId = parseBoardAddress(tab.contentId);
-	const settings = props.useSettings((value) => value);
-	const request = props.usePlayRequests((requests) => topicId === void 0 ? void 0 : requests[topicId]);
-	const portal = props.useDocumentPortal();
-	const root = (0, react.useRef)(null);
-	const { takePlacement, layout, sessionId, floatedBefore } = props;
-	(0, react.useEffect)(() => {
-		const element = root.current;
-		if (topicId === void 0 || element === null) return;
-		const anchor = takePlacement(sessionId, topicId);
-		if (anchor === false || panel.isFloating || sidebar.fullscreen) return;
-		const own = element.getBoundingClientRect();
-		if (own.width >= 640) return;
-		const view = element.ownerDocument.defaultView;
-		if (view === null) return;
-		const columnLeft = Math.min(own.left, anchor === null ? own.left - own.width : anchor.left);
-		layout.float(tab.id, readableFloatRect({
-			width: view.innerWidth,
-			height: view.innerHeight
-		}, Math.max(0, columnLeft)));
-	}, [
-		topicId,
-		sessionId,
-		tab.id,
-		panel.isFloating,
-		sidebar.fullscreen,
-		takePlacement,
-		layout
-	]);
-	if (topicId === void 0) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-		role: "alert",
-		children: props.t("failed", { message: tab.contentId })
-	});
-	const classMode = {
-		active: sidebar.fullscreen && !panel.isFloating,
-		toggle: () => {
-			if (sidebar.fullscreen && !panel.isFloating) {
-				layout.exitFullscreen();
-				const key = `${sessionId} ${topicId}`;
-				const restore = floatedBefore.get(key);
-				floatedBefore.delete(key);
-				if (restore !== void 0) layout.float(tab.id, restore);
-				return;
-			}
-			if (panel.isFloating) {
-				const own = root.current?.getBoundingClientRect();
-				if (own !== void 0) floatedBefore.set(`${sessionId} ${topicId}`, {
-					x: own.left,
-					y: own.top - FLOAT_HEADER,
-					width: own.width,
-					height: own.height + FLOAT_HEADER
-				});
-				layout.dock(panel.id);
-			}
-			layout.enterFullscreen();
-		}
-	};
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-		ref: root,
-		style: {
-			minWidth: 0,
-			minHeight: 0,
-			height: "100%"
-		},
-		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
-			fallback: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: props.t("loading") }),
-			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(props.Page, {
-				topicId,
-				sourceId: props.sessionId,
-				topicTitle: props.topicTitle(topicId),
-				visible: tab.visible,
-				settings,
-				playRequest: request,
-				client: props.client,
-				scene: props.scene,
-				expand: panel.isFloating ? void 0 : () => {
-					const el = root.current;
-					const win = el?.ownerDocument.defaultView;
-					if (!el || !win) return;
-					if (sidebar.fullscreen) layout.exitFullscreen();
-					layout.float(tab.id, readableFloatRect({
-						width: win.innerWidth,
-						height: win.innerHeight
-					}, el.getBoundingClientRect().left));
-				},
-				ask: props.ask,
-				classMode,
-				portal
-			}, topicId)
-		})
-	});
-}
-function registerBoard(ctx, host, config, SaveNote) {
+function registerBoard(ctx, host, config, topics, SaveNote) {
 	ctx.effect(() => ctx.locale.register(BOARD_LOCALE, dictionaries), "citeciter: board dictionary");
 	const t = ctx.locale.bind(BOARD_LOCALE);
 	const settings = boardSettings(config);
 	const client = boardClient(ctx);
+	let modes;
 	const register = require_profile.lazyLocale(ctx, "citeciterBoardPage", BOARD_LOCALE);
-	const Page = (0, react.lazy)(async () => {
-		const page = await require.async("./client.board-page.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-version.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-board-board-model.js","./client.client-streams.js","./client.workspace-lecture-engine-src-player-feed.js"] });
+	const Tab = (0, react.lazy)(async () => {
+		const [tab, page] = await Promise.all([require.async("./client.board-tab.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.shared-board.js","./client.client-board-board-placement.js","./client.client-float-place.js"] }), require.async("./client.board-page.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-version.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-board-board-model.js","./client.client-streams.js","./client.workspace-lecture-engine-src-player-feed.js"] }).then((n) => n.board_page_exports)]);
 		const t = register(page.dictionaries);
 		host.registerCode(page.codeDictionaries);
 		const tCode = ctx.locale.bind("citeciterCode");
-		return { default: (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(page.default, {
+		const Page = (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(page.default, {
 			...props,
 			t,
 			SaveNote,
-			tCode,
-			openReason: host.openReason,
-			openFile: host.openFile,
-			sendBack: host.sendBack
+			tCode
+		});
+		const classModes = modes ??= tab.classModes({
+			mounted: () => ctx.sidebarRight.mounted.getSnapshot(),
+			float: (tabId, rect) => {
+				ctx.sidebarRight.float(tabId, rect);
+			},
+			dock: (paneId) => {
+				ctx.sidebarRight.dock(paneId);
+			},
+			enterFullscreen: () => {
+				ctx.sidebarRight.enterFullscreen();
+			},
+			exitFullscreen: () => {
+				ctx.sidebarRight.exitFullscreen();
+			},
+			collapse: () => {
+				if (ctx.sidebarRight.isExpanded()) ctx.sidebarRight.toggleExpanded();
+			}
+		});
+		return { default: (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(tab.default, {
+			...props,
+			Page,
+			classModes
 		}) };
+	});
+	const BoardTab = (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+		fallback: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: props.t("loading") }),
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Tab, { ...props })
 	});
 	let titles = {};
 	const titleListeners = /* @__PURE__ */ new Set();
@@ -4652,53 +4695,81 @@ function registerBoard(ctx, host, config, SaveNote) {
 		}
 	};
 	const unplaced = /* @__PURE__ */ new Map();
-	const entry = { open(sourceId, topicId, callId, anchor) {
-		if (callId !== void 0) {
-			seq += 1;
-			requests = {
-				...requests,
-				[topicId]: {
-					callId,
-					seq
-				}
-			};
-			for (const listener of [...requestListeners]) listener();
+	const request = (topicId, callId, fresh) => {
+		seq += 1;
+		requests = {
+			...requests,
+			[topicId]: {
+				callId,
+				seq,
+				fresh: fresh || void 0
+			}
+		};
+		for (const listener of [...requestListeners]) listener();
+	};
+	const seat = {
+		claimed: /* @__PURE__ */ new Set(),
+		opened: /* @__PURE__ */ new Map(),
+		settings,
+		client,
+		topics,
+		request,
+		place
+	};
+	const entry = {
+		open(sourceId, topicId, callId, anchor) {
+			if (callId !== void 0) request(topicId, callId, false);
+			place(sourceId, topicId, anchor);
+		},
+		autoOpen: (...args) => {
+			require.async("./client.auto-open.js").then((module) => module.autoOpenBoard(seat, ...args)).catch((_unloaded) => void 0);
 		}
-		const address = boardAddress(topicId);
+	};
+	function place(sourceId, topicId, anchor) {
+		if (host.stage?.({
+			sourceId,
+			topicId,
+			stage: "board"
+		})) return;
+		const address = require_board.boardAddress(topicId);
 		const open = ctx.sidebarRight.openTabs.getSnapshot().some((tab) => tab.sessionId === sourceId && tab.contentId === address);
-		const { adjust, ...placement } = openingPlacement(config.boardPlacement?.get(), open);
+		const { adjust, ...placement } = require_board_placement.openingPlacement(config.boardPlacement?.get(), open);
 		if (adjust) unplaced.set(`${sourceId} ${topicId}`, anchor ?? null);
 		ctx.sidebarRight.openResourceIn(sourceId, address, {
-			kind: BOARD_TAB_KIND,
+			kind: require_board.BOARD_TAB_KIND,
 			...placement
 		});
-	} };
+	}
 	ctx.effect(() => host.routeResources("board", async function* (address) {
-		const topicId = parseBoardAddress(address);
+		const topicId = require_board.parseBoardAddress(address);
 		if (topicId === void 0) yield resourceFailure(`citeciter: invalid board address "${address}"`);
 		else yield {
 			ok: true,
 			value: { topicId }
 		};
 	}), "citeciter: board resources");
-	const topicTitle = (topicId) => {
-		const title = ctx.sessions.list.getSnapshot().byId[topicId]?.title;
-		return title !== void 0 && title.trim() !== "" ? title : void 0;
+	const rowOf = (topicId) => {
+		const sourceId = ctx.sessions.list.getSnapshot().byId[topicId]?.parentId;
+		return sourceId === void 0 ? void 0 : topics.feeds.get(sourceId).getSnapshot().topics.topics.find((row) => row.topicId === topicId);
 	};
+	const titleOfTopic = (topicId) => rowOf(topicId)?.title.trim() || void 0;
+	ctx.effect(() => ctx.sidebarRight.openTabs.subscribe(() => {
+		if (modes === void 0) return;
+		const open = ctx.sidebarRight.openTabs.getSnapshot();
+		for (const [key, board] of [...modes.tabs()]) if (!open.some((tab) => tab.sessionId === board.sessionId && tab.tabId === board.tabId)) modes.closed(key);
+	}), "citeciter: class mode of closed boards");
 	ctx.effect(() => ctx.sidebarRightTabs.register({
 		id: BOARD_TAB_ID,
-		kind: BOARD_TAB_KIND,
+		kind: require_board.BOARD_TAB_KIND,
 		keepMounted: true,
-		patterns: [BOARD_ADDRESS_PATTERN],
-		canOpen: (address) => parseBoardAddress(address) !== void 0,
+		patterns: [require_board.BOARD_ADDRESS_PATTERN],
+		canOpen: (address) => require_board.parseBoardAddress(address) !== void 0,
 		title: (address) => {
-			const topicId = parseBoardAddress(address);
-			const title = topicId === void 0 ? void 0 : topicTitle(topicId);
-			return title === void 0 ? t("title") : t("titleOf", { title });
+			const topicId = require_board.parseBoardAddress(address);
+			return topicId === void 0 ? t("title") : t("titleOf", { title: require_title.topicTitle(rowOf(topicId), topics.untitled()) });
 		}
 	}), "citeciter: board tab type");
 	const tabInjected = {
-		Page,
 		hooks: {
 			settings,
 			playRequests
@@ -4718,7 +4789,8 @@ function registerBoard(ctx, host, config, SaveNote) {
 			quote,
 			summary
 		}),
-		topicTitle,
+		topicTitle: titleOfTopic,
+		isCode: (topicId) => rowOf(topicId)?.code !== void 0,
 		takePlacement: (sourceId, topicId) => {
 			const key = `${sourceId} ${topicId}`;
 			if (!unplaced.has(key)) return false;
@@ -4726,13 +4798,14 @@ function registerBoard(ctx, host, config, SaveNote) {
 			unplaced.delete(key);
 			return anchor;
 		},
-		floatedBefore: /* @__PURE__ */ new Map(),
+		host: {
+			openFile: host.openFile,
+			openReason: host.openReason,
+			sendBack: host.sendBack
+		},
 		layout: {
 			float: (tabId, rect) => {
 				ctx.sidebarRight.float(tabId, rect);
-			},
-			dock: (paneId) => {
-				ctx.sidebarRight.dock(paneId);
 			},
 			enterFullscreen: () => {
 				ctx.sidebarRight.enterFullscreen();
@@ -4740,7 +4813,8 @@ function registerBoard(ctx, host, config, SaveNote) {
 			exitFullscreen: () => {
 				ctx.sidebarRight.exitFullscreen();
 			}
-		}
+		},
+		floats: topics.floats
 	};
 	ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({
 		name: "sidebar.right.pane.tab",
@@ -4752,22 +4826,20 @@ function registerBoard(ctx, host, config, SaveNote) {
 		name: "sidebar.right.pane.tab.title",
 		key: BOARD_TAB_ID,
 		locale: BOARD_LOCALE,
-		inject: () => ({ hooks: { sceneTitles } })
+		inject: (sessionId) => ({
+			hooks: {
+				sceneTitles,
+				topics: topics.feeds.get(sessionId)
+			},
+			untitled: topics.untitled
+		})
 	}, BoardTitle));
-	const autoOpened = /* @__PURE__ */ new Map();
 	const cardInjected = {
-		hooks: { settings },
 		open: entry.open,
-		claimAutoOpen(topicId) {
-			const now = Date.now();
-			const last = autoOpened.get(topicId);
-			if (last !== void 0 && now - last < AUTO_OPEN_QUIET_MS) return false;
-			autoOpened.set(topicId, now);
-			return true;
-		},
+		autoOpen: entry.autoOpen,
 		isTopic: host.isTopicSession
 	};
-	for (const key of [BOARD_TOOLS.lecture, require_code.CODE_TOOL]) ctx.slots.inject("tool.call.toolview", () => ctx.slots.register({
+	for (const key of [require_board.BOARD_TOOLS.lecture, require_code.CODE_TOOL]) ctx.slots.inject("tool.call.toolview", () => ctx.slots.register({
 		name: "tool.call.toolview",
 		key,
 		locale: BOARD_LOCALE,
@@ -4776,16 +4848,26 @@ function registerBoard(ctx, host, config, SaveNote) {
 			tool: key
 		})
 	}, LectureCardRow));
-	return entry;
+	return {
+		...entry,
+		parts: {
+			register,
+			settings,
+			playRequests,
+			tab: tabInjected,
+			SaveNote,
+			title: titleOfTopic
+		}
+	};
 }
 
-//#endregion
-//#region src/shared/paper.ts
 const count$1 = zod.z.int().nonnegative();
 const page = zod.z.int().positive();
 const id = zod.z.string().min(1).max(64);
+const runId = zod.z.string().min(1).max(200);
 const title = zod.z.string().trim().min(1).max(80);
 const text = zod.z.string().trim().max(1200);
+const digest = zod.z.string().regex(/^[a-f0-9]{64}$/u);
 const NOTE_KINDS = [
 	"question",
 	"method",
@@ -4852,13 +4934,14 @@ const pair = zod.z.strictObject({
 	searched: zod.z.array(zod.z.string().max(4096)).max(40).optional()
 });
 const set = zod.z.strictObject({
+	id: runId,
 	topicId: require_ids.sessionIdSchema,
 	kind: zod.z.enum(["notes", "code"]),
 	documentId: zod.z.uuid(),
-	revision: zod.z.string().regex(/^[a-f0-9]{64}$/u),
+	revision: digest,
 	createdAt: count$1,
 	pages: zod.z.tuple([page, page]),
-	selectedPages: zod.z.array(page).min(1).max(40).optional(),
+	selectedPages: zod.z.array(page).min(1).max(5e3).optional(),
 	done: zod.z.array(page).max(5e3),
 	state: zod.z.enum([
 		"writing",
@@ -4866,12 +4949,51 @@ const set = zod.z.strictObject({
 		"stopped",
 		"failed"
 	]),
-	reason: zod.z.enum(["budget", "files"]).optional(),
+	reason: zod.z.enum([
+		"budget",
+		"files",
+		"refused"
+	]).optional(),
 	limit: count$1.optional(),
 	folder: zod.z.string().max(4096).optional(),
+	root: zod.z.enum(["source", "document"]).optional(),
 	searched: zod.z.array(zod.z.string().max(4096)).max(40).optional(),
+	remark: zod.z.string().max(300).optional(),
+	reading: zod.z.array(page).max(5e3).optional(),
+	tokens: count$1.optional(),
+	origin: zod.z.strictObject({
+		sourceId: require_ids.sessionIdSchema,
+		title: zod.z.string().max(500)
+	}).optional(),
 	notes: zod.z.array(note).max(2e3),
 	pairs: zod.z.array(pair).max(400)
+});
+const header = set.omit({
+	notes: true,
+	pairs: true
+});
+const paperRunSchema = zod.z.strictObject({
+	id: zod.z.uuid(),
+	kind: set.shape.kind,
+	documentId: set.shape.documentId,
+	revision: set.shape.revision,
+	pages: set.shape.pages,
+	selectedPages: set.shape.selectedPages,
+	createdAt: count$1
+});
+const paperRunRefSchema = zod.z.strictObject({
+	id: runId,
+	kind: set.shape.kind,
+	documentId: set.shape.documentId,
+	revision: digest
+});
+const paperUpdateSchema = zod.z.strictObject({
+	kind: zod.z.literal("paper-update"),
+	page,
+	notes: set.shape.notes.max(8),
+	pairs: set.shape.pairs.max(8),
+	remark: set.shape.remark,
+	run: paperRunRefSchema.optional()
 });
 const paperRecordSchema = zod.z.strictObject({
 	requestId: zod.z.uuid(),
@@ -4883,6 +5005,25 @@ const paperRecordSchema = zod.z.strictObject({
 	estimatedTokens: count$1.optional(),
 	limit: count$1.optional(),
 	folder: set.shape.folder
+});
+const target = zod.z.union([zod.z.strictObject({ topicId: require_ids.sessionIdSchema }), zod.z.literal("new")]);
+const refusal = zod.z.enum([
+	"running",
+	"no-text",
+	"model-unavailable",
+	"failed",
+	"workspace-unavailable",
+	"archived",
+	"gone"
+]);
+const runAddress = zod.z.strictObject({
+	topicId: require_ids.sessionIdSchema,
+	id: runId
+});
+const folderList = zod.z.strictObject({
+	root: zod.z.string().nullable(),
+	folders: zod.z.array(zod.z.string().max(4096)).max(300),
+	code: zod.z.boolean()
 });
 const PAPER_SCHEMAS = {
 	PaperFollow: zod.z.strictObject({
@@ -4896,24 +5037,28 @@ const PAPER_SCHEMAS = {
 		}),
 		zod.z.strictObject({
 			type: zod.z.literal("set"),
-			set: set.omit({
-				notes: true,
-				pairs: true
-			})
+			set: header
 		}),
 		zod.z.strictObject({
 			type: zod.z.literal("notes"),
-			topicId: require_ids.sessionIdSchema,
+			id: runId,
 			notes: zod.z.array(note).max(24)
 		}),
 		zod.z.strictObject({
 			type: zod.z.literal("pairs"),
-			topicId: require_ids.sessionIdSchema,
+			id: runId,
 			pairs: zod.z.array(pair).max(12)
 		}),
 		zod.z.strictObject({
 			type: zod.z.literal("remove"),
-			topicId: require_ids.sessionIdSchema
+			id: runId
+		}),
+		zod.z.strictObject({
+			type: zod.z.literal("topic"),
+			topic: zod.z.strictObject({
+				topicId: require_ids.sessionIdSchema,
+				title: zod.z.string().max(500)
+			}).nullable()
 		})
 	]),
 	PaperStart: zod.z.strictObject({
@@ -4921,48 +5066,53 @@ const PAPER_SCHEMAS = {
 		language: zod.z.enum(["zh", "en"]).optional(),
 		handle: zod.z.uuid(),
 		sourceId: require_ids.sessionIdSchema,
+		target,
 		kind: zod.z.enum(["notes", "code"]),
 		pages: zod.z.tuple([page, page]),
 		selections: zod.z.array(zod.z.uuid()).max(12).optional(),
-		folder: zod.z.string().max(4096).optional()
+		folder: zod.z.string().max(4096).optional(),
+		root: set.shape.root
 	}),
 	PaperStarted: zod.z.discriminatedUnion("accepted", [zod.z.strictObject({
 		accepted: zod.z.literal(true),
-		topicId: require_ids.sessionIdSchema
+		topicId: require_ids.sessionIdSchema,
+		id: runId,
+		set: header.optional(),
+		elsewhere: zod.z.literal(true).optional()
 	}), zod.z.strictObject({
 		accepted: zod.z.literal(false),
 		topicId: require_ids.sessionIdSchema.optional(),
-		reason: zod.z.enum([
-			"no-text",
-			"model-unavailable",
-			"failed",
-			"too-many",
-			"workspace-unavailable"
-		])
+		reason: refusal
 	})]),
-	PaperFolders: zod.z.strictObject({ sourceId: require_ids.sessionIdSchema }),
-	PaperFolderList: zod.z.strictObject({
-		root: zod.z.string().nullable(),
-		folders: zod.z.array(zod.z.string().max(4096)).max(300)
+	PaperFolders: zod.z.strictObject({
+		sourceId: require_ids.sessionIdSchema,
+		handle: zod.z.uuid().optional()
 	}),
-	PaperEstimate: zod.z.strictObject({
+	PaperFolderList: folderList.extend({ document: folderList.extend({ root: zod.z.string() }).optional() }),
+	PaperPlan: zod.z.strictObject({
 		handle: zod.z.uuid(),
 		pages: zod.z.tuple([page, page]),
 		kind: set.shape.kind.optional(),
 		selections: zod.z.array(zod.z.uuid()).max(12).optional(),
-		folder: zod.z.string().max(4096).optional()
+		folder: zod.z.string().max(4096).optional(),
+		root: set.shape.root,
+		topicId: require_ids.sessionIdSchema.optional()
 	}),
-	PaperEstimated: zod.z.strictObject({
-		tokens: count$1,
-		limit: count$1,
+	PaperPlanned: zod.z.strictObject({
 		pagesWithoutText: count$1,
 		model: zod.z.strictObject({
 			provider: zod.z.string(),
 			model: zod.z.string()
+		}).optional(),
+		topic: zod.z.strictObject({
+			topicId: require_ids.sessionIdSchema,
+			title: zod.z.string().max(500)
 		}).optional()
 	}),
-	PaperStop: zod.z.strictObject({ topicId: require_ids.sessionIdSchema }),
-	PaperStopped: zod.z.strictObject({ stopped: zod.z.boolean() })
+	PaperStop: runAddress,
+	PaperStopped: zod.z.strictObject({ stopped: zod.z.boolean() }),
+	PaperRemove: runAddress,
+	PaperRemoved: zod.z.strictObject({ removed: zod.z.boolean() })
 };
 const PAPER_METHODS = {
 	paperFollow: {
@@ -4980,20 +5130,42 @@ const PAPER_METHODS = {
 		input: "PaperFolders",
 		result: "PaperFolderList"
 	},
-	paperEstimate: {
+	paperPlan: {
 		mode: "unary",
-		input: "PaperEstimate",
-		result: "PaperEstimated"
+		input: "PaperPlan",
+		result: "PaperPlanned"
 	},
 	paperStop: {
 		mode: "unary",
 		input: "PaperStop",
 		result: "PaperStopped"
+	},
+	paperRemove: {
+		mode: "unary",
+		input: "PaperRemove",
+		result: "PaperRemoved"
 	}
 };
 
-//#endregion
-//#region src/shared/migration.ts
+const code = zod.z.string().min(1).max(64);
+const translate = zod.z.strictObject({
+	topicId: require_ids.sessionIdSchema,
+	text: zod.z.string().max(2e5),
+	provider: code.optional(),
+	targetLanguage: code,
+	sourceLanguage: code.optional()
+});
+const translated = zod.z.strictObject({ text: zod.z.string() });
+const REASONING_SCHEMAS = {
+	TranslateReasoningInput: translate,
+	TranslateReasoningResult: translated
+};
+const REASONING_METHODS = { translateReasoning: {
+	mode: "unary",
+	input: "TranslateReasoningInput",
+	result: "TranslateReasoningResult"
+} };
+
 const count = zod.z.int().nonnegative();
 const kind = zod.z.enum([
 	"document",
@@ -5092,8 +5264,6 @@ const MIGRATION_METHODS = {
 	}
 };
 
-//#endregion
-//#region src/shared/typert.ts
 const TOPIC_SCHEMAS = {
 	TopicsInput: require_addresses.topicsInputSchema,
 	TopicsFrame: require_addresses.topicsFrameSchema,
@@ -5149,24 +5319,26 @@ const TOPIC_METHODS = {
 const SCHEMAS = {
 	...TOPIC_SCHEMAS,
 	...require_reader.READER_SCHEMAS,
-	...BOARD_SCHEMAS,
+	...require_board.BOARD_SCHEMAS,
 	...require_addresses.TEACHER_SCHEMAS,
 	...MIGRATION_SCHEMAS,
 	...require_profile$1.PROFILE_SCHEMAS,
 	...require_code.CODE_SCHEMAS,
 	...PAPER_SCHEMAS,
-	...require_notes.NOTES_SCHEMAS
+	...require_notes.NOTES_SCHEMAS,
+	...REASONING_SCHEMAS
 };
 const METHODS = {
 	...TOPIC_METHODS,
 	...require_reader.READER_METHODS,
-	...BOARD_METHODS,
+	...require_board.BOARD_METHODS,
 	...require_addresses.TEACHER_METHODS,
 	...MIGRATION_METHODS,
 	...require_profile$1.PROFILE_METHODS,
 	...require_code.CODE_METHODS,
 	...PAPER_METHODS,
-	...require_notes.NOTES_METHODS
+	...require_notes.NOTES_METHODS,
+	...REASONING_METHODS
 };
 const RESERVED_METHOD_NAMES = [
 	"ctx",
@@ -5198,24 +5370,26 @@ function assertDisjoint(kind, lists) {
 assertDisjoint("schema", [
 	TOPIC_SCHEMAS,
 	require_reader.READER_SCHEMAS,
-	BOARD_SCHEMAS,
+	require_board.BOARD_SCHEMAS,
 	require_addresses.TEACHER_SCHEMAS,
 	MIGRATION_SCHEMAS,
 	require_profile$1.PROFILE_SCHEMAS,
 	require_code.CODE_SCHEMAS,
 	PAPER_SCHEMAS,
-	require_notes.NOTES_SCHEMAS
+	require_notes.NOTES_SCHEMAS,
+	REASONING_SCHEMAS
 ]);
 assertDisjoint("method", [
 	TOPIC_METHODS,
 	require_reader.READER_METHODS,
-	BOARD_METHODS,
+	require_board.BOARD_METHODS,
 	require_addresses.TEACHER_METHODS,
 	MIGRATION_METHODS,
 	require_profile$1.PROFILE_METHODS,
 	require_code.CODE_METHODS,
 	PAPER_METHODS,
-	require_notes.NOTES_METHODS
+	require_notes.NOTES_METHODS,
+	REASONING_METHODS
 ]);
 for (const name of Object.keys(METHODS)) if (RESERVED_METHOD_NAMES.includes(name)) throw new Error(`citeciter: method "${name}" collides with the Remote namespace service`);
 function strictCodec(name) {
@@ -5232,7 +5406,10 @@ function resultCodec(spec) {
 	return {
 		...codec,
 		encode: (value, writeBytes) => ({ data: writeBytes(schema.parse(value), ["data"]) }),
-		decode: (value) => schema.parse(value?.data)
+		decode: (value) => {
+			const data = value?.data;
+			return typeof Blob !== "undefined" && data instanceof Blob ? data : schema.parse(data);
+		}
 	};
 }
 function describe(method, spec) {
@@ -5255,19 +5432,15 @@ function describe(method, spec) {
 }
 const DESCRIPTORS = Object.entries(METHODS).map(([method, spec]) => describe(method, spec));
 
-//#endregion
-//#region src/client/remote.ts
 const TYPERT_REMOTE = {
 	package: require_ids.PACKAGE,
 	descriptors: DESCRIPTORS
 };
 
-//#endregion
-//#region src/client/settings/settings-section.tsx
 function settingsSection(ctx) {
 	const register = require_profile.lazyLocale(ctx, "citeciterSettings");
 	const Page = (0, react.lazy)(async () => {
-		const page = await require.async("./client.settings-page.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-locale-loader.js","./client.client-entries.js","./client.client-ui-icons.js","./client.shared-notes.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js","./client.client-settings-settings.module.css.js","./client.client-follow-ups.js","./client.client-settings-values.js"] });
+		const page = await require.async("./client.settings-page.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-locale-loader.js","./client.client-entries.js","./client.client-ui-icons.js","./client.shared-notes.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js","./client.client-settings-choices.js","./client.client-follow-ups.js","./client.client-settings-values.js","./client.client-settings-settings.module.css.js"] });
 		const t = register(page.dictionaries);
 		return { default: (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(page.default, {
 			...props,
@@ -5282,8 +5455,6 @@ function settingsSection(ctx) {
 	};
 }
 
-//#endregion
-//#region src/client/teacher-loader.ts
 function onTeacherEnabled(settings, fallback, load, install, failed) {
 	let loading = false;
 	let disposed = false;
@@ -5316,8 +5487,12 @@ function onTeacherEnabled(settings, fallback, load, install, failed) {
 	return stop;
 }
 
-//#endregion
-//#region src/shared/topics-state.ts
+function openable(id, sessions, workspaces) {
+	if (!workspaces || workspaces.state === "error" || sessions.phase === "pending" || workspaces.phase === "pending") return "no";
+	if (workspaces.archivedSessionIds.includes(id)) return "archived";
+	return sessions.ids.includes(id) ? "ok" : "no";
+}
+
 const EMPTY_TOPICS = Object.freeze({
 	loaded: false,
 	topics: Object.freeze([]),
@@ -5355,8 +5530,6 @@ function applyTopicsFrame(state, frame) {
 	}
 }
 
-//#endregion
-//#region src/client/topic-feed.ts
 const INITIAL = Object.freeze({
 	topics: EMPTY_TOPICS,
 	failure: void 0
@@ -5438,8 +5611,6 @@ function createTopicFeeds(open, removed) {
 	};
 }
 
-//#endregion
-//#region src/client/topic-lease.ts
 function sessionListed(ctx, id, signal) {
 	const { list } = ctx.sessions;
 	if (list.getSnapshot().byId[id] !== void 0) return Promise.resolve(true);
@@ -5458,7 +5629,29 @@ function sessionListed(ctx, id, signal) {
 		signal?.addEventListener("abort", aborted, { once: true });
 	});
 }
-function topicRoute(ctx) {
+function followKeeper(ctx, reference, signal) {
+	const session = reference.binding.session;
+	let generation = 0;
+	let tried = -1;
+	const reopen = () => {
+		const { openState, openError } = session.getSnapshot();
+		if (signal.aborted || openState !== "error" || openError?.code !== "session/not-found" || tried === generation) return;
+		tried = generation;
+		ctx.sessions.using(reference.sessionId, {
+			source: "citeciter",
+			facets: { conversation: true },
+			signal
+		}, (held) => held.ready).catch((_reopenFailed) => {});
+	};
+	return {
+		generation() {
+			generation++;
+			reopen();
+		},
+		dispose: session.subscribe(reopen)
+	};
+}
+function topicRoute(ctx, calls) {
 	return async function* openTopic(address, { signal }) {
 		const topicId = require_addresses.parseTopicAddress(address);
 		if (topicId === void 0) {
@@ -5467,6 +5660,7 @@ function topicRoute(ctx) {
 		}
 		if (signal.aborted) return;
 		const id = topicId;
+		const watcher = calls?.();
 		const lease = ctx.remote.$stream({
 			name: `citeciter lease ${topicId}`,
 			open: (generationSignal) => ctx.remote.citeciter.attach({ topicId }, generationSignal),
@@ -5478,6 +5672,9 @@ function topicRoute(ctx) {
 		signal.addEventListener("abort", onAbort, { once: true });
 		const frames = lease[Symbol.asyncIterator]();
 		let reference;
+		let keeper;
+		let unwatch;
+		let ended = false;
 		try {
 			let first;
 			try {
@@ -5494,6 +5691,11 @@ function topicRoute(ctx) {
 				facets: { conversation: true },
 				signal
 			});
+			keeper = followKeeper(ctx, reference, signal);
+			const { binding } = reference;
+			watcher?.then((watch) => {
+				if (!ended) unwatch = watch.watch(topicId, binding);
+			}).catch((_unloaded) => {});
 			yield {
 				ok: true,
 				value: reference
@@ -5502,19 +5704,21 @@ function topicRoute(ctx) {
 				const next = await frames.next();
 				if (next.done === true || signal.aborted) break;
 				next.value.accept();
+				keeper.generation();
 			}
 		} catch (error) {
 			if (!signal.aborted) yield resourceFailure(`citeciter: Topic lease failed: ${require_streams.failureText(error)}`);
 		} finally {
+			ended = true;
 			signal.removeEventListener("abort", onAbort);
+			unwatch?.();
+			keeper?.dispose();
 			reference?.release();
 			await lease.dispose();
 		}
 	};
 }
 
-//#endregion
-//#region src/client/index.tsx
 const HOME_TAB_ID = "@kirkchinese/dsh-citeciter/home";
 const TOPIC_TAB_ID = "@kirkchinese/dsh-citeciter/topic";
 const SETTINGS_ENTRY = "citeciter";
@@ -5546,9 +5750,24 @@ function topicsStream(ctx, removed) {
 		ended: () => require_streams.carrierLost("citeciter topics stream ended")
 	}), removed);
 }
+function workspaceUi(ctx) {
+	return ctx.get("uiWorkspace");
+}
 function register(ctx, config) {
 	ctx.effect(() => ctx.locale.register(LOCALE_NAMESPACE, DICTIONARIES), "citeciter: dictionary");
 	const t = ctx.locale.bind(LOCALE_NAMESPACE);
+	setTopicWords(require_profile.lazyLocale(ctx, "citeciterTopics"), ctx.slots, async (topicId, request, signal) => {
+		const { text, provider, targetLanguage, sourceLanguage } = request;
+		const result = await ctx.remote.citeciter.translateReasoning({
+			topicId,
+			text,
+			targetLanguage,
+			...provider === void 0 ? {} : { provider },
+			...sourceLanguage === void 0 ? {} : { sourceLanguage }
+		}, signal);
+		if (!result.ok) throw result.error;
+		return result.value.text;
+	});
 	const drafts = require_drafts.createDraftIndex({
 		getItem: (key) => window.localStorage.getItem(key),
 		setItem: (key, value) => {
@@ -5561,31 +5780,101 @@ function register(ctx, config) {
 	const feeds = topicsStream(ctx, (sourceId, topicId) => {
 		drafts.note(topicId, void 0);
 		controller.workspace.get(sourceId).clear(topicId);
+		reader.forgetTopic(topicId);
 	});
 	ctx.effect(() => () => feeds.dispose(), "citeciter: Topic feeds");
 	const controller = createController(ctx, t, config, feeds, drafts);
 	const resources = createCiteciterResources();
 	const links = sourceLinks(ctx, t);
 	const models = ctx.get("modelDirectories");
-	const absent = {
-		getSnapshot: () => void 0,
-		subscribe: () => () => {}
+	const directory = (id) => {
+		try {
+			return models?.directoryFor(id).store;
+		} catch (_notOpen) {
+			return;
+		}
 	};
+	let waiting;
+	let page;
 	const host = {
 		routeResources: resources.route,
 		draft: controller.draft,
 		isTopicSession: require_model$1.isTopicSession,
 		sendBack: controller.sendBack,
-		modelGroups: (id) => models?.directoryFor(id).store ?? absent,
+		modelGroups: (id) => ({
+			getSnapshot: () => directory(id)?.getSnapshot(),
+			subscribe(listener) {
+				let store = directory(id), off = store?.subscribe(listener);
+				const sessions = ctx.sessions.list.subscribe(() => {
+					const now = directory(id);
+					if (now === store) return;
+					off?.();
+					store = now;
+					off = store?.subscribe(listener);
+					listener();
+				});
+				return () => {
+					off?.();
+					sessions();
+				};
+			}
+		}),
 		registerCode: require_profile.lazyLocale(ctx, "citeciterCode"),
-		openReason: (source, seq) => links.jump(source, { seq }, true),
+		openReason: (source, seq) => {
+			page.leave();
+			return links.jump(source, { seq }, true);
+		},
+		openTopic: (source, topic) => {
+			const { mounted } = ctx.sidebarRight, ui = workspaceUi(ctx);
+			waiting?.();
+			waiting = void 0;
+			if (page.shown() || mounted.getSnapshot() === source) return controller.openTopic(source, topic);
+			const state = ui && openable(source, ctx.sessions.list.getSnapshot(), ctx.get("workspaces")?.list.getSnapshot());
+			if (state !== "ok") return controller.notify(t(state === "archived" ? "notice.sourceArchived" : "notice.sourceClosed"));
+			const before = mounted.getSnapshot();
+			ui.openSession(source);
+			if (mounted.getSnapshot() === source) return controller.openTopic(source, topic);
+			const stop = ctx.effect(() => mounted.subscribe(() => {
+				const now = mounted.getSnapshot();
+				if (now === void 0 || now === before) return;
+				stop();
+				waiting = void 0;
+				if (now === source) controller.openTopic(source, topic);
+			}), "citeciter: open a Topic of another conversation");
+			waiting = stop;
+		},
 		openFile(source, path, line) {
+			page.leave();
 			require.async("./client.open-file.js").then((module) => module.openFile(ctx, source, path, line)).catch((error) => controller.notify(t("notice.actionFailed", { message: String(error) })));
 		}
 	};
-	ctx.effect(() => resources.route("topic", topicRoute(ctx)), "citeciter: Topic resources");
-	const reader = registerReader(ctx, host);
-	const board = registerBoard(ctx, host, config, registerNotes(ctx, config));
+	let watching;
+	const calls = () => watching ??= callWatch().then((watch) => watch({
+		list: ctx.sessions.list,
+		board,
+		reader,
+		shown
+	})).catch((error) => {
+		watching = void 0;
+		throw error;
+	});
+	const shown = (topicId) => controller.workspace.seats.current?.shown(topicId) === true;
+	ctx.effect(() => resources.route("topic", topicRoute(ctx, calls)), "citeciter: Topic resources");
+	const floats = createFloats();
+	const reader = registerReader(ctx, host, config, feeds, floats);
+	const tr = require_profile.lazyLocale(ctx, "citeciterTools");
+	const Row = (0, react.lazy)(async () => (await require.async("./client.row.js")).load(tr, reader, links));
+	for (const key of "citer_outline citer_find citer_read citer_image citer_open paper_page paper_note paper_code read_source_session citer_profile board_inspect workspace_changes".split(" ")) ctx.slots.inject("tool.call.toolview", () => ctx.slots.register({
+		name: "tool.call.toolview",
+		key,
+		locale: "conversation"
+	}, (p) => (0, react.createElement)(react.Suspense, null, (0, react.createElement)(Row, p))));
+	const board = registerBoard(ctx, host, config, {
+		feeds,
+		untitled: () => t("topic.untitled"),
+		floats,
+		shown
+	}, registerNotes(ctx, config));
 	const profile = require_profile.createProfile(ctx, config, controller.draft);
 	const migration = registerMigration(ctx, host, reader);
 	const extensions = {
@@ -5617,7 +5906,21 @@ function register(ctx, config) {
 		openProfile: profile.open,
 		openBoard: board.open
 	});
-	registerTabs(ctx, t, controller, feeds, stores.renameRequest, reader, extensions);
+	const tabs = registerTabs(ctx, t, controller, feeds, stores.renameRequest, reader, extensions);
+	page = registerPage(ctx, () => ({
+		ctx,
+		feeds,
+		controller,
+		topic: tabs.topic,
+		reader,
+		board,
+		profile,
+		host,
+		topicWords,
+		Conversation: TopicConversation
+	}), tabs.conversation);
+	host.stage = page.stage;
+	controller.workspace.claims = page.topic;
 	registerEntries(ctx, controller, reader, links, entries, feeds, field("topicModel"), host.modelGroups);
 	const dialogs = {
 		hooks: { dialog: stores.dialog },
@@ -5666,7 +5969,10 @@ function registerTabs(ctx, t, controller, feeds, renameRequest, reader, extensio
 		openLibrary: () => {
 			reader.openLibrary(sessionId);
 		},
+		reader,
 		drafts: controller.drafts,
+		seats: controller.workspace.seats,
+		blocks: ctx.conversation.blocks,
 		observeDraft: (topicId, marker, edited) => {
 			controller.observeDraft(sessionId, topicId, marker, edited);
 		},
@@ -5749,8 +6055,9 @@ function registerTabs(ctx, t, controller, feeds, renameRequest, reader, extensio
 		canOpen: (address) => require_addresses.parseTopicAddress(address) !== void 0,
 		title: (address) => {
 			const topicId = require_addresses.parseTopicAddress(address);
-			const title = topicId === void 0 ? void 0 : ctx.sessions.list.getSnapshot().byId[topicId]?.title;
-			return title !== void 0 && title.trim() !== "" ? title : t("topic.untitled");
+			const sourceId = topicId === void 0 ? void 0 : ctx.sessions.list.getSnapshot().byId[topicId]?.parentId;
+			const row = sourceId === void 0 ? void 0 : feeds.get(sourceId).getSnapshot().topics.topics.find((topic) => topic.topicId === topicId);
+			return require_title.topicTitle(row, t("topic.untitled"));
 		}
 	}), "citeciter: Topic tab type");
 	ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({
@@ -5773,8 +6080,12 @@ function registerTabs(ctx, t, controller, feeds, renameRequest, reader, extensio
 		locale: LOCALE_NAMESPACE,
 		inject: (sessionId) => ({ hooks: { topics: feeds.get(sessionId) } })
 	}, TopicTitle));
+	return {
+		topic,
+		conversation
+	};
 }
-const ChangeRow = (0, react.lazy)(() => require.async("./client.change-row.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.client-follow-ups.js","./client.client-streams.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js"] }));
+const ChangeRow = (0, react.lazy)(() => require.async("./client.change-row.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.client-follow-ups.js","./client.client-streams.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-new-id.js"] }));
 function ChangeEntry(props) {
 	const change = props.turn.data.get("deliverables")?.changes;
 	return change ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChangeSource, {
@@ -5792,6 +6103,13 @@ function ChangeSource(props) {
 	return enabled && main && !subagent ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
 		fallback: null,
 		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChangeRow, { ...props }, `${props.sessionId}:${props.changeSeq}`)
+	}) : null;
+}
+const UserFold = (0, react.lazy)(() => require.async("./client.user-fold.js"));
+function UserFoldEntry(props) {
+	return props.useSessions((state) => require_model$1.isTopicSession(state.byId[props.sessionId])) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react.Suspense, {
+		fallback: null,
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(UserFold, { ...props })
 	}) : null;
 }
 function registerEntries(ctx, controller, reader, links, entries, feeds, topicModel, modelGroups) {
@@ -5837,6 +6155,7 @@ function registerEntries(ctx, controller, reader, links, entries, feeds, topicMo
 		inject: () => entry
 	}, ReplyAction));
 	const uncertain = /* @__PURE__ */ new Map();
+	const changeLocale = require_profile.lazyLocale(ctx, "citeciterChanges");
 	ctx.slots.inject("conversation.chat.turnTail", () => ctx.slots.register({
 		name: "conversation.chat.turnTail",
 		id: "citeciter.changes",
@@ -5850,6 +6169,7 @@ function registerEntries(ctx, controller, reader, links, entries, feeds, topicMo
 				models: modelGroups(source)
 			},
 			uncertain,
+			locale: changeLocale,
 			async summary(input) {
 				const result = await ctx.remote.citeciter.codeChanges(input);
 				if (!result.ok) throw result.error;
@@ -5869,6 +6189,13 @@ function registerEntries(ctx, controller, reader, links, entries, feeds, topicMo
 		locale: LOCALE_NAMESPACE,
 		inject: () => ({ registerAnchor: links.register })
 	}, SourceAnchor));
+	const foldLocale = require_profile.lazyLocale(ctx, "citeciterFold");
+	ctx.slots.inject("conversation.chat.user-actions", () => ctx.slots.register({
+		name: "conversation.chat.user-actions",
+		id: "citeciter.fold",
+		order: 20,
+		inject: () => ({ locale: foldLocale })
+	}, UserFoldEntry));
 	ctx.slots.inject("conversation.session.header.utilities", () => ctx.slots.register({
 		name: "conversation.session.header.utilities",
 		id: "citeciter.open",
@@ -5911,7 +6238,7 @@ function registerSettings(ctx, t, controller, MigrationSettings, profile) {
 		target: "citeciterTopic",
 		order: -1,
 		observe: () => [form],
-		resolve: async (target) => target.surface === "workspace" || target.surface === "separate" ? (await require.async("./client.options.js", { deps: ["./client.client-follow-ups.js","./client.client-entries.js","./client.shared-ids.js","./client.shared-notes.js","./client.client-settings-values.js"] })).optionActions(form, t) : []
+		resolve: async (target) => target.surface === "workspace" || target.surface === "separate" ? await topicOptions(form) : []
 	}), "citeciter: Topic options");
 	ctx.slots.inject("contextMenu.icon", () => ctx.slots.register({
 		name: "contextMenu.icon",
@@ -6034,7 +6361,7 @@ function registerActivity(ctx, t, controller, feeds, entries) {
 				const snapshot = feed.getSnapshot();
 				if (snapshot === last) return items;
 				last = snapshot;
-				items = snapshot.topics.topics.filter((topic) => !topic.archived && !topic.deletionPending).map((topic) => ({
+				items = snapshot.topics.topics.filter((topic) => !topic.archived && !topic.deletionPending && !topic.standalone).map((topic) => ({
 					id: topic.topicId,
 					status: require_model$1.topicStatus(topic),
 					text: topic.title.trim() === "" ? t("topic.untitled") : topic.title,
@@ -6096,10 +6423,9 @@ function registerActivity(ctx, t, controller, feeds, entries) {
 	}, require_icons.CiterIcon));
 }
 
-//#endregion
 exports.apply = apply;
 exports.inject = inject;
 return module.exports; },
 meta: () => ({ stylesheets: {
-  "src/client/entry/actions.module.css": { text: (context) => `.GIZmgG_pillAction{color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap;cursor:pointer;background:0 0;border:0;border-radius:0;align-items:center;gap:2px;padding:5px 10px;display:inline-flex}.GIZmgG_pillChevron{color:var(--dsw-alias-label-secondary);padding:5px 8px 5px 2px}.GIZmgG_pillChevron>svg{width:14px;height:14px}.GIZmgG_replyAnchor{border-radius:var(--dsw-radius-sm);display:inline-flex;position:relative}.GIZmgG_userAnchor{pointer-events:none;border-radius:var(--dsw-radius-sm);width:28px;height:28px;position:absolute}.GIZmgG_jumpLabel{z-index:1;pointer-events:none;white-space:nowrap;font:12px/18px var(--dsw-font-family);color:var(--dsw-alias-label-primary);border-radius:var(--dsw-radius-sm);position:absolute;top:50%;left:100%;transform:translateY(-50%)}.GIZmgG_userAnchor .GIZmgG_jumpLabel{left:auto;right:100%}.GIZmgG_jumpLabel:not(:empty){background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-soft);padding:4px 8px}.GIZmgG_pillAction:focus-visible{background:var(--dsw-alias-button-floating-hover)}@media (hover:hover){.GIZmgG_pillAction:hover{background:var(--dsw-alias-button-floating-hover)}}` },
+  "src/client/entry/actions.module.css": { text: (context) => `.GIZmgG_pillAction{color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap;cursor:pointer;background:0 0;border:0;border-radius:0;align-items:center;gap:2px;padding:5px 10px;display:inline-flex}.GIZmgG_pillChevron{color:var(--dsw-alias-label-secondary);padding:5px 8px 5px 2px}.GIZmgG_pillChevron>svg{width:14px;height:14px}.GIZmgG_replyAnchor{border-radius:var(--dsw-radius-sm);display:inline-flex;position:relative}.GIZmgG_read{white-space:nowrap;flex:none}.GIZmgG_userAnchor{pointer-events:none;border-radius:var(--dsw-radius-sm);width:28px;height:28px;position:absolute}.GIZmgG_jumpLabel{z-index:1;pointer-events:none;white-space:nowrap;font:12px/18px var(--dsw-font-family);color:var(--dsw-alias-label-primary);border-radius:var(--dsw-radius-sm);position:absolute;top:50%;left:100%;transform:translateY(-50%)}.GIZmgG_userAnchor .GIZmgG_jumpLabel{left:auto;right:100%}.GIZmgG_jumpLabel:not(:empty){background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-soft);padding:4px 8px}.GIZmgG_pillAction:focus-visible{background:var(--dsw-alias-button-floating-hover)}@media (hover:hover){.GIZmgG_pillAction:hover{background:var(--dsw-alias-button-floating-hover)}}` },
 } }) });

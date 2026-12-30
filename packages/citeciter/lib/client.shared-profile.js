@@ -3,7 +3,6 @@ var module = { exports: {} }; var exports = module.exports;
 const require_ids = require('./client.shared-ids.js');
 let zod = require("zod");
 
-//#region src/shared/profile.ts
 const PROFILE_BYTES = 4096;
 const SUBJECT_BYTES = 8192;
 const profileName = zod.z.string().min(1).max(64).regex(/^[^<>:"/\\|?*\u0000-\u001f]+$/u).refine((name) => name === name.trim() && !/^\.|\.$|^(?:con|aux|nul|prn|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(name));
@@ -22,8 +21,6 @@ const path = zod.z.string().max(1024);
 const PROFILE_SCHEMAS = {
 	ProfileEmpty: zod.z.strictObject({}),
 	ProfileList: zod.z.strictObject({ files: zod.z.array(entry) }),
-	ProfileSource: zod.z.strictObject({ sourceId: require_ids.sessionIdSchema }),
-	ProfileMemory: zod.z.strictObject({ available: zod.z.boolean() }),
 	ProfileVaults: zod.z.strictObject({ vaults: zod.z.array(path) }),
 	ProfileVault: zod.z.strictObject({ folder: path }),
 	ProfileFile: file,
@@ -50,11 +47,6 @@ const PROFILE_METHODS = {
 		mode: "unary",
 		input: "ProfileEmpty",
 		result: "ProfileList"
-	},
-	profileMemory: {
-		mode: "unary",
-		input: "ProfileSource",
-		result: "ProfileMemory"
 	},
 	profileVaults: {
 		mode: "unary",
@@ -97,7 +89,6 @@ function readProfile(text) {
 	};
 }
 
-//#endregion
 Object.defineProperty(exports, 'FOCUS', {
   enumerable: true,
   get: function () {

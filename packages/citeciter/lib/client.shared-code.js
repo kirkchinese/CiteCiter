@@ -3,7 +3,6 @@ var module = { exports: {} }; var exports = module.exports;
 const require_ids = require('./client.shared-ids.js');
 let zod = require("zod");
 
-//#region src/shared/code.ts
 const count = zod.z.int().nonnegative();
 const line = zod.z.int().positive();
 const path = zod.z.string().min(1).max(4096);
@@ -12,12 +11,18 @@ const hunkId = zod.z.string().regex(/^h\d{1,4}$/u);
 const omitted = zod.z.enum([
 	"binary",
 	"oversized",
+	"secret",
+	"private",
+	"link",
+	"special",
+	"missing",
 	"protected",
 	"generated",
 	"unselected",
 	"limit",
 	"unavailable"
 ]);
+const home = zod.z.string().min(1).max(4096).optional();
 const requested = zod.z.discriminatedUnion("kind", [
 	zod.z.strictObject({
 		kind: zod.z.literal("turn"),
@@ -49,7 +54,8 @@ const changedFile = zod.z.strictObject({
 	path,
 	added: count,
 	deleted: count,
-	omitted: omitted.optional()
+	omitted: omitted.optional(),
+	line: line.optional()
 });
 const changes = zod.z.discriminatedUnion("state", [zod.z.strictObject({
 	state: zod.z.literal("ready"),
@@ -59,6 +65,7 @@ const changes = zod.z.discriminatedUnion("state", [zod.z.strictObject({
 		model: zod.z.string()
 	}).optional(),
 	files: zod.z.array(changedFile).max(500),
+	home,
 	total: count,
 	added: count,
 	deleted: count
@@ -103,12 +110,15 @@ const codeFile = zod.z.strictObject({
 		"none"
 	]),
 	omitted: omitted.optional(),
+	line: line.optional(),
 	hunks: zod.z.array(hunk).max(2e3)
 });
 const material = zod.z.strictObject({
 	id: zod.z.uuid(),
 	origin,
 	files: zod.z.array(codeFile).max(600),
+	home,
+	folders: zod.z.array(path).max(16).optional(),
 	total: count,
 	added: count,
 	deleted: count
@@ -168,13 +178,53 @@ const CHANGES_CONFIRM = {
 	files: 12,
 	lines: 800
 };
+const CHANGES_LIMIT = {
+	files: 40,
+	lines: 1500
+};
+function preselect(files) {
+	const open = files.filter((file) => file.omitted === void 0);
+	const picked = [];
+	let used = 0;
+	for (const file of open) {
+		const lines = file.added + file.deleted;
+		if (picked.length < CHANGES_LIMIT.files && used + lines <= CHANGES_LIMIT.lines) {
+			picked.push(file.index);
+			used += lines;
+		}
+	}
+	return picked.length || !open.length ? picked : [open[0].index];
+}
+const absolute = /^(?:[a-z]:)?\//iu;
+function pathView(paths, home) {
+	const tilde = (path) => home && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path;
+	if (!paths.length || !paths.every((path) => absolute.test(path))) return { short: (path) => absolute.test(path) ? tilde(path) : path };
+	let common = paths[0].split("/").slice(0, -1);
+	for (const path of paths) {
+		const parts = path.split("/");
+		let i = 0;
+		while (i < common.length && i < parts.length - 1 && common[i] === parts[i]) i++;
+		common = common.slice(0, i);
+	}
+	if (common.length < 2 || common.length === 2 && common[0] === "" && common[1] === "") return { short: tilde };
+	const base = common.join("/");
+	return {
+		base: tilde(base),
+		short: (path) => path.startsWith(`${base}/`) ? path.slice(base.length + 1) : tilde(path)
+	};
+}
 const CODE_TOOL = "code_lecture";
 
-//#endregion
 Object.defineProperty(exports, 'CHANGES_CONFIRM', {
   enumerable: true,
   get: function () {
     return CHANGES_CONFIRM;
+  }
+});
+Object.defineProperty(exports, 'CHANGES_LIMIT', {
+  enumerable: true,
+  get: function () {
+    return CHANGES_LIMIT;
   }
 });
 Object.defineProperty(exports, 'CODE_METHODS', {
@@ -211,6 +261,18 @@ Object.defineProperty(exports, 'codeRow', {
   enumerable: true,
   get: function () {
     return codeRow;
+  }
+});
+Object.defineProperty(exports, 'pathView', {
+  enumerable: true,
+  get: function () {
+    return pathView;
+  }
+});
+Object.defineProperty(exports, 'preselect', {
+  enumerable: true,
+  get: function () {
+    return preselect;
   }
 });
 return module.exports; } });

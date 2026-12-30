@@ -1,6 +1,5 @@
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-ui-glue.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-//#region src/client/ui/glue.ts
 const CLOSING = /* @__PURE__ */ new Set([..."，。；：、！？）】」』”’》,.;:!?)"]);
 const OPENING = /* @__PURE__ */ new Set([..."（【「『“‘《("]);
 function touching(text, set, fromEnd) {
@@ -27,7 +26,6 @@ function glueFormulas(root, className) {
 	}
 }
 
-//#endregion
 Object.defineProperty(exports, 'CLOSING', {
   enumerable: true,
   get: function () {

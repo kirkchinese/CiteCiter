@@ -1,6 +1,5 @@
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-settings-settings.module.css.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-//#region \0citeciter-css:src/client/settings/settings.module.css.mjs
 var settings_module_css_default = {
 	"card": "IIfOLG_card",
 	"cardNote": "IIfOLG_cardNote",
@@ -26,7 +25,6 @@ var settings_module_css_default = {
 	"title": "IIfOLG_title"
 };
 
-//#endregion
 Object.defineProperty(exports, 'settings_module_css_default', {
   enumerable: true,
   get: function () {

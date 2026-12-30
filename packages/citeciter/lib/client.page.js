@@ -1,36 +1,23 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.page.js", deps: ["./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.client-follow-ups.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-code-types.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-topic-icons.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.page.js", deps: ["./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.client-follow-ups.js","./client.client-streams.js","./client.client-topic-title.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-new-id.js","./client.workspace-lecture-engine-src-code-types.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.board-page.js","./client.client-topic-icons.js","./client.client-page-places.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-//#region \0rolldown/runtime.js
-var __defProp = Object.defineProperty;
-var __exportAll = (all, no_symbols) => {
-	let target = {};
-	for (var name in all) {
-		__defProp(target, name, {
-			get: all[name],
-			enumerable: true
-		});
-	}
-	if (!no_symbols) {
-		__defProp(target, Symbol.toStringTag, { value: "Module" });
-	}
-	return target;
-};
-
-//#endregion
 const require_model = require('./client.workspace-reader-src-model.js');
 const require_reader = require('./client.workspace-reader-src-search.js');
 const require_model$1 = require('./client.client-follow-ups.js');
+const require_streams = require('./client.client-streams.js');
+const require_title = require('./client.client-topic-title.js');
 const require_icons = require('./client.client-ui-icons.js');
 const require_buttons = require('./client.client-ui-buttons.module.css.js');
+const require_new_id = require('./client.client-new-id.js');
 const require_diff = require('./client.workspace-lecture-engine-src-code-types.js');
 require('./client.client-ui-controls.module.css.js');
 const require_glue = require('./client.client-ui-glue.js');
+const require_board_page = require('./client.board-page.js');
 const require_icons$1 = require('./client.client-topic-icons.js');
+const require_places = require('./client.client-page-places.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 let _deepseek_ai_dsh_client_ui_primitives_client = require("@deepseek-ai/dsh-client-ui-primitives/client");
 
-//#region node_modules/@noble/hashes/utils.js
 /*! noble-hashes - MIT License (c) 2022 Paul Miller (paulmillr.com) */
 function isBytes(a) {
 	return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array";
@@ -97,8 +84,6 @@ const oidNist = (suffix) => ({ oid: Uint8Array.from([
 	suffix
 ]) });
 
-//#endregion
-//#region node_modules/@noble/hashes/_md.js
 function Chi(a, b, c) {
 	return a & b ^ ~a & c;
 }
@@ -204,8 +189,6 @@ const SHA256_IV = /* @__PURE__ */ Uint32Array.from([
 	1541459225
 ]);
 
-//#endregion
-//#region node_modules/@noble/hashes/sha2.js
 const SHA256_K = /* @__PURE__ */ Uint32Array.from([
 	1116352408,
 	1899447441,
@@ -356,8 +339,6 @@ var _SHA256 = class extends SHA2_32B {
 };
 const sha256 = /* @__PURE__ */ createHasher(() => new _SHA256(), /* @__PURE__ */ oidNist(1));
 
-//#endregion
-//#region ../reader/src/text.ts
 function textHash(text) {
 	return bytesToHex(sha256(new TextEncoder().encode(text)));
 }
@@ -378,8 +359,6 @@ function quote(shard, start, end) {
 	};
 }
 
-//#endregion
-//#region ../reader/src/anchor.ts
 function sameRevision(a, b) {
 	return a.documentId === b.documentId && a.revision === b.revision && a.rendition === b.rendition;
 }
@@ -466,9 +445,15 @@ function flowSelection(block, leaves) {
 		end
 	}) : void 0;
 }
+function wholePage([left, top, right, bottom]) {
+	return (right - left) * (bottom - top) >= .98;
+}
+const FEW_LINES = 8;
+function litBoxes(part, length) {
+	if (!part.quote) return part.boxes.filter((box) => !wholePage(box));
+	return part.boxes.length > FEW_LINES && (length === void 0 || part.quote.exact.length > length * .6) ? [] : part.boxes;
+}
 
-//#endregion
-//#region ../reader/src/passages.ts
 function union(rows) {
 	const box = [
 		1,
@@ -548,8 +533,6 @@ function pageLayout(page) {
 	};
 }
 
-//#endregion
-//#region node_modules/mdast-util-to-string/lib/index.js
 const emptyOptions = {};
 function toString(value, options) {
 	const settings = options || emptyOptions;
@@ -574,8 +557,6 @@ function node(value) {
 	return Boolean(value && typeof value === "object");
 }
 
-//#endregion
-//#region node_modules/character-entities/index.js
 const characterEntities = {
 	AElig: "Æ",
 	AMP: "&",
@@ -2704,15 +2685,11 @@ const characterEntities = {
 	zwnj: "‌"
 };
 
-//#endregion
-//#region node_modules/decode-named-character-reference/index.js
 const own$1 = {}.hasOwnProperty;
 function decodeNamedCharacterReference(value) {
 	return own$1.call(characterEntities, value) ? characterEntities[value] : false;
 }
 
-//#endregion
-//#region node_modules/micromark-util-chunked/index.js
 function splice(list, start, remove, items) {
 	const end = list.length;
 	let chunkStart = 0;
@@ -2743,8 +2720,6 @@ function push(list, items) {
 	return items;
 }
 
-//#endregion
-//#region node_modules/micromark-util-combine-extensions/index.js
 const hasOwnProperty = {}.hasOwnProperty;
 function combineExtensions(extensions) {
 	const all = {};
@@ -2772,22 +2747,16 @@ function constructs(existing, list) {
 	splice(existing, 0, 0, before);
 }
 
-//#endregion
-//#region node_modules/micromark-util-decode-numeric-character-reference/index.js
 function decodeNumericCharacterReference(value, base) {
 	const code = Number.parseInt(value, base);
 	if (code < 9 || code === 11 || code > 13 && code < 32 || code > 126 && code < 160 || code > 55295 && code < 57344 || code > 64975 && code < 65008 || (code & 65535) === 65535 || (code & 65535) === 65534 || code > 1114111) return "�";
 	return String.fromCodePoint(code);
 }
 
-//#endregion
-//#region node_modules/micromark-util-normalize-identifier/index.js
 function normalizeIdentifier(value) {
 	return value.replace(/[\t\n\r ]+/g, " ").replace(/^ | $/g, "").toLowerCase().toUpperCase();
 }
 
-//#endregion
-//#region node_modules/micromark-util-character/index.js
 const asciiAlpha = regexCheck(/[A-Za-z]/);
 const asciiAlphanumeric = regexCheck(/[\dA-Za-z]/);
 const asciiAtext = regexCheck(/[#-'*+\--9=?A-Z^-~]/);
@@ -2815,8 +2784,6 @@ function regexCheck(regex) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-factory-space/index.js
 function factorySpace(effects, ok, type, max) {
 	const limit = max ? max - 1 : Infinity;
 	let size = 0;
@@ -2861,8 +2828,6 @@ function factorySpaceMinMax(effects, ok, nok, type, min, max) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark/lib/initialize/content.js
 const content$1 = { tokenize: initializeContent };
 function initializeContent(effects) {
 	const contentStart = effects.attempt(this.parser.constructs.contentInitial, afterContentStartConstruct, paragraphInitial);
@@ -2908,8 +2873,6 @@ function initializeContent(effects) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-util-edit-map/index.js
 var EditMap$1 = class {
 	constructor() {
 		this.index = /* @__PURE__ */ new Map();
@@ -2964,8 +2927,6 @@ function addImplementation$1(editMap, at, remove, add, before) {
 	editMap.index.set(at, change);
 }
 
-//#endregion
-//#region node_modules/micromark/lib/initialize/document.js
 const document$2 = { tokenize: initializeDocument };
 const containerConstruct = { tokenize: tokenizeContainer };
 function initializeDocument(effects) {
@@ -3124,15 +3085,11 @@ function tokenizeContainer(effects, ok, nok) {
 	return factorySpace(effects, effects.attempt(this.parser.constructs.document, ok, nok), "linePrefix", this.parser.constructs.disable.null.includes("codeIndented") ? void 0 : 4);
 }
 
-//#endregion
-//#region node_modules/micromark-util-classify-character/index.js
 function classifyCharacter(code) {
 	if (code === null || markdownLineEndingOrSpace(code) || unicodeWhitespace(code)) return 1;
 	if (unicodePunctuation(code)) return 2;
 }
 
-//#endregion
-//#region node_modules/micromark-util-resolve-all/index.js
 function resolveAll(constructs, events, context) {
 	const called = [];
 	let index = -1;
@@ -3146,8 +3103,6 @@ function resolveAll(constructs, events, context) {
 	return events;
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/attention.js
 const attention = {
 	name: "attention",
 	resolveAll: resolveAllAttention,
@@ -3295,8 +3250,6 @@ function movePoint(point, offset) {
 	point._bufferIndex += offset;
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/autolink.js
 const autolink = {
 	name: "autolink",
 	tokenize: tokenizeAutolink
@@ -3393,8 +3346,6 @@ function tokenizeAutolink(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/blank-line.js
 const blankLine = {
 	partial: true,
 	tokenize: tokenizeBlankLine
@@ -3409,8 +3360,6 @@ function tokenizeBlankLine(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/block-quote.js
 const blockQuote = {
 	continuation: { tokenize: tokenizeBlockQuoteContinuation },
 	exit: exit$1,
@@ -3462,8 +3411,6 @@ function exit$1(effects) {
 	effects.exit("blockQuote");
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/character-escape.js
 const characterEscape = {
 	name: "characterEscape",
 	tokenize: tokenizeCharacterEscape
@@ -3489,8 +3436,6 @@ function tokenizeCharacterEscape(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/character-reference.js
 const characterReference = {
 	name: "characterReference",
 	tokenize: tokenizeCharacterReference
@@ -3553,8 +3498,6 @@ function tokenizeCharacterReference(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/partial-non-lazy-continuation.js
 const nonLazyContinuation$1 = {
 	partial: true,
 	tokenize: tokenizeNonLazyContinuation$1
@@ -3574,8 +3517,6 @@ function tokenizeNonLazyContinuation$1(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/code-fenced.js
 const codeFenced = {
 	concrete: true,
 	name: "codeFenced",
@@ -3724,8 +3665,6 @@ function tokenizeCodeFenced(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/code-indented.js
 const codeIndented = {
 	name: "codeIndented",
 	tokenize: tokenizeCodeIndented
@@ -3777,8 +3716,6 @@ function tokenizeFurtherStart(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/code-text.js
 const codeText = {
 	name: "codeText",
 	previous: previous$2,
@@ -3884,8 +3821,6 @@ function tokenizeCodeText(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-util-subtokenize/lib/splice-buffer.js
 var SpliceBuffer = class {
 	constructor(initial) {
 		this.left = initial ? [...initial] : [];
@@ -3956,8 +3891,6 @@ function chunkedPush(list, right) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-util-subtokenize/index.js
 function subtokenize(eventsArray) {
 	const jumps = {};
 	let index = -1;
@@ -4077,8 +4010,6 @@ function subcontent(events, eventIndex) {
 	return gaps;
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/content.js
 const content = {
 	resolve: resolveContent,
 	tokenize: tokenizeContent
@@ -4139,8 +4070,6 @@ function tokenizeContinuation(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-factory-destination/index.js
 function factoryDestination(effects, ok, nok, type, literalType, literalMarkerType, rawType, stringType, max) {
 	const limit = max || Number.POSITIVE_INFINITY;
 	let balance = 0;
@@ -4222,8 +4151,6 @@ function factoryDestination(effects, ok, nok, type, literalType, literalMarkerTy
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-factory-label/index.js
 function factoryLabel(effects, ok, nok, type, markerType, stringType) {
 	const self = this;
 	let size = 0;
@@ -4277,8 +4204,6 @@ function factoryLabel(effects, ok, nok, type, markerType, stringType) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-factory-title/index.js
 function factoryTitle(effects, ok, nok, type, markerType, stringType) {
 	let marker;
 	return start;
@@ -4336,8 +4261,6 @@ function factoryTitle(effects, ok, nok, type, markerType, stringType) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-factory-whitespace/index.js
 function factoryWhitespace(effects, ok) {
 	let seen;
 	return start;
@@ -4354,8 +4277,6 @@ function factoryWhitespace(effects, ok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/definition.js
 const definition = {
 	name: "definition",
 	tokenize: tokenizeDefinition
@@ -4422,8 +4343,6 @@ function tokenizeTitleBefore(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/hard-break-escape.js
 const hardBreakEscape = {
 	name: "hardBreakEscape",
 	tokenize: tokenizeHardBreakEscape
@@ -4444,8 +4363,6 @@ function tokenizeHardBreakEscape(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/heading-atx.js
 const headingAtx = {
 	name: "headingAtx",
 	resolve: resolveHeadingAtx,
@@ -4547,8 +4464,6 @@ function tokenizeHeadingAtx(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-util-html-tag-name/index.js
 const htmlBlockNames = [
 	"address",
 	"article",
@@ -4620,8 +4535,6 @@ const htmlRawNames = [
 	"textarea"
 ];
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/html-flow.js
 const htmlFlow = {
 	concrete: true,
 	name: "htmlFlow",
@@ -4961,8 +4874,6 @@ function tokenizeBlankLineBefore(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/html-text.js
 const htmlText = {
 	name: "htmlText",
 	tokenize: tokenizeHtmlText
@@ -5245,8 +5156,6 @@ function tokenizeHtmlText(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/label-end.js
 const labelEnd = {
 	name: "labelEnd",
 	resolveAll: resolveAllLabelEnd,
@@ -5461,8 +5370,6 @@ function tokenizeReferenceCollapsed(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/label-start-image.js
 const labelStartImage = {
 	name: "labelStartImage",
 	resolveAll: labelEnd.resolveAll,
@@ -5498,8 +5405,6 @@ function tokenizeLabelStartImage(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/label-start-link.js
 const labelStartLink = {
 	name: "labelStartLink",
 	resolveAll: labelEnd.resolveAll,
@@ -5526,8 +5431,6 @@ function tokenizeLabelStartLink(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/line-ending.js
 const lineEnding = {
 	name: "lineEnding",
 	tokenize: tokenizeLineEnding
@@ -5542,8 +5445,6 @@ function tokenizeLineEnding(effects, ok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/thematic-break.js
 const thematicBreak = {
 	name: "thematicBreak",
 	tokenize: tokenizeThematicBreak
@@ -5582,8 +5483,6 @@ function tokenizeThematicBreak(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/list.js
 const list = {
 	continuation: { tokenize: tokenizeListContinuation },
 	exit: tokenizeListEnd,
@@ -5704,8 +5603,6 @@ function tokenizeListItemPrefixWhitespace(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-core-commonmark/lib/setext-underline.js
 const setextUnderline = {
 	name: "setextUnderline",
 	resolveTo: resolveToSetextUnderline,
@@ -5793,8 +5690,6 @@ function tokenizeSetextUnderline(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark/lib/initialize/flow.js
 const flow$1 = { tokenize: initializeFlow };
 function initializeFlow(effects) {
 	const self = this;
@@ -5824,8 +5719,6 @@ function initializeFlow(effects) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark/lib/initialize/text.js
 const resolver = { resolveAll: createResolver() };
 const string$1 = initializeFactory("string");
 const text$2 = initializeFactory("text");
@@ -5951,9 +5844,7 @@ function resolveAllLineSuffixes(events, context) {
 	return events;
 }
 
-//#endregion
-//#region node_modules/micromark/lib/constructs.js
-var constructs_exports = /* @__PURE__ */ __exportAll({
+var constructs_exports = /* @__PURE__ */ require_board_page.__exportAll({
 	attentionMarkers: () => attentionMarkers,
 	contentInitial: () => contentInitial,
 	disable: () => disable,
@@ -6018,8 +5909,6 @@ const insideSpan = { null: [attention, resolver] };
 const attentionMarkers = { null: [42, 95] };
 const disable = { null: [] };
 
-//#endregion
-//#region node_modules/micromark/lib/create-tokenizer.js
 function createTokenizer(parser, initialize, from) {
 	let point = {
 		_bufferIndex: -1,
@@ -6269,8 +6158,6 @@ function serializeChunks(chunks, expandTabs) {
 	return result.join("");
 }
 
-//#endregion
-//#region node_modules/micromark/lib/parse.js
 function parse(options) {
 	const parser = {
 		constructs: combineExtensions([constructs_exports, ...(options || {}).extensions || []]),
@@ -6291,15 +6178,11 @@ function parse(options) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark/lib/postprocess.js
 function postprocess(events) {
 	while (!subtokenize(events));
 	return events;
 }
 
-//#endregion
-//#region node_modules/micromark/lib/preprocess.js
 const search = /[\0\t\n\r]/g;
 function preprocess() {
 	let column = 1;
@@ -6368,8 +6251,6 @@ function preprocess() {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-util-decode-string/index.js
 const characterEscapeOrReference = /\\([!-/:-@[-`{-~])|&(#(?:\d{1,7}|x[\da-f]{1,6})|[\da-z]{1,31});/gi;
 function decodeString(value) {
 	return value.replace(characterEscapeOrReference, decode);
@@ -6384,8 +6265,6 @@ function decode($0, $1, $2) {
 	return decodeNamedCharacterReference($2) || $0;
 }
 
-//#endregion
-//#region node_modules/unist-util-stringify-position/lib/index.js
 function stringifyPosition(value) {
 	if (!value || typeof value !== "object") return "";
 	if ("position" in value || "type" in value) return position(value.position);
@@ -6403,8 +6282,6 @@ function index(value) {
 	return value && typeof value === "number" ? value : 1;
 }
 
-//#endregion
-//#region node_modules/mdast-util-from-markdown/lib/index.js
 const own = {}.hasOwnProperty;
 function fromMarkdown(value, encoding, options) {
 	if (typeof encoding !== "string") {
@@ -7056,8 +6933,6 @@ function defaultOnError(left, right) {
 	}) + ") is still open");
 }
 
-//#endregion
-//#region node_modules/ccount/index.js
 function ccount(value, character) {
 	const source = String(value);
 	if (typeof character !== "string") throw new TypeError("Expected character");
@@ -7070,19 +6945,13 @@ function ccount(value, character) {
 	return count;
 }
 
-//#endregion
-//#region node_modules/devlop/lib/default.js
 function ok$1() {}
 
-//#endregion
-//#region node_modules/escape-string-regexp/index.js
 function escapeStringRegexp(string) {
 	if (typeof string !== "string") throw new TypeError("Expected a string");
 	return string.replace(/[|\\{}()[\]^$+*?.]/g, "\\$&").replace(/-/g, "\\x2d");
 }
 
-//#endregion
-//#region node_modules/unist-util-is/lib/index.js
 const convert = (function(test) {
 	if (test === null || test === void 0) return ok;
 	if (typeof test === "function") return castFactory(test);
@@ -7130,14 +6999,10 @@ function looksLikeANode(value) {
 	return value !== null && typeof value === "object" && "type" in value;
 }
 
-//#endregion
-//#region node_modules/unist-util-visit-parents/lib/color.node.js
 function color(d) {
 	return "\x1B[33m" + d + "\x1B[39m";
 }
 
-//#endregion
-//#region node_modules/unist-util-visit-parents/lib/index.js
 const empty = [];
 const CONTINUE = true;
 const EXIT = false;
@@ -7190,8 +7055,6 @@ function toResult(value) {
 	return value === null || value === void 0 ? empty : [value];
 }
 
-//#endregion
-//#region node_modules/mdast-util-find-and-replace/lib/index.js
 function findAndReplace(tree, list, options) {
 	const ignored = convert((options || {}).ignore || []);
 	const pairs = toPairs(list);
@@ -7279,8 +7142,6 @@ function toFunction(replace) {
 	};
 }
 
-//#endregion
-//#region node_modules/mdast-util-gfm-autolink-literal/lib/index.js
 function gfmAutolinkLiteralFromMarkdown() {
 	return {
 		transforms: [transformGfmAutolinkLiterals],
@@ -7391,8 +7252,6 @@ function previous$1(match, email) {
 	return (match.index === 0 || unicodeWhitespace(code) || unicodePunctuation(code)) && (!email || code !== 47);
 }
 
-//#endregion
-//#region node_modules/mdast-util-gfm-footnote/lib/index.js
 footnoteReference.peek = footnoteReferencePeek;
 function enterFootnoteCallString() {
 	this.buffer();
@@ -7469,8 +7328,6 @@ function gfmFootnoteFromMarkdown() {
 	};
 }
 
-//#endregion
-//#region node_modules/mdast-util-gfm-strikethrough/lib/index.js
 handleDelete.attention = attentionDelete;
 handleDelete.peek = peekDelete;
 function gfmStrikethroughFromMarkdown() {
@@ -7515,8 +7372,6 @@ function peekDelete() {
 	return "~";
 }
 
-//#endregion
-//#region node_modules/mdast-util-gfm-table/lib/index.js
 function gfmTableFromMarkdown() {
 	return {
 		enter: {
@@ -7577,8 +7432,6 @@ function replace($0, $1) {
 	return $1 === "|" ? $1 : $0;
 }
 
-//#endregion
-//#region node_modules/mdast-util-gfm-task-list-item/lib/index.js
 function gfmTaskListItemFromMarkdown() {
 	return { exit: {
 		taskListCheckValueChecked: exitCheck,
@@ -7622,8 +7475,6 @@ function exitParagraphWithTaskListItem(token) {
 	this.exit(token);
 }
 
-//#endregion
-//#region node_modules/mdast-util-gfm/lib/index.js
 function gfmFromMarkdown() {
 	return [
 		gfmAutolinkLiteralFromMarkdown(),
@@ -7634,8 +7485,6 @@ function gfmFromMarkdown() {
 	];
 }
 
-//#endregion
-//#region node_modules/mdast-util-math/lib/index.js
 function mathFromMarkdown() {
 	return {
 		enter: {
@@ -7726,8 +7575,6 @@ function mathFromMarkdown() {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-extension-gfm-autolink-literal/lib/syntax.js
 const wwwPrefix = {
 	tokenize: tokenizeWwwPrefix,
 	partial: true
@@ -8034,8 +7881,6 @@ function previousUnbalanced(events) {
 	return result;
 }
 
-//#endregion
-//#region node_modules/micromark-extension-gfm-footnote/lib/syntax.js
 const indent = {
 	tokenize: tokenizeIndent,
 	partial: true
@@ -8300,8 +8145,6 @@ function tokenizeIndent(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-extension-gfm-strikethrough/lib/syntax.js
 function gfmStrikethrough(options) {
 	let single = (options || {}).singleTilde;
 	const tokenizer = {
@@ -8415,8 +8258,6 @@ function gfmStrikethrough(options) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-extension-gfm-table/lib/edit-map.js
 var EditMap = class {
 	constructor() {
 		this.map = [];
@@ -8467,8 +8308,6 @@ function addImplementation(editMap, at, remove, add) {
 	editMap.index.set(at, change);
 }
 
-//#endregion
-//#region node_modules/micromark-extension-gfm-table/lib/infer.js
 function gfmTableAlign(events, index) {
 	let inDelimiterRow = false;
 	const align = [];
@@ -8489,8 +8328,6 @@ function gfmTableAlign(events, index) {
 	return align;
 }
 
-//#endregion
-//#region node_modules/micromark-extension-gfm-table/lib/syntax.js
 function gfmTable() {
 	return { flow: { null: {
 		name: "table",
@@ -8899,8 +8736,6 @@ function getPoint(events, index) {
 	return event[1][side];
 }
 
-//#endregion
-//#region node_modules/micromark-extension-gfm-task-list-item/lib/syntax.js
 const tasklistCheck = {
 	name: "tasklistCheck",
 	tokenize: tokenizeTasklistCheck
@@ -8957,8 +8792,6 @@ function spaceThenNonSpace(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-extension-gfm/index.js
 function gfm(options) {
 	return combineExtensions([
 		gfmAutolinkLiteral(),
@@ -8969,8 +8802,6 @@ function gfm(options) {
 	]);
 }
 
-//#endregion
-//#region node_modules/micromark-extension-math/lib/math-flow.js
 const mathFlow = {
 	tokenize: tokenizeMathFenced,
 	concrete: true,
@@ -9092,8 +8923,6 @@ function tokenizeNonLazyContinuation(effects, ok, nok) {
 	}
 }
 
-//#endregion
-//#region node_modules/micromark-extension-math/lib/math-text.js
 function mathText(options) {
 	let single = (options || {}).singleDollarTextMath;
 	if (single === null || single === void 0) single = true;
@@ -9204,8 +9033,6 @@ function previous(code) {
 	return code !== 36 || this.events[this.events.length - 1][1].type === "characterEscape";
 }
 
-//#endregion
-//#region node_modules/micromark-extension-math/lib/syntax.js
 function math(options) {
 	return {
 		flow: { [36]: mathFlow },
@@ -9213,8 +9040,6 @@ function math(options) {
 	};
 }
 
-//#endregion
-//#region ../reader/src/flow.ts
 function decodeFlow(bytes) {
 	if (!bytes.length || bytes.length > 16777216) throw new RangeError("Invalid text size");
 	const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -9340,8 +9165,6 @@ function buildFlow(source, format) {
 	};
 }
 
-//#endregion
-//#region ../reader/src/layout.ts
 var Heights = class {
 	length;
 	#tree;
@@ -9388,8 +9211,6 @@ function resolvePage(input, count, labels, asLabel = false) {
 	return s && at >= 0 && at < count && labels?.lastIndexOf(s) === at ? at + 1 : void 0;
 }
 
-//#endregion
-//#region ../reader/src/bytes.ts
 const CHUNK = 262144;
 const WINDOW = 4 * CHUNK;
 var ByteWindows = class {
@@ -9452,8 +9273,6 @@ var ByteWindows = class {
 	}
 };
 
-//#endregion
-//#region ../reader/src/raster.ts
 function rotateBox([l, t, r, b], degrees) {
 	switch ((degrees % 360 + 360) % 360) {
 		case 0: return [
@@ -9638,8 +9457,6 @@ var RenderCleanup = class {
 };
 const rasters = new RasterPool();
 
-//#endregion
-//#region ../reader/src/glyphs.ts
 function printedSign(path) {
 	if (path.length !== 13 && path.length !== 22 || path[0] !== 0 || path[path.length - 1] !== 4) return;
 	const xs = [], ys = [];
@@ -9854,8 +9671,6 @@ async function checkGlyphs(page, content, runs, text, measure) {
 	};
 }
 
-//#endregion
-//#region ../reader/src/pdf.ts
 const pdfOptions = {
 	enableXfa: false,
 	useWorkerFetch: false,
@@ -9952,7 +9767,7 @@ async function projectPage(page, signal, measure = false) {
 	const runs = [];
 	let text = "", suspect = false;
 	const cancel = () => {
-		reader.cancel().catch((_streamAlreadyClosed) => void 0);
+		reader.cancel(/* @__PURE__ */ new Error("Page no longer needed")).catch((_streamAlreadyClosed) => void 0);
 	};
 	signal?.addEventListener("abort", cancel, { once: true });
 	try {
@@ -10014,8 +9829,6 @@ async function projectPage(page, signal, measure = false) {
 	};
 }
 
-//#endregion
-//#region ../reader/src/window.ts
 function asError(error) {
 	return error instanceof Error ? error : new Error(String(error));
 }
@@ -10086,10 +9899,11 @@ function useRows(props, count, estimate, max, overscan, target, fraction, toUnit
 		wasScrolled.current = false;
 		const { props, toUnit, zoom, rotation, locateOffset } = latest.current;
 		const { documentId, revision, rendition } = props.edition;
-		const y = scroller.current?.scrollTop ?? 0;
-		const index = heights.at(y);
+		const node = scroller.current;
+		const y = node?.scrollTop ?? 0;
+		const index = heights.at(y + (props.edition.layout === "fixed" ? Math.min(64, (node?.clientHeight ?? 0) / 4) : 0));
 		const yFraction = Math.max(0, Math.min(1, (y - heights.top(index)) / heights.height(index)));
-		const offset = scroller.current ? locateOffset?.(scroller.current, index) : void 0;
+		const offset = node ? locateOffset?.(node, index) : void 0;
 		props.onPlace?.({
 			documentId,
 			revision,
@@ -10186,8 +10000,6 @@ function useRows(props, count, estimate, max, overscan, target, fraction, toUnit
 	};
 }
 
-//#endregion
-//#region ../reader/src/pdf-viewer.tsx
 function textBounds(shard) {
 	if (!shard.runs.length || shard.quality === "no-text") return;
 	let l = 1, t = 1, r = 0, b = 0;
@@ -10339,6 +10151,7 @@ function Page(args) {
 	const { open, props, number, top, width, height, zoom, rotation, surfaces, measure, highlight, priority } = args;
 	const [page, setPage] = (0, react.useState)();
 	const [layout, setLayout] = (0, react.useState)();
+	const [length, setLength] = (0, react.useState)();
 	const measured = (0, react.useRef)(void 0);
 	const [error, setError] = (0, react.useState)();
 	const [generation, setGeneration] = (0, react.useState)(0);
@@ -10444,6 +10257,7 @@ function Page(args) {
 				});
 				if (measured.current !== shard) {
 					measured.current = shard;
+					setLength(shard.text.length);
 					const text = textBounds(shard);
 					setLayout(text ? {
 						text,
@@ -10526,7 +10340,7 @@ function Page(args) {
 							transformOrigin: "0 0",
 							transform: `scale(${ratio})`
 						}
-					}), highlight.map((box, i) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+					}), highlight.flatMap((part) => litBoxes(part, length)).map((box, i) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 						className: "cr-box",
 						style: boxStyle(rotateBox(box, angle))
 					}, i))]
@@ -10667,7 +10481,7 @@ function Pages({ open, props }) {
 				number: i + 1,
 				props,
 				open,
-				highlight: highlight?.parts.flatMap((p) => p.kind === "page" && p.page === i + 1 ? p.boxes : []) ?? [],
+				highlight: highlight?.parts.filter((p) => p.kind === "page" && p.page === i + 1) ?? [],
 				priority: overview && i !== state.current ? 3 : i >= state.first && i <= state.last ? 0 : 2,
 				width: Math.max(1, state.width - Math.max(0, props.gutter ?? 0)),
 				height: state.heights.height(i),
@@ -10715,7 +10529,7 @@ function ActivePdf({ restore, ...props }) {
 			rendition: source.rendition,
 			read: (offset, length, signal) => latest.current.source.read(offset, length, signal)
 		};
-		require.async("./client.browser-pdf.js", { deps: ["./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-follow-ups.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-version.js","./client.workspace-lecture-engine-src-code-types.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-topic-icons.js","./client.page.js"] }).then(async (runtime) => {
+		require.async("./client.browser-pdf.js", { deps: ["./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-follow-ups.js","./client.client-streams.js","./client.client-topic-title.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-new-id.js","./client.workspace-lecture-engine-src-version.js","./client.workspace-lecture-engine-src-code-types.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-board-board-model.js","./client.workspace-lecture-engine-src-player-feed.js","./client.board-page.js","./client.client-topic-icons.js","./client.client-page-places.js","./client.page.js"] }).then(async (runtime) => {
 			const doc = await runtime.openBrowserPdf(pinned, signal, reject, assets);
 			if (doc.numPages !== edition.pageCount) throw new Error("PDF page count changed");
 			if (!signal.aborted) setOpen({
@@ -10792,8 +10606,6 @@ function PdfViewer(props) {
 	}, key);
 }
 
-//#endregion
-//#region ../reader/src/flow-viewer.tsx
 function markup(block, renderMath, highlights) {
 	function leaf(start, end, value, atomic = false) {
 		const match = highlights.find((s) => s.start < end && s.end > start);
@@ -11051,8 +10863,6 @@ function FlowViewer(props) {
 	});
 }
 
-//#endregion
-//#region \0citeciter-css:src/client/reader/page.module.css.mjs
 var page_module_css_default = {
 	"actions": "Yh8U3W_actions",
 	"area": "Yh8U3W_area",
@@ -11065,6 +10875,7 @@ var page_module_css_default = {
 	"excerpt": "Yh8U3W_excerpt",
 	"field": "Yh8U3W_field",
 	"frame": "Yh8U3W_frame",
+	"grow": "Yh8U3W_grow",
 	"header": "Yh8U3W_header",
 	"hint": "Yh8U3W_hint",
 	"jump": "Yh8U3W_jump",
@@ -11083,6 +10894,7 @@ var page_module_css_default = {
 	"rail": "Yh8U3W_rail",
 	"reader": "Yh8U3W_reader",
 	"row": "Yh8U3W_row",
+	"runLine": "Yh8U3W_runLine",
 	"search": "Yh8U3W_search",
 	"selection": "Yh8U3W_selection",
 	"selectionBar": "Yh8U3W_selectionBar",
@@ -11091,13 +10903,14 @@ var page_module_css_default = {
 	"target": "Yh8U3W_target",
 	"title": "Yh8U3W_title",
 	"tools": "Yh8U3W_tools",
+	"topic": "Yh8U3W_topic",
+	"topicGo": "Yh8U3W_topicGo",
+	"topicMenu": "Yh8U3W_topicMenu",
 	"upload": "Yh8U3W_upload",
 	"viewer": "Yh8U3W_viewer",
 	"zoom": "Yh8U3W_zoom"
 };
 
-//#endregion
-//#region src/client/reader/chrome.tsx
 function CloseIcon() {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M4 4l8 8m0-8-8 8" }) });
 }
@@ -11122,6 +10935,9 @@ function QuoteIcon() {
 function CodeIcon() {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M5.5 4 1.8 8l3.7 4m5-8 3.7 4-3.7 4M9.2 2.8 6.8 13.2" }) });
 }
+function ChatIcon() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M2.5 4.2c0-1 .8-1.7 1.7-1.7h7.6c1 0 1.7.8 1.7 1.7v5c0 1-.8 1.7-1.7 1.7H7l-3 2.6v-2.6h0c-.9 0-1.5-.7-1.5-1.7z" }) });
+}
 const more = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", {
 	strokeWidth: "2.4",
 	d: "M3 8h.01M8 8h.01M13 8h.01"
@@ -11130,6 +10946,18 @@ const outline = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, 
 const fit = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M1.5 3v10m13-10v10M4 8h8m-6-2.3L3.7 8 6 10.3m4-4.6L12.3 8 10 10.3" }) });
 const minus = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M3 8h10" }) });
 const rotate = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M13.5 6A5.8 5.8 0 1 0 13 11M13.5 2.5V6H10" }) });
+function menuKeys(event) {
+	const move = {
+		ArrowDown: (i, n) => (i + 1) % n,
+		ArrowUp: (i, n) => (i - 1 + n) % n,
+		Home: () => 0,
+		End: (_i, n) => n - 1
+	}[event.key];
+	if (!move) return;
+	event.preventDefault();
+	const rows = [...event.currentTarget.querySelectorAll("button")].filter((b) => b.offsetWidth);
+	if (rows.length) rows[move(rows.indexOf(event.target), rows.length)]?.focus();
+}
 function Actions({ label, items, portal, target }) {
 	const id = (0, react.useId)();
 	const trigger = (0, react.useRef)(null);
@@ -11170,12 +10998,7 @@ function Actions({ label, items, portal, target }) {
 			setOpen(event.newState === "open");
 			if (event.newState === "open") [...event.currentTarget.querySelectorAll("button")].find((b) => b.offsetWidth)?.focus();
 		},
-		onKeyDown: (event) => {
-			if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-			event.preventDefault();
-			const rows = [...event.currentTarget.querySelectorAll("button")].filter((b) => b.offsetWidth);
-			rows[(rows.indexOf(event.target) + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length]?.focus();
-		},
+		onKeyDown: menuKeys,
 		children: items.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 			type: "button",
 			role: target ? "menuitemradio" : item.selected === void 0 ? "menuitem" : "menuitemcheckbox",
@@ -11195,6 +11018,95 @@ function Actions({ label, items, portal, target }) {
 		}, item.label))
 	})] });
 }
+function TopicLink({ t, portal, link, compact }) {
+	const id = (0, react.useId)();
+	const trigger = (0, react.useRef)(null);
+	const [open, setOpen] = (0, react.useState)(false);
+	const label = link.topicId ? t("topicGo", { title: link.title }) : t("topicNew");
+	const pick = (event, action) => {
+		event.currentTarget.closest("[popover]")?.hidePopover();
+		action();
+	};
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		ref: trigger,
+		className: page_module_css_default.topic,
+		role: "group",
+		"aria-label": t("topicChange"),
+		"data-citer-topic-link": "",
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Tooltip, {
+				label,
+				portal,
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(require_buttons.Button, {
+					size: "sm",
+					className: page_module_css_default.topicGo,
+					"aria-label": label,
+					"data-compact": compact ? "" : void 0,
+					...link.topicId ? { onClick: link.go } : { popoverTarget: id },
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatIcon, {}), !compact && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: link.title })]
+				})
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Tooltip, {
+				label: t("topicChange"),
+				portal,
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+					size: "sm",
+					className: page_module_css_default.topicMenu,
+					popoverTarget: id,
+					"aria-haspopup": "menu",
+					"aria-expanded": open,
+					"aria-label": t("topicChange"),
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.ChevronDownIcon, {})
+				})
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				id,
+				role: "menu",
+				className: page_module_css_default.menu,
+				popover: "auto",
+				"aria-label": t("topicChange"),
+				onBeforeToggle: (event) => {
+					if (event.newState !== "open" || !trigger.current) return;
+					const rect = trigger.current.getBoundingClientRect(), style = event.currentTarget.style;
+					style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 268))}px`;
+					style.top = `${rect.bottom + 4}px`;
+				},
+				onToggle: (event) => {
+					setOpen(event.newState === "open");
+					if (event.newState === "open") event.currentTarget.querySelector("button[aria-checked=true], button")?.focus();
+				},
+				onKeyDown: menuKeys,
+				children: [link.choices.map((row) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+					type: "button",
+					role: "menuitemradio",
+					"aria-checked": row.topicId === link.topicId,
+					onClick: (event) => pick(event, () => link.choose(row.topicId)),
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatIcon, {}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: page_module_css_default.menuLabel,
+							children: row.title
+						}),
+						row.topicId === link.topicId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.CheckIcon, {})
+					]
+				}, row.topicId)), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+					type: "button",
+					role: "menuitemradio",
+					"aria-checked": !link.topicId,
+					onClick: (event) => pick(event, () => link.choose("new")),
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.PlusIcon, {}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: page_module_css_default.menuLabel,
+							children: t("fresh")
+						}),
+						!link.topicId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.CheckIcon, {})
+					]
+				})]
+			})
+		]
+	});
+}
 const FOLDS = [
 	"status",
 	"zoom",
@@ -11202,17 +11114,18 @@ const FOLDS = [
 	"rails",
 	"find",
 	"area",
+	"topic",
 	"title",
 	"wrap"
 ];
-function useFold(parts, header, watch) {
+function useFold(parts, header, watch, steps, wrapped) {
 	const [fit, setFit] = (0, react.useState)({
 		fold: 0,
 		round: 0
 	});
 	(0, react.useLayoutEffect)(() => {
 		const element = header.current;
-		if (element && fit.fold < FOLDS.length && element.scrollWidth > element.clientWidth) setFit({
+		if (element && fit.fold < steps.length && (element.scrollWidth > element.clientWidth || wrapped?.())) setFit({
 			fold: fit.fold + 1,
 			round: fit.round
 		});
@@ -11225,12 +11138,12 @@ function useFold(parts, header, watch) {
 		for (const part of [header, ...parts]) if (part.current) observer.observe(part.current);
 		return () => observer.disconnect();
 	}, [watch]);
-	return (step) => fit.fold > FOLDS.indexOf(step);
+	return (step) => fit.fold > steps.indexOf(step);
 }
 function ReaderHeader(props) {
 	const { t, portal, region, fixed, title, field, zoom, rail, setRail, setZoom } = props;
 	const header = (0, react.useRef)(null), paperPart = (0, react.useRef)(null), tools = (0, react.useRef)(null);
-	const folded = useFold([paperPart, tools], header, !!props.paper);
+	const folded = useFold([paperPart, tools], header, !!props.paper, FOLDS);
 	const railButton = (key, icon) => ({
 		label: t(key),
 		icon,
@@ -11314,6 +11227,12 @@ function ReaderHeader(props) {
 					children: title
 				})
 			}),
+			props.topic && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TopicLink, {
+				t,
+				portal,
+				link: props.topic,
+				compact: !!props.narrow || folded("topic")
+			}),
 			props.paper && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 				ref: paperPart,
 				className: page_module_css_default.paper,
@@ -11368,27 +11287,146 @@ function ReaderHeader(props) {
 		]
 	});
 }
-function SelectionActions({ portal, t, fresh, setFresh, working, pending, act, note, setNote, code }) {
+const STAGE_FOLDS = [
+	"status",
+	"wrap",
+	"zoom",
+	"rails",
+	"icons",
+	"rows"
+];
+function StageHeader(props) {
+	const { t, portal, region, fixed, field, zoom, rail, setRail, setZoom } = props;
+	const header = (0, react.useRef)(null), middle = (0, react.useRef)(null), line = (0, react.useRef)(null), tools = (0, react.useRef)(null);
+	const wrapped = () => {
+		const first = header.current?.firstElementChild, last = tools.current;
+		return !!first && !!last && last.offsetTop >= first.offsetTop + first.offsetHeight;
+	};
+	const folded = useFold([
+		middle,
+		line,
+		tools
+	], header, `${!!props.modes} ${!!props.status}`, STAGE_FOLDS, wrapped);
+	const railItem = (key, icon) => ({
+		label: t(key),
+		icon,
+		selected: rail === key,
+		action: () => setRail(rail === key ? void 0 : key)
+	});
+	const contents = railItem("outline", outline), search = railItem("find", /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons$1.SearchIcon, {}));
+	const step = (by) => setZoom(Math.min(5, Math.max(.25, (zoom === "fit" ? 1 : zoom) + by)));
+	const zooms = [{
+		icon: minus,
+		label: t("zoomOut"),
+		action: () => step(-.25)
+	}, {
+		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.PlusIcon, {}),
+		label: t("zoomIn"),
+		action: () => step(.25)
+	}];
+	const choices = [...props.extra ?? []];
+	if (folded("rails")) choices.push(contents, search);
+	choices.push(railItem("notes", /* @__PURE__ */ (0, react_jsx_runtime.jsx)(NoteIcon, {})));
+	if (fixed) {
+		if (folded("zoom")) choices.push(...zooms);
+		choices.push({
+			icon: fit,
+			label: t("fit"),
+			selected: zoom === "fit",
+			action: () => setZoom(zoom === "fit" ? 1 : "fit")
+		}, {
+			label: t("areaFull"),
+			icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(AreaIcon, {}),
+			selected: region,
+			action: props.area
+		});
+	}
+	if (props.previous) choices.push({
+		label: t("previous"),
+		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.SendBackIcon, {}),
+		action: props.previous
+	});
+	if (fixed) choices.push({
+		label: t("rotate"),
+		icon: rotate,
+		action: props.rotate
+	});
+	const tool = (item, key, pressed) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
+		label: item.label,
+		portal,
+		icon: item.icon,
+		"aria-pressed": pressed,
+		onClick: item.action
+	}, key);
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+		ref: header,
+		className: page_module_css_default.header,
+		"data-citer-reader-bar": "",
+		"data-stage": "",
+		"data-quiet": folded("status") ? "" : void 0,
+		"data-line-below": props.status && folded("wrap") ? "" : void 0,
+		"data-icons": folded("icons") ? "" : void 0,
+		"data-wrap": folded("rows") ? "" : void 0,
+		children: [
+			props.leading,
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { className: page_module_css_default.grow }),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				ref: middle,
+				className: page_module_css_default.paper,
+				children: props.modes
+			}),
+			props.status && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				ref: line,
+				className: page_module_css_default.runLine,
+				children: props.status
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { className: page_module_css_default.grow }),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				ref: tools,
+				className: page_module_css_default.tools,
+				children: [
+					!folded("rails") && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [tool(contents, "outline", rail === "outline"), tool(search, "find", rail === "find")] }),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
+						className: page_module_css_default.jump,
+						onSubmit: props.jump,
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+							ref: field,
+							"aria-label": fixed ? t("page") : t("line"),
+							placeholder: String(props.page),
+							autoComplete: "off"
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: ["/ ", props.total ?? "…"] })]
+					}),
+					fixed && !folded("zoom") && zooms.map((item) => tool(item, item.label)),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Actions, {
+						portal,
+						label: t("more"),
+						items: choices
+					})
+				]
+			})
+		]
+	});
+}
+function SelectionActions({ portal, t, working, pending, act, note, setNote, code, topic }) {
 	const [editing, setEditing] = (0, react.useState)(false);
-	const target = t(fresh ? "fresh" : "current");
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: page_module_css_default.selectionBar,
 		"data-citer-selection-actions": "",
 		children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Actions, {
 				portal,
-				target,
-				label: `${t("to")}: ${target}`,
-				items: [{
-					label: t("current"),
-					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.SendBackIcon, {}),
-					selected: !fresh,
-					action: () => setFresh(false)
-				}, {
+				target: topic.title,
+				label: `${t("to")}: ${topic.title}`,
+				items: [...topic.choices.slice(0, 4).map((row) => ({
+					label: row.title,
+					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ChatIcon, {}),
+					selected: row.topicId === topic.topicId,
+					action: () => topic.choose(row.topicId)
+				})), {
 					label: t("fresh"),
 					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.PlusIcon, {}),
-					selected: fresh,
-					action: () => setFresh(true)
+					selected: !topic.topicId,
+					action: () => topic.choose("new")
 				}]
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
@@ -11475,7 +11513,7 @@ function SelectionActions({ portal, t, fresh, setFresh, working, pending, act, n
 		})]
 	})] });
 }
-function ReaderStatus({ t, error, retry, message, reason }) {
+function ReaderStatus({ t, error, retry, message, reason, children }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: page_module_css_default.status,
 		role: error ? "alert" : "status",
@@ -11491,13 +11529,57 @@ function ReaderStatus({ t, error, retry, message, reason }) {
 				variant: "outline",
 				onClick: retry,
 				children: t("retry")
-			})
+			}),
+			children
 		]
 	});
 }
 
-//#endregion
-//#region src/client/reader/presentation.ts
+const SHOWN = 8;
+function offered(row) {
+	return !row.archived && !row.deletionPending && !row.code;
+}
+function topicChoices(rows, current, untitled) {
+	const live = rows.filter(offered).sort((a, b) => (b.usedAt ?? b.updatedAt) - (a.usedAt ?? a.updatedAt));
+	const shown = live.slice(0, SHOWN);
+	const own = live.find((row) => row.topicId === current);
+	if (own && !shown.includes(own)) shown[7] = own;
+	return shown.map((row) => ({
+		topicId: row.topicId,
+		title: require_title.topicTitle(row, untitled)
+	}));
+}
+function linkedTopic(rows, loaded, link, deleted) {
+	if (deleted) return {
+		link: void 0,
+		loss: "deleted"
+	};
+	if (link === void 0 || link === "new" || !loaded) return { link };
+	const row = rows.find((item) => item.topicId === link);
+	if (!row) return { link: void 0 };
+	if (row.deletionPending) return {
+		link: void 0,
+		loss: "deleted"
+	};
+	if (row.archived) return {
+		link: void 0,
+		loss: "archived"
+	};
+	return offered(row) ? { link } : { link: void 0 };
+}
+function linksRun(result, sourceId) {
+	return result.elsewhere !== true && (result.set?.origin?.sourceId ?? sourceId) === sourceId;
+}
+
+function fresh(hint) {
+	return hint?.used ? void 0 : hint;
+}
+function takeHint(hint) {
+	const value = fresh(hint);
+	if (value) value.used = true;
+	return value;
+}
+
 const PDF_LIMITS = [
 	"PDF_PAGE_LIMIT",
 	"PDF_ENCRYPTED",
@@ -11538,8 +11620,6 @@ function lastRead(t, at, now) {
 	return t("readDays", { n: Math.floor(minutes / 1440) });
 }
 
-//#endregion
-//#region src/client/reader/paper/layout.ts
 const TONES = {
 	method: "blue",
 	definition: "blue",
@@ -11848,9 +11928,10 @@ function stepMark(notes, current, page, step) {
 }
 function applyFrame(sets, frame) {
 	if (frame.type === "baseline") return frame.sets;
-	if (frame.type === "remove") return sets.filter((set) => set.topicId !== frame.topicId);
+	if (frame.type === "topic") return [...sets];
+	if (frame.type === "remove") return sets.filter((set) => set.id !== frame.id);
 	if (frame.type === "set") {
-		const old = sets.find((set) => set.topicId === frame.set.topicId);
+		const old = sets.find((set) => set.id === frame.set.id);
 		const next = {
 			...frame.set,
 			notes: old?.notes ?? [],
@@ -11859,7 +11940,7 @@ function applyFrame(sets, frame) {
 		return old ? sets.map((set) => set === old ? next : set) : [...sets, next];
 	}
 	return sets.map((set) => {
-		if (set.topicId !== frame.topicId) return set;
+		if (set.id !== frame.id) return set;
 		if (frame.type === "notes") return {
 			...set,
 			notes: merge(set.notes, frame.notes)
@@ -11874,14 +11955,68 @@ function merge(old, added) {
 	const ids = new Set(added.map((item) => item.id));
 	return [...old.filter((item) => !ids.has(item.id)), ...added];
 }
-function newest(sets, kind, hidden) {
-	let best;
-	for (const set of sets) if (set.kind === kind && !hidden.has(set.topicId) && (!best || set.createdAt > best.createdAt)) best = set;
-	return best;
+
+const ALL = {
+	hidden: /* @__PURE__ */ new Set(),
+	off: false
+};
+const SPAN = 5e3;
+function asked(set) {
+	if (set.selectedPages?.length) return [...new Set(set.selectedPages)];
+	const [from, to] = set.pages, out = [];
+	for (let page = from; page <= to && out.length < SPAN; page++) out.push(page);
+	return out;
+}
+const itemPages = (set) => set.kind === "code" ? set.pairs.map((pair) => pair.page) : set.notes.map(notePage);
+function coverage(set) {
+	const complete = set.state === "writing" || set.state === "ready" && asked(set).every((page) => set.done.includes(page));
+	const strong = new Set(complete ? asked(set) : set.done);
+	for (const page of itemPages(set)) if (page > 0) strong.add(page);
+	return {
+		strong,
+		weak: complete ? /* @__PURE__ */ new Set() : new Set(asked(set).filter((page) => !strong.has(page)))
+	};
+}
+const newer = (a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const included = (set, choice) => !choice.off && !choice.hidden.has(set.id) && (choice.solo === void 0 || choice.solo === set.id);
+const present = (choice, sets) => choice.solo === void 0 || sets.some((set) => set.id === choice.solo) ? choice : {
+	...choice,
+	solo: void 0
+};
+function visible(all, kind, choice) {
+	const sets = all.filter((set) => set.kind === kind && included(set, choice)).sort((a, b) => newer(b, a));
+	const owner = /* @__PURE__ */ new Map(), weak = /* @__PURE__ */ new Map();
+	for (const set of sets) {
+		const cover = coverage(set);
+		for (const page of cover.strong) if (!owner.has(page)) owner.set(page, set);
+		for (const page of cover.weak) if (!weak.has(page)) weak.set(page, set);
+	}
+	for (const [page, set] of weak) if (!owner.has(page)) owner.set(page, set);
+	const newest = sets[0];
+	const notes = sets.flatMap((set) => set.notes.filter((note) => {
+		const page = notePage(note);
+		return page > 0 ? owner.get(page) === set : set === newest;
+	}));
+	const pairs = sets.flatMap((set) => set.pairs.filter((pair) => owner.get(pair.page) === set));
+	const pending = /* @__PURE__ */ new Map();
+	for (const [page, set] of owner) if (!set.done.includes(page)) pending.set(page, set.state === "writing" ? "waiting" : "skipped");
+	return {
+		sets,
+		newest,
+		owner,
+		notes,
+		pairs,
+		pages: byPage(notes),
+		pairPages: pairsByPage(pairs),
+		pending
+	};
+}
+function runState(set, choice, view) {
+	if (!included(set, choice)) return "hidden";
+	for (const owner of view.owner.values()) if (owner.id === set.id) return "shown";
+	return "covered";
 }
 
-//#endregion
-//#region src/client/reader/paper/words.ts
 function roundTokens(n) {
 	if (n < 100) return n;
 	const step = 10 ** (Math.floor(Math.log10(n)) - 1);
@@ -11892,12 +12027,15 @@ function tokenCount(t, n) {
 	if (t("language") === "en") return rounded.toLocaleString("en");
 	return rounded >= 1e4 ? `${Number((rounded / 1e4).toPrecision(2))} 万` : String(rounded);
 }
-function tokenLine(t, estimate, kind) {
-	const n = tokenCount(t, estimate.tokens);
-	return estimate.limit ? t(kind === "code" ? "tokensLimitCode" : "tokensLimit", {
-		n,
-		limit: tokenCount(t, estimate.limit)
-	}) : t("tokens", { n });
+function planLine(t, model, pages, folder) {
+	return folder === void 0 ? t("planNotes", {
+		model,
+		pages
+	}) : t("planCode", {
+		model,
+		pages,
+		folder
+	});
 }
 function pagesLabel(t, set) {
 	const list = set.selectedPages;
@@ -11906,6 +12044,7 @@ function pagesLabel(t, set) {
 		b: set.pages[1]
 	});
 	const sorted = [...new Set(list)].sort((a, b) => a - b), spans = [];
+	if (sorted.length === 1) return t("pageOne", { n: sorted[0] });
 	for (let i = 0; i < sorted.length; i++) {
 		let j = i;
 		while (sorted[j + 1] === sorted[j] + 1) j++;
@@ -11914,6 +12053,9 @@ function pagesLabel(t, set) {
 	}
 	return t("pageList", { list: spans.join(t("language") === "en" ? ", " : "、") });
 }
+function deleteWords(set) {
+	return `groupDelete${set.kind === "code" ? "Code" : "Notes"}${(set.kind === "code" ? set.pairs.length : set.notes.length) ? "" : "Empty"}`;
+}
 function explain(t, set) {
 	const code = set.kind === "code";
 	const empty = code ? !set.pairs.length : !set.notes.length;
@@ -11921,10 +12063,19 @@ function explain(t, set) {
 		next: "outcome_smaller",
 		text: [set.limit ? t("outcome_budget", { limit: tokenCount(t, set.limit) }) : t("outcome_budgetAny"), t(code ? "keptPairs" : "keptNotes")]
 	};
+	if (code && set.remark && set.state !== "writing") return {
+		next: "outcome_otherFolder",
+		text: [t("remark", { text: set.remark })],
+		searched: set.searched
+	};
 	if (!empty) return void 0;
 	if (set.state === "failed" && set.reason === "files") return {
 		next: "outcome_otherFolder",
 		text: [t("outcome_files"), ...set.folder ? [t("outcome_folder", { folder: set.folder })] : []]
+	};
+	if (set.state === "failed" && set.reason === "refused") return {
+		next: "outcome_again",
+		text: [t(code ? "outcome_refusedPairs" : "outcome_refusedNotes")]
 	};
 	if (set.state !== "ready") return void 0;
 	return code ? {
@@ -11937,9 +12088,8 @@ function explain(t, set) {
 	};
 }
 
-//#endregion
-//#region \0citeciter-css:src/client/reader/paper/paper.module.css.mjs
 var paper_module_css_default = {
+	"about": "_2qbXIW_about",
 	"actions": "_2qbXIW_actions",
 	"badge": "_2qbXIW_badge",
 	"bar": "_2qbXIW_bar",
@@ -11965,6 +12115,7 @@ var paper_module_css_default = {
 	"group": "_2qbXIW_group",
 	"groupActions": "_2qbXIW_groupActions",
 	"groupConfirm": "_2qbXIW_groupConfirm",
+	"groupFrom": "_2qbXIW_groupFrom",
 	"groupText": "_2qbXIW_groupText",
 	"groups": "_2qbXIW_groups",
 	"head": "_2qbXIW_head",
@@ -11974,6 +12125,7 @@ var paper_module_css_default = {
 	"hit": "_2qbXIW_hit",
 	"kind": "_2qbXIW_kind",
 	"layer": "_2qbXIW_layer",
+	"linkButton": "_2qbXIW_linkButton",
 	"mark": "_2qbXIW_mark",
 	"meta": "_2qbXIW_meta",
 	"note": "_2qbXIW_note",
@@ -11989,20 +12141,27 @@ var paper_module_css_default = {
 	"segment": "_2qbXIW_segment",
 	"sheet": "_2qbXIW_sheet",
 	"sheetNav": "_2qbXIW_sheetNav",
+	"side": "_2qbXIW_side",
+	"sideHead": "_2qbXIW_sideHead",
 	"span": "_2qbXIW_span",
 	"status": "_2qbXIW_status",
 	"text": "_2qbXIW_text",
 	"title": "_2qbXIW_title",
 	"verdict": "_2qbXIW_verdict",
+	"where": "_2qbXIW_where",
 	"wires": "_2qbXIW_wires"
 };
 
-//#endregion
-//#region src/client/reader/paper/groups.tsx
 const count = (set) => set.kind === "code" ? set.pairs.length : set.notes.length;
-function Groups({ t, sets, shown, view, remove }) {
+const STATE = {
+	shown: "groupShowing",
+	covered: "groupCovered",
+	hidden: "groupHidden"
+};
+function Groups({ t, sets, choice, view, toggle, solo, remove, open }) {
 	const [confirm, setConfirm] = (0, react.useState)();
 	const [busy, setBusy] = (0, react.useState)(false);
+	const [failed, setFailed] = (0, react.useState)();
 	if (!sets.length) return null;
 	const code = sets[0].kind === "code";
 	const when = new Intl.DateTimeFormat(t("language") === "en" ? "en" : "zh-CN", {
@@ -12016,7 +12175,8 @@ function Groups({ t, sets, shown, view, remove }) {
 		role: "group",
 		"aria-label": t(code ? "groupsCode" : "groupsNotes"),
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: t(code ? "groupsCode" : "groupsNotes") }), sets.map((set) => {
-			const pages = pagesLabel(t, set), n = count(set), on = set.topicId === shown;
+			const pages = pagesLabel(t, set), n = count(set), state = runState(set, choice, view), on = state !== "hidden";
+			const alone = choice.solo === set.id && !choice.off;
 			const writing = set.state === "writing";
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: paper_module_css_default.group,
@@ -12024,77 +12184,129 @@ function Groups({ t, sets, shown, view, remove }) {
 				children: [
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: paper_module_css_default.groupText,
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: pages }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("small", { children: [
-							writing ? t("running", {
-								done: set.done.length,
-								total: set.selectedPages?.length ?? set.pages[1] - set.pages[0] + 1
-							}) : code ? t("codeSummary", { n }) : t("groupNotes", { n }),
-							" · ",
-							when.format(set.createdAt),
-							on ? ` · ${t("groupShowing")}` : ""
-						] })]
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: pages }),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("small", { children: [
+								writing ? t("running", {
+									done: set.done.length,
+									total: set.selectedPages?.length ?? set.pages[1] - set.pages[0] + 1
+								}) : code ? t("codeSummary", { n }) : t("groupNotes", { n }),
+								" · ",
+								when.format(set.createdAt),
+								" · ",
+								t(alone ? "groupAlone" : STATE[state])
+							] }),
+							set.origin && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("small", {
+								className: paper_module_css_default.groupFrom,
+								children: t("groupFrom", { title: set.origin.title || t("untitledTopic") })
+							})
+						]
 					}),
-					confirm !== set.topicId && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+					confirm !== set.id && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 						className: paper_module_css_default.groupActions,
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
-							size: "sm",
-							"aria-label": `${t(on ? "groupHide" : "groupShow")} ${pages}`,
-							onClick: () => view(on ? null : set.topicId),
-							children: t(on ? "groupHide" : "groupShow")
-						}), !writing && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
-							size: "sm",
-							"aria-label": `${t("remove")} ${pages}`,
-							onClick: () => setConfirm(set.topicId),
-							children: t("remove")
-						})]
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+								size: "sm",
+								"aria-label": `${t(on ? "groupHide" : "groupShow")} ${pages}`,
+								onClick: () => toggle(set.id, !on),
+								children: t(on ? "groupHide" : "groupShow")
+							}),
+							sets.length > 1 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+								size: "sm",
+								"aria-label": `${t(alone ? "groupAll" : "groupSolo")} ${pages}`,
+								onClick: () => solo(alone ? void 0 : set.id),
+								children: t(alone ? "groupAll" : "groupSolo")
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+								size: "sm",
+								"aria-label": `${t("openTopic")} ${pages}`,
+								onClick: () => open(set),
+								children: t("groupTopic")
+							}),
+							!writing && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+								size: "sm",
+								"aria-label": `${t("remove")} ${pages}`,
+								onClick: () => setConfirm(set.id),
+								children: t("remove")
+							})
+						]
 					}),
-					confirm === set.topicId && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					confirm === set.id && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: paper_module_css_default.groupConfirm,
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t(code ? n ? "groupDeleteCode" : "groupDeleteCodeEmpty" : n ? "groupDeleteNotes" : "groupDeleteNotesEmpty", {
-							n,
-							pages
-						}) }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: paper_module_css_default.panelActions,
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
-									size: "sm",
-									onClick: () => setConfirm(void 0),
-									children: t("cancel")
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
-									size: "sm",
-									variant: "danger",
-									disabled: busy,
-									onClick: () => {
-										setBusy(true);
-										remove(set.topicId).finally(() => {
-											setBusy(false);
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t(deleteWords(set), {
+								n,
+								pages
+							}) }),
+							failed === set.id && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								role: "alert",
+								children: t("groupRemoveFailed")
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+								className: paper_module_css_default.panelActions,
+								children: [
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+										size: "sm",
+										onClick: () => {
 											setConfirm(void 0);
-										});
-									},
-									children: t("remove")
-								})
-							]
-						})]
+											setFailed(void 0);
+										},
+										children: t("cancel")
+									}),
+									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+										size: "sm",
+										variant: "danger",
+										disabled: busy,
+										onClick: () => {
+											setBusy(true);
+											setFailed(void 0);
+											remove(set.id).then(() => {
+												setBusy(false);
+												setConfirm(void 0);
+											}, (_refused) => {
+												setBusy(false);
+												setFailed(set.id);
+											});
+										},
+										children: t("remove")
+									})
+								]
+							})
+						]
 					})
 				]
-			}, set.topicId);
+			}, set.id);
 		})]
 	});
 }
 
-//#endregion
-//#region src/client/reader/paper/bar.tsx
-const RUN_PAGES = 40;
 const FAILURES = {
 	"no-text": "start_noText",
 	"model-unavailable": "start_noModel",
-	"too-many": "runLimit",
 	failed: "start_failed",
-	"workspace-unavailable": "start_noWorkspace"
+	"workspace-unavailable": "start_noWorkspace",
+	running: "start_running",
+	archived: "start_archived",
+	gone: "start_gone"
 };
-const fits = (pages) => !!pages && pages[1] - pages[0] < 40;
+const textless = (plan, pages) => typeof plan === "object" && plan.pagesWithoutText > pages[1] - pages[0];
+function Where({ t, where }) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+		className: paper_module_css_default.where,
+		"data-citer-where": "",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: where.title === void 0 ? t("runWhereNew") : t("runWhere", { title: where.title }) }), where.useNew && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+			type: "button",
+			className: paper_module_css_default.linkButton,
+			onClick: where.useNew,
+			children: t("runUseNew")
+		})]
+	}), where.busy && where.title !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		className: paper_module_css_default.hint,
+		role: "status",
+		children: t("runTopicBusy", { title: where.title })
+	})] });
+}
 function ranges(rows, page, pageCount) {
 	const section = defaultRange(rows, page, pageCount);
 	const index = rowAt(rows, page, 1);
@@ -12105,7 +12317,60 @@ function ranges(rows, page, pageCount) {
 		title: section.row?.title
 	};
 }
-const runInHeader = (shown) => !shown?.notes.length;
+const runInHeader = (sets) => !sets.some((set) => set.kind === "notes" && set.notes.length);
+function RunStatus({ t, set, stop, open }) {
+	const total = set.selectedPages?.length ?? set.pages[1] - set.pages[0] + 1;
+	const done = set.done.length, reading = set.reading ?? [];
+	const found = set.kind === "code" ? t("runResults", { n: set.pairs.length }) : t("groupNotes", { n: set.notes.length });
+	const where = reading.length === 1 ? t("pageOne", { n: reading[0] }) : t("pageList", { list: reading.join(t("language") === "en" ? ", " : "、") });
+	const starting = !reading.length && !done && !set.tokens;
+	const now = starting ? t("runStarting") : reading.length ? t("runReading", { pages: where }) : t("running", {
+		done,
+		total
+	});
+	const facts = starting ? [now] : [
+		...reading.length ? [now] : [],
+		t("running", {
+			done,
+			total
+		}),
+		found,
+		...set.tokens ? [t("runTokens", { n: tokenCount(t, set.tokens) })] : []
+	];
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+			className: paper_module_css_default.status,
+			role: "status",
+			"data-citer-status": "",
+			children: facts.join(" · ")
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			className: paper_module_css_default.status,
+			"data-citer-short": "",
+			"aria-hidden": "true",
+			children: [now, set.tokens ? ` · ${t("runTokens", { n: tokenCount(t, set.tokens) })}` : ""]
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("progress", {
+			className: paper_module_css_default.progress,
+			max: total,
+			value: done,
+			"aria-hidden": "true",
+			"data-citer-status": ""
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+			size: "sm",
+			variant: "outline",
+			onClick: () => stop(set.id),
+			children: t("stop")
+		}),
+		open && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+			size: "sm",
+			variant: "ghost",
+			onClick: () => open(set),
+			children: t("openTopic")
+		})
+	] });
+}
 function placePanel(style, rect, align) {
 	const width = Math.min(300, window.innerWidth - 16);
 	const left = align === "left" ? rect.left : rect.right - width;
@@ -12122,15 +12387,14 @@ function placePanel(style, rect, align) {
 		style.maxHeight = `${above}px`;
 	}
 }
-function PaperBar(props) {
-	const { t, set, hiddenSet, showing, setShowing } = props;
-	const id = (0, react.useId)();
-	const trigger = (0, react.useRef)(null);
+function RunPanel(props) {
+	const { t, view, side } = props;
 	const own = (0, react.useRef)(null);
 	const panel = props.panelRef ?? own;
-	const [open, setOpen] = (0, react.useState)(false);
+	const [shown, setShown] = (0, react.useState)(false);
+	const open = side !== void 0 || shown;
 	const [choice, setChoice] = (0, react.useState)("section");
-	const [estimate, setEstimate] = (0, react.useState)();
+	const [plan, setPlan] = (0, react.useState)();
 	const [problem, setProblem] = (0, react.useState)();
 	const [starting, setStarting] = (0, react.useState)(false);
 	const options = ranges(props.rows, props.page, props.pageCount);
@@ -12143,17 +12407,17 @@ function PaperBar(props) {
 		pages: custom,
 		all: options.all
 	};
-	const picked = choice === "section" && !fits(options.section) ? "page" : choice;
+	const picked = choice === "section" && !options.section ? "page" : choice;
 	const pages = choices[picked] ?? options.page;
-	const allowed = fits(choices[picked]);
+	const allowed = !!choices[picked];
 	(0, react.useEffect)(() => {
 		if (!open || !allowed) return;
 		const controller = new AbortController();
-		setEstimate("busy");
-		props.estimate(pages, controller.signal).then((value) => {
-			if (!controller.signal.aborted) setEstimate(value);
+		setPlan("busy");
+		props.plan(pages, controller.signal).then((value) => {
+			if (!controller.signal.aborted) setPlan(value);
 		}).catch((_unavailable) => {
-			if (!controller.signal.aborted) setEstimate("failed");
+			if (!controller.signal.aborted) setPlan("failed");
 		});
 		return () => controller.abort();
 	}, [
@@ -12162,73 +12426,180 @@ function PaperBar(props) {
 		pages[1],
 		allowed
 	]);
-	const writing = set?.state === "writing";
-	const total = set ? set.pages[1] - set.pages[0] + 1 : 0;
-	const done = set?.done.length ?? 0;
+	const writing = props.groups.some((item) => item.state === "writing");
 	const range = (value) => value[0] === value[1] ? t("pageOne", { n: value[0] }) : t("pageRange", {
 		a: value[0],
 		b: value[1]
 	});
-	const model = estimate && typeof estimate === "object" ? estimate.model : void 0;
+	const model = plan && typeof plan === "object" ? plan.model : void 0;
 	async function go() {
 		setStarting(true);
 		setProblem(void 0);
 		const result = await props.start(pages).catch((_failed) => "failed");
 		setStarting(false);
-		if (result === "started") {
-			panel.current?.hidePopover();
-			setShowing(true);
-		} else setProblem(result);
+		if (result !== "started") setProblem(result);
+		else if (side) side();
+		else panel.current?.hidePopover();
 	}
-	const shown = set ?? hiddenSet;
+	const body = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+		[
+			"page",
+			"section",
+			"pages",
+			"all"
+		].map((key) => {
+			if (key === "section" && !options.section) return null;
+			const label = t(key === "page" ? "runPage" : key === "section" ? "runSection" : key === "pages" ? "runPages" : "runAll");
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+				className: paper_module_css_default.choice,
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+					type: "radio",
+					name: props.id ?? "run",
+					checked: picked === key,
+					onChange: () => setChoice(key)
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [label, key === "pages" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+					className: paper_module_css_default.span,
+					onClick: () => setChoice("pages"),
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+							"aria-label": t("fromPage"),
+							inputMode: "numeric",
+							value: from,
+							onChange: (e) => setFrom(e.target.value.trim())
+						}),
+						"–",
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+							"aria-label": t("toPage"),
+							inputMode: "numeric",
+							value: to,
+							onChange: (e) => setTo(e.target.value.trim())
+						})
+					]
+				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("small", { children: [key === "section" && options.title ? `${options.title} · ` : "", range(choices[key])] })] })]
+			}, key);
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Where, {
+			t,
+			where: props.where
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+			className: paper_module_css_default.facts,
+			"aria-live": "polite",
+			children: plan === "busy" || plan === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("estimating") }) : plan === "failed" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("start_failed") }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: model ? planLine(t, props.modelName(model), range(pages)) : t("noModel") }), textless(plan, pages) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				className: paper_module_css_default.hint,
+				children: t("start_noText")
+			}) : plan.pagesWithoutText > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: plan.pagesWithoutText === 1 ? t("noTextPage") : t("noTextPages", { n: plan.pagesWithoutText }) })] })
+		}),
+		problem && problem !== "started" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: paper_module_css_default.problem,
+			role: "alert",
+			children: t(FAILURES[problem])
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: paper_module_css_default.panelActions,
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+				size: "sm",
+				variant: "primary",
+				disabled: starting || !model || writing || !allowed || props.where.busy || textless(plan, pages),
+				onClick: () => void go(),
+				children: t(starting ? "runStarting" : "start")
+			})]
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Groups, {
+			t,
+			sets: props.groups,
+			choice: props.choice,
+			view,
+			toggle: props.toggle,
+			solo: props.solo,
+			remove: props.remove,
+			open: props.open
+		})
+	] });
+	if (side) return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		className: paper_module_css_default.side,
+		"aria-label": t("runTitle"),
+		"data-citer-start": "notes",
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: paper_module_css_default.sideHead,
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: t("runTitle") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
+					label: t("close"),
+					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CloseGlyph, {}),
+					onClick: side
+				})]
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				className: paper_module_css_default.about,
+				children: t("runAbout")
+			}),
+			body
+		]
+	});
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		ref: panel,
+		id: props.id,
+		role: "dialog",
+		"aria-label": t("runTitle"),
+		className: paper_module_css_default.panel,
+		popover: "auto",
+		onBeforeToggle: (event) => {
+			const anchor = props.trigger?.current ?? event.currentTarget.closest("[data-citer-reader-bar]")?.querySelector("[data-citer-more]");
+			if (event.newState !== "open" || !anchor) return;
+			setFrom(String(props.page));
+			setTo(String(Math.min(props.pageCount, props.page + 4)));
+			placePanel(event.currentTarget.style, anchor.getBoundingClientRect(), "right");
+		},
+		onToggle: (event) => {
+			const opened = event.newState === "open", element = event.currentTarget;
+			setShown(opened);
+			props.onOpen?.(opened);
+			if (!opened) setProblem(void 0);
+			if (props.trigger?.current) return;
+			if (opened) element.querySelector("input:checked, input, button")?.focus();
+			else if (!document.activeElement || document.activeElement === document.body) element.closest("[data-citer-reader-bar]")?.querySelector("[data-citer-more]")?.focus();
+		},
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: t("runTitle") }), body]
+	});
+}
+function CloseGlyph() {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M4 4l8 8m0-8-8 8" }) });
+}
+function PaperBar(props) {
+	const { t, view } = props;
+	const set = view.newest;
+	const live = props.groups.find((item) => item.state === "writing");
+	const showing = view.sets.length > 0;
+	const id = (0, react.useId)();
+	const trigger = (0, react.useRef)(null);
+	const [open, setOpen] = (0, react.useState)(false);
+	const total = set ? set.selectedPages?.length ?? set.pages[1] - set.pages[0] + 1 : 0;
+	const done = set?.done.length ?? 0;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: paper_module_css_default.bar,
 		"data-citer-paper-bar": "",
 		children: [
-			shown && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			props.groups.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: paper_module_css_default.segment,
 				role: "group",
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 					type: "button",
-					"aria-pressed": !showing || !set,
-					onClick: () => {
-						if (set) props.view(null);
-					},
+					"aria-pressed": !showing,
+					onClick: () => props.original(true),
 					children: t("paperOriginal")
 				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 					type: "button",
-					"aria-pressed": showing && !!set,
-					onClick: () => {
-						if (!set && hiddenSet) props.view(hiddenSet.topicId);
-						setShowing(true);
-					},
+					"aria-pressed": showing,
+					onClick: () => props.original(false),
 					children: t("paperMarks")
 				})]
 			}),
-			writing ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-					className: paper_module_css_default.status,
-					role: "status",
-					"data-citer-status": "",
-					children: t("running", {
-						done,
-						total
-					})
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("progress", {
-					className: paper_module_css_default.progress,
-					max: total,
-					value: done,
-					"aria-hidden": "true",
-					"data-citer-status": ""
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
-					size: "sm",
-					variant: "outline",
-					onClick: () => props.stop(set.topicId),
-					children: t("stop")
-				})
-			] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+			live ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(RunStatus, {
+				t,
+				set: live,
+				stop: props.stop,
+				open: props.open
+			}) }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				set && set.state !== "ready" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 					className: paper_module_css_default.status,
 					role: "status",
@@ -12238,13 +12609,19 @@ function PaperBar(props) {
 						total
 					})
 				}),
-				set?.state === "ready" && !set.notes.length && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+				set?.state === "ready" && !view.notes.length && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 					className: paper_module_css_default.status,
 					role: "status",
 					"data-citer-status": "",
 					children: t("noMarks")
 				}),
-				runInHeader(shown) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+				set?.state === "ready" && view.notes.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: paper_module_css_default.status,
+					role: "status",
+					"data-citer-status": "",
+					children: t("groupNotes", { n: view.notes.length })
+				}),
+				runInHeader(props.groups) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 					ref: trigger,
 					size: "sm",
 					popoverTarget: id,
@@ -12253,116 +12630,17 @@ function PaperBar(props) {
 					children: t("paperRun")
 				})
 			] }),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				ref: panel,
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(RunPanel, {
+				...props,
 				id,
-				role: "dialog",
-				"aria-label": t("runTitle"),
-				className: paper_module_css_default.panel,
-				popover: "auto",
-				onBeforeToggle: (event) => {
-					const anchor = trigger.current ?? event.currentTarget.closest("[data-citer-reader-bar]")?.querySelector("[data-citer-more]");
-					if (event.newState !== "open" || !anchor) return;
-					setFrom(String(props.page));
-					setTo(String(Math.min(props.pageCount, props.page + 4)));
-					placePanel(event.currentTarget.style, anchor.getBoundingClientRect(), "right");
-				},
-				onToggle: (event) => {
-					const opened = event.newState === "open", element = event.currentTarget;
-					setOpen(opened);
-					if (!opened) setProblem(void 0);
-					if (trigger.current) return;
-					if (opened) element.querySelector("input:checked, input, button")?.focus();
-					else if (!document.activeElement || document.activeElement === document.body) element.closest("[data-citer-reader-bar]")?.querySelector("[data-citer-more]")?.focus();
-				},
-				children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: t("runTitle") }),
-					[
-						"page",
-						"section",
-						"pages",
-						"all"
-					].map((key) => {
-						if (key === "section" && !options.section) return null;
-						if (key === "all" && !fits(options.all)) return null;
-						const label = t(key === "page" ? "runPage" : key === "section" ? "runSection" : key === "pages" ? "runPages" : "runAll");
-						return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-							className: paper_module_css_default.choice,
-							"data-disabled": key === "section" && !fits(options.section),
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-								type: "radio",
-								name: id,
-								checked: picked === key,
-								disabled: key === "section" && !fits(options.section),
-								onChange: () => setChoice(key)
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [label, key === "pages" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-								className: paper_module_css_default.span,
-								onClick: () => setChoice("pages"),
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-										"aria-label": t("fromPage"),
-										inputMode: "numeric",
-										value: from,
-										onChange: (e) => setFrom(e.target.value.trim())
-									}),
-									"–",
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-										"aria-label": t("toPage"),
-										inputMode: "numeric",
-										value: to,
-										onChange: (e) => setTo(e.target.value.trim())
-									})
-								]
-							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("small", { children: [key === "section" && options.title ? `${options.title} · ` : "", range(choices[key])] })] })]
-						}, key);
-					}),
-					(!fits(options.all) || !allowed) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: paper_module_css_default.hint,
-						children: t("runLimit")
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-						className: paper_module_css_default.facts,
-						"aria-live": "polite",
-						children: estimate === "busy" || estimate === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("estimating") }) : estimate === "failed" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("start_failed") }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", { children: [
-								range(pages),
-								" · ",
-								tokenLine(t, estimate, "notes")
-							] }),
-							estimate.pagesWithoutText > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: estimate.pagesWithoutText === 1 ? t("noTextPage") : t("noTextPages", { n: estimate.pagesWithoutText }) }),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: model ? t("modelName", { name: props.modelName(model) }) : t("noModel") })
-						] })
-					}),
-					problem && problem !== "started" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-						className: paper_module_css_default.problem,
-						role: "alert",
-						children: t(FAILURES[problem])
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: paper_module_css_default.panelActions,
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
-							size: "sm",
-							variant: "primary",
-							disabled: starting || !model || writing || !allowed,
-							onClick: () => void go(),
-							children: t("start")
-						})]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Groups, {
-						t,
-						sets: props.groups,
-						shown: set?.topicId,
-						view: props.view,
-						remove: props.remove
-					})
-				]
+				panelRef: props.panelRef,
+				trigger,
+				onOpen: setOpen
 			})
 		]
 	});
 }
 
-//#endregion
-//#region src/client/reader/paper/card-text.tsx
 function CardText({ text, labels }) {
 	const root = (0, react.useRef)(null);
 	const version = (0, react.useRef)({
@@ -12390,8 +12668,6 @@ function CardText({ text, labels }) {
 	});
 }
 
-//#endregion
-//#region src/client/reader/paper/contents.tsx
 const SHOWN_DOTS = 5;
 function Contents({ rows, dots, current, go, label }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("nav", {
@@ -12415,8 +12691,6 @@ function Contents({ rows, dots, current, go, label }) {
 	});
 }
 
-//#endregion
-//#region src/client/reader/paper/view.tsx
 const MID = 21;
 const ROW = 58;
 const GAP = 8;
@@ -12485,12 +12759,45 @@ function CardBody({ note, context }) {
 }
 function Card({ id, number, tone, title, label, y, left, width, open, hot, activate, size, extra, children, aria }) {
 	const root = (0, react.useRef)(null);
+	const pending = (0, react.useRef)(false);
+	const show = () => {
+		if (pending.current) root.current?.scrollIntoView({
+			block: "nearest",
+			inline: "nearest",
+			behavior: "instant"
+		});
+	};
 	(0, react.useLayoutEffect)(() => {
 		const node = root.current;
-		const observer = new ResizeObserver(() => size(id, node.offsetHeight));
+		const observer = new ResizeObserver(() => {
+			size(id, node.offsetHeight);
+			show();
+		});
 		observer.observe(node);
 		return () => observer.disconnect();
 	}, [id, size]);
+	(0, react.useEffect)(() => {
+		pending.current = open;
+		if (!open) return;
+		show();
+		const area = root.current?.closest("[data-citer-reader]");
+		const stop = () => {
+			pending.current = false;
+		};
+		const own = [
+			"wheel",
+			"touchmove",
+			"pointerdown",
+			"keydown"
+		];
+		for (const name of own) area?.addEventListener(name, stop, {
+			once: true,
+			passive: true
+		});
+		return () => {
+			for (const name of own) area?.removeEventListener(name, stop);
+		};
+	}, [open]);
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("article", {
 		ref: root,
 		className: paper_module_css_default.card,
@@ -12504,6 +12811,9 @@ function Card({ id, number, tone, title, label, y, left, width, open, hot, activ
 			width
 		},
 		"aria-label": aria,
+		onTransitionEnd: (event) => {
+			if (event.target === event.currentTarget && event.propertyName === "top") show();
+		},
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: paper_module_css_default.headRow,
 			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
@@ -12804,8 +13114,6 @@ const PaperPage = (0, react.memo)(function PaperPage({ number, notes, numbers, c
 	});
 });
 
-//#endregion
-//#region src/client/reader/paper/code-view.tsx
 const VERDICT_TONES = {
 	same: "green",
 	variant: "orange",
@@ -12969,7 +13277,7 @@ const CodePage = (0, react.memo)(function CodePage({ pairs, numbers, context, nu
 	});
 });
 const verdictTone = (pair) => VERDICT_TONES[pair.verdict];
-function CodeEmpty({ t, panel, width }) {
+function CodeEmpty({ t, panel, width, start }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: paper_module_css_default.empty,
 		"data-compact": width === void 0,
@@ -12980,7 +13288,7 @@ function CodeEmpty({ t, panel, width }) {
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 				size: "sm",
 				variant: "primary",
-				popoverTarget: panel,
+				...start ? { onClick: start } : { popoverTarget: panel },
 				"data-code-start": "",
 				children: t("codeStart")
 			})
@@ -12988,39 +13296,46 @@ function CodeEmpty({ t, panel, width }) {
 	});
 }
 
-//#endregion
-//#region src/client/reader/paper/code-start.tsx
+function folderChoice(value) {
+	const document = value.startsWith("document:");
+	const folder = value.slice(document ? 9 : 7);
+	return {
+		...folder && { folder },
+		...document && { root: "document" }
+	};
+}
 function CodeStart(props) {
 	const { t, picked, folders } = props;
-	const [open, setOpen] = (0, react.useState)(false);
+	const [shown, setOpen] = (0, react.useState)(false);
+	const open = props.side !== void 0 || shown;
 	const options = ranges(props.rows, props.page, props.pageCount);
 	const [choice, setChoice] = (0, react.useState)(picked.length ? "picked" : "section");
 	const [from, setFrom] = (0, react.useState)(String(props.page));
 	const [to, setTo] = (0, react.useState)(String(props.page));
-	const [folder, setFolder] = (0, react.useState)("");
-	const [estimate, setEstimate] = (0, react.useState)();
+	const [folder, setFolder] = (0, react.useState)("source:");
+	const [plan, setPlan] = (0, react.useState)();
 	const [problem, setProblem] = (0, react.useState)();
 	const [starting, setStarting] = (0, react.useState)(false);
 	const custom = Number.isInteger(+from) && Number.isInteger(+to) && +from >= 1 && +to >= +from && +to <= props.pageCount ? [+from, +to] : void 0;
 	const picks = picked.length ? picked : void 0;
 	const pickPages = picks ? [Math.min(...picks.map((pick) => pick.page)), Math.max(...picks.map((pick) => pick.page))] : void 0;
-	const selected = choice === "picked" && !picks ? "section" : choice === "section" && !fits(options.section) ? "pages" : choice;
+	const selected = choice === "picked" && !picks ? "section" : choice === "section" && !options.section ? "pages" : choice;
 	const pages = selected === "picked" ? pickPages : selected === "section" ? options.section : custom ?? options.page;
-	const allowed = selected === "picked" || (selected === "pages" ? !!custom && fits(custom) : fits(pages));
+	const allowed = selected !== "pages" || !!custom;
 	const request = {
 		pages,
 		...selected === "picked" && { selections: picks.map((pick) => pick.selectionId) },
-		...folder && { folder }
+		...folderChoice(folder)
 	};
 	const key = JSON.stringify(request);
 	(0, react.useEffect)(() => {
 		if (!open || !allowed) return;
 		const controller = new AbortController();
-		setEstimate("busy");
-		props.estimate(request, controller.signal).then((value) => {
-			if (!controller.signal.aborted) setEstimate(value);
+		setPlan("busy");
+		props.plan(request, controller.signal).then((value) => {
+			if (!controller.signal.aborted) setPlan(value);
 		}).catch((_unavailable) => {
-			if (!controller.signal.aborted) setEstimate("failed");
+			if (!controller.signal.aborted) setPlan("failed");
 		});
 		return () => controller.abort();
 	}, [
@@ -13028,10 +13343,154 @@ function CodeStart(props) {
 		allowed,
 		key
 	]);
-	const model = estimate && typeof estimate === "object" ? estimate.model : void 0;
+	const model = plan && typeof plan === "object" ? plan.model : void 0;
+	const folderName = request.folder ?? (request.root === "document" ? folders.document?.root : folders.root) ?? t("workspace");
 	const range = (value) => value[0] === value[1] ? t("pageOne", { n: value[0] }) : t("pageRange", {
 		a: value[0],
 		b: value[1]
+	});
+	const body = /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+		picks && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+			className: paper_module_css_default.choice,
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+				type: "radio",
+				name: props.id,
+				checked: selected === "picked",
+				onChange: () => setChoice("picked")
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t("pickedCount", { n: picks.length }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("small", { children: picks.map((pick) => pick.label).join(" · ") })] })]
+		}),
+		options.section && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+			className: paper_module_css_default.choice,
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+				type: "radio",
+				name: props.id,
+				checked: selected === "section",
+				onChange: () => setChoice("section")
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t("runSection"), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("small", { children: [options.title ? `${options.title} · ` : "", range(options.section)] })] })]
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+			className: paper_module_css_default.choice,
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+				type: "radio",
+				name: props.id,
+				checked: selected === "pages",
+				onChange: () => setChoice("pages")
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t("runPages"), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+				className: paper_module_css_default.span,
+				onClick: () => setChoice("pages"),
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+						"aria-label": t("fromPage"),
+						inputMode: "numeric",
+						value: from,
+						onChange: (e) => setFrom(e.target.value.trim())
+					}),
+					"–",
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+						"aria-label": t("toPage"),
+						inputMode: "numeric",
+						value: to,
+						onChange: (e) => setTo(e.target.value.trim())
+					})
+				]
+			})] })]
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+			className: paper_module_css_default.folder,
+			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("codeFolder") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("select", {
+				value: folder,
+				onChange: (e) => setFolder(e.target.value),
+				children: folders.document ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [folders.root !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("optgroup", {
+					label: t("folderSource"),
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+						value: "source:",
+						children: folders.root
+					}), folders.folders.map((path) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+						value: `source:${path}`,
+						children: path
+					}, path))]
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("optgroup", {
+					label: t("folderDocument"),
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+						value: "document:",
+						children: folders.document.root
+					}), folders.document.folders.map((path) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+						value: `document:${path}`,
+						children: path
+					}, path))]
+				})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+					value: "source:",
+					children: folders.root ?? t("workspace")
+				}), folders.folders.map((path) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+					value: `source:${path}`,
+					children: path
+				}, path))] })
+			})]
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Where, {
+			t,
+			where: props.where
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: paper_module_css_default.facts,
+			"aria-live": "polite",
+			children: [!allowed ? null : plan === "busy" || plan === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("estimating") }) : plan === "failed" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("start_failed") }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: model ? planLine(t, props.modelName(model), range(pages), folderName) : t("noModel") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("codeReads") })]
+		}),
+		problem && problem !== "started" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: paper_module_css_default.problem,
+			role: "alert",
+			children: t(FAILURES[problem])
+		}),
+		props.running && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			className: paper_module_css_default.hint,
+			children: t("runBusy")
+		}),
+		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: paper_module_css_default.panelActions,
+			children: [picks ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+				size: "sm",
+				onClick: props.clearPicked,
+				children: t("clearPicked")
+			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+				size: "sm",
+				variant: "primary",
+				disabled: starting || props.running || !model || !allowed || props.where.busy,
+				onClick: () => {
+					setStarting(true);
+					setProblem(void 0);
+					props.start(request).catch((_failed) => "failed").then((result) => {
+						setStarting(false);
+						if (result === "started") {
+							props.clearPicked();
+							if (props.side) props.side();
+							else document.getElementById(props.id)?.hidePopover();
+						} else setProblem(result);
+					});
+				},
+				children: t(starting ? "runStarting" : "codeStart")
+			})]
+		}),
+		props.children
+	] });
+	if (props.side) return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		className: paper_module_css_default.side,
+		"aria-label": t("codeTitle"),
+		"data-citer-start": "code",
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: paper_module_css_default.sideHead,
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: t("codeTitle") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
+					label: t("close"),
+					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M4 4l8 8m0-8-8 8" }) }),
+					onClick: props.side
+				})]
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				className: paper_module_css_default.about,
+				children: t("codeEmpty")
+			}),
+			body
+		]
 	});
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		id: props.id,
@@ -13051,122 +13510,14 @@ function CodeStart(props) {
 			setOpen(event.newState === "open");
 			if (event.newState !== "open") setProblem(void 0);
 		},
-		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: t("codeTitle") }),
-			picks && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-				className: paper_module_css_default.choice,
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-					type: "radio",
-					name: props.id,
-					checked: selected === "picked",
-					onChange: () => setChoice("picked")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t("pickedCount", { n: picks.length }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("small", { children: picks.map((pick) => pick.label).join(" · ") })] })]
-			}),
-			options.section && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-				className: paper_module_css_default.choice,
-				"data-disabled": !fits(options.section),
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-					type: "radio",
-					name: props.id,
-					checked: selected === "section",
-					disabled: !fits(options.section),
-					onChange: () => setChoice("section")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t("runSection"), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("small", { children: [options.title ? `${options.title} · ` : "", range(options.section)] })] })]
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-				className: paper_module_css_default.choice,
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-					type: "radio",
-					name: props.id,
-					checked: selected === "pages",
-					onChange: () => setChoice("pages")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [t("runPages"), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-					className: paper_module_css_default.span,
-					onClick: () => setChoice("pages"),
-					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-							"aria-label": t("fromPage"),
-							inputMode: "numeric",
-							value: from,
-							onChange: (e) => setFrom(e.target.value.trim())
-						}),
-						"–",
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-							"aria-label": t("toPage"),
-							inputMode: "numeric",
-							value: to,
-							onChange: (e) => setTo(e.target.value.trim())
-						})
-					]
-				})] })]
-			}),
-			!allowed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: paper_module_css_default.hint,
-				children: t("runLimit")
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-				className: paper_module_css_default.folder,
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("codeFolder") }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-					value: folder,
-					onChange: (e) => setFolder(e.target.value),
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-						value: "",
-						children: folders.root ?? t("workspace")
-					}), folders.folders.map((path) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-						value: path,
-						children: path
-					}, path))]
-				})]
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: paper_module_css_default.facts,
-				"aria-live": "polite",
-				children: [!allowed ? null : estimate === "busy" || estimate === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("estimating") }) : estimate === "failed" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("start_failed") }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", { children: [
-					selected === "picked" ? t("pickedCount", { n: picks.length }) : range(pages),
-					" · ",
-					tokenLine(t, estimate, "code")
-				] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: model ? t("modelName", { name: props.modelName(model) }) : t("noModel") })] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("codeReads") })]
-			}),
-			problem && problem !== "started" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: paper_module_css_default.problem,
-				role: "alert",
-				children: t(FAILURES[problem])
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: paper_module_css_default.panelActions,
-				children: [picks ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
-					size: "sm",
-					onClick: props.clearPicked,
-					children: t("clearPicked")
-				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
-					size: "sm",
-					variant: "primary",
-					disabled: starting || !model || !allowed,
-					onClick: () => {
-						setStarting(true);
-						setProblem(void 0);
-						props.start(request).catch((_failed) => "failed").then((result) => {
-							setStarting(false);
-							if (result === "started") {
-								props.clearPicked();
-								document.getElementById(props.id)?.hidePopover();
-							} else setProblem(result);
-						});
-					},
-					children: t("codeStart")
-				})]
-			}),
-			props.children
-		]
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", { children: t("codeTitle") }), body]
 	});
 }
 
-//#endregion
-//#region src/client/reader/paper/outcome.tsx
 function Outcome({ t, set, width, again }) {
 	const [closed, setClosed] = (0, react.useState)();
 	const said = explain(t, set);
-	if (!said || closed === set.topicId) return null;
+	if (!said || closed === set.id) return null;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: paper_module_css_default.empty,
 		"data-compact": width === void 0,
@@ -13188,7 +13539,7 @@ function Outcome({ t, set, width, again }) {
 					children: t(said.next)
 				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 					size: "sm",
-					onClick: () => setClosed(set.topicId),
+					onClick: () => setClosed(set.id),
 					children: t("close")
 				})]
 			})
@@ -13196,20 +13547,75 @@ function Outcome({ t, set, width, again }) {
 	});
 }
 
-//#endregion
-//#region src/client/reader/paper/use-paper.ts
-const NEWEST = { hidden: false };
-function usePaper(client, handle, sourceId, enabled) {
+const KEY = "citeciter.reader.runs";
+function storage() {
+	try {
+		return window.localStorage;
+	} catch (_blocked) {
+		return;
+	}
+}
+function rows(store) {
+	try {
+		const value = JSON.parse(store?.getItem(KEY) ?? "[]");
+		return Array.isArray(value) ? value.filter((row) => typeof row?.[0] === "string" && typeof row[1] === "object" && row[1] !== null) : [];
+	} catch (_corrupt) {
+		return [];
+	}
+}
+function choice(kept) {
+	if (!kept) return ALL;
+	const hidden = Array.isArray(kept.hidden) ? kept.hidden.filter((id) => typeof id === "string") : [];
+	return {
+		hidden: new Set(hidden),
+		solo: typeof kept.solo === "string" ? kept.solo : void 0,
+		off: false
+	};
+}
+function readChoices(documentId, store = storage()) {
+	const kept = rows(store).find((row) => row[0] === documentId)?.[1];
+	return {
+		notes: choice(kept?.notes),
+		code: choice(kept?.code)
+	};
+}
+function writeChoices(documentId, choices, store = storage()) {
+	const kept = rows(store).filter((row) => row[0] !== documentId);
+	const row = ({ hidden, solo }) => ({
+		hidden: [...hidden].slice(-50),
+		...solo && { solo }
+	});
+	if ([choices.notes, choices.code].some((item) => item.hidden.size || item.solo)) kept.push([documentId, {
+		notes: row(choices.notes),
+		code: row(choices.code)
+	}]);
+	try {
+		store?.setItem(KEY, JSON.stringify(kept.slice(-60)));
+	} catch (_quota) {}
+}
+
+function usePaper(client, handle, sourceId, enabled, edition, link, retry = (run) => run(handle)) {
 	const [sets, setSets] = (0, react.useState)([]);
 	const [available, setAvailable] = (0, react.useState)(false);
-	const [choice, setChoice] = (0, react.useState)({
-		notes: NEWEST,
-		code: NEWEST
-	});
+	const [chosen, setChoice] = (0, react.useState)(() => readChoices(edition.documentId));
 	const [folders, setFolders] = (0, react.useState)({
 		root: null,
-		folders: []
+		folders: [],
+		code: false
 	});
+	const [topic, setTopic] = (0, react.useState)(null);
+	const [lost, setLost] = (0, react.useState)();
+	const { documentId, revision } = edition;
+	const kept = (0, react.useRef)(chosen);
+	(0, react.useEffect)(() => {
+		if (kept.current === chosen) return;
+		kept.current = chosen;
+		writeChoices(documentId, chosen);
+	}, [chosen, documentId]);
+	const choice = (0, react.useMemo)(() => ({
+		notes: present(chosen.notes, sets),
+		code: present(chosen.code, sets)
+	}), [chosen, sets]);
 	(0, react.useEffect)(() => {
 		if (!enabled) return;
 		const controller = new AbortController(), { signal } = controller;
@@ -13218,11 +13624,15 @@ function usePaper(client, handle, sourceId, enabled) {
 			sourceId
 		}, signal, (frame) => {
 			setAvailable(true);
-			setSets((old) => applyFrame(old, frame));
+			if (frame.type === "topic") setTopic(frame.topic);
+			else setSets((old) => applyFrame(old, frame));
 		}).catch((_unavailable) => {
 			if (!signal.aborted) setAvailable(false);
 		});
-		client.paper("paperFolders", { sourceId }, signal).then((value) => {
+		client.paper("paperFolders", {
+			sourceId,
+			handle
+		}, signal).then((value) => {
 			if (!signal.aborted) setFolders(value);
 		}).catch((_noWorkspace) => void 0);
 		return () => controller.abort();
@@ -13230,100 +13640,159 @@ function usePaper(client, handle, sourceId, enabled) {
 		client,
 		handle,
 		sourceId,
-		enabled
+		enabled,
+		documentId,
+		revision
 	]);
-	const none = /* @__PURE__ */ new Set();
-	const pick = (kind) => {
-		const { id, hidden } = choice[kind];
-		const chosen = id === void 0 ? newest(sets, kind, none) : sets.find((set) => set.topicId === id);
-		return hidden ? void 0 : chosen;
-	};
-	const current = pick("notes");
-	const hiddenSet = current ? void 0 : sets.find((set) => set.topicId === choice.notes.id) ?? newest(sets, "notes", none);
-	const notes = current?.notes;
-	const pages = (0, react.useMemo)(() => byPage(notes ?? []), [notes]);
-	const code = pick("code");
+	const marks = (0, react.useMemo)(() => visible(sets, "notes", choice.notes), [sets, choice.notes]);
+	const code = (0, react.useMemo)(() => visible(sets, "code", choice.code), [sets, choice.code]);
 	const listed = (0, react.useMemo)(() => [...sets].sort((a, b) => b.createdAt - a.createdAt), [sets]);
-	const groups = {
+	const groups = (0, react.useMemo)(() => ({
 		notes: listed.filter((set) => set.kind === "notes"),
 		code: listed.filter((set) => set.kind === "code")
-	};
-	const pairs = code?.pairs;
+	}), [listed]);
+	const topicId = link === "new" ? void 0 : link ?? topic?.topicId;
+	const target = (0, react.useMemo)(() => topicId === void 0 ? "new" : { topicId }, [topicId]);
 	return {
 		available,
-		current,
-		hiddenSet,
-		pages,
+		marks,
 		code,
-		pairPages: (0, react.useMemo)(() => pairsByPage(pairs ?? []), [pairs]),
+		choice,
 		folders,
+		topic,
+		topicId,
 		groups,
-		estimate: (0, react.useCallback)(async (range, signal) => client.paper("paperEstimate", {
-			handle,
-			pages: range
-		}, signal), [client, handle]),
-		estimateCode: (0, react.useCallback)(async (request, signal) => client.paper("paperEstimate", {
-			handle,
+		lost,
+		dismissLost: () => setLost(void 0),
+		plan: (0, react.useCallback)(async (range, signal) => retry((current) => client.paper("paperPlan", {
+			handle: current,
+			pages: range,
+			...topicId && { topicId }
+		}, signal)), [
+			client,
+			retry,
+			topicId
+		]),
+		planCode: (0, react.useCallback)(async (request, signal) => retry((current) => client.paper("paperPlan", {
+			handle: current,
 			kind: "code",
-			...request
-		}, signal), [client, handle]),
-		start: (0, react.useCallback)(async (range, language, opened = handle, code) => {
-			const result = await client.paper("paperStart", {
-				requestId: crypto.randomUUID(),
-				handle: opened,
+			...request,
+			...topicId && { topicId }
+		}, signal)), [
+			client,
+			retry,
+			topicId
+		]),
+		start: (0, react.useCallback)(async (range, language, saved, code) => {
+			const kind = code ? "code" : "notes";
+			const requestId = require_new_id.newId();
+			const result = await retry((current) => client.paper("paperStart", {
+				requestId,
+				handle: current,
 				sourceId,
-				kind: code ? "code" : "notes",
+				kind,
+				target,
 				language,
 				...code,
 				pages: range
-			});
-			if (result.accepted) {
-				setChoice((old) => ({
-					...old,
-					[code ? "code" : "notes"]: NEWEST
-				}));
+			}));
+			if (!result.accepted) return result.reason;
+			if (linksRun(result, sourceId)) client.links.set(sourceId, saved.documentId, result.topicId);
+			const set = result.set;
+			if (!set || set.documentId !== saved.documentId || set.revision !== saved.revision) {
+				setLost(result.topicId);
 				return "started";
 			}
-			return result.reason;
-		}, [
-			client,
-			handle,
-			sourceId
-		]),
-		stop: (0, react.useCallback)((topicId) => {
-			client.paper("paperStop", { topicId }).catch((_ended) => void 0);
-		}, [client]),
-		view: (0, react.useCallback)((kind, topicId) => setChoice((old) => ({
-			...old,
-			[kind]: topicId === null ? {
-				id: old[kind].id ?? newest(sets, kind, none)?.topicId,
-				hidden: true
-			} : {
-				id: topicId,
-				hidden: false
-			}
-		})), [sets]),
-		remove: (0, react.useCallback)(async (topicId) => {
-			const set = sets.find((item) => item.topicId === topicId);
-			if (set && pick(set.kind)?.topicId === topicId) setChoice((old) => ({
+			setLost(void 0);
+			setSets((old) => old.some((item) => item.id === set.id) ? old : [...old, {
+				...set,
+				notes: [],
+				pairs: []
+			}]);
+			setChoice((old) => ({
 				...old,
-				[set.kind]: {
-					id: topicId,
-					hidden: true
+				[kind]: {
+					hidden: without(old[kind].hidden, result.id),
+					off: false
 				}
 			}));
-			await client.removeTopic(topicId);
+			return "started";
 		}, [
 			client,
-			sets,
-			choice
-		])
+			retry,
+			sourceId,
+			target
+		]),
+		stop: (0, react.useCallback)((id) => {
+			const set = sets.find((item) => item.id === id);
+			if (set) client.paper("paperStop", {
+				topicId: set.topicId,
+				id
+			}).catch((_ended) => void 0);
+		}, [client, sets]),
+		toggle: (0, react.useCallback)((kind, id, show) => setChoice((old) => {
+			const was = old[kind];
+			return {
+				...old,
+				[kind]: show ? {
+					hidden: without(was.hidden, id),
+					solo: was.solo === id ? id : void 0,
+					off: false
+				} : {
+					...was,
+					hidden: new Set(was.hidden).add(id),
+					solo: was.solo === id ? void 0 : was.solo
+				}
+			};
+		}), []),
+		solo: (0, react.useCallback)((kind, id) => setChoice((old) => ({
+			...old,
+			[kind]: id === void 0 ? {
+				...old[kind],
+				solo: void 0,
+				off: false
+			} : {
+				hidden: without(old[kind].hidden, id),
+				solo: id,
+				off: false
+			}
+		})), []),
+		original: (0, react.useCallback)((kind, off) => setChoice((old) => {
+			const was = old[kind], back = sets.some((set) => set.kind === kind && !was.hidden.has(set.id) && (was.solo === void 0 || was.solo === set.id));
+			return {
+				...old,
+				[kind]: off ? {
+					...was,
+					off
+				} : back ? {
+					...was,
+					off
+				} : ALL
+			};
+		}), [sets]),
+		remove: (0, react.useCallback)(async (id) => {
+			const set = sets.find((item) => item.id === id);
+			if (set) await client.paper("paperRemove", {
+				topicId: set.topicId,
+				id
+			});
+		}, [client, sets])
 	};
 }
+function without(set, id) {
+	if (!set.has(id)) return set;
+	const next = new Set(set);
+	next.delete(id);
+	return next;
+}
 
-//#endregion
-//#region src/client/reader/page.tsx
-var page_exports = /* @__PURE__ */ __exportAll({ default: () => ReaderPage });
+var page_exports = /* @__PURE__ */ require_board_page.__exportAll({ default: () => ReaderPage });
+const handleGone = (failure) => failure instanceof Error && failure.message.includes("Reader handle unavailable");
+const reasonOf = (t, failure) => {
+	if (require_streams.unreachable(failure)) return ` (${t("unreachable")})`;
+	const message = failure instanceof Error ? failure.message.trim() : "";
+	return message === "" || message === "Draft unavailable" ? "" : ` (${message.slice(0, 160)})`;
+};
 async function base64(blob) {
 	const data = new Uint8Array(await blob.arrayBuffer());
 	let binary = "";
@@ -13364,7 +13833,7 @@ function Library({ client, sourceId, entry, t, portal }) {
 		let uploadId;
 		try {
 			let state = await client.call("importBegin", {
-				requestId: crypto.randomUUID(),
+				requestId: require_new_id.newId(),
 				format,
 				name: file.name,
 				size: file.size
@@ -13471,7 +13940,7 @@ function Library({ client, sourceId, entry, t, portal }) {
 					t,
 					message: t("loading")
 				})),
-				matches?.map(({ edition, progress, folder, readAt }) => {
+				matches?.map(({ edition, progress, folder, readAt, indexing }) => {
 					const segments = edition.title.split(/[\\/]/u);
 					const name = segments.at(-1) || edition.title;
 					const parent = folder ?? segments.at(-2);
@@ -13512,7 +13981,7 @@ function Library({ client, sourceId, entry, t, portal }) {
 									parent,
 									readAt && lastRead(t, readAt, Date.now())
 								].filter(Boolean).join(" · ") }),
-								progress.pending > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("small", { children: [
+								progress.pending > 0 && (indexing ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("small", { children: [
 									t("indexing"),
 									" ",
 									progress.indexed,
@@ -13522,7 +13991,10 @@ function Library({ client, sourceId, entry, t, portal }) {
 									"aria-label": t("indexing"),
 									value: progress.indexed,
 									max: progress.total
-								})] })
+								})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("small", { children: t("indexPart", {
+									n: progress.indexed,
+									total: progress.total
+								}) }))
 							] })]
 						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 							icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeleteIcon, {}),
@@ -13550,9 +14022,21 @@ function codeSummary(pairs, t) {
 	}) : t("codeSummary", { n: matched });
 }
 const renderMath = (tex) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.FenceMathBlock, { code: tex });
-const NARROW = 760;
+function destinationTarget(hint, revision) {
+	if (hint?.anchor) return {
+		revision,
+		anchor: hint.anchor
+	};
+	if (hint?.page) return {
+		revision,
+		unit: hint.page
+	};
+}
+const NARROW = 660;
 const WIDE = 1200;
 const CONTENTS = 208;
+const SIDE = 300;
+const TOPIC_ICON = 900;
 function useWidth() {
 	const [width, setWidth] = (0, react.useState)(0);
 	const observer = (0, react.useRef)(void 0);
@@ -13579,28 +14063,50 @@ function Preview({ crop }) {
 function Reader(props) {
 	const { client, document: info, t, entry, sourceId, update, portal } = props;
 	const { edition, handle } = info;
+	const { reopen, held } = props;
+	const withHandle = (0, react.useCallback)(async (run) => {
+		const used = held.current ?? handle;
+		try {
+			return await run(used);
+		} catch (failure) {
+			if (!handleGone(failure)) throw failure;
+			return run(held.current !== void 0 && held.current !== used ? held.current : (await reopen()).handle);
+		}
+	}, [
+		reopen,
+		held,
+		handle
+	]);
+	const call = (0, react.useMemo)(() => (method, input, signal) => withHandle((current) => client.call(method, "handle" in input ? {
+		...input,
+		handle: current
+	} : input, signal)), [client, withHandle]);
+	const life = (0, react.useRef)(void 0);
+	(0, react.useEffect)(() => {
+		const controller = new AbortController();
+		life.current = controller;
+		return () => controller.abort();
+	}, []);
 	const fixed = edition.layout === "fixed";
 	const [rail, setRail] = (0, react.useState)();
 	const [outline, setOutline] = (0, react.useState)();
 	const [flow, setFlow] = (0, react.useState)();
 	const [selection, setSelection] = (0, react.useState)();
 	const [crop, setCrop] = (0, react.useState)();
-	const [fresh, setFresh] = (0, react.useState)(false);
 	const [region, setRegion] = (0, react.useState)(false);
 	const [error, setError] = (0, react.useState)();
 	const [working, setWorking] = (0, react.useState)(false);
 	const [searching, setSearching] = (0, react.useState)(false);
 	const [rendered, setRendered] = (0, react.useState)(false);
-	const [visible, setVisible] = (0, react.useState)(1);
+	const [visible$1, setVisible] = (0, react.useState)(1);
 	const [zoom, setZoom] = (0, react.useState)(info.place?.zoom ?? "fit");
+	const [zoomed, setZoomed] = (0, react.useState)(false);
+	const [pageWide, setPageWide] = (0, react.useState)(0);
 	const [rotation, setRotation] = (0, react.useState)(info.place?.rotation ?? 0);
-	const [target, setTarget] = (0, react.useState)(() => props.destination ? {
-		revision: 1,
-		anchor: props.destination
-	} : info.place ? {
+	const [target, setTarget] = (0, react.useState)(() => destinationTarget(fresh(props.destination), 1) ?? (info.place ? {
 		revision: 1,
 		place: info.place
-	} : void 0);
+	} : void 0));
 	const [results, setResults] = (0, react.useState)();
 	const [query, setQuery] = (0, react.useState)("");
 	const [note, setNote] = (0, react.useState)("");
@@ -13608,13 +14114,49 @@ function Reader(props) {
 	const history = (0, react.useRef)([]);
 	const [hasBack, setBack] = (0, react.useState)(false);
 	const [frameWidth, frameRef] = useWidth();
-	const paper = usePaper(client, handle, sourceId, fixed);
-	const [showing, setShowing] = (0, react.useState)(true);
+	const linked = (0, react.useSyncExternalStore)(client.links.subscribe, () => client.links.get(sourceId, edition.documentId));
+	const deleted = (0, react.useSyncExternalStore)(client.links.subscribe, () => client.links.lost(sourceId, edition.documentId));
+	const feed = props.feeds.get(sourceId);
+	const topicList = (0, react.useSyncExternalStore)(feed.subscribe, () => feed.getSnapshot().topics);
+	const topicRows = topicList.topics;
+	const usable = (0, react.useMemo)(() => linkedTopic(topicRows, topicList.loaded, linked, deleted !== void 0), [
+		topicRows,
+		topicList.loaded,
+		linked,
+		deleted
+	]);
+	const paper = usePaper(client, handle, sourceId, fixed, edition, usable.link, withHandle);
+	const link = (0, react.useCallback)((topicId) => client.links.set(sourceId, edition.documentId, topicId), [
+		client,
+		sourceId,
+		edition.documentId
+	]);
+	const lossKey = usable.loss && `${usable.loss} ${linked ?? deleted}`;
+	const [quiet, setQuiet] = (0, react.useState)();
+	const topicRow = paper.topicId === void 0 ? void 0 : topicRows.find((row) => row.topicId === paper.topicId);
+	const topicName = paper.topicId === void 0 ? void 0 : require_title.topicTitle(topicRow ?? (paper.topic?.topicId === paper.topicId ? paper.topic : void 0), t("untitledTopic"));
+	const where = {
+		title: topicName,
+		busy: topicRow?.running === true,
+		useNew: paper.topicId === void 0 ? void 0 : () => link("new")
+	};
+	const draftTarget = () => paper.topicId ? { topicId: paper.topicId } : true;
+	const topicLink = {
+		title: topicName ?? t("fresh"),
+		topicId: paper.topicId,
+		go: () => {
+			if (paper.topicId) openTopic(paper.topicId);
+		},
+		choices: topicChoices(topicRows, paper.topicId, t("untitledTopic")),
+		choose: link
+	};
+	const openTopic = (topicId) => props.openTopic(sourceId, topicId);
+	const openRun = (set) => props.openTopic(set.origin?.sourceId ?? sourceId, set.topicId);
 	const [active, setActive] = (0, react.useState)();
 	const [hovered, setHovered] = (0, react.useState)();
 	const [kept, setKept] = (0, react.useState)(/* @__PURE__ */ new Set());
 	const [contentsOpen, setContentsOpen] = (0, react.useState)(true);
-	const [mode, setMode] = (0, react.useState)("read");
+	const [mode, setMode] = (0, react.useState)(fresh(props.destination)?.code ? "code" : "read");
 	const [trim, setTrim] = (0, react.useState)();
 	const onText = (0, react.useCallback)((text, width) => setTrim((old) => {
 		if (old !== void 0) return old;
@@ -13625,6 +14167,14 @@ function Reader(props) {
 		} : null;
 	}), []);
 	const [picked, setPicked] = (0, react.useState)([]);
+	const onStage = props.stage === true;
+	const [side, setSideState] = (0, react.useState)();
+	const [endedHere, setEndedHere] = (0, react.useState)();
+	const writingHere = (0, react.useRef)(/* @__PURE__ */ new Set());
+	const setSide = (value) => {
+		setEndedHere(void 0);
+		setSideState(value);
+	};
 	const codePanel = (0, react.useId)();
 	const viewer = (0, react.useRef)(null);
 	const field = (0, react.useRef)(null), searchField = (0, react.useRef)(null);
@@ -13635,18 +14185,18 @@ function Reader(props) {
 	const onRenderer = (0, react.useCallback)((render) => {
 		renderer.current = render;
 	}, []);
-	const bytes = (0, react.useCallback)((offset, length, signal) => client.call("readerBytes", {
+	const bytes = (0, react.useCallback)((offset, length, signal) => call("readerBytes", {
 		handle,
 		offset,
 		length
-	}, signal), [client, handle]);
+	}, signal), [call, handle]);
 	const assets = {
 		version: require_model.PDF_ASSET_VERSION,
-		workerSource: async (signal) => cachedWorker ??= new TextDecoder().decode(await client.call("readerAsset", {
+		workerSource: async (signal) => cachedWorker ??= new TextDecoder().decode(await call("readerAsset", {
 			kind: "worker",
 			filename: "pdf.worker.min.mjs"
 		}, signal)),
-		fetchBinary: (kind, filename, signal) => client.call("readerAsset", {
+		fetchBinary: (kind, filename, signal) => call("readerAsset", {
 			kind,
 			filename
 		}, signal)
@@ -13674,32 +14224,20 @@ function Reader(props) {
 		setRail(void 0);
 	};
 	(0, react.useEffect)(() => {
-		if (props.destination) setTarget({
-			revision: ++nav.current,
-			anchor: props.destination
-		});
+		const hint = takeHint(props.destination);
+		if (!hint) return;
+		const next = destinationTarget(hint, ++nav.current);
+		if (next) setTarget(next);
+		if (hint.code) setMode("code");
+		if (hint.topicId) link(hint.topicId);
 	}, [props.revision]);
 	(0, react.useEffect)(() => {
 		const controller = new AbortController(), { signal } = controller;
 		current.current = controller;
-		function unavailable() {
-			if (!signal.aborted) setError(t("failed"));
+		function unavailable(failure) {
+			if (!signal.aborted) setError(t("failed") + reasonOf(t, failure));
 		}
-		client.call("readerOutline", { handle }, signal).then(setOutline).catch(unavailable);
-		client.follow("readerFollow", { handle }, signal, (job) => {
-			if (job.type === "deleted") {
-				setError(t("unavailable"));
-				controller.abort();
-				return;
-			}
-			if (job.type !== "crop") return;
-			const render = renderer.current;
-			(render ? render(job.page, job.box, job.detail, signal).then((value) => base64(value.blob)).catch((_failure) => null) : Promise.resolve(null)).then((value) => client.call("readerCrop", {
-				handle,
-				jobId: job.jobId,
-				png: value
-			}, signal)).catch((_expired) => void 0);
-		}).catch(unavailable);
+		call("readerOutline", { handle }, signal).then(setOutline).catch(unavailable);
 		if (!fixed) (async () => {
 			const data = new Uint8Array(edition.bytes);
 			for (let i = 0; i < data.length; i += require_reader.BYTE_WINDOW) data.set(await bytes(i, Math.min(require_reader.BYTE_WINDOW, data.length - i), signal), i);
@@ -13711,19 +14249,100 @@ function Reader(props) {
 			search.current?.abort();
 		};
 	}, [
+		call,
+		fixed,
+		edition.documentId,
+		edition.revision
+	]);
+	(0, react.useEffect)(() => {
+		const controller = new AbortController(), { signal } = controller;
+		client.follow("readerFollow", { handle }, signal, (job) => {
+			if (job.type === "deleted") {
+				setError(t("unavailable"));
+				controller.abort();
+				return;
+			}
+			if (job.type !== "crop") return;
+			const render = renderer.current;
+			(render ? render(job.page, job.box, job.detail, signal).then((value) => base64(value.blob)).catch((_failure) => null) : Promise.resolve(null)).then((value) => call("readerCrop", {
+				handle,
+				jobId: job.jobId,
+				png: value
+			}, signal)).catch((_expired) => void 0);
+		}).catch((failure) => {
+			if (signal.aborted) return;
+			if (handleGone(failure)) reopen().catch((_shownByPage) => void 0);
+			else setError(t("failed") + reasonOf(t, failure));
+		});
+		return () => controller.abort();
+	}, [
 		client,
 		handle,
-		fixed,
-		bytes
+		reopen
 	]);
-	function place(place) {
+	(0, react.useEffect)(() => {
+		if (!rendered || !fixed || info.transient || info.cover) return;
+		const controller = new AbortController(), { signal } = controller;
+		(async () => {
+			const render = renderer.current;
+			if (!render) return;
+			const bitmap = await createImageBitmap((await render(1, [
+				0,
+				0,
+				1,
+				1
+			], "overview", signal)).blob);
+			const canvas = document.createElement("canvas");
+			canvas.width = 240;
+			canvas.height = Math.max(1, Math.min(960, Math.round(bitmap.height * 240 / bitmap.width)));
+			canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+			bitmap.close();
+			const png = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+			if (!png || signal.aborted) return;
+			await call("readerCoverPut", {
+				documentId: edition.documentId,
+				revision: edition.revision,
+				base64: await base64(png)
+			}, signal);
+		})().catch((_noCover) => void 0);
+		return () => controller.abort();
+	}, [
+		rendered,
+		fixed,
+		info.transient,
+		info.cover,
+		edition.documentId,
+		edition.revision
+	]);
+	function place(seen) {
+		const place = {
+			...seen,
+			zoom
+		};
 		last.current = place;
-		if (!info.transient) client.call("readerPlace", {
+		if (!info.transient) call("readerPlace", {
 			handle,
 			place,
 			seq: ++seq.current
 		}).catch((_closed) => void 0);
 	}
+	const drawn = rendered || flow !== void 0;
+	(0, react.useEffect)(() => {
+		if (!drawn) return;
+		const { documentId, revision, rendition } = edition;
+		place({
+			...last.current ?? {
+				documentId,
+				revision,
+				rendition,
+				unit: flow?.unit(0) ?? 1,
+				yFraction: 0,
+				zoom,
+				rotation
+			},
+			updatedAt: Date.now()
+		});
+	}, [drawn]);
 	function jump(event) {
 		event.preventDefault();
 		const raw = field.current.value.trim();
@@ -13739,7 +14358,7 @@ function Reader(props) {
 		search.current?.abort();
 		const controller = search.current = new AbortController();
 		setSearching(true);
-		client.call("readerFind", {
+		call("readerFind", {
 			handle,
 			query: {
 				query: query.trim(),
@@ -13758,18 +14377,18 @@ function Reader(props) {
 	const preview = crop?.anchor === selection ? crop : void 0;
 	const regionSelected = !!selection && !selection.parts[0]?.quote;
 	async function act(intent) {
-		const signal = current.current?.signal;
+		const signal = life.current?.signal;
 		if (!signal || working) return;
 		setWorking(true);
 		setError(void 0);
 		try {
-			const saved = info.transient ? await client.call("readerSave", { handle }, signal) : info;
+			const saved = info.transient ? await call("readerSave", { handle }, signal) : info;
 			if (saved !== info) update(saved);
 			if (!selection || intent === "save") return;
 			const selected = anchor(saved.edition, selection.parts);
 			if (intent === "highlight") {
-				const id = crypto.randomUUID();
-				const { notes } = await client.call("readerNote", {
+				const id = require_new_id.newId();
+				const { notes } = await call("readerNote", {
 					handle,
 					id,
 					expectedRev: 0,
@@ -13794,18 +14413,18 @@ function Reader(props) {
 				setRail("notes");
 			} else {
 				const png = preview ? await base64(preview.blob) : void 0;
-				const valid = await client.call("readerValidate", {
+				const valid = await call("readerValidate", {
 					handle,
 					anchor: selected,
 					png
 				}, signal);
-				await client.draft(sourceId, valid, intent, fresh, signal, selectedUnits);
+				link(await client.draft(sourceId, valid, intent, draftTarget(), signal, selectedUnits));
 			}
 			setSelection(void 0);
 			setCrop(void 0);
 			setRegion(false);
 		} catch (failure) {
-			if (!signal.aborted) setError(intent === "ask" || intent === "quote" ? t("issue") : t("failedAction"));
+			if (!signal.aborted) setError((intent === "ask" || intent === "quote" ? t("issue") : t("failedAction")) + reasonOf(t, failure));
 		} finally {
 			setWorking(false);
 		}
@@ -13814,51 +14433,60 @@ function Reader(props) {
 		setRail("find");
 		searchField.current?.focus();
 	};
-	const page = typeof visible === "number" ? visible : (flow?.index(visible) ?? 0) + 1;
+	const page = typeof visible$1 === "number" ? visible$1 : (flow?.index(visible$1) ?? 0) + 1;
 	const rows = (0, react.useMemo)(() => outlineRows(outline?.outline ?? []), [outline]);
-	const set = paper.current;
-	const wide = frameWidth >= WIDE, compact = frameWidth > 0 && frameWidth < NARROW;
-	const canCode = fixed && (paper.groups.code.length > 0 || paper.folders.root !== null);
+	const marks = paper.marks, code = paper.code;
+	const codeLive = paper.groups.code.find((item) => item.state === "writing");
+	const wide = frameWidth >= WIDE;
+	const canCode = fixed && (paper.groups.code.length > 0 || paper.folders.code || paper.folders.document?.code === true);
 	const coding = canCode && mode === "code";
-	const marking = fixed && showing && !!set && !coding;
+	const marking = fixed && marks.sets.length > 0 && !coding;
 	const contents = fixed && wide && contentsOpen && !rail && rows.length > 0 && !coding;
-	const room = frameWidth - (contents ? CONTENTS : 0) - (rail ? Math.min(frameWidth * .34, 260) : 0);
-	const gutter = coding && compact ? 0 : coding ? Math.round(Math.min(680, Math.max(400, room * .46))) : marking && !compact ? wide ? 360 : Math.round(Math.min(360, Math.max(260, room * .3))) : 0;
-	const dots = (0, react.useMemo)(() => outlineDots(rows, set && showing ? set.notes : []), [
-		rows,
-		set,
-		showing
-	]);
-	const numbers = (0, react.useMemo)(() => numbering(set?.notes ?? []), [set?.notes]);
-	const pairNumbers = (0, react.useMemo)(() => new Map(pairOrder(paper.code?.pairs ?? []).map((pair, i) => [pair.id, i + 1])), [paper.code?.pairs]);
+	const sideOpen = onStage && side !== void 0;
+	const room = frameWidth - (contents ? CONTENTS : 0) - (rail ? Math.min(frameWidth * .34, 260) : 0) - (sideOpen ? Math.min(SIDE, frameWidth * .46) : 0);
+	const shownZoom = onStage && (marking || coding) && !zoomed ? "fit" : zoom;
+	const cards = coding ? Math.round(Math.min(680, Math.max(320, room * .46))) : marking ? wide ? 360 : Math.round(Math.min(360, Math.max(260, room * .4))) : 0;
+	const compact = frameWidth > 0 && (room < NARROW || shownZoom !== "fit" && pageWide > 0 && pageWide + 24 + cards > room);
+	const gutter = compact ? 0 : cards;
+	const dots = (0, react.useMemo)(() => outlineDots(rows, marks.notes), [rows, marks.notes]);
+	const numbers = (0, react.useMemo)(() => numbering(marks.notes), [marks.notes]);
+	const readPages = (0, react.useMemo)(() => new Set(visible(paper.groups.notes, "notes", ALL).owner.keys()), [paper.groups.notes]);
+	const markCount = (0, react.useMemo)(() => {
+		const back = visible(paper.groups.notes, "notes", {
+			...paper.choice.notes,
+			off: false
+		});
+		return (back.notes.length ? back : visible(paper.groups.notes, "notes", ALL)).notes.length;
+	}, [paper.groups.notes, paper.choice.notes]);
+	const pairNumbers = (0, react.useMemo)(() => new Map(pairOrder(code.pairs).map((pair, i) => [pair.id, i + 1])), [code.pairs]);
 	async function paperDraft(note, explain) {
-		const signal = current.current?.signal;
-		if (!signal || working || !set) return;
+		const signal = life.current?.signal;
+		if (!signal || working || !marks.sets.length) return;
 		setWorking(true);
 		setError(void 0);
 		try {
-			const valid = await client.call("readerValidate", {
+			const valid = await call("readerValidate", {
 				handle,
 				anchor: note.place.anchor
 			}, signal);
 			const where = selectionLabel(t, flow, note.place.anchor);
-			if (explain) await client.draft(sourceId, valid, "quote", fresh, signal, where, t("explainPrompt", { title: note.title }));
-			else await client.draft(sourceId, valid, "quote", { topicId: set.topicId }, signal, where);
+			const prompt = explain ? t("explainPrompt", { title: note.title }) : void 0;
+			link(await client.draft(sourceId, valid, "quote", draftTarget(), signal, where, prompt));
 		} catch (failure) {
-			if (!signal.aborted) setError(t("issue"));
+			if (!signal.aborted) setError(t("issue") + reasonOf(t, failure));
 		} finally {
 			setWorking(false);
 		}
 	}
 	async function keep(note) {
-		const signal = current.current?.signal;
+		const signal = life.current?.signal;
 		if (!signal || working) return;
 		setWorking(true);
 		setError(void 0);
 		try {
-			const saved = info.transient ? await client.call("readerSave", { handle }, signal) : info;
-			const id = crypto.randomUUID();
-			const { notes } = await client.call("readerNote", {
+			const saved = info.transient ? await call("readerSave", { handle }, signal) : info;
+			const id = require_new_id.newId();
+			const { notes } = await call("readerNote", {
 				handle,
 				id,
 				expectedRev: 0,
@@ -13877,38 +14505,38 @@ function Reader(props) {
 			});
 			setKept((old) => new Set(old).add(note.id));
 		} catch (failure) {
-			if (!signal.aborted) setError(t("failedAction"));
+			if (!signal.aborted) setError(t("failedAction") + reasonOf(t, failure));
 		} finally {
 			setWorking(false);
 		}
 	}
 	async function askPair(pair) {
-		const signal = current.current?.signal, code = paper.code;
-		if (!signal || working || !code || !pair.place) return;
+		const signal = life.current?.signal;
+		if (!signal || working || !pair.place) return;
 		setWorking(true);
 		setError(void 0);
 		try {
-			const valid = await client.call("readerValidate", {
+			const valid = await call("readerValidate", {
 				handle,
 				anchor: pair.place.anchor
 			}, signal);
-			await client.draft(sourceId, valid, "quote", { topicId: code.topicId }, signal, selectionLabel(t, flow, pair.place.anchor));
+			link(await client.draft(sourceId, valid, "quote", draftTarget(), signal, selectionLabel(t, flow, pair.place.anchor)));
 		} catch (failure) {
-			if (!signal.aborted) setError(t("issue"));
+			if (!signal.aborted) setError(t("issue") + reasonOf(t, failure));
 		} finally {
 			setWorking(false);
 		}
 	}
 	async function pick() {
-		const signal = current.current?.signal;
+		const signal = life.current?.signal;
 		if (!signal || working || !selection || picked.length >= 12) return;
 		setWorking(true);
 		setError(void 0);
 		try {
-			const saved = info.transient ? await client.call("readerSave", { handle }, signal) : info;
+			const saved = info.transient ? await call("readerSave", { handle }, signal) : info;
 			if (saved !== info) update(saved);
 			const png = preview ? await base64(preview.blob) : void 0;
-			const valid = await client.call("readerValidate", {
+			const valid = await call("readerValidate", {
 				handle: saved.handle,
 				anchor: anchor(saved.edition, selection.parts),
 				png
@@ -13923,9 +14551,10 @@ function Reader(props) {
 			setCrop(void 0);
 			setRegion(false);
 			setMode("code");
-			requestAnimationFrame(() => document.getElementById(codePanel)?.showPopover());
+			if (onStage) setSide("code");
+			else requestAnimationFrame(() => document.getElementById(codePanel)?.showPopover());
 		} catch (failure) {
-			if (!signal.aborted) setError(t("failedAction"));
+			if (!signal.aborted) setError(t("failedAction") + reasonOf(t, failure));
 		} finally {
 			setWorking(false);
 		}
@@ -13985,29 +14614,49 @@ function Reader(props) {
 		sourceId
 	]);
 	const more = (0, react.useCallback)((ids) => setActive(ids[0]), []);
-	const done = (0, react.useMemo)(() => new Set(set?.done), [set?.done]);
+	const placeOf = (id) => id === void 0 ? void 0 : coding ? code.pairs.find((pair) => pair.id === id)?.place?.anchor : marking ? marks.notes.find((note) => note.id === id)?.place.anchor : void 0;
+	const { highlight, onPlace } = props;
+	const linkLit = (0, react.useMemo)(() => highlight === void 0 ? void 0 : coding ? code.pairs.find((pair) => pair.place && require_places.samePlace(pair.place.anchor, highlight))?.id : marking ? marks.notes.find((note) => require_places.samePlace(note.place.anchor, highlight))?.id : void 0, [
+		highlight,
+		coding,
+		marking,
+		code.pairs,
+		marks.notes
+	]);
+	const lit = hovered ?? linkLit;
+	const lastActive = (0, react.useRef)(active);
+	(0, react.useEffect)(() => {
+		const opened = active !== void 0 && active !== lastActive.current;
+		lastActive.current = active;
+		onPlace?.(placeOf(hovered ?? active), opened);
+	}, [
+		hovered,
+		active,
+		coding,
+		marking,
+		onPlace
+	]);
 	const renderPage = (0, react.useCallback)((layer) => {
 		if (coding) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CodePage, {
 			...layer,
-			pairs: paper.pairPages.get(layer.number),
+			pairs: code.pairPages.get(layer.number),
 			numbers: pairNumbers,
 			onText,
 			active,
-			hovered,
+			hovered: lit,
 			gutter,
 			context: codeContext,
 			more
 		});
-		if (!marking || !set) return null;
-		const pending = layer.number < set.pages[0] || layer.number > set.pages[1] || done.has(layer.number) ? void 0 : set.state === "writing" ? "waiting" : "skipped";
+		if (!marking) return null;
 		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PaperPage, {
 			...layer,
-			notes: paper.pages.get(layer.number),
+			notes: marks.pages.get(layer.number),
 			numbers,
 			onText,
-			pending,
+			pending: marks.pending.get(layer.number),
 			active,
-			hovered,
+			hovered: lit,
 			gutter,
 			context,
 			more
@@ -14016,21 +14665,19 @@ function Reader(props) {
 		onText,
 		coding,
 		marking,
-		set,
-		done,
-		paper.pages,
-		paper.pairPages,
+		marks,
+		code,
 		numbers,
 		pairNumbers,
 		active,
-		hovered,
+		lit,
 		gutter,
 		context,
 		codeContext,
 		more
 	]);
-	const activeNote = active && !coding ? set?.notes.find((note) => note.id === active) : void 0;
-	const activePair = active && coding ? paper.code?.pairs.find((pair) => pair.id === active) : void 0;
+	const activeNote = active && marking ? marks.notes.find((note) => note.id === active) : void 0;
+	const activePair = active && coding ? code.pairs.find((pair) => pair.id === active) : void 0;
 	(0, react.useLayoutEffect)(() => {
 		if (active && !activeNote && !activePair) setActive(void 0);
 	}, [
@@ -14048,7 +14695,7 @@ function Reader(props) {
 	(0, react.useLayoutEffect)(checkAway, [checkAway]);
 	function step(direction) {
 		if (coding) {
-			const order = pairOrder(paper.code.pairs), at = order.findIndex((pair) => pair.id === active);
+			const order = pairOrder(code.pairs), at = order.findIndex((pair) => pair.id === active);
 			const pair = at >= 0 ? order[at + direction] : direction > 0 ? order.find((item) => item.page >= page) : order.findLast((item) => item.page <= page);
 			if (!pair) return;
 			setActive(pair.id);
@@ -14061,7 +14708,7 @@ function Reader(props) {
 			});
 			return;
 		}
-		const next = set && stepMark(set.notes, active, page, direction);
+		const next = stepMark(marks.notes, active, page, direction);
 		if (!next) return;
 		setActive(next.id);
 		const mark = viewer.current?.querySelector(`[data-mark="${CSS.escape(next.id)}"]`);
@@ -14103,7 +14750,7 @@ function Reader(props) {
 			unit
 		});
 	};
-	const again = fixed && paper.available && !coding && set?.state !== "writing" && !runInHeader(set ?? paper.hiddenSet);
+	const again = fixed && paper.available && !coding && !paper.groups.notes.some((item) => item.state === "writing") && !runInHeader(paper.groups.notes);
 	const contentsList = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Contents, {
 		rows,
 		dots,
@@ -14129,31 +14776,240 @@ function Reader(props) {
 			setError(t("failedAction"));
 		}
 	};
+	const startNotes = () => {
+		if (onStage) setSide("notes");
+		else runPanel.current?.showPopover();
+	};
+	const startCode = () => {
+		if (onStage) setSide("code");
+		else document.getElementById(codePanel)?.showPopover();
+	};
+	const runProps = {
+		t,
+		view: marks,
+		choice: paper.choice.notes,
+		page,
+		pageCount: edition.pageCount ?? 1,
+		rows,
+		plan: paper.plan,
+		stop: paper.stop,
+		open: openRun,
+		start: async (pages) => {
+			const saved = info.transient ? await call("readerSave", { handle }) : info;
+			if (saved !== info) update(saved);
+			return paper.start(pages, t("language") === "en" ? "en" : "zh", saved.edition);
+		},
+		groups: paper.groups.notes,
+		toggle: (id, show) => paper.toggle("notes", id, show),
+		solo: (id) => paper.solo("notes", id),
+		remove: paper.remove,
+		modelName: (model) => require_model$1.modelLabel(model, props.groups),
+		where
+	};
+	const tools = {
+		t,
+		portal,
+		fixed,
+		region,
+		area: () => {
+			setRegion(!region);
+			setSelection(void 0);
+			setCrop(void 0);
+		},
+		zoom: shownZoom,
+		setZoom: (value) => {
+			setZoomed(true);
+			setZoom(value);
+		},
+		page,
+		total: edition.pageCount ?? flow?.length,
+		field,
+		jump,
+		rail: rail ?? (contents ? "outline" : void 0),
+		setRail: (value) => {
+			if (value === void 0 && contents) setContentsOpen(false);
+			else if (value === "outline" && wide && rows.length) {
+				setRail(void 0);
+				setContentsOpen(true);
+			} else setRail(value);
+		},
+		previous: hasBack ? () => {
+			const place = history.current.pop();
+			setBack(!!history.current.length);
+			setTarget({
+				revision: ++nav.current,
+				place
+			});
+		} : void 0,
+		rotate: () => setRotation((rotation + 90) % 360)
+	};
+	const notesLive = paper.groups.notes.find((item) => item.state === "writing");
+	const elsewhere = (set) => set.topicId === paper.topicId ? void 0 : openRun;
+	const ended = (set) => set && set.id === endedHere && (set.state === "stopped" || set.state === "failed") && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+		className: paper_module_css_default.status,
+		role: "status",
+		children: [t(set.state === "stopped" ? "stopped" : "runFailed", {
+			done: set.done.length,
+			total: set.selectedPages?.length ?? set.pages[1] - set.pages[0] + 1
+		}), ...set.tokens ? [t("runTokens", { n: tokenCount(t, set.tokens) })] : []].join(" · ")
+	});
+	const unmarked = fixed && paper.available ? require_places.unmarkedFrom(page, edition.pageCount ?? 0, readPages) : void 0;
+	const stageExtra = [];
+	if (fixed && paper.available && !coding && paper.groups.notes.length > 0 && !notesLive) stageExtra.push({
+		label: t("paperAgain"),
+		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(HighlightIcon, {}),
+		action: startNotes
+	});
+	if (coding && paper.groups.code.length > 0 && !codeLive) stageExtra.push({
+		label: t("codeAgain"),
+		icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(HighlightIcon, {}),
+		action: startCode
+	});
+	const codeStart = (close) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CodeStart, {
+		t,
+		id: codePanel,
+		side: close,
+		page,
+		pageCount: edition.pageCount ?? 1,
+		rows,
+		folders: paper.folders,
+		picked,
+		running: !!codeLive,
+		where,
+		clearPicked: () => setPicked([]),
+		plan: paper.planCode,
+		modelName: (model) => require_model$1.modelLabel(model, props.groups),
+		anchor: () => {
+			const invoker = document.activeElement?.closest("[data-code-start]");
+			if (invoker) return invoker;
+			const bar = viewer.current?.closest("[data-citer-reader]")?.querySelector("[data-citer-reader-bar]");
+			return bar?.querySelector("[data-code-start]") ?? bar ?? null;
+		},
+		start: async (request) => {
+			const saved = info.transient ? await call("readerSave", { handle }) : info;
+			if (saved !== info) update(saved);
+			return paper.start(request.pages, t("language") === "en" ? "en" : "zh", saved.edition, request);
+		},
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Groups, {
+			t,
+			sets: paper.groups.code,
+			choice: paper.choice.code,
+			view: code,
+			toggle: (id, show) => paper.toggle("code", id, show),
+			solo: (id) => paper.solo("code", id),
+			remove: paper.remove,
+			open: openRun
+		})
+	});
+	(0, react.useLayoutEffect)(() => {
+		setPageWide(shownZoom === "fit" || !rendered ? 0 : Math.round(viewer.current?.querySelector("[data-page]")?.getBoundingClientRect().width ?? 0));
+	}, [
+		shownZoom,
+		rendered,
+		frameWidth,
+		rotation
+	]);
+	(0, react.useEffect)(() => {
+		for (const set of [...paper.groups.notes, ...paper.groups.code]) if (set.state === "writing") writingHere.current.add(set.id);
+		else if (writingHere.current.delete(set.id)) setEndedHere(set.id);
+	}, [paper.groups]);
+	const { onReading } = props;
+	(0, react.useEffect)(() => {
+		onReading?.({
+			page,
+			pageCount: fixed ? edition.pageCount ?? 0 : 0,
+			unmarked,
+			code: canCode
+		});
+	}, [
+		onReading,
+		page,
+		fixed,
+		edition.pageCount,
+		unmarked?.[0],
+		unmarked?.[1],
+		canCode
+	]);
+	const newest = coding ? code.newest : marking ? marks.newest : void 0, beside = coding ? code.pairs.length : marks.notes.length;
+	const endedCode = ended(code.newest);
+	const runLine = !fixed || !paper.available ? void 0 : coding ? codeLive ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(RunStatus, {
+		t,
+		set: codeLive,
+		stop: paper.stop,
+		open: elsewhere(codeLive)
+	}) : (endedCode || picked.length > 0) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [endedCode, picked.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+		className: paper_module_css_default.status,
+		children: t("picked", { n: picked.length })
+	})] }) : notesLive ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(RunStatus, {
+		t,
+		set: notesLive,
+		stop: paper.stop,
+		open: elsewhere(notesLive)
+	}) : ended(marks.newest);
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		ref: frameRef,
 		className: page_module_css_default.frame,
 		"data-citer-reader": "",
 		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReaderHeader, {
-				t,
-				portal,
+			onStage ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(StageHeader, {
+				...tools,
+				leading: props.leading,
+				extra: stageExtra,
+				modes: fixed && paper.available && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: paper_module_css_default.segment,
+					role: "group",
+					"aria-label": t("stageMode"),
+					"data-citer-modes": "",
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+							type: "button",
+							"aria-pressed": !coding && !marking && side !== "notes",
+							onClick: () => {
+								setMode("read");
+								setActive(void 0);
+								paper.original("notes", true);
+								setSide(void 0);
+							},
+							children: t("paperOriginal")
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+							type: "button",
+							"aria-pressed": !coding && (marking || side === "notes"),
+							onClick: () => {
+								setMode("read");
+								setActive(void 0);
+								if (paper.groups.notes.length) {
+									paper.original("notes", false);
+									setSide((old) => old === "code" ? void 0 : old);
+								} else setSide("notes");
+							},
+							children: [t("paperMarks"), markCount > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("b", { children: markCount })]
+						}),
+						canCode && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+							type: "button",
+							"aria-pressed": coding,
+							onClick: () => {
+								setMode("code");
+								setActive(void 0);
+								setSide(paper.groups.code.length ? void 0 : "code");
+							},
+							children: [t("stageCode"), code.pairs.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("b", { children: code.pairs.length })]
+						})
+					]
+				}) }),
+				status: runLine
+			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReaderHeader, {
+				...tools,
 				title: edition.title.split(/[\\/]/u).at(-1) || edition.title,
 				library: () => entry.openLibrary(sourceId),
-				fixed,
+				topic: topicLink,
+				narrow: frameWidth > 0 && frameWidth < TOPIC_ICON,
 				extra: again ? [{
 					label: t("paperAgain"),
 					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(HighlightIcon, {}),
-					action: () => runPanel.current?.showPopover()
+					action: startNotes
 				}] : void 0,
-				rail: rail ?? (contents ? "outline" : void 0),
-				setRail: (value) => {
-					if (value === void 0 && contents) setContentsOpen(false);
-					else if (value === "outline" && wide && rows.length) {
-						setRail(void 0);
-						setContentsOpen(true);
-					} else setRail(value);
-				},
-				paper: fixed && paper.available && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [canCode && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				paper: (props.leading || fixed && paper.available) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [props.leading, fixed && paper.available && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [canCode && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: paper_module_css_default.segment,
 					role: "group",
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
@@ -14176,17 +15032,22 @@ function Reader(props) {
 				}), coding ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: paper_module_css_default.bar,
 					children: [
-						paper.code && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+						codeLive ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(RunStatus, {
+							t,
+							set: codeLive,
+							stop: paper.stop,
+							open: openRun
+						}) : code.newest && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							className: paper_module_css_default.status,
 							"data-citer-status": "",
-							children: codeSummary(paper.code.pairs, t)
+							children: codeSummary(code.pairs, t)
 						}),
 						picked.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 							className: paper_module_css_default.status,
 							"data-citer-status": "",
 							children: t("picked", { n: picked.length })
 						}),
-						(paper.code || picked.length > 0) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+						(paper.groups.code.length > 0 || picked.length > 0) && !codeLive && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 							size: "sm",
 							popoverTarget: codePanel,
 							"data-code-start": "",
@@ -14194,48 +15055,10 @@ function Reader(props) {
 						})
 					]
 				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PaperBar, {
-					t,
-					set,
-					hiddenSet: paper.hiddenSet,
-					showing,
-					setShowing,
-					panelRef: runPanel,
-					page,
-					pageCount: edition.pageCount ?? 1,
-					rows,
-					estimate: paper.estimate,
-					stop: paper.stop,
-					start: async (pages) => {
-						const saved = info.transient ? await client.call("readerSave", { handle }) : info;
-						if (saved !== info) update(saved);
-						return paper.start(pages, t("language") === "en" ? "en" : "zh", saved.handle);
-					},
-					groups: paper.groups.notes,
-					view: (topicId) => paper.view("notes", topicId),
-					remove: paper.remove,
-					modelName: (model) => require_model$1.modelLabel(model, props.groups)
-				})] }),
-				region,
-				area: () => {
-					setRegion(!region);
-					setSelection(void 0);
-					setCrop(void 0);
-				},
-				zoom,
-				setZoom,
-				page,
-				total: edition.pageCount ?? flow?.length,
-				field,
-				jump,
-				previous: hasBack ? () => {
-					const place = history.current.pop();
-					setBack(!!history.current.length);
-					setTarget({
-						revision: ++nav.current,
-						place
-					});
-				} : void 0,
-				rotate: () => setRotation((rotation + 90) % 360)
+					...runProps,
+					original: (off) => paper.original("notes", off),
+					panelRef: runPanel
+				})] })] })
 			}),
 			info.transient && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: page_module_css_default.row,
@@ -14254,6 +15077,34 @@ function Reader(props) {
 					label: t("close"),
 					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CloseIcon, {}),
 					onClick: () => setError(void 0)
+				})]
+			}),
+			paper.lost && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				role: "alert",
+				className: page_module_css_default.error,
+				children: [
+					t("startLost"),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+						size: "sm",
+						onClick: () => openTopic(paper.lost),
+						children: t("openTopic")
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
+						portal,
+						label: t("close"),
+						icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CloseIcon, {}),
+						onClick: paper.dismissLost
+					})
+				]
+			}),
+			lossKey && quiet !== lossKey && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: page_module_css_default.row,
+				role: "status",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("small", { children: t(usable.loss === "deleted" ? "linkDeleted" : "linkArchived", { next: topicName === void 0 ? t("linkNextNew") : t("linkNext", { title: topicName }) }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
+					portal,
+					label: t("close"),
+					icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CloseIcon, {}),
+					onClick: () => setQuiet(lossKey)
 				})]
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -14368,7 +15219,7 @@ function Reader(props) {
 									icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(DeleteIcon, {}),
 									label: t("remove"),
 									onClick: () => {
-										client.call("readerNote", {
+										call("readerNote", {
 											handle,
 											id: item.id,
 											note: null,
@@ -14394,6 +15245,13 @@ function Reader(props) {
 						onPointerMove: point,
 						onPointerLeave: () => setHovered(void 0),
 						onClick: click,
+						onFocusCapture: (event) => {
+							const id = event.target.closest("[data-card]")?.dataset.card;
+							if (id) setHovered(id);
+						},
+						onBlurCapture: (event) => {
+							if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest("[data-card]"))) setHovered(void 0);
+						},
 						children: [
 							fixed ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(PdfViewer, {
 								...common,
@@ -14403,7 +15261,7 @@ function Reader(props) {
 									read: bytes
 								},
 								assets,
-								zoom,
+								zoom: shownZoom,
 								rotation,
 								region,
 								onPaint: () => setRendered(true),
@@ -14412,7 +15270,7 @@ function Reader(props) {
 								onTextError: () => setError(t("noText")),
 								gutter,
 								renderPage,
-								...trim && (marking || coding) && zoom === "fit" && { trim }
+								...trim && (marking || coding) && shownZoom === "fit" && { trim }
 							}) : flow ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(FlowViewer, {
 								...common,
 								book: flow,
@@ -14427,19 +15285,25 @@ function Reader(props) {
 								role: "status",
 								children: t("regionHint")
 							}),
-							coding && !paper.code && rendered && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CodeEmpty, {
+							coding && !paper.groups.code.length && rendered && side !== "code" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CodeEmpty, {
 								t,
 								panel: codePanel,
-								width: compact ? void 0 : gutter - 40
+								width: compact ? void 0 : gutter - 40,
+								start: onStage ? () => setSide("code") : void 0
 							}),
-							rendered && (coding ? paper.code : marking && set) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Outcome, {
+							rendered && newest && (beside === 0 || newest.id === endedHere) && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Outcome, {
 								t,
-								set: coding ? paper.code : set,
-								width: compact || gutter < 260 || (coding ? paper.code?.pairs.length : set?.notes.length) ? void 0 : gutter - 40,
-								again: () => coding ? document.getElementById(codePanel)?.showPopover() : runPanel.current?.showPopover()
+								set: newest,
+								width: compact || gutter < 260 || beside > 0 ? void 0 : gutter - 40,
+								again: () => coding ? startCode() : startNotes()
 							})
 						]
-					})
+					}),
+					onStage && side === "notes" && fixed && paper.available && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(RunPanel, {
+						...runProps,
+						side: () => setSide(void 0)
+					}),
+					onStage && side === "code" && canCode && codeStart(() => setSide(void 0))
 				]
 			}),
 			coding && compact && activePair && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Sheet, {
@@ -14493,36 +15357,7 @@ function Reader(props) {
 					context
 				})
 			}),
-			canCode && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CodeStart, {
-				t,
-				id: codePanel,
-				page,
-				pageCount: edition.pageCount ?? 1,
-				rows,
-				folders: paper.folders,
-				picked,
-				clearPicked: () => setPicked([]),
-				estimate: paper.estimateCode,
-				modelName: (model) => require_model$1.modelLabel(model, props.groups),
-				anchor: () => {
-					const invoker = document.activeElement?.closest("[data-code-start]");
-					if (invoker) return invoker;
-					const bar = viewer.current?.closest("[data-citer-reader]")?.querySelector("[data-citer-reader-bar]");
-					return bar?.querySelector("[data-code-start]") ?? bar ?? null;
-				},
-				start: async (request) => {
-					const saved = info.transient ? await client.call("readerSave", { handle }) : info;
-					if (saved !== info) update(saved);
-					return paper.start(request.pages, t("language") === "en" ? "en" : "zh", saved.handle, request);
-				},
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Groups, {
-					t,
-					sets: paper.groups.code,
-					shown: paper.code?.topicId,
-					view: (topicId) => paper.view("code", topicId),
-					remove: paper.remove
-				})
-			}),
+			canCode && !onStage && codeStart(void 0),
 			selection && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: page_module_css_default.selection,
 				"data-citer-selection": "",
@@ -14533,7 +15368,7 @@ function Reader(props) {
 							preview && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Preview, { crop: preview }),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 								className: page_module_css_default.excerpt,
-								children: regionSelected ? t("region") : selection.parts.map((p) => p.quote?.exact).join("\n")
+								children: regionSelected ? t(preview ? "region" : "regionPreparing") : selection.parts.map((p) => p.quote?.exact).join("\n")
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.IconButton, {
 								portal,
@@ -14547,16 +15382,11 @@ function Reader(props) {
 							})
 						]
 					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("small", { children: [
-						t("access", { where: selectedUnits }),
-						" · ",
-						t(regionSelected ? "areaExcerpt" : "excerpt")
-					] }),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("small", { children: t(regionSelected ? "areaSends" : "selectionSends") }),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SelectionActions, {
 						t,
 						portal,
-						fresh,
-						setFresh,
+						topic: topicLink,
 						working,
 						pending: regionSelected && !preview,
 						note,
@@ -14573,47 +15403,93 @@ function ReaderPage(props) {
 	const { input, client, t } = props;
 	const [document, setDocument] = (0, react.useState)();
 	const [failed, setFailed] = (0, react.useState)(false);
+	const [because, setBecause] = (0, react.useState)("");
 	const [retry, setRetry] = (0, react.useState)(0);
+	const held = (0, react.useRef)(void 0);
+	const gone = (0, react.useRef)(false);
+	const close = (handle) => {
+		client.call("readerClose", { handle }).catch((_disconnected) => void 0);
+	};
+	const latestInput = (0, react.useRef)(input);
+	latestInput.current = input;
+	const reopening = (0, react.useRef)(void 0);
+	const reopen = (0, react.useCallback)(() => reopening.current ??= (async () => {
+		const current = latestInput.current;
+		if (!current) throw new Error("No document to open again");
+		try {
+			const value = await client.call("readerOpen", current);
+			if (gone.current) {
+				close(value.handle);
+				return value;
+			}
+			held.current = value.handle;
+			setDocument((old) => old && old.edition.documentId === value.edition.documentId ? {
+				...value,
+				place: old.place
+			} : value);
+			return value;
+		} catch (failure) {
+			setBecause(reasonOf(t, failure));
+			setFailed(pdfLimit(failure) ?? true);
+			throw failure;
+		} finally {
+			reopening.current = void 0;
+		}
+	})(), [client]);
 	(0, react.useEffect)(() => {
 		if (!input) return;
 		const controller = new AbortController();
-		let handle;
-		const close = (handle) => {
-			client.call("readerClose", { handle }).catch((_disconnected) => void 0);
-		};
+		gone.current = false;
 		client.call("readerOpen", input, controller.signal).then((value) => {
 			if (controller.signal.aborted) close(value.handle);
 			else {
-				handle = value.handle;
+				held.current = value.handle;
 				props.title(value.edition.title.split(/[\\/]/u).at(-1) || value.edition.title);
 				setDocument(value);
 			}
 		}).catch((failure) => {
-			if (!controller.signal.aborted) setFailed(pdfLimit(failure) ?? true);
+			if (controller.signal.aborted) return;
+			setBecause(reasonOf(t, failure));
+			setFailed(pdfLimit(failure) ?? true);
 		});
 		return () => {
+			gone.current = true;
 			controller.abort();
-			if (handle) close(handle);
+			if (held.current) close(held.current);
+			held.current = void 0;
 		};
 	}, [client, retry]);
+	if (props.lost) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReaderStatus, {
+		t,
+		error: true,
+		reason: t("previewLost"),
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
+			size: "sm",
+			variant: "outline",
+			onClick: () => props.entry.openLibrary(props.sourceId),
+			children: t("openLibrary")
+		})
+	});
 	if (!input) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Library, { ...props });
 	if (failed) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReaderStatus, {
 		t,
 		error: true,
-		reason: failed === true ? void 0 : t(failed),
+		reason: failed === true ? t("failed") + because : t(failed),
 		retry: failed === true ? () => {
 			setFailed(false);
+			setBecause("");
 			setRetry((v) => v + 1);
 		} : void 0
 	});
 	return document ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Reader, {
 		...props,
 		document,
-		update: setDocument
+		update: setDocument,
+		reopen,
+		held
 	}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ReaderStatus, { t });
 }
 
-//#endregion
 exports.ByteWindows = ByteWindows;
 exports.CHUNK = CHUNK;
 exports.RenderCleanup = RenderCleanup;
@@ -14633,6 +15509,6 @@ exports.rasters = rasters;
 return module.exports; },
 meta: () => ({ stylesheets: {
   "workspace/reader/src/reader.css": { text: (context) => `.cr-reader{box-sizing:border-box;overflow-anchor:none;overscroll-behavior:contain;width:100%;height:100%;min-height:0;color:var(--dsw-alias-label-primary,#242629);background:var(--dsw-alias-bg-base,#fff);font-family:var(--dsw-font-family,inherit);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px));--cr-focus:var(--dsw-alias-state-business-primary,#54617b);position:relative;overflow:auto}.cr-reader:focus-visible,.cr-region:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--cr-focus));outline-offset:-2px}.cr-track{position:relative}.cr-pdf{background:var(--dsw-specific-sidebar-fill,#efeff1)}.cr-page{color-scheme:light only;box-shadow:0 0 0 1px var(--dsw-alias-border-l2,#0002);background:#fff;position:absolute}.cr-clip,.cr-surface,.cr-region,.cr-text{position:absolute;inset:0;overflow:clip}.cr-surface>canvas{width:100%;height:100%;display:block}.cr-text{--scale-round-x:1px;--scale-round-y:1px;--min-font-size:1;transform-origin:0 0;text-align:initial;letter-spacing:normal;word-spacing:normal;text-size-adjust:none;forced-color-adjust:none;caret-color:canvastext;line-height:1}.cr-text[data-main-rotation="90"]{transform:rotate(90deg)translateY(-100%)}.cr-text[data-main-rotation="180"]{transform:rotate(180deg)translate(-100%,-100%)}.cr-text[data-main-rotation="270"]{transform:rotate(270deg)translate(-100%)}.cr-text :is(span,br){color:#0000;white-space:pre;cursor:text;transform-origin:0 0;user-select:text;font-size:calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height,0px));transform:rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(calc(1 / var(--min-font-size)));position:absolute}.cr-text span::selection{color:#0000;background:color-mix(in srgb, var(--cr-focus) 30%, transparent)}.cr-text br::selection{background:0 0}.cr-region{cursor:crosshair;touch-action:none;user-select:none}.cr-box,.cr-flow mark{color:inherit;background:color-mix(in srgb, var(--cr-focus) 22%, transparent)}.cr-box{pointer-events:none;outline:1px solid var(--cr-focus);position:absolute}.cr-error{color:var(--dsw-alias-state-error-primary,#842928);background:var(--dsw-alias-bg-layer-1,white);position:relative}.cr-block,.cr-line{box-sizing:border-box;overflow-wrap:anywhere;position:absolute;left:0;right:0}.cr-block{max-width:78ch;margin:auto;padding:6px 16px;overflow-x:auto}.cr-block>:first-child{margin-top:0}.cr-block>:last-child{margin-bottom:0}.cr-block :is(h1,h2,h3,h4){line-height:1.3}.cr-block table{border-collapse:collapse}.cr-block td{border:1px solid var(--dsw-alias-border-l2,#8886);padding:4px 8px}.cr-block blockquote{border-inline-start:2px solid var(--dsw-alias-border-l2,#8886);margin-inline:0;padding-inline-start:12px}.cr-line,.cr-block code{font-family:var(--ds-font-family-code,monospace);white-space:pre-wrap}.cr-line{min-height:1lh;padding:0 12px 0 8ch}.cr-line:before{content:attr(data-line);text-align:right;user-select:none;width:6ch;color:var(--dsw-alias-label-secondary,#777);position:absolute;left:0}.cr-warning{color:var(--dsw-alias-label-secondary,#777);font-size:var(--dsh-content-font-size-secondary,13px);display:block}` },
-  "src/client/reader/page.module.css": { text: (context) => `.Yh8U3W_frame,.Yh8U3W_library,.Yh8U3W_status,.Yh8U3W_menu{box-sizing:border-box;min-width:0;min-height:0;color:var(--dsw-alias-label-primary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(22px + var(--dsh-content-font-delta,0px))}.Yh8U3W_frame,.Yh8U3W_library{background:var(--dsw-alias-bg-base);width:100%;height:100%;container:Yh8U3W_reader/inline-size}.Yh8U3W_frame{flex-direction:column;display:flex;overflow:hidden}.Yh8U3W_header,.Yh8U3W_tools,.Yh8U3W_zoom,.Yh8U3W_row,.Yh8U3W_selectionBar,.Yh8U3W_actions,.Yh8U3W_note,.Yh8U3W_quote,.Yh8U3W_book,.Yh8U3W_bookOpen,.Yh8U3W_search,.Yh8U3W_libraryBar,.Yh8U3W_error,.Yh8U3W_upload{align-items:center;gap:4px;min-width:0;display:flex}.Yh8U3W_header{white-space:nowrap;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:none;padding:6px 12px}.Yh8U3W_title,.Yh8U3W_libraryBar>strong,.Yh8U3W_bookOpen strong,.Yh8U3W_row>strong{font-size:14px;font-weight:500;line-height:20px}.Yh8U3W_title{text-overflow:ellipsis;flex:1 1 0;min-width:5em;padding:4px;overflow:hidden}.Yh8U3W_tools{flex:none;margin-left:auto}.Yh8U3W_header>:not(.Yh8U3W_title),.Yh8U3W_paper>*,.Yh8U3W_paper>*>*{flex-shrink:0}.Yh8U3W_paper{align-items:center;gap:4px;display:flex}.Yh8U3W_header[data-quiet] [data-citer-status]{display:none}.Yh8U3W_header[data-wrap]{flex-wrap:wrap;row-gap:6px}.Yh8U3W_header[data-wrap] .Yh8U3W_paper{flex-wrap:wrap;flex:100%;order:1;row-gap:6px}.Yh8U3W_header[data-wrap] .Yh8U3W_paper>*{flex-wrap:wrap;row-gap:6px}.Yh8U3W_header svg,.Yh8U3W_actions svg,.Yh8U3W_library svg,.Yh8U3W_menu svg,.Yh8U3W_target svg{flex:none}.Yh8U3W_tools button[aria-pressed=true],.Yh8U3W_actions button[aria-expanded=true],.Yh8U3W_more[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}.Yh8U3W_header button.Yh8U3W_more{width:28px;padding:0}.Yh8U3W_header button.Yh8U3W_area{gap:5px;padding:0 7px;font-weight:400;display:inline-flex}.Yh8U3W_header button.Yh8U3W_area[data-icon]{justify-content:center;width:28px;padding:0}.Yh8U3W_area[data-icon]>span{display:none}.Yh8U3W_jump{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);align-items:center;gap:5px;margin-inline:6px;display:flex}.Yh8U3W_jump input,.Yh8U3W_field,.Yh8U3W_search{font:inherit;color:inherit;box-sizing:border-box;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);min-width:0;max-width:100%;height:28px;padding:2px 8px}.Yh8U3W_jump input{text-align:center;width:6ch;color:var(--dsw-alias-label-primary);padding-inline:2px}.Yh8U3W_jump input::placeholder{color:inherit;opacity:1}.Yh8U3W_field:focus-visible,.Yh8U3W_jump input:focus-visible,.Yh8U3W_search:focus-within,.Yh8U3W_link:focus-visible,.Yh8U3W_bookOpen:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}.Yh8U3W_menu{white-space:normal;--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-2);min-width:174px;max-height:min(76vh,390px);box-shadow:var(--dsw-elevation-prominent);border:0;margin:0;padding:5px;position:fixed;inset:auto;overflow:auto}.Yh8U3W_menu button,.Yh8U3W_link,.Yh8U3W_bookOpen{color:inherit;text-align:left;font:inherit;cursor:pointer;border-radius:var(--dsw-radius-sm);overflow-wrap:anywhere;background:0 0;border:none;width:100%;padding:7px 8px}.Yh8U3W_menu button{align-items:center;gap:10px;padding:6px 9px;display:flex}.Yh8U3W_menuLabel{flex:1}.Yh8U3W_menu button:is(:focus-visible,:hover),.Yh8U3W_link:hover,.Yh8U3W_book:hover{background:var(--dsw-alias-interactive-bg-hover)}.Yh8U3W_library{overflow:auto}.Yh8U3W_column{max-width:720px;margin:0 auto;padding:12px 16px}.Yh8U3W_libraryBar{gap:8px;margin-bottom:12px}.Yh8U3W_libraryBar>strong,.Yh8U3W_row>strong,.Yh8U3W_book>span{flex:1;min-width:0}.Yh8U3W_search{width:100%;height:32px;color:var(--dsw-alias-label-secondary);gap:8px;margin-bottom:12px}.Yh8U3W_search input{min-width:0;color:var(--dsw-alias-label-primary);font:inherit;background:0 0;border:none;outline:none;flex:1;padding:0}.Yh8U3W_book{border-radius:var(--dsw-radius-sm);margin-inline:-6px;padding-right:4px}.Yh8U3W_bookOpen{flex:1;gap:12px;padding:8px}.Yh8U3W_bookOpen>span{flex:1;min-width:0}.Yh8U3W_bookOpen>svg{color:var(--dsw-alias-label-secondary);width:18px;height:18px}.Yh8U3W_bookOpen strong,.Yh8U3W_bookOpen small{text-overflow:ellipsis;white-space:nowrap;display:block;overflow:hidden}.Yh8U3W_bookOpen progress,.Yh8U3W_upload progress{width:100%;height:3px;accent-color:var(--dsw-alias-state-business-primary);display:block}.Yh8U3W_upload{gap:12px;padding:4px 0 12px}.Yh8U3W_upload progress{flex:1;min-width:0}.Yh8U3W_status{text-align:center;flex-direction:column;justify-content:center;align-items:center;gap:8px;width:100%;height:100%;padding:24px;display:flex}.Yh8U3W_status strong{font-size:var(--dsh-content-font-size,14px);font-weight:500;line-height:22px}.Yh8U3W_status p{max-width:40ch;color:var(--dsw-alias-label-secondary);text-wrap:balance;margin:0 0 4px}.Yh8U3W_library .Yh8U3W_status{height:auto;padding-block:clamp(32px,18vh,180px)}.Yh8U3W_symbol{border-radius:var(--dsw-radius-md);width:42px;height:42px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-interactive-bg-hover);place-items:center;margin-bottom:4px;display:grid}.Yh8U3W_symbol svg{width:22px;height:22px}.Yh8U3W_muted,.Yh8U3W_frame small,.Yh8U3W_library small{font-size:var(--dsh-content-font-size-secondary,13px);color:var(--dsw-alias-label-secondary);line-height:20px}.Yh8U3W_muted{margin:8px 0}.Yh8U3W_column>.Yh8U3W_muted:last-child{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);margin-top:12px;padding-top:12px}.Yh8U3W_row{padding:6px 8px}.Yh8U3W_body{flex:1;min-height:0;display:flex;position:relative}.Yh8U3W_viewer{flex:1;min-width:0;min-height:0;position:relative}.Yh8U3W_loading{background:var(--dsw-alias-bg-base);position:absolute;inset:0}.Yh8U3W_hint{white-space:nowrap;pointer-events:none;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-soft);padding:5px 12px;position:absolute;bottom:12px;left:50%;transform:translate(-50%)}.Yh8U3W_rail{border-right:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);width:min(34%,260px);padding:4px 8px;overflow:auto}.Yh8U3W_contents{border-right:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);flex:none;width:208px;min-height:0;display:flex}.Yh8U3W_contents>nav{flex:1}.Yh8U3W_viewer[data-over] .cr-text span{cursor:pointer}.Yh8U3W_rail .Yh8U3W_muted{padding-inline:8px}.Yh8U3W_rail .Yh8U3W_link{max-height:9em;display:block;overflow:hidden}.Yh8U3W_link>strong{margin-bottom:2px;font-weight:500;display:block}.Yh8U3W_link mark{color:inherit;border-radius:var(--dsw-radius-xs);background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);font-weight:500}.Yh8U3W_row>.Yh8U3W_link{flex:1}.Yh8U3W_link[data-child=true]{padding-inline-start:22px}@container Yh8U3W_reader (width<=660px){.Yh8U3W_rail{z-index:2;width:min(80%,300px);box-shadow:var(--dsw-elevation-panel);position:absolute;inset:0 auto 0 0}}.Yh8U3W_selection{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:none;max-height:38%;padding:6px 14px 10px;overflow:auto}.Yh8U3W_quote{gap:8px}.Yh8U3W_preview{object-fit:contain;max-width:min(35%,220px);max-height:78px}.Yh8U3W_excerpt{overflow-wrap:anywhere;white-space:pre-wrap;min-width:0;max-height:4.8em;font-size:var(--dsh-content-font-size,14px);flex:1;overflow:auto}.Yh8U3W_selection>small{overflow-wrap:anywhere;font-size:12px;line-height:18px;display:block}.Yh8U3W_selectionBar{white-space:nowrap;gap:8px;margin-top:6px}.Yh8U3W_selectionBar button.Yh8U3W_target{background:var(--dsw-alias-interactive-bg-hover);align-items:center;gap:4px;min-width:0;max-width:45%;padding-inline:8px;font-weight:400;display:inline-flex}.Yh8U3W_target>span{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}.Yh8U3W_actions{margin-left:auto}.Yh8U3W_actions button{gap:5px;font-weight:400}.Yh8U3W_note{margin-top:8px}.Yh8U3W_note input{flex:1}.Yh8U3W_error{color:var(--dsw-alias-state-error-primary);justify-content:space-between;padding:4px 12px}@container Yh8U3W_reader (width<=579px){.Yh8U3W_selection{padding-inline:10px}.Yh8U3W_selectionBar{gap:5px}.Yh8U3W_actions{flex:none;gap:1px}.Yh8U3W_actions button{width:28px;padding:0}.Yh8U3W_actions button>span{display:none}}` },
-  "src/client/reader/paper/paper.module.css": { text: (context) => `._2qbXIW_layer,._2qbXIW_card,._2qbXIW_badge,._2qbXIW_contents,._2qbXIW_sheet,._2qbXIW_dot,._2qbXIW_panel{--t-blue:#2f6bd8;--t-orange:#d4761c;--t-green:#1f8f57;--t-magenta:#bf3389;--t-grey:#7d838c}[data-tone=blue]{--tone:var(--t-blue)}[data-tone=orange]{--tone:var(--t-orange)}[data-tone=green]{--tone:var(--t-green)}[data-tone=magenta]{--tone:var(--t-magenta)}[data-tone=grey]{--tone:var(--t-grey)}._2qbXIW_card,._2qbXIW_sheet,._2qbXIW_dot,._2qbXIW_panel,._2qbXIW_kind,._2qbXIW_codeRow{--ink:var(--tone)}body[data-ds-dark-theme] :is(._2qbXIW_card,._2qbXIW_sheet,._2qbXIW_dot,._2qbXIW_panel,._2qbXIW_kind,._2qbXIW_codeRow){--ink:color-mix(in srgb, var(--tone) 62%, white)}._2qbXIW_layer{pointer-events:none;position:absolute;inset:0}._2qbXIW_hit{display:block;position:absolute}._2qbXIW_mark{mix-blend-mode:darken;background:color-mix(in srgb, var(--tone) 20%, white);box-shadow:inset 0 -2px 0 var(--tone);border-radius:2px;display:block;position:absolute}._2qbXIW_mark[data-state=hot]{background:color-mix(in srgb, var(--tone) 28%, white)}._2qbXIW_mark[data-state=active]{background:color-mix(in srgb, var(--tone) 34%, white)}._2qbXIW_mark[data-estimated=true]{box-shadow:none;outline:1.5px dashed var(--tone);outline-offset:1px;background:color-mix(in srgb, var(--tone) 7%, white)}._2qbXIW_badge{corner-shape:round;pointer-events:auto;cursor:pointer;width:18px;height:18px;font:600 11px/18px var(--dsw-font-family);color:#fff;background:var(--tone);font-variant-numeric:tabular-nums;border-radius:50%;place-items:center;display:grid;position:absolute;box-shadow:0 0 0 2px #fff}._2qbXIW_badge[data-state=active]{box-shadow:0 0 0 2px white, 0 0 0 4px color-mix(in srgb, var(--tone) 35%, white)}._2qbXIW_badge[data-tight]{box-shadow:none}._2qbXIW_badge[data-tight][data-state=active]{box-shadow:0 0 0 1.5px color-mix(in srgb, var(--tone) 40%, white)}._2qbXIW_wires{pointer-events:none;position:absolute;top:0;left:0;overflow:visible}._2qbXIW_wires g{color:var(--tone);opacity:.5}._2qbXIW_wires g[data-state]{opacity:1}._2qbXIW_wires path{fill:none;stroke:currentColor;stroke-width:1.25px}._2qbXIW_wires g[data-state=active] path{stroke-width:2px}._2qbXIW_wires circle{fill:currentColor}._2qbXIW_card{box-sizing:border-box;pointer-events:auto;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-soft,0 1px 3px #0002);transition:top var(--ds-transition-duration,.2s) var(--ds-ease-in-out,ease);position:absolute;overflow:hidden}._2qbXIW_card[data-hot=true],._2qbXIW_card[data-open=true]{box-shadow:var(--dsw-elevation-soft,0 1px 3px #0002), 0 0 0 1.5px color-mix(in srgb, var(--tone) 55%, transparent)}._2qbXIW_head{box-sizing:border-box;min-width:0;min-height:40px;color:inherit;font:inherit;text-align:left;cursor:pointer;background:0 0;border:0;flex:1;align-items:flex-start;gap:10px;padding:10px 10px 8px 12px;display:flex}._2qbXIW_headRow{align-items:flex-start;padding-right:6px;display:flex}._2qbXIW_headRow>button:not(._2qbXIW_head){flex:none;margin-top:7px;font-weight:400}._2qbXIW_headText{flex-direction:column;flex:1;gap:1px;min-width:0;display:flex}._2qbXIW_headText>._2qbXIW_title{white-space:normal;-webkit-line-clamp:2;line-clamp:2;overflow-wrap:anywhere;-webkit-box-orient:vertical;line-height:20px;display:-webkit-box}._2qbXIW_card[data-open=true] ._2qbXIW_headText>._2qbXIW_title{-webkit-line-clamp:unset;line-clamp:none}._2qbXIW_meta{min-width:0;color:var(--ink);align-items:baseline;gap:8px;font-size:12px;line-height:18px;display:flex}._2qbXIW_meta>._2qbXIW_file{margin-left:0}._2qbXIW_verdict{color:var(--ink);flex:none}._2qbXIW_file{text-overflow:ellipsis;white-space:nowrap;min-width:0;font:12px/18px var(--ds-font-family-code,Consolas, monospace);color:var(--dsw-alias-label-secondary);flex:0 auto;overflow:hidden}._2qbXIW_code._2qbXIW_code{border-block:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:0;height:auto;display:block}._2qbXIW_codeScroll{max-height:320px;padding:6px 0}._2qbXIW_codeLines{width:max-content;min-width:100%}._2qbXIW_codeRow._2qbXIW_codeRow{padding-right:8px;display:flex}._2qbXIW_codeRow>:first-child{flex:none}._2qbXIW_codeRow[data-tone]{background:color-mix(in srgb, var(--tone) 14%, var(--paper,white));box-shadow:inset 3px 0 0 var(--tone)}._2qbXIW_codeRow:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}._2qbXIW_chip{corner-shape:round;height:18px;font:11px/18px var(--dsw-font-family);color:var(--ink);background:color-mix(in srgb, var(--tone) 20%, var(--paper,white));transition:opacity var(--ds-transition-duration-fast,.1s);border-radius:9px;flex:none;align-self:center;margin-left:auto;padding-inline:7px;position:sticky;right:8px}._2qbXIW_codeRow:is(:hover,:focus-visible)>._2qbXIW_chip{opacity:0}._2qbXIW_searched{color:var(--dsw-alias-label-secondary);margin:6px 0 0;font-size:12px;line-height:18px}._2qbXIW_searched summary{cursor:pointer}._2qbXIW_searched ul{font-family:var(--ds-font-family-code,Consolas, monospace);overflow-wrap:anywhere;margin:4px 0 0;padding-left:18px}._2qbXIW_empty{box-sizing:border-box;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);box-shadow:var(--dsw-elevation-soft,0 1px 3px #0002);padding:14px 16px;font-size:13px;line-height:20px;position:absolute;top:16px;right:16px}._2qbXIW_empty[data-compact=true]{inset:auto 12px 12px}._2qbXIW_empty strong{font-size:14px;font-weight:600;display:block}._2qbXIW_empty p{color:var(--dsw-alias-label-secondary);margin:4px 0 10px}._2qbXIW_empty ._2qbXIW_searched{margin:-4px 0 10px}._2qbXIW_folder{align-items:center;gap:8px;margin:8px 0 0;font-size:13px;display:flex}._2qbXIW_folder select{min-width:0;height:28px;font:inherit;font-family:var(--ds-font-family-code,Consolas, monospace);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border-radius:var(--dsw-radius-sm);border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:1;font-size:12px}@media (prefers-reduced-motion:reduce){._2qbXIW_chip{transition:none}}._2qbXIW_pairBody>._2qbXIW_body{padding-top:8px}._2qbXIW_note{color:var(--dsw-alias-label-secondary);margin:6px 0 0;font-size:12px;line-height:18px}._2qbXIW_head:focus-visible,._2qbXIW_row:focus-visible,._2qbXIW_counter:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}._2qbXIW_number{corner-shape:round;color:#fff;background:var(--tone);font-variant-numeric:tabular-nums;border-radius:50%;flex:none;place-items:center;width:20px;height:20px;font-size:12px;font-weight:600;line-height:1;display:grid}._2qbXIW_title{text-overflow:ellipsis;white-space:nowrap;min-width:0;font-weight:600;font-size:var(--dsh-content-font-size,14px);flex:1;overflow:hidden}._2qbXIW_kind{border-radius:var(--dsw-radius-xs);color:var(--ink);background:color-mix(in srgb, var(--tone) 12%, transparent);flex:none;padding:0 7px;font-size:12px;line-height:22px}._2qbXIW_body{padding:0 14px 8px 42px}._2qbXIW_text{font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px));overflow-wrap:anywhere}._2qbXIW_text>:first-child{margin-top:0}._2qbXIW_text>:last-child{margin-bottom:0}._2qbXIW_cardText{display:contents}._2qbXIW_glue{white-space:nowrap}._2qbXIW_flag{color:var(--dsw-alias-label-secondary);margin:6px 0 0;font-size:12px;line-height:18px}._2qbXIW_flag:before{content:"";vertical-align:1px;corner-shape:round;background:var(--dsw-alias-state-warn-primary,#b7791f);border-radius:50%;width:6px;height:6px;margin-right:6px;display:inline-block}._2qbXIW_actions{flex-wrap:wrap;gap:2px;margin:6px 0 0 -8px;display:flex}._2qbXIW_actions button{color:var(--dsw-alias-label-primary);font-weight:400}._2qbXIW_counter{pointer-events:auto;text-align:left;cursor:pointer;border-radius:var(--dsw-radius-sm);height:28px;font:inherit;color:var(--dsw-alias-label-secondary);background:0 0;border:0;padding:0 12px;font-size:13px;position:absolute}._2qbXIW_counter:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}._2qbXIW_pending{white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;position:absolute}._2qbXIW_pending[data-on-page=true]{border-radius:var(--dsw-radius-xs);color:#5c6168;background:#ffffffe6;padding:2px 8px}._2qbXIW_contents{box-sizing:border-box;padding:10px 8px;overflow:auto}._2qbXIW_row{box-sizing:border-box;border-radius:var(--dsw-radius-sm);width:100%;min-height:32px;color:var(--dsw-alias-label-secondary);font:inherit;text-align:left;cursor:pointer;background:0 0;border:0;align-items:center;gap:8px;padding:5px 8px;font-size:13px;line-height:18px;display:flex}._2qbXIW_row[data-depth="0"]{color:var(--dsw-alias-label-primary)}._2qbXIW_row[data-depth="1"]{padding-left:20px}._2qbXIW_row[data-depth="2"]{padding-left:32px}._2qbXIW_row:hover{background:var(--dsw-alias-interactive-bg-hover)}._2qbXIW_row[aria-current=true]{background:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover));color:var(--dsw-alias-label-primary);font-weight:500}._2qbXIW_row>span:first-child{overflow-wrap:anywhere;flex:1;min-width:0}._2qbXIW_dots{color:var(--dsw-alias-label-secondary);flex:none;align-items:center;gap:3px;font-size:11px;display:flex}._2qbXIW_dot{corner-shape:round;background:var(--ink);border-radius:50%;width:6px;height:6px}._2qbXIW_bar{align-items:center;gap:6px;min-width:0;display:flex}._2qbXIW_segment{border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-interactive-bg-hover);padding:2px;display:inline-flex}._2qbXIW_segment:has(+._2qbXIW_bar){margin-right:12px}._2qbXIW_segment button{height:24px;color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer;white-space:nowrap;background:0 0;border:0;border-radius:6px;padding:0 10px;font-size:13px}._2qbXIW_segment button[aria-pressed=true]{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-soft,0 1px 2px #0002);font-weight:500}body[data-ds-dark-theme] ._2qbXIW_segment button[aria-pressed=true]{background:color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent)}._2qbXIW_status{color:var(--dsw-alias-label-secondary);white-space:nowrap;font-variant-numeric:tabular-nums;text-overflow:ellipsis;font-size:12px;overflow:hidden}._2qbXIW_progress{width:48px;height:3px;accent-color:var(--dsw-alias-state-business-primary)}._2qbXIW_panel{box-sizing:border-box;white-space:normal;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-2);width:300px;max-width:calc(100vw - 16px);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-prominent);border:0;margin:0;padding:12px;font-size:13px;line-height:20px;position:fixed;inset:auto;overflow:auto}._2qbXIW_panel>strong{margin:0 0 8px;font-size:14px;font-weight:600;display:block}._2qbXIW_choice{border-radius:var(--dsw-radius-sm);cursor:pointer;align-items:flex-start;gap:8px;margin:0 -4px;padding:6px 8px;display:flex}._2qbXIW_choice:hover{background:var(--dsw-alias-interactive-bg-hover)}._2qbXIW_choice input{accent-color:var(--dsw-alias-state-business-primary);margin:3px 0 0}._2qbXIW_choice small{color:var(--dsw-alias-label-secondary);font-size:12px;display:block}._2qbXIW_choice[data-disabled=true]{opacity:.5;cursor:default}._2qbXIW_span{color:var(--dsw-alias-label-secondary);align-items:center;gap:4px;margin-top:2px;display:flex}._2qbXIW_span input{box-sizing:border-box;text-align:center;width:6ch;height:24px;font:inherit;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border-radius:var(--dsw-radius-xs);border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);font-variant-numeric:tabular-nums;padding:0 4px;font-size:12px}._2qbXIW_hint{color:var(--dsw-alias-label-secondary);margin:4px 0 0;font-size:12px}._2qbXIW_facts{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);margin:8px 0 10px;padding:8px 0 0;font-size:12px;line-height:18px}._2qbXIW_facts p{margin:0}._2qbXIW_panelActions{justify-content:flex-end;align-items:center;gap:6px;display:flex}._2qbXIW_panelActions>:first-child{margin-right:auto}._2qbXIW_problem{color:var(--dsw-alias-state-error-primary);margin:0 0 8px;font-size:12px}._2qbXIW_groups{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);margin:12px 0 0;padding:10px 0 0}._2qbXIW_groups>strong{color:var(--dsw-alias-label-secondary);margin:0 0 4px;font-size:12px;font-weight:500;display:block}._2qbXIW_group{border-radius:var(--dsw-radius-sm);flex-wrap:wrap;align-items:center;gap:4px 8px;margin:0 -4px;padding:6px 8px;display:flex}._2qbXIW_group[data-shown=true]{background:var(--dsw-alias-interactive-bg-hover)}._2qbXIW_groupText{flex-direction:column;flex:1;min-width:0;display:flex}._2qbXIW_groupText small{color:var(--dsw-alias-label-secondary);font-size:12px}._2qbXIW_groupActions{flex:none;gap:4px;display:flex}._2qbXIW_groupConfirm{flex:100%}._2qbXIW_groupConfirm p{margin:4px 0 6px;font-size:12px;line-height:18px}._2qbXIW_sheet{background:var(--dsw-alias-bg-layer-1);border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:none;max-height:46%;overflow:auto;box-shadow:0 -6px 20px #0000000f}._2qbXIW_sheet ._2qbXIW_head{background:inherit;height:44px;position:sticky;top:0}._2qbXIW_sheetNav{flex:none;gap:2px;display:flex}._2qbXIW_sheet ._2qbXIW_body{padding-bottom:12px;padding-left:42px}@media (prefers-reduced-motion:reduce){._2qbXIW_card{transition:none}}` },
+  "src/client/reader/page.module.css": { text: (context) => `.Yh8U3W_frame,.Yh8U3W_library,.Yh8U3W_status,.Yh8U3W_menu{box-sizing:border-box;min-width:0;min-height:0;color:var(--dsw-alias-label-primary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(22px + var(--dsh-content-font-delta,0px))}.Yh8U3W_frame,.Yh8U3W_library{background:var(--dsw-alias-bg-base);width:100%;height:100%;container:Yh8U3W_reader/inline-size}.Yh8U3W_frame{flex-direction:column;display:flex;overflow:hidden}.Yh8U3W_header,.Yh8U3W_tools,.Yh8U3W_zoom,.Yh8U3W_row,.Yh8U3W_selectionBar,.Yh8U3W_actions,.Yh8U3W_note,.Yh8U3W_quote,.Yh8U3W_book,.Yh8U3W_bookOpen,.Yh8U3W_search,.Yh8U3W_libraryBar,.Yh8U3W_error,.Yh8U3W_upload{align-items:center;gap:4px;min-width:0;display:flex}.Yh8U3W_header{white-space:nowrap;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:none;padding:6px 12px}.Yh8U3W_title,.Yh8U3W_libraryBar>strong,.Yh8U3W_bookOpen strong,.Yh8U3W_row>strong{font-size:14px;font-weight:500;line-height:20px}.Yh8U3W_title{text-overflow:ellipsis;flex:1 1 0;min-width:5em;padding:4px;overflow:hidden}.Yh8U3W_tools{flex:none;margin-left:auto}.Yh8U3W_header>:not(.Yh8U3W_title),.Yh8U3W_paper>*,.Yh8U3W_paper>*>*{flex-shrink:0}.Yh8U3W_paper{align-items:center;gap:4px;display:flex}.Yh8U3W_grow{flex:1 1 0;min-width:8px}.Yh8U3W_header[data-stage]{box-sizing:border-box;gap:6px;min-height:48px;padding:8px 16px}.Yh8U3W_header[data-stage] .Yh8U3W_paper{gap:10px}.Yh8U3W_runLine{flex:none;align-items:center;gap:6px;display:flex}.Yh8U3W_header[data-line-below]{flex-wrap:wrap;row-gap:6px}.Yh8U3W_header[data-line-below] .Yh8U3W_runLine{flex:100%;order:1;justify-content:center}.Yh8U3W_header[data-quiet] [data-citer-status],.Yh8U3W_header:not([data-quiet]) [data-citer-short]{display:none}.Yh8U3W_header[data-wrap]{flex-wrap:wrap;row-gap:6px}.Yh8U3W_header[data-wrap] .Yh8U3W_paper{flex-wrap:wrap;flex:100%;order:1;row-gap:6px}.Yh8U3W_header[data-wrap] .Yh8U3W_paper>*{flex-wrap:wrap;row-gap:6px}.Yh8U3W_header svg,.Yh8U3W_actions svg,.Yh8U3W_library svg,.Yh8U3W_menu svg,.Yh8U3W_target svg{flex:none}.Yh8U3W_tools button[aria-pressed=true],.Yh8U3W_actions button[aria-expanded=true],.Yh8U3W_more[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}.Yh8U3W_header button.Yh8U3W_more{width:28px;padding:0}.Yh8U3W_topic{min-width:0;color:var(--dsw-alias-label-secondary);align-items:center;display:flex}.Yh8U3W_header button.Yh8U3W_topicGo{max-width:10em;color:inherit;gap:5px;padding:0 4px 0 7px;font-weight:400;display:inline-flex}.Yh8U3W_header button.Yh8U3W_topicGo[data-compact]{justify-content:center;width:28px;padding:0}.Yh8U3W_topicGo>span{text-overflow:ellipsis;min-width:0;overflow:hidden}.Yh8U3W_header button.Yh8U3W_topicMenu{width:20px;color:inherit;padding:0}.Yh8U3W_topic button:hover,.Yh8U3W_topicMenu[aria-expanded=true]{color:var(--dsw-alias-label-primary)}.Yh8U3W_header button.Yh8U3W_area{gap:5px;padding:0 7px;font-weight:400;display:inline-flex}.Yh8U3W_header button.Yh8U3W_area[data-icon]{justify-content:center;width:28px;padding:0}.Yh8U3W_area[data-icon]>span{display:none}.Yh8U3W_jump{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);align-items:center;gap:5px;margin-inline:6px;display:flex}.Yh8U3W_jump input,.Yh8U3W_field,.Yh8U3W_search{font:inherit;color:inherit;box-sizing:border-box;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);min-width:0;max-width:100%;height:28px;padding:2px 8px}.Yh8U3W_jump input{text-align:center;width:6ch;color:var(--dsw-alias-label-primary);padding-inline:2px}.Yh8U3W_jump input::placeholder{color:inherit;opacity:1}.Yh8U3W_field:focus-visible,.Yh8U3W_jump input:focus-visible,.Yh8U3W_search:focus-within,.Yh8U3W_link:focus-visible,.Yh8U3W_bookOpen:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}.Yh8U3W_menu{white-space:normal;--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-2);min-width:174px;max-height:min(76vh,390px);box-shadow:var(--dsw-elevation-prominent);border:0;margin:0;padding:5px;position:fixed;inset:auto;overflow:auto}.Yh8U3W_menu button,.Yh8U3W_link,.Yh8U3W_bookOpen{color:inherit;text-align:left;font:inherit;cursor:pointer;border-radius:var(--dsw-radius-sm);overflow-wrap:anywhere;background:0 0;border:none;width:100%;padding:7px 8px}.Yh8U3W_menu button{align-items:center;gap:10px;padding:6px 9px;display:flex}.Yh8U3W_menuLabel{flex:1}.Yh8U3W_menu button:is(:focus-visible,:hover),.Yh8U3W_link:hover,.Yh8U3W_book:hover{background:var(--dsw-alias-interactive-bg-hover)}.Yh8U3W_library{overflow:auto}.Yh8U3W_column{max-width:720px;margin:0 auto;padding:12px 16px}.Yh8U3W_libraryBar{gap:8px;margin-bottom:12px}.Yh8U3W_libraryBar>strong,.Yh8U3W_row>strong,.Yh8U3W_book>span{flex:1;min-width:0}.Yh8U3W_search{width:100%;height:32px;color:var(--dsw-alias-label-secondary);gap:8px;margin-bottom:12px}.Yh8U3W_search input{min-width:0;color:var(--dsw-alias-label-primary);font:inherit;background:0 0;border:none;outline:none;flex:1;padding:0}.Yh8U3W_book{border-radius:var(--dsw-radius-sm);margin-inline:-6px;padding-right:4px}.Yh8U3W_bookOpen{flex:1;gap:12px;padding:8px}.Yh8U3W_bookOpen>span{flex:1;min-width:0}.Yh8U3W_bookOpen>svg{color:var(--dsw-alias-label-secondary);width:18px;height:18px}.Yh8U3W_bookOpen strong,.Yh8U3W_bookOpen small{text-overflow:ellipsis;white-space:nowrap;display:block;overflow:hidden}.Yh8U3W_bookOpen progress,.Yh8U3W_upload progress{width:100%;height:3px;accent-color:var(--dsw-alias-state-business-primary);display:block}.Yh8U3W_upload{gap:12px;padding:4px 0 12px}.Yh8U3W_upload progress{flex:1;min-width:0}.Yh8U3W_status{text-align:center;flex-direction:column;justify-content:center;align-items:center;gap:8px;width:100%;height:100%;padding:24px;display:flex}.Yh8U3W_status strong{font-size:var(--dsh-content-font-size,14px);font-weight:500;line-height:22px}.Yh8U3W_status p{max-width:40ch;color:var(--dsw-alias-label-secondary);text-wrap:balance;margin:0 0 4px}.Yh8U3W_library .Yh8U3W_status{height:auto;padding-block:clamp(32px,18vh,180px)}.Yh8U3W_symbol{border-radius:var(--dsw-radius-md);width:42px;height:42px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-interactive-bg-hover);place-items:center;margin-bottom:4px;display:grid}.Yh8U3W_symbol svg{width:22px;height:22px}.Yh8U3W_muted,.Yh8U3W_frame small,.Yh8U3W_library small{font-size:var(--dsh-content-font-size-secondary,13px);color:var(--dsw-alias-label-secondary);line-height:20px}.Yh8U3W_muted{margin:8px 0}.Yh8U3W_column>.Yh8U3W_muted:last-child{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);margin-top:12px;padding-top:12px}.Yh8U3W_row{padding:6px 8px}.Yh8U3W_body{flex:1;min-height:0;display:flex;position:relative}.Yh8U3W_viewer{flex:1;min-width:0;min-height:0;position:relative}.Yh8U3W_loading{background:var(--dsw-alias-bg-base);position:absolute;inset:0}.Yh8U3W_hint{white-space:nowrap;pointer-events:none;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-soft);padding:5px 12px;position:absolute;bottom:12px;left:50%;transform:translate(-50%)}.Yh8U3W_rail{border-right:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);width:min(34%,260px);padding:4px 8px;overflow:auto}.Yh8U3W_contents{border-right:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);flex:none;width:208px;min-height:0;display:flex}.Yh8U3W_contents>nav{flex:1}.Yh8U3W_viewer[data-over] .cr-text span{cursor:pointer}.Yh8U3W_rail .Yh8U3W_muted{padding-inline:8px}.Yh8U3W_rail .Yh8U3W_link{max-height:9em;display:block;overflow:hidden}.Yh8U3W_link>strong{margin-bottom:2px;font-weight:500;display:block}.Yh8U3W_link mark{color:inherit;border-radius:var(--dsw-radius-xs);background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);font-weight:500}.Yh8U3W_row>.Yh8U3W_link{flex:1}.Yh8U3W_link[data-child=true]{padding-inline-start:22px}@container Yh8U3W_reader (width<=660px){.Yh8U3W_rail{z-index:2;width:min(80%,300px);box-shadow:var(--dsw-elevation-panel);position:absolute;inset:0 auto 0 0}}.Yh8U3W_selection{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:none;max-height:38%;padding:6px 14px 10px;overflow:auto}.Yh8U3W_quote{gap:8px}.Yh8U3W_preview{object-fit:contain;max-width:min(35%,220px);max-height:78px}.Yh8U3W_excerpt{overflow-wrap:anywhere;white-space:pre-wrap;min-width:0;max-height:4.8em;font-size:var(--dsh-content-font-size,14px);flex:1;overflow:auto}.Yh8U3W_selection>small{overflow-wrap:anywhere;font-size:12px;line-height:18px;display:block}.Yh8U3W_selectionBar{white-space:nowrap;gap:8px;margin-top:6px}.Yh8U3W_selectionBar button.Yh8U3W_target{background:var(--dsw-alias-interactive-bg-hover);align-items:center;gap:4px;min-width:0;max-width:45%;padding-inline:8px;font-weight:400;display:inline-flex}.Yh8U3W_target>span{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}.Yh8U3W_actions{margin-left:auto}.Yh8U3W_actions button{gap:5px;font-weight:400}.Yh8U3W_note{margin-top:8px}.Yh8U3W_note input{flex:1}.Yh8U3W_error{color:var(--dsw-alias-state-error-primary);justify-content:space-between;padding:4px 12px}@container Yh8U3W_reader (width<=579px){.Yh8U3W_selection{padding-inline:10px}.Yh8U3W_selectionBar{gap:5px}.Yh8U3W_actions{flex:none;gap:1px}.Yh8U3W_actions button{width:28px;padding:0}.Yh8U3W_actions button>span{display:none}}` },
+  "src/client/reader/paper/paper.module.css": { text: (context) => `._2qbXIW_layer,._2qbXIW_card,._2qbXIW_badge,._2qbXIW_contents,._2qbXIW_sheet,._2qbXIW_dot,._2qbXIW_panel,._2qbXIW_side{--t-blue:#2f6bd8;--t-orange:#d4761c;--t-green:#1f8f57;--t-magenta:#bf3389;--t-grey:#7d838c}[data-tone=blue]{--tone:var(--t-blue)}[data-tone=orange]{--tone:var(--t-orange)}[data-tone=green]{--tone:var(--t-green)}[data-tone=magenta]{--tone:var(--t-magenta)}[data-tone=grey]{--tone:var(--t-grey)}._2qbXIW_card,._2qbXIW_sheet,._2qbXIW_dot,._2qbXIW_panel,._2qbXIW_kind,._2qbXIW_codeRow{--ink:var(--tone)}body[data-ds-dark-theme] :is(._2qbXIW_card,._2qbXIW_sheet,._2qbXIW_dot,._2qbXIW_panel,._2qbXIW_kind,._2qbXIW_codeRow){--ink:color-mix(in srgb, var(--tone) 62%, white)}._2qbXIW_layer{pointer-events:none;position:absolute;inset:0}._2qbXIW_hit{display:block;position:absolute}._2qbXIW_mark{mix-blend-mode:darken;background:color-mix(in srgb, var(--tone) 20%, white);box-shadow:inset 0 -2px 0 var(--tone);border-radius:2px;display:block;position:absolute}._2qbXIW_mark[data-state=hot]{background:color-mix(in srgb, var(--tone) 28%, white)}._2qbXIW_mark[data-state=active]{background:color-mix(in srgb, var(--tone) 34%, white)}._2qbXIW_mark[data-estimated=true]{box-shadow:none;outline:1.5px dashed var(--tone);outline-offset:1px;background:color-mix(in srgb, var(--tone) 7%, white)}._2qbXIW_badge{corner-shape:round;pointer-events:auto;cursor:pointer;width:18px;height:18px;font:600 11px/18px var(--dsw-font-family);color:#fff;background:var(--tone);font-variant-numeric:tabular-nums;border-radius:50%;place-items:center;display:grid;position:absolute;box-shadow:0 0 0 2px #fff}._2qbXIW_badge[data-state=active]{box-shadow:0 0 0 2px white, 0 0 0 4px color-mix(in srgb, var(--tone) 35%, white)}._2qbXIW_badge[data-tight]{box-shadow:none}._2qbXIW_badge[data-tight][data-state=active]{box-shadow:0 0 0 1.5px color-mix(in srgb, var(--tone) 40%, white)}._2qbXIW_wires{pointer-events:none;position:absolute;top:0;left:0;overflow:visible}._2qbXIW_wires g{color:var(--tone);opacity:.5}._2qbXIW_wires g[data-state]{opacity:1}._2qbXIW_wires path{fill:none;stroke:currentColor;stroke-width:1.25px}._2qbXIW_wires g[data-state=active] path{stroke-width:2px}._2qbXIW_wires circle{fill:currentColor}._2qbXIW_card{box-sizing:border-box;pointer-events:auto;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-soft,0 1px 3px #0002);transition:top var(--ds-transition-duration,.2s) var(--ds-ease-in-out,ease);scroll-margin:8px;position:absolute;overflow:hidden}._2qbXIW_card[data-hot=true],._2qbXIW_card[data-open=true]{box-shadow:var(--dsw-elevation-soft,0 1px 3px #0002), 0 0 0 1.5px color-mix(in srgb, var(--tone) 55%, transparent)}._2qbXIW_head{box-sizing:border-box;min-width:0;min-height:40px;color:inherit;font:inherit;text-align:left;cursor:pointer;background:0 0;border:0;flex:1;align-items:flex-start;gap:10px;padding:10px 10px 8px 12px;display:flex}._2qbXIW_headRow{align-items:flex-start;padding-right:6px;display:flex}._2qbXIW_headRow>button:not(._2qbXIW_head){flex:none;margin-top:7px;font-weight:400}._2qbXIW_headText{flex-direction:column;flex:1;gap:1px;min-width:0;display:flex}._2qbXIW_headText>._2qbXIW_title{white-space:normal;-webkit-line-clamp:2;line-clamp:2;overflow-wrap:anywhere;-webkit-box-orient:vertical;line-height:20px;display:-webkit-box}._2qbXIW_card[data-open=true] ._2qbXIW_headText>._2qbXIW_title{-webkit-line-clamp:unset;line-clamp:none}._2qbXIW_meta{min-width:0;color:var(--ink);align-items:baseline;gap:8px;font-size:12px;line-height:18px;display:flex}._2qbXIW_meta>._2qbXIW_file{margin-left:0}._2qbXIW_verdict{color:var(--ink);flex:none}._2qbXIW_file{text-overflow:ellipsis;white-space:nowrap;min-width:0;font:12px/18px var(--ds-font-family-code,Consolas, monospace);color:var(--dsw-alias-label-secondary);flex:0 auto;overflow:hidden}._2qbXIW_code._2qbXIW_code{border-block:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:0;height:auto;display:block}._2qbXIW_codeScroll{max-height:320px;padding:6px 0}._2qbXIW_codeLines{width:max-content;min-width:100%}._2qbXIW_codeRow._2qbXIW_codeRow{padding-right:8px;display:flex}._2qbXIW_codeRow>:first-child{flex:none}._2qbXIW_codeRow[data-tone]{background:color-mix(in srgb, var(--tone) 14%, var(--paper,white));box-shadow:inset 3px 0 0 var(--tone)}._2qbXIW_codeRow:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}._2qbXIW_chip{corner-shape:round;height:18px;font:11px/18px var(--dsw-font-family);color:var(--ink);background:color-mix(in srgb, var(--tone) 20%, var(--paper,white));transition:opacity var(--ds-transition-duration-fast,.1s);border-radius:9px;flex:none;align-self:center;margin-left:auto;padding-inline:7px;position:sticky;right:8px}._2qbXIW_codeRow:is(:hover,:focus-visible)>._2qbXIW_chip{opacity:0}._2qbXIW_searched{color:var(--dsw-alias-label-secondary);margin:6px 0 0;font-size:12px;line-height:18px}._2qbXIW_searched summary{cursor:pointer}._2qbXIW_searched ul{font-family:var(--ds-font-family-code,Consolas, monospace);overflow-wrap:anywhere;margin:4px 0 0;padding-left:18px}._2qbXIW_empty{box-sizing:border-box;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);box-shadow:var(--dsw-elevation-soft,0 1px 3px #0002);padding:14px 16px;font-size:13px;line-height:20px;position:absolute;top:16px;right:16px}._2qbXIW_empty[data-compact=true]{inset:auto 12px 12px}._2qbXIW_empty strong{font-size:14px;font-weight:600;display:block}._2qbXIW_empty p{color:var(--dsw-alias-label-secondary);margin:4px 0 10px}._2qbXIW_empty ._2qbXIW_searched{margin:-4px 0 10px}._2qbXIW_folder{align-items:center;gap:8px;margin:8px 0 0;font-size:13px;display:flex}._2qbXIW_folder select{min-width:0;height:28px;font:inherit;font-family:var(--ds-font-family-code,Consolas, monospace);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border-radius:var(--dsw-radius-sm);border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:1;font-size:12px}@media (prefers-reduced-motion:reduce){._2qbXIW_chip{transition:none}}._2qbXIW_pairBody>._2qbXIW_body{padding-top:8px}._2qbXIW_note{color:var(--dsw-alias-label-secondary);margin:6px 0 0;font-size:12px;line-height:18px}._2qbXIW_head:focus-visible,._2qbXIW_row:focus-visible,._2qbXIW_counter:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}._2qbXIW_number{corner-shape:round;color:#fff;background:var(--tone);font-variant-numeric:tabular-nums;border-radius:50%;flex:none;place-items:center;width:20px;height:20px;font-size:12px;font-weight:600;line-height:1;display:grid}._2qbXIW_title{text-overflow:ellipsis;white-space:nowrap;min-width:0;font-weight:600;font-size:var(--dsh-content-font-size,14px);flex:1;overflow:hidden}._2qbXIW_kind{border-radius:var(--dsw-radius-xs);color:var(--ink);background:color-mix(in srgb, var(--tone) 12%, transparent);flex:none;padding:0 7px;font-size:12px;line-height:22px}._2qbXIW_body{padding:0 14px 8px 42px}._2qbXIW_text{font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px));overflow-wrap:anywhere}._2qbXIW_text>:first-child{margin-top:0}._2qbXIW_text>:last-child{margin-bottom:0}._2qbXIW_cardText{display:contents}._2qbXIW_glue{white-space:nowrap}._2qbXIW_flag{color:var(--dsw-alias-label-secondary);margin:6px 0 0;font-size:12px;line-height:18px}._2qbXIW_flag:before{content:"";vertical-align:1px;corner-shape:round;background:var(--dsw-alias-state-warn-primary,#b7791f);border-radius:50%;width:6px;height:6px;margin-right:6px;display:inline-block}._2qbXIW_actions{flex-wrap:wrap;gap:2px;margin:6px 0 0 -8px;display:flex}._2qbXIW_actions button{color:var(--dsw-alias-label-primary);font-weight:400}._2qbXIW_counter{pointer-events:auto;text-align:left;cursor:pointer;border-radius:var(--dsw-radius-sm);height:28px;font:inherit;color:var(--dsw-alias-label-secondary);background:0 0;border:0;padding:0 12px;font-size:13px;position:absolute}._2qbXIW_counter:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}._2qbXIW_pending{white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;position:absolute}._2qbXIW_pending[data-on-page=true]{border-radius:var(--dsw-radius-xs);color:#5c6168;background:#ffffffe6;padding:2px 8px}._2qbXIW_contents{box-sizing:border-box;padding:10px 8px;overflow:auto}._2qbXIW_row{box-sizing:border-box;border-radius:var(--dsw-radius-sm);width:100%;min-height:32px;color:var(--dsw-alias-label-secondary);font:inherit;text-align:left;cursor:pointer;background:0 0;border:0;align-items:center;gap:8px;padding:5px 8px;font-size:13px;line-height:18px;display:flex}._2qbXIW_row[data-depth="0"]{color:var(--dsw-alias-label-primary)}._2qbXIW_row[data-depth="1"]{padding-left:20px}._2qbXIW_row[data-depth="2"]{padding-left:32px}._2qbXIW_row:hover{background:var(--dsw-alias-interactive-bg-hover)}._2qbXIW_row[aria-current=true]{background:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover));color:var(--dsw-alias-label-primary);font-weight:500}._2qbXIW_row>span:first-child{overflow-wrap:anywhere;flex:1;min-width:0}._2qbXIW_dots{color:var(--dsw-alias-label-secondary);flex:none;align-items:center;gap:3px;font-size:11px;display:flex}._2qbXIW_dot{corner-shape:round;background:var(--ink);border-radius:50%;width:6px;height:6px}._2qbXIW_bar{align-items:center;gap:6px;min-width:0;display:flex}._2qbXIW_segment{border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-interactive-bg-hover);padding:2px;display:inline-flex}._2qbXIW_segment:has(+._2qbXIW_bar){margin-right:12px}._2qbXIW_segment button{height:24px;color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer;white-space:nowrap;background:0 0;border:0;border-radius:6px;padding:0 10px;font-size:13px}._2qbXIW_segment button>b{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);margin-left:5px;font-weight:500}._2qbXIW_segment button[aria-pressed=true]{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-soft,0 1px 2px #0002);font-weight:500}body[data-ds-dark-theme] ._2qbXIW_segment button[aria-pressed=true]{background:color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent)}._2qbXIW_status{color:var(--dsw-alias-label-secondary);white-space:nowrap;font-variant-numeric:tabular-nums;text-overflow:ellipsis;font-size:12px;overflow:hidden}._2qbXIW_progress{width:48px;height:3px;accent-color:var(--dsw-alias-state-business-primary)}._2qbXIW_panel{box-sizing:border-box;white-space:normal;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-2);width:300px;max-width:calc(100vw - 16px);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-prominent);border:0;margin:0;padding:12px;font-size:13px;line-height:20px;position:fixed;inset:auto;overflow:auto}._2qbXIW_panel>strong{margin:0 0 8px;font-size:14px;font-weight:600;display:block}._2qbXIW_side{box-sizing:border-box;border-left:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);width:300px;max-width:46%;color:var(--dsw-alias-label-primary);flex:none;padding:10px 12px 12px;font-size:13px;line-height:20px;overflow:auto}._2qbXIW_sideHead{justify-content:space-between;align-items:center;gap:8px;margin:0 -4px 4px 0;display:flex}._2qbXIW_sideHead>strong{font-size:14px;font-weight:600}._2qbXIW_about{color:var(--dsw-alias-label-secondary);margin:0 0 8px}._2qbXIW_choice{border-radius:var(--dsw-radius-sm);cursor:pointer;align-items:flex-start;gap:8px;margin:0 -4px;padding:6px 8px;display:flex}._2qbXIW_choice:hover{background:var(--dsw-alias-interactive-bg-hover)}._2qbXIW_choice input{accent-color:var(--dsw-alias-state-business-primary);margin:3px 0 0}._2qbXIW_choice small{color:var(--dsw-alias-label-secondary);font-size:12px;display:block}._2qbXIW_choice[data-disabled=true]{opacity:.5;cursor:default}._2qbXIW_span{color:var(--dsw-alias-label-secondary);align-items:center;gap:4px;margin-top:2px;display:flex}._2qbXIW_span input{box-sizing:border-box;text-align:center;width:6ch;height:24px;font:inherit;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1);border-radius:var(--dsw-radius-xs);border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);font-variant-numeric:tabular-nums;padding:0 4px;font-size:12px}._2qbXIW_hint{color:var(--dsw-alias-label-secondary);margin:4px 0 0;font-size:12px}._2qbXIW_facts{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);margin:8px 0 10px;padding:8px 0 0;font-size:12px;line-height:18px}._2qbXIW_facts p{margin:0}._2qbXIW_where{color:var(--dsw-alias-label-primary);flex-wrap:wrap;align-items:baseline;gap:2px 8px;margin:8px 0 0;font-size:12px;line-height:18px;display:flex}._2qbXIW_where>span{overflow-wrap:anywhere;min-width:0}._2qbXIW_linkButton{font:inherit;color:var(--dsw-alias-label-secondary);cursor:pointer;text-underline-offset:2px;border-radius:var(--dsw-radius-xs);background:0 0;border:0;padding:0;text-decoration:underline}._2qbXIW_linkButton:hover{color:var(--dsw-alias-label-primary)}._2qbXIW_panelActions{justify-content:flex-end;align-items:center;gap:6px;display:flex}._2qbXIW_panelActions>:first-child{margin-right:auto}._2qbXIW_problem{color:var(--dsw-alias-state-error-primary);margin:0 0 8px;font-size:12px}._2qbXIW_groups{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);margin:12px 0 0;padding:10px 0 0}._2qbXIW_groups>strong{color:var(--dsw-alias-label-secondary);margin:0 0 4px;font-size:12px;font-weight:500;display:block}._2qbXIW_group{border-radius:var(--dsw-radius-sm);flex-wrap:wrap;align-items:center;gap:4px 8px;margin:0 -4px;padding:6px 8px;display:flex}._2qbXIW_group[data-shown=true]{background:var(--dsw-alias-interactive-bg-hover)}._2qbXIW_groupText{flex-direction:column;flex:160px;min-width:0;display:flex}._2qbXIW_groupText small{color:var(--dsw-alias-label-secondary);font-size:12px}._2qbXIW_groupText ._2qbXIW_groupFrom{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}._2qbXIW_groupActions{flex-wrap:wrap;flex:none;gap:4px;max-width:100%;display:flex}._2qbXIW_groupConfirm{flex:100%}._2qbXIW_groupConfirm p{margin:4px 0 6px;font-size:12px;line-height:18px}._2qbXIW_sheet{background:var(--dsw-alias-bg-layer-1);border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);flex:none;max-height:46%;overflow:auto;box-shadow:0 -6px 20px #0000000f}._2qbXIW_sheet ._2qbXIW_head{background:inherit;height:44px;position:sticky;top:0}._2qbXIW_sheetNav{flex:none;gap:2px;display:flex}._2qbXIW_sheet ._2qbXIW_body{padding-bottom:12px;padding-left:42px}@media (prefers-reduced-motion:reduce){._2qbXIW_card{transition:none}}` },
 } }) });

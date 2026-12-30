@@ -4,7 +4,6 @@ const require_ids = require('./client.shared-ids.js');
 const require_model = require('./client.workspace-reader-src-model.js');
 let zod = require("zod");
 
-//#region ../reader/src/search.ts
 const scope = zod.z.union([
 	zod.z.strictObject({
 		first: zod.z.int().positive(),
@@ -38,10 +37,9 @@ const LexiconSchema = zod.z.strictObject({
 	})).max(2048)
 });
 
-//#endregion
-//#region src/shared/reader.ts
 const UPLOAD_CHUNK = 262144;
 const BYTE_WINDOW = 1048576;
+const READER_HANDLE_GONE = "Reader handle unavailable";
 const id = zod.z.uuid();
 const digest = zod.z.string().regex(/^[a-f0-9]{64}$/u);
 const offset = zod.z.int().nonnegative();
@@ -57,6 +55,7 @@ const document = zod.z.strictObject({
 	documentId: id,
 	revision: digest
 });
+const documentPointerSchema = document.extend({ title });
 const upload = zod.z.strictObject({ uploadId: id });
 const span = zod.z.strictObject({
 	start: offset,
@@ -74,7 +73,10 @@ const row = zod.z.strictObject({
 	edition: require_model.EditionSchema,
 	progress,
 	folder: readerFolder.optional(),
-	readAt: offset.optional()
+	readAt: offset.optional(),
+	page: zod.z.int().positive().optional(),
+	cover: zod.z.literal(true).optional(),
+	indexing: zod.z.literal(true).optional()
 });
 const entry = row.extend({
 	handle: id,
@@ -99,7 +101,32 @@ const readerCitationSchema = zod.z.strictObject({
 const documentEvidenceSchema = zod.z.strictObject({
 	kind: zod.z.literal("document"),
 	selectionId: id,
-	intent: zod.z.enum(["ask", "quote"])
+	intent: zod.z.enum(["ask", "quote"]),
+	label: zod.z.string().max(200).optional()
+});
+const receiptLink = zod.z.strictObject({
+	citationId: zod.z.string().regex(/^C[A-Za-z0-9_-]{16}$/u),
+	hash: digest
+});
+const toolPlace = zod.z.strictObject({
+	title,
+	anchor: require_model.AnchorSchema
+});
+const readerCitationsMetaSchema = zod.z.strictObject({
+	kind: zod.z.literal("reader-citations"),
+	links: zod.z.array(receiptLink).max(10),
+	place: toolPlace.optional()
+});
+const readerOpenMetaSchema = zod.z.strictObject({
+	kind: zod.z.literal("reader-open"),
+	link: receiptLink.optional(),
+	doc: zod.z.string().regex(/^D[a-f0-9]{8}$/u).optional(),
+	documentId: id,
+	revision: digest,
+	title,
+	format: require_model.EditionSchema.shape.format,
+	page: zod.z.int().positive().optional(),
+	anchor: require_model.AnchorSchema.optional()
 });
 const READER_SCHEMAS = {
 	ReaderEmpty: zod.z.strictObject({}),
@@ -188,11 +215,14 @@ const READER_SCHEMAS = {
 		note: require_model.AnnotationSchema.nullable()
 	}),
 	ReaderNotes: zod.z.strictObject({ notes: zod.z.array(require_model.AnnotationSchema) }),
-	ReaderCitations: zod.z.strictObject({
+	ReaderCitations: zod.z.union([zod.z.strictObject({
 		topicId: require_ids.sessionIdSchema,
 		messageId: zod.z.string().min(1).max(200)
-	}),
-	ReaderLinks: zod.z.strictObject({ citations: zod.z.array(readerCitationSchema).max(24) }),
+	}), zod.z.strictObject({
+		topicId: require_ids.sessionIdSchema,
+		citationIds: zod.z.array(citationId).min(1).max(10)
+	})]),
+	ReaderLinks: zod.z.strictObject({ citations: zod.z.array(readerCitationSchema.extend({ linked: zod.z.literal(true).optional() })).max(24) }),
 	ReaderJob: zod.z.discriminatedUnion("type", [
 		zod.z.strictObject({ type: zod.z.literal("ready") }),
 		zod.z.strictObject({
@@ -211,7 +241,9 @@ const READER_SCHEMAS = {
 	ReaderCrop: handle.extend({
 		jobId: id,
 		png: base64.nullable()
-	})
+	}),
+	ReaderDocument: document,
+	ReaderCoverPut: document.extend({ base64: zod.z.string().min(1).max(4 * Math.ceil(262144 / 3)).base64() })
 };
 const READER_METHODS = {
 	library: {
@@ -310,6 +342,17 @@ const READER_METHODS = {
 		mode: "unary",
 		input: "ReaderHandle",
 		result: "ReaderAck"
+	},
+	readerCover: {
+		mode: "unary",
+		input: "ReaderDocument",
+		result: "ReaderBinary",
+		bytes: true
+	},
+	readerCoverPut: {
+		mode: "unary",
+		input: "ReaderCoverPut",
+		result: "ReaderAck"
 	}
 };
 function readerFormat(name) {
@@ -318,11 +361,16 @@ function readerFormat(name) {
 	if (/\.txt$/iu.test(name)) return "text";
 }
 
-//#endregion
 Object.defineProperty(exports, 'BYTE_WINDOW', {
   enumerable: true,
   get: function () {
     return BYTE_WINDOW;
+  }
+});
+Object.defineProperty(exports, 'READER_HANDLE_GONE', {
+  enumerable: true,
+  get: function () {
+    return READER_HANDLE_GONE;
   }
 });
 Object.defineProperty(exports, 'READER_METHODS', {
@@ -343,10 +391,22 @@ Object.defineProperty(exports, 'documentEvidenceSchema', {
     return documentEvidenceSchema;
   }
 });
+Object.defineProperty(exports, 'documentPointerSchema', {
+  enumerable: true,
+  get: function () {
+    return documentPointerSchema;
+  }
+});
 Object.defineProperty(exports, 'readerFormat', {
   enumerable: true,
   get: function () {
     return readerFormat;
+  }
+});
+Object.defineProperty(exports, 'readerOpenMetaSchema', {
+  enumerable: true,
+  get: function () {
+    return readerOpenMetaSchema;
   }
 });
 return module.exports; } });

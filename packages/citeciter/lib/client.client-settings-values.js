@@ -4,10 +4,9 @@ const require_model = require('./client.client-follow-ups.js');
 const require_entries = require('./client.client-entries.js');
 const require_notes = require('./client.shared-notes.js');
 
-//#region src/client/settings/values.ts
 const DEFAULT_SETTINGS = Object.freeze({
 	topicModel: "",
-	topicPermission: "read-only",
+	topicPermission: "inherit",
 	followUps: false,
 	questions: "focus",
 	lectureLength: "normal",
@@ -16,7 +15,6 @@ const DEFAULT_SETTINGS = Object.freeze({
 	codeView: "board",
 	entries: require_entries.readEntries(void 0),
 	profileUpdates: true,
-	profileMemory: false,
 	obsidianVault: "",
 	notesEnabled: false,
 	notesFolder: "Citer",
@@ -29,7 +27,7 @@ const DEFAULT_SETTINGS = Object.freeze({
 	boardSpeed: 1,
 	boardMotion: "full",
 	teacherMarkers: false,
-	residencyGraceMs: 0
+	residencyGraceMs: 6e4
 });
 function retentionMs(seconds) {
 	if (!/^\d+(?:\.\d{1,3})?$/u.test(seconds.trim())) return void 0;
@@ -65,7 +63,7 @@ function readSettings(value) {
 	const grace = field(source, "residencyGraceMs", isFiniteNumber, DEFAULT_SETTINGS.residencyGraceMs);
 	return {
 		topicModel: field(source, "topicModel", isString, DEFAULT_SETTINGS.topicModel).trim(),
-		topicPermission: source.topicPermission === "inherit" ? "inherit" : "read-only",
+		topicPermission: source.topicPermission === "read-only" ? "read-only" : "inherit",
 		followUps: source.followUps === true,
 		questions: source.questions === "often" || source.questions === "few" || source.questions === "none" ? source.questions : "focus",
 		lectureLength: source.lectureLength === "short" || source.lectureLength === "long" ? source.lectureLength : "normal",
@@ -74,7 +72,6 @@ function readSettings(value) {
 		codeView: source.codeView === "editor" ? "editor" : "board",
 		entries: require_entries.readEntries(source.entries),
 		profileUpdates: source.profileUpdates !== false,
-		profileMemory: source.profileMemory === true,
 		obsidianVault: field(source, "obsidianVault", isString, "").trim(),
 		notesEnabled: source.notesEnabled === true,
 		notesFolder: typeof source.notesFolder === "string" && require_notes.validNotesFolder(source.notesFolder) ? source.notesFolder : DEFAULT_SETTINGS.notesFolder,
@@ -97,7 +94,6 @@ function nextPresetId(presets) {
 	return `action-${String(index)}`;
 }
 
-//#endregion
 Object.defineProperty(exports, 'modelGroups', {
   enumerable: true,
   get: function () {

@@ -3,7 +3,6 @@ var module = { exports: {} }; var exports = module.exports;
 const require_icons = require('./client.client-ui-icons.js');
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region src/client/topic/icons.tsx
 function BackIcon() {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "m7 3-5 5 5 5M2 8h12" }) });
 }
@@ -37,7 +36,6 @@ function InsertIcon() {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.Glyph, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: "M12.8 3.2 3.5 12.5M3.5 5.5v7h7" }) });
 }
 
-//#endregion
 Object.defineProperty(exports, 'ArchiveIcon', {
   enumerable: true,
   get: function () {

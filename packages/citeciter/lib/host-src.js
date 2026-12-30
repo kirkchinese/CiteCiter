@@ -486,13 +486,31 @@ const ALIGN = {
 	top: "start",
 	bottom: "end"
 };
-/** An element or placement with its alignment word mapped, when it used another one. */
+/** Direction words models use for the board's compass points. */
+const DIRECTION = {
+	right: "e",
+	left: "w",
+	up: "n",
+	above: "n",
+	top: "n",
+	down: "s",
+	below: "s",
+	bottom: "s",
+	"top-right": "ne",
+	"bottom-right": "se",
+	"bottom-left": "sw",
+	"top-left": "nw"
+};
+/** An element or placement with its alignment and direction words mapped, when it used other ones. */
 function alignNormalized(value) {
-	const align = value["align"];
-	return typeof align === "string" && Object.hasOwn(ALIGN, align) ? {
+	const { align, dir } = value;
+	const side = typeof align === "string" && Object.hasOwn(ALIGN, align) ? ALIGN[align] : void 0;
+	const toward = typeof dir === "string" && Object.hasOwn(DIRECTION, dir) ? DIRECTION[dir] : void 0;
+	return side === void 0 && toward === void 0 ? value : {
 		...value,
-		align: ALIGN[align]
-	} : value;
+		...side && { align: side },
+		...toward && { dir: toward }
+	};
 }
 /**
 * Models often write element keys beside `el` (`{"op":"write","el":{…},"pos":[x,y],"size":"l"}`) or a move's target
@@ -504,6 +522,10 @@ function alignNormalized(value) {
 function normalizeAction(action) {
 	if (!plainObject(action)) return action;
 	const op = action["op"];
+	if (typeof action["bend"] === "number" && Math.abs(action["bend"]) > 1) return normalizeAction({
+		...action,
+		bend: Math.sign(action["bend"])
+	});
 	if (SINGLE_TARGET.has(op) && action["target"] === void 0 && action["targets"] !== void 0) {
 		const targets = action["targets"];
 		const one = Array.isArray(targets) && targets.length === 1 ? targets[0] : typeof targets === "string" && targets !== "all" && !targets.startsWith("region:") ? targets : void 0;
@@ -638,12 +660,56 @@ function styles(value, schema, warnings) {
 	if (schema === actionSchema && out["el"] !== void 0) out["el"] = styles(out["el"], elementSchema, warnings);
 	return out;
 }
-/** A beat with its actions normalized by {@link normalizeAction} and multi-target marks expanded. */
-function normalizeBeat(value, warnings) {
-	if (!plainObject(value) || !Array.isArray(value["do"])) return value;
-	const normalized = value["do"].flatMap(expandMarks).map((action) => styles(normalizeAction(action), actionSchema, warnings));
+const BEAT_KEYS = /* @__PURE__ */ new Set([...Object.keys(beatSchema.shape), "code"]);
+/**
+* Drop short stray keys of a beat that has its narration, with a warning: a note beside `say` must not cost the rest of
+* the lecture. A key that holds a list or an object may be the drawing itself and stays an error, as in a beat without `say`.
+* @param beat - one raw beat.
+* @param known - the beat's own keys.
+* @param warn - told about the dropped keys.
+* @returns the beat without them.
+*/
+function dropStray(beat, known, warn) {
+	if (typeof beat["say"] !== "string" || beat["say"] === "") return beat;
+	const stray = Object.keys(beat).filter((key) => !known.has(key) && (beat[key] === null || typeof beat[key] !== "object"));
+	if (stray.length === 0) return beat;
+	warn(`ignored beat key ${stray.map((key) => key.slice(0, 24)).join(", ")}`);
+	return Object.fromEntries(Object.entries(beat).filter(([key]) => !stray.includes(key)));
+}
+/** Keys written one level off: a cue beside `do` starts its first action, a `then` on an action belongs to the beat. */
+function levelled(beat) {
+	if (!Array.isArray(beat["do"])) return beat;
+	const out = { ...beat };
+	let actions = beat["do"];
+	const first = actions[0];
+	if (out["at"] !== void 0 && plainObject(first)) {
+		if (first["at"] === void 0 && first["with"] === void 0) actions = [{
+			...first,
+			at: out["at"]
+		}, ...actions.slice(1)];
+		delete out["at"];
+	}
+	actions = actions.map((action) => {
+		if (!plainObject(action) || action["then"] === void 0) return action;
+		const { then, ...rest } = action;
+		out["then"] ??= then;
+		return rest;
+	});
 	return {
-		...value,
+		...out,
+		do: actions
+	};
+}
+/** A beat with misplaced keys moved, its actions normalized by {@link normalizeAction} and multi-target marks expanded. */
+function normalizeBeat(value, warnings) {
+	if (!plainObject(value)) return value;
+	const beat = dropStray(levelled(value), BEAT_KEYS, (message) => {
+		warnings.push(message);
+	});
+	if (!Array.isArray(beat["do"])) return beat;
+	const normalized = beat["do"].flatMap(expandMarks).map((action) => styles(normalizeAction(action), actionSchema, warnings));
+	return {
+		...beat,
 		do: normalized
 	};
 }
@@ -2899,11 +2965,32 @@ function writeMs(ch) {
 
 //#endregion
 //#region ../lecture-engine/src/text/typeset.ts
+const blank = (ch) => ch === void 0 || /\s/u.test(ch);
+/** Length of the run of asterisks that starts at `at`. */
+const stars = (source, at) => {
+	let n = 0;
+	while (source[at + n] === "*") n += 1;
+	return n;
+};
+/**
+* Whether a run of asterisks opens bold text: a word follows, and a run at least as long closes it later. Asterisks
+* behind a number are significance marks (`.08*** and .31***`), so a pair with a digit before both ends opens nothing.
+*/
+function opensBold(source, at, count) {
+	if (count > 3 || blank(source[at + count])) return false;
+	for (let i = source.indexOf("**", at + count); i >= 0;) {
+		const n = stars(source, i);
+		if (n >= count && !blank(source[i - 1])) return !(/\d/u.test(source[at - 1] ?? "") && /\d/u.test(source[i - 1]));
+		i = source.indexOf("**", i + n);
+	}
+	return false;
+}
 /** Parse rich text into lines of segments. Offsets index the plain text (markup removed, TeX kept). */
 function parseRich(source) {
 	const lines = [[]];
 	let plain = "";
-	let bold = false;
+	/** Asterisks that opened the bold text; 0 outside it. */
+	let bold = 0;
 	let i = 0;
 	let buffer = "";
 	let bufferStart = 0;
@@ -2911,7 +2998,7 @@ function parseRich(source) {
 		if (buffer !== "") lines[lines.length - 1].push({
 			t: "text",
 			s: buffer,
-			bold,
+			bold: bold > 0,
 			o: bufferStart
 		});
 		buffer = "";
@@ -2940,23 +3027,30 @@ function parseRich(source) {
 			continue;
 		}
 		if (ch === "*" && source[i + 1] === "*") {
-			flush();
-			bold = !bold;
-			i += 2;
+			const count = stars(source, i);
+			const closes = bold > 0 && count >= bold && !blank(source[i - 1]);
+			const opens = bold === 0 && opensBold(source, i, count);
+			for (let k = closes ? bold : opens ? count : 0; k < count; k += 1) add("*");
+			if (closes || opens) {
+				flush();
+				bold = closes ? 0 : count;
+			}
+			i += count;
 			continue;
 		}
 		if (ch === "$") {
-			const end = source.indexOf("$", i + 1);
-			if (end > i + 1) {
+			const mark = source[i + 1] === "$" ? "$$" : "$";
+			const end = source.indexOf(mark, i + mark.length);
+			if (end > i + mark.length) {
 				flush();
-				const tex = source.slice(i + 1, end);
+				const tex = source.slice(i + mark.length, end);
 				lines[lines.length - 1].push({
 					t: "math",
 					tex,
 					o: plain.length
 				});
 				plain += tex;
-				i = end + 1;
+				i = end + mark.length;
 				continue;
 			}
 		}
@@ -5214,6 +5308,23 @@ function fontSize(size, fallback) {
 function strokeWidth(stroke, fallback = "normal") {
 	return STROKE_WIDTHS[stroke ?? fallback];
 }
+const CHALK_THEME = {
+	id: "chalk",
+	background: "#1d2b27",
+	ink: {
+		chalk: "#f2ead8",
+		yellow: "#f3d58a",
+		pink: "#f2a7bd",
+		blue: "#9cc8f2",
+		green: "#a9d99d",
+		orange: "#f5b37c",
+		red: "#f08a7e",
+		dim: "#9aa79f"
+	},
+	grain: .55,
+	pointer: "#f2ead8",
+	dimAlpha: .28
+};
 
 //#endregion
 //#region ../lecture-engine/src/geometry/svg-subset.ts
@@ -6371,7 +6482,7 @@ var Draft = class {
 	}
 	visibleIds() {
 		const ids = [...this.live.keys()].filter((id) => !id.startsWith("_"));
-		return ids.length === 0 ? "nothing yet" : ids.slice(0, 24).join(", ") + (ids.length > 24 ? ", …" : "");
+		return ids.length === 0 ? "nothing yet" : ids.join(", ");
 	}
 	need(id, path) {
 		const el = this.live.get(id);
@@ -8446,24 +8557,31 @@ function acceptCall(state, args, options, pinned) {
 	return call.finish(beats.length);
 }
 const seconds = (ms) => `${(ms / 1e3).toFixed(1)} s`;
-/** Model-visible result text (compact; meta stays out of the model's view). */
-function renderCallResult(outcome) {
+/**
+* Model-visible result text (compact; meta stays out of the model's view). A rejection says how to go on, because the
+* next call depends on it: accepted beats stay, so the rest continues without a header; a call that kept nothing is
+* sent again whole, header included.
+* @param header - the call's header field: `scene` on the board, `part` in a code lecture.
+*/
+function renderCallResult(outcome, header = "scene") {
 	const lines = [];
+	const name = `${header.charAt(0).toUpperCase()}${header.slice(1)} ${outcome.sceneId ?? "-"}`;
 	const title = outcome.sceneTitle === "" ? "" : ` "${outcome.sceneTitle}"`;
 	const range = outcome.beatIds.length === 0 ? "no beats" : outcome.beatIds.length === 1 ? outcome.beatIds[0] : `${outcome.beatIds[0]}-${outcome.beatIds[outcome.beatIds.length - 1]}`;
-	if (outcome.rejection === void 0) lines.push(`Scene ${outcome.sceneId ?? "-"}${title}: accepted ${range} of ${outcome.total} (${seconds(outcome.durationMs)}).`);
+	if (outcome.rejection === void 0) lines.push(`${name}${title}: accepted ${range} of ${outcome.total} (${seconds(outcome.durationMs)}).`);
 	else {
 		const r = outcome.rejection;
-		lines.push(`Scene ${outcome.sceneId ?? "-"}${title}: accepted ${outcome.accepted === 0 ? "nothing" : range} of ${outcome.total}.`);
+		lines.push(`${name}${title}: accepted ${outcome.accepted === 0 ? "nothing" : range} of ${outcome.total}.`);
 		const where = r.beat < 0 ? r.path : `${r.beatId ?? `beats[${r.beat}]`} rejected: ${r.path.replace(/^beats\[\d+\]\.?/u, "") || "beat"}`;
 		lines.push(`${where}${r.beat < 0 ? ":" : ""} ${r.message}.`.replace(/\.\.$/u, "."));
-		if (r.beat >= 0 && outcome.total > r.beat + 1) lines.push(`Not applied: beats ${r.beat + 2}-${outcome.total}. Send the rejected beat and the rest again, corrected.`);
-		else if (r.beat >= 0) lines.push("Send it again, corrected.");
+		if (outcome.accepted === 0) lines.push(`Nothing of this call was applied: send the whole call again, corrected, with its ${header} if it had one.`);
+		else if (outcome.total > r.beat + 1) lines.push(`Not applied: beats ${r.beat + 2}-${outcome.total}. Send the rejected beat and the rest again in a new call, corrected and without ${header}, so they continue this ${header}.`);
+		else lines.push(`Send it again in a new call, corrected and without ${header}, so it continues this ${header}.`);
 	}
 	const visible = outcome.visible;
 	const unnamed = outcome.unnamed === 0 ? "" : `; ${outcome.unnamed} more without an id, which cannot be targeted`;
-	lines.push(`Visible at end: ${visible.length === 0 ? "nothing named" : visible.slice(0, 40).join(", ")} (${visible.length})${unnamed}.`);
-	if (outcome.warnings.length > 0) lines.push(`Warnings: ${outcome.warnings.slice(0, 12).join("; ")}${outcome.warnings.length > 12 ? `; +${outcome.warnings.length - 12} more` : ""}.`);
+	lines.push(`Visible at end: ${visible.length === 0 ? "nothing named" : visible.join(", ")} (${visible.length})${unnamed}.`);
+	if (outcome.warnings.length > 0) lines.push(`Warnings: ${outcome.warnings.join("; ")}.`);
 	return lines.join("\n");
 }
 
@@ -9018,6 +9136,9 @@ var CodeCall = class {
 	#rejection;
 	#beats = [];
 	#repairs = [];
+	#warnings = [];
+	#left = [];
+	#effects = [];
 	#lastLook;
 	constructor(base, options, source) {
 		this.#call = new LiveCall(base, options, void 0, true);
@@ -9031,6 +9152,14 @@ var CodeCall = class {
 	}
 	get accepted() {
 		return this.#call.accepted;
+	}
+	/** Indexes of the sent effects that the part left out. */
+	get left() {
+		return this.#left;
+	}
+	/** The effects the part keeps, in the order they were sent. */
+	get effects() {
+		return this.#effects;
 	}
 	async begin(value) {
 		const parsed = headerSchema.safeParse(normalize(value, this.#repairs));
@@ -9050,6 +9179,10 @@ var CodeCall = class {
 			path: "part",
 			message: checked
 		};
+		const left = checked.left ?? [];
+		this.#left = left.map((item) => item.index);
+		this.#effects = checked.effects ?? [];
+		this.#warnings = left.map(({ index, reason }) => `Left out effects[${index}] ${header.effects?.[index]?.at ?? ""}: ${reason}`);
 		const scene = partScene(this.state, checked);
 		if (scene) this.#scene = scene;
 		return this.#call.begin(scene, replaceFrom);
@@ -9071,7 +9204,9 @@ var CodeCall = class {
 				...issue
 			};
 		};
-		const parsed = codeBeatSchema.safeParse(value);
+		const parsed = codeBeatSchema.safeParse(value && typeof value === "object" && !Array.isArray(value) ? dropStray(value, CODE_BEAT_KEYS, (message) => {
+			this.#repairs.push(`${path}: ${message}`);
+		}) : value);
 		if (!parsed.success) return reject(firstIssue(path, parsed.error));
 		const scene = this.state.scenes.at(-1);
 		let beat = parsed.data;
@@ -9118,6 +9253,7 @@ var CodeCall = class {
 		};
 		return {
 			...result,
+			warnings: [...this.#warnings, ...result.warnings],
 			...this.#rejection ? { rejection: this.#rejection } : {},
 			meta: {
 				...result.meta,
@@ -9127,6 +9263,7 @@ var CodeCall = class {
 		};
 	}
 };
+const CODE_BEAT_KEYS = new Set(Object.keys(codeBeatSchema.shape));
 function normalize(args, repairs, complete = false) {
 	if (!args || typeof args !== "object" || Array.isArray(args)) return args;
 	const normalized = { ...args };
@@ -9164,9 +9301,19 @@ async function acceptCodeCall(state, args, options, source) {
 	if (!Array.isArray(beats) || !beats.length || beats.length > LIMITS.beatsPerCall) return refuse(`give 1–${LIMITS.beatsPerCall} beats at the top level: {"part":{"kind":"change","title":"…"},"beats":[{"code":"h1","say":"…"}]}`);
 	const call = new CodeCall(state, options, source);
 	let total = beats.length;
-	if (!await call.begin(header)) for (const beat of beats) {
+	const generated = repairs.includes("effects → beats");
+	let kept = 0;
+	if (!await call.begin(header)) for (const [i, beat] of beats.entries()) {
+		if (generated && call.left.includes(i)) {
+			total--;
+			continue;
+		}
+		const place = generated ? call.effects[kept++] : void 0;
 		const count = call.accepted.length;
-		if (!(await call.beat(beat)).ok) break;
+		if (!(await call.beat(place ? {
+			...beat,
+			code: `${place.path}:${place.line}`
+		} : beat)).ok) break;
 		if (count === call.accepted.length) total--;
 	}
 	const result = call.finish(total);
@@ -9847,8 +9994,7 @@ function inspect(timed, at = ["end"]) {
 			if (m.id.startsWith("_") && notes.length === 0 && m.role === "annotation") continue;
 			rows.push(`  ${pad(m.id.startsWith("_") ? "(no id)" : m.id, 8)}${pad(m.kind, 6)}${pad(cellRange(item.box), 8)}${summary(m)}${notes.length > 0 ? `   ${notes.join(", ")}` : ""}`);
 		}
-		lines.push(...rows.slice(0, 40));
-		if (rows.length > 40) lines.push(`  … ${rows.length - 40} more`);
+		lines.push(...rows);
 		lines.push(`Issues: ${overlaps} overlap${overlaps === 1 ? "" : "s"} · smallest text ${smallest === null ? "-" : Math.round(smallest)} · off-board ${offBoard}`);
 		moments.push({
 			address,
@@ -9860,6 +10006,7 @@ function inspect(timed, at = ["end"]) {
 			occupancy: occ
 		});
 	}
+	if (at.length > 4) lines.push(`Not inspected: ${at.slice(4).join(", ")}. Ask for them in another board_inspect call.`);
 	const timing = [];
 	model.beats.forEach((b, i) => {
 		const tm = timed.timings[i];
@@ -9871,7 +10018,7 @@ function inspect(timed, at = ["end"]) {
 	});
 	const checks = model.beats.filter((b) => typeof b.then === "object").length;
 	if (model.beats.length >= 8 && checks === 0) timing.push(`no check question in ${model.beats.length} beats`);
-	if (timing.length > 0) lines.push(`Timing: ${timing.slice(0, 8).join(" · ")}`);
+	if (timing.length > 0) lines.push(`Timing: ${timing.join(" · ")}`);
 	return {
 		text: lines.join("\n"),
 		moments
@@ -10298,7 +10445,7 @@ function fontSizeOf(value) {
 	return Math.max(8, Math.min(120, px * SCALE));
 }
 function markdownToText(md) {
-	return md.replace(/\r/gu, "").split("\n").map((line) => line.replace(/^#{1,6}\s+/u, "**").replace(/^(\*\*.*)$/u, (m) => m.startsWith("**") && !m.endsWith("**") ? `${m}**` : m).replace(/^\s*[-*+]\s+/u, "• ").replace(/`([^`]*)`/gu, "$1").replace(/\[([^\]]*)\]\([^)]*\)/gu, "$1")).join("\n");
+	return md.replace(/\r/gu, "").split("\n").filter((line) => !/^\s*\|[\s:|-]+\|\s*$/u.test(line)).map((line) => line.replace(/^\s*\|(.*)\|\s*$/u, (_row, cells) => cells.split("|").map((cell) => cell.trim()).join("  ·  ")).replace(/^#{1,6}\s+(.+)$/u, (_line, title) => `**${title.replaceAll("**", "").trim()}**`).replace(/^\s*[-*+]\s+/u, "• ").replace(/`([^`]*)`/gu, "$1").replace(/\[([^\]]*)\]\([^)]*\)/gu, "$1")).join("\n");
 }
 function markdownTable(md) {
 	return md.split(/\r?\n/u).filter((l) => l.trim().startsWith("|") && !/^\|[\s:|-]+\|$/u.test(l.trim())).map((l) => l.trim().replace(/^\||\|$/gu, "").split("|").map((c) => c.trim()));
@@ -10316,7 +10463,23 @@ function recolor(inks, color) {
 		color
 	} : ink);
 }
-function buildLegacy(e, options) {
+/** Relative luminance of a color (WCAG 2). */
+function luminance(color) {
+	const [r, g, b] = (parseCssColor(color) ?? [
+		0,
+		0,
+		0
+	]).map((c) => {
+		const v = c / 255;
+		return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+	});
+	return .2126 * r + .7152 * g + .0722 * b;
+}
+const BOARD_LUMINANCE = luminance(CHALK_THEME.background);
+/** Text colors of the old light canvas that would vanish on today's dark board. */
+const vanishes = (color) => (luminance(color) + .05) / (BOARD_LUMINANCE + .05) < 2.2;
+/** @param onPicture - the element stands on a drawing, which brings its own background. */
+function buildLegacy(e, options, onPicture) {
 	const box = legacyBox(e);
 	const size = fontSizeOf(e.fontSize);
 	const math = options.math ?? textMathProvider;
@@ -10326,7 +10489,8 @@ function buildLegacy(e, options) {
 		color: "chalk",
 		align: "start"
 	};
-	const color = hexOf(e.color);
+	const own = hexOf(e.color);
+	const color = own !== null && !onPicture && vanishes(own) ? null : own;
 	try {
 		switch (e.kind) {
 			case "text":
@@ -10341,7 +10505,8 @@ function buildLegacy(e, options) {
 				};
 			}
 			case "math": {
-				const built = mathSizer(math.layout(e.content, true), e.content, {
+				const tex = e.content.trim().replace(/^\$\$?([\s\S]+?)\$\$?$/u, "$1");
+				const built = mathSizer(math.layout(tex, true), tex, {
 					...style,
 					size: size * 1.2
 				}).build(box[2], box[3]);
@@ -10545,7 +10710,7 @@ function appendLegacyBatch(lecture, call, options) {
 		generations.set(id, generation);
 		const key = `${id}:${generation}`;
 		const box = roundRect(legacyBox(merged));
-		const { built, kind } = buildLegacy(merged, options);
+		const { built, kind } = buildLegacy(merged, options, [...live.values()].some((el) => (el.model.kind === "svg" || el.model.kind === "image") && intersection(el.box, box) !== null));
 		const model = {
 			key,
 			id,

@@ -1,5 +1,6 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.editor.js", deps: ["./client.workspace-lecture-engine-src-code-types.js","./client.board-page.js","./client.parts.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.editor.js", deps: ["./client.shared-code.js","./client.workspace-lecture-engine-src-code-types.js","./client.board-page.js","./client.parts.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
+const require_code = require('./client.shared-code.js');
 const require_diff = require('./client.workspace-lecture-engine-src-code-types.js');
 const require_board_page = require('./client.board-page.js');
 const require_parts = require('./client.parts.js');
@@ -7,7 +8,6 @@ let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 let react_dom = require("react-dom");
 
-//#region src/client/code/size.ts
 function useSize() {
 	const ref = (0, react.useRef)(null);
 	const [size, setSize] = (0, react.useState)({
@@ -38,8 +38,6 @@ function useSize() {
 	};
 }
 
-//#endregion
-//#region src/client/code/card.tsx
 function Narration({ text, spoken }) {
 	const share = (0, react.useSyncExternalStore)(spoken.subscribe, spoken.getSnapshot);
 	const chars = (0, react.useMemo)(() => Array.from(text), [text]);
@@ -132,8 +130,6 @@ function Explanation({ player, selection }) {
 	] });
 }
 
-//#endregion
-//#region src/client/code/geometry.ts
 function placeCard(height, card, top, bottom, narrow) {
 	const gap = 28;
 	if (!narrow && top >= 0 && bottom <= height) {
@@ -183,8 +179,6 @@ function mapBands(rows, height) {
 	};
 }
 
-//#endregion
-//#region src/client/code/viewport.tsx
 const OVERSCAN = 6;
 const Cell = (0, react.memo)(function Cell({ line, side, dim, ring, cols, selected, gap }) {
 	if (!line) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
@@ -488,8 +482,6 @@ function Viewport({ player, file, lines, narrow, visit, browse, next }) {
 	});
 }
 
-//#endregion
-//#region src/client/code/overview.tsx
 function Overview({ player, title, follow, seek, browse, explore }) {
 	const { material, outline, t } = player;
 	const { before, after } = outline.overview ?? {};
@@ -569,8 +561,6 @@ function Overview({ player, title, follow, seek, browse, explore }) {
 	});
 }
 
-//#endregion
-//#region src/client/code/editor.tsx
 const LETTER = {
 	added: "A",
 	modified: "M",
@@ -700,6 +690,9 @@ function Editor(player) {
 	const old = (visit ? visit.side : target?.side) === "old" || file?.status === "deleted";
 	const label = line !== void 0 && require_board_page.lineLabel(t, old, line, visit ? void 0 : target?.to);
 	const changed = material.files.filter((f) => f.status !== "unchanged");
+	const view = require_code.pathView(changed.map((f) => f.path), material.home);
+	const shared = view.base?.split("/").at(-1);
+	const place = (path) => shared && view.short(path) !== path ? `${shared}/${view.short(path)}` : require_code.pathView([], material.home).short(path);
 	const related = material.files.filter((f) => f.status === "unchanged" && !outline.effects.some((effect) => effect.file === f.key));
 	const tabs = changed.slice(0, 8);
 	if (file && !overview && !tabs.includes(file)) tabs.splice(7, 1, file);
@@ -939,7 +932,7 @@ function Editor(player) {
 						children: [
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 								title: file.from ? `${file.from} → ${file.path}` : file.path,
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("bdi", { children: file.path.replace(/[\\/]/gu, " › ") })
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("bdi", { children: place(file.path).replace(/[\\/]/gu, " › ") })
 							}),
 							visit?.selection && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(LineActions, {
 								player,
@@ -985,6 +978,5 @@ function Editor(player) {
 	});
 }
 
-//#endregion
 exports.default = Editor;
 return module.exports; } });

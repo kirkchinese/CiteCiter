@@ -2,7 +2,6 @@ window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.
 var module = { exports: {} }; var exports = module.exports;
 let zod = require("zod");
 
-//#region ../reader/src/model.ts
 const MAX_PAGES = 5e3;
 const MAX_PDF_BYTES = 134217728;
 const MAX_FLOW_BYTES = 16777216;
@@ -215,7 +214,6 @@ const EvidenceSchema = zod.z.strictObject({
 	origin: zod.z.enum(["user", "tool"])
 });
 
-//#endregion
 Object.defineProperty(exports, 'AnchorSchema', {
   enumerable: true,
   get: function () {

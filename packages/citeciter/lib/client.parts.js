@@ -4,7 +4,6 @@ const require_board_page = require('./client.board-page.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region \0citeciter-css:src/client/code/parts.module.css.mjs
 var parts_module_css_default = {
 	"back": "P5q6Uq_back",
 	"counts": "P5q6Uq_counts",
@@ -20,8 +19,6 @@ var parts_module_css_default = {
 	"tag": "P5q6Uq_tag"
 };
 
-//#endregion
-//#region src/client/code/parts.tsx
 function basename(path) {
 	return path.split(/[\\/]/u).at(-1);
 }
@@ -174,7 +171,6 @@ function Parts(props) {
 	});
 }
 
-//#endregion
 exports.Counts = Counts;
 exports.Outline = Outline;
 exports.PartLocation = PartLocation;

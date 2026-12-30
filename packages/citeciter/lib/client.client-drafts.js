@@ -1,6 +1,5 @@
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-drafts.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-//#region src/client/drafts.ts
 const KEY = "citeciter.draft.v1.";
 const LIMIT = 128;
 const PREVIEW = 80;
@@ -52,7 +51,6 @@ function createDraftIndex(storage) {
 	};
 }
 
-//#endregion
 Object.defineProperty(exports, 'createDraftIndex', {
   enumerable: true,
   get: function () {

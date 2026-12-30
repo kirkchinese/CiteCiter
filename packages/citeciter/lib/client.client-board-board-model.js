@@ -1,6 +1,5 @@
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-board-board-model.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
-//#region src/client/board/board-model.ts
 const BOARD_SPEEDS = [
 	.5,
 	.75,
@@ -76,7 +75,6 @@ function clock(ms) {
 	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-//#endregion
 Object.defineProperty(exports, 'BOARD_SPEEDS', {
   enumerable: true,
   get: function () {

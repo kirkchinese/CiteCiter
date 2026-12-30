@@ -2,7 +2,6 @@ window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.
 var module = { exports: {} }; var exports = module.exports;
 const require_src = require('./client.workspace-lecture-engine-src-version.js');
 
-//#region ../lecture-engine/src/render-svg/index.ts
 const FONT_FAMILIES = {
 	hand: "CiterHand, 'Patrick Hand', KaiTi, STKaiti, 'Kaiti SC', 'AR PL UKai CN', cursive",
 	print: "Arial, Arimo, 'Liberation Sans', Helvetica, 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif",
@@ -11,8 +10,6 @@ const FONT_FAMILIES = {
 const CHALK_STICK = "M-6 9Q0-1 6 9L7 60Q0 64-7 60Z";
 const CHALK_GRIP = "M-7 42L7 42L7 60Q0 64-7 60Z";
 
-//#endregion
-//#region ../lecture-engine/src/render-canvas/font-data.ts
 const HAND_FONT_WOFF_BASE64 = [
 	"d09GRgABAAAAAET0AA4AAAAAduAAAQABAAAAAAAAAAAAAAAAAAAAAAAAAABHREVGAAABRAAAAC0AAAA0A4AES0dQT1MAAAF0AAAAHgAAAB5EdEx1R1NVQgAA",
 	"AZQAAADIAAABXqy5pVlPUy8yAAACXAAAAE0AAABgadaoR2NtYXAAAAKsAAAAqQAAAPS4R7ubZ2FzcAAAA1gAAAAIAAAACAAAABBnbHlmAAADYAAAOiQAAGfm",
@@ -213,8 +210,6 @@ const HAND_FONT_WOFF_BASE64 = [
 	"EOwAVgAbGAFSLJLt"
 ].join("");
 
-//#endregion
-//#region ../lecture-engine/src/render-canvas/index.ts
 const MAX_DASHES = 4096;
 async function loadHandFont(fonts) {
 	for (const face of fonts) if (face.family.replace(/["']/gu, "") === "CiterHand") return;
@@ -239,6 +234,7 @@ var CanvasRenderer = class {
 	#canvas;
 	#ctx;
 	#theme;
+	#plain = false;
 	#static = null;
 	#grained = null;
 	#staticSig = "";
@@ -293,7 +289,7 @@ var CanvasRenderer = class {
 		return p;
 	}
 	#grainPattern(ctx) {
-		if (this.#theme.grain <= 0) return null;
+		if (this.#theme.grain <= 0 || this.#plain) return null;
 		if (this.#grain !== null) return this.#grain;
 		const size = 128;
 		const c = makeCanvas(size, size);
@@ -412,7 +408,7 @@ var CanvasRenderer = class {
 		} else if (op.prefix < .999) ctx.setLineDash([shown, total]);
 		ctx.lineWidth = op.width;
 		ctx.stroke(path);
-		if (this.#theme.grain > 0 && op.alpha >= .99) {
+		if (this.#theme.grain > 0 && !this.#plain && op.alpha >= .99) {
 			const rand = require_src.seeded(op.seed);
 			ctx.globalAlpha *= .35;
 			ctx.lineWidth = op.width * .55;
@@ -505,10 +501,11 @@ var CanvasRenderer = class {
 	render(list) {
 		const start = performance.now();
 		const ctx = this.#ctx;
+		this.#plain = list.plain === true;
 		const { s, ox, oy } = this.#view(list.camera);
 		const settled = list.elements.filter((e) => e.settled);
 		const active = list.elements.filter((e) => !e.settled);
-		const cameraSig = `${list.camera.join(",")}|${this.#canvas.width}x${this.#canvas.height}|${this.#theme.id}`;
+		const cameraSig = `${list.camera.join(",")}|${this.#canvas.width}x${this.#canvas.height}|${this.#theme.id}|${this.#plain}`;
 		const sigOf = (e) => `${e.key}#${e.rev}@${e.tx.toFixed(1)},${e.ty.toFixed(1)},${e.sx.toFixed(3)},${e.sy.toFixed(3)},${e.alpha.toFixed(3)}`;
 		const keys = settled.map(sigOf);
 		let rebuilt = false;
@@ -631,7 +628,6 @@ async function captureFrame(list, width, height, options = {}) {
 	return canvas.convertToBlob({ type: options.type ?? "image/png" });
 }
 
-//#endregion
 exports.CanvasRenderer = CanvasRenderer;
 exports.captureFrame = captureFrame;
 exports.loadHandFont = loadHandFont;

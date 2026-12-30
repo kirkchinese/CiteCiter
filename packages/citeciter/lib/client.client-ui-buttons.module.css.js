@@ -3,7 +3,6 @@ var module = { exports: {} }; var exports = module.exports;
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region \0citeciter-css:src/client/ui/buttons.module.css.mjs
 var buttons_module_css_default = {
 	"button": "_3dN5iW_button",
 	"citer-fade-in": "_3dN5iW_citer-fade-in",
@@ -19,8 +18,6 @@ var buttons_module_css_default = {
 	"tooltip": "_3dN5iW_tooltip"
 };
 
-//#endregion
-//#region src/client/ui/buttons.tsx
 function classes(...names) {
 	return names.filter((name) => typeof name === "string" && name !== "").join(" ");
 }
@@ -131,7 +128,6 @@ function IconButton({ label, icon, portal, look = "toolbar", tooltipSide = "bott
 	});
 }
 
-//#endregion
 Object.defineProperty(exports, 'Button', {
   enumerable: true,
   get: function () {

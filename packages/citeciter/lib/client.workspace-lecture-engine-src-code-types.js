@@ -2,7 +2,6 @@ window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.
 var module = { exports: {} }; var exports = module.exports;
 require('./client.workspace-lecture-engine-src-version.js');
 
-//#region ../lecture-engine/src/code/types.ts
 const TOKEN_CLASSES = [
 	"plain",
 	"keyword",
@@ -22,8 +21,6 @@ const TOKEN_CLASSES = [
 	"escape"
 ];
 
-//#endregion
-//#region \0citeciter-css:src/client/code/editor.module.css.mjs
 var editor_module_css_default = {
 	"body": "HeF9Wa_body",
 	"card": "HeF9Wa_card",
@@ -66,8 +63,6 @@ var editor_module_css_default = {
 	"walkthrough": "HeF9Wa_walkthrough"
 };
 
-//#endregion
-//#region src/client/code/diff.ts
 function diffRows(lines, split) {
 	const rows = [];
 	const index = {
@@ -199,7 +194,6 @@ function lineSpans({ text, tokens = [], marks = [] }, cols) {
 	return spans;
 }
 
-//#endregion
 Object.defineProperty(exports, 'diffRows', {
   enumerable: true,
   get: function () {

@@ -1,116 +1,12 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.profile-editor.js", deps: ["./client.client-ui-buttons.module.css.js","./client.shared-profile.js","./client.client-ui-controls.module.css.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.profile-editor.js", deps: ["./client.client-ui-buttons.module.css.js","./client.shared-profile.js","./client.client-ui-controls.module.css.js","./client.shared-profile-points.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_buttons = require('./client.client-ui-buttons.module.css.js');
 const require_profile = require('./client.shared-profile.js');
 const require_controls = require('./client.client-ui-controls.module.css.js');
+const require_preferences = require('./client.shared-profile-points.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region src/shared/profile-points.ts
-const POINT_STATES = [
-	"knows",
-	"unsure",
-	"prefers"
-];
-function today(now = /* @__PURE__ */ new Date()) {
-	return (/* @__PURE__ */ new Date(now.getTime() - now.getTimezoneOffset() * 6e4)).toISOString().slice(0, 10);
-}
-const stamp = / \((?:(\d{4}-\d{2}-\d{2})(?:, )?)?(stated|demonstrated|answered|missed|explained)?(?:; (knows|unsure|prefers)(?: (\d{4}-\d{2}-\d{2}))?)?\)$/u;
-function pointLine(id, state, text, basis, prior) {
-	const previous = prior && prior.state !== state && prior.state !== "answers" ? prior : prior?.previous;
-	const history = previous ? `; ${previous.state}${previous.date ? ` ${previous.date}` : ""}` : "";
-	return `- [${id}] ${state}: ${text} (${today()}, ${basis}${history})`;
-}
-function pointsOf(text) {
-	const points = [];
-	const lines = text.split("\n");
-	for (let line = 0; line < lines.length; line++) {
-		const match = /^- \[([a-f0-9]{8}|[a-f0-9]{16})\] (?:(knows|unsure|prefers): )?(.+)$/u.exec(lines[line].trimEnd());
-		if (!match) continue;
-		const point = {
-			id: match[1],
-			state: match[2] ?? "answers",
-			text: match[3],
-			line
-		};
-		const meta = match[2] && stamp.exec(point.text);
-		if (meta && meta.index && (meta[1] || meta[2])) {
-			point.text = point.text.slice(0, meta.index);
-			if (meta[1]) point.date = meta[1];
-			if (meta[2]) point.basis = meta[2];
-			if (meta[3]) point.previous = {
-				state: meta[3],
-				...meta[4] && { date: meta[4] }
-			};
-		}
-		points.push(point);
-	}
-	return points;
-}
-function editPoint(body, point, change) {
-	const lines = body.split("\n");
-	if (change === null) lines.splice(point.line, 1);
-	else {
-		const original = lines[point.line];
-		const text = change.text.trim().replace(/[\r\n]+/gu, " ");
-		if (change.state === point.state || change.state === "answers") {
-			const start = `- [${point.id}] ${point.state === "answers" ? "" : `${point.state}: `}`.length;
-			lines[point.line] = original.slice(0, start) + text + original.slice(start + point.text.length);
-		} else lines[point.line] = pointLine(point.id, change.state, text, "stated", point) + (original.endsWith("\r") ? "\r" : "");
-	}
-	return lines.join("\n");
-}
-function markdown(name, type, body, focus, id) {
-	const description = {
-		profile: "Learner background and subjects",
-		subject: "Learning notes",
-		answers: "Pending board answers"
-	}[type];
-	return [
-		"---",
-		`name: ${JSON.stringify(name)}`,
-		`description: ${description}`,
-		"metadata:",
-		`  type: ${type}`,
-		...id ? [`  id: ${id}`] : [],
-		...focus ? [`  focus: ${focus}`] : [],
-		"---",
-		"",
-		body.trim()
-	].join("\n").trimEnd() + "\n";
-}
-
-//#endregion
-//#region src/client/profile/preferences.ts
-function personalNotes(text) {
-	const { background } = require_profile.readProfile(text);
-	const typed = new Set(pointsOf(background).filter((p) => p.state !== "answers").map((p) => p.line));
-	const lines = background.split("\n");
-	return {
-		prose: lines.filter((_, i) => !typed.has(i)).join("\n").trim(),
-		points: lines.filter((_, i) => typed.has(i)).join("\n")
-	};
-}
-function backgroundChange(file, prose, focus) {
-	const { points } = personalNotes(file.text);
-	const header = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u.exec(file.text)?.[0];
-	const body = [prose.trim(), points].filter(Boolean).join("\n\n");
-	return header ? `${header.trimEnd()}\n\n${body}\n` : markdown("profile", "profile", body, focus);
-}
-function styleChange(file, focus) {
-	const header = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u.exec(file.text)?.[0];
-	const field = `  focus: ${focus}`;
-	const changed = header && (/^  focus: .*$/mu.test(header) ? header.replace(/^  focus: .*$/mu, field) : /^metadata:\r?$/mu.test(header) ? header.replace(/^metadata:/mu, `metadata:\n${field}`) : header.replace(/\n---(\r?\n)?$/u, `\nmetadata:\n${field}\n---$1`));
-	const text = changed && header ? changed + file.text.slice(header.length) : markdown("profile", "profile", file.text, focus);
-	return {
-		name: file.name,
-		revision: file.revision,
-		text
-	};
-}
-
-//#endregion
-//#region \0citeciter-css:src/client/profile/profile.module.css.mjs
 var profile_module_css_default = {
 	"actions": "AcPjZG_actions",
 	"body": "AcPjZG_body",
@@ -133,16 +29,14 @@ var profile_module_css_default = {
 	"vault": "AcPjZG_vault"
 };
 
-//#endregion
-//#region src/client/profile/locale.ts
 const profileEn = {
+	"settings.changeStyle": "Change this anytime in Settings → Citer → Teaching.",
+	"settings.answersOne": "1 answer",
+	"settings.answersCount": "{count} answers",
+	"settings.profileUpdates": "Allow Citer to update my learning notes",
+	"settings.profileUpdatesHint": "Turning this off keeps your existing notes. You can still edit them yourself.",
 	"profile.locale": "en",
 	"profile.me": "About me",
-	"profile.memory": "Also use the main agent’s memory",
-	"profile.noMemory": "No main agent memory found for this project.",
-	"profile.memoryError": "Could not check for the main agent’s memory. Reopen this page to try again.",
-	"profile.memoryFound": "Found the main agent’s memory for this project. Want to use it? ",
-	"profile.memoryHint": "When on, matching user and feedback notes from each project go to its Topic model. This uses extra tokens. Citer cannot edit them.",
 	"profile.tidy": "Review profile",
 	"profile.tidyPrompt": "Review my learner profile. Suggest merging duplicates and flag contradictions. List the proposed changes first and wait for my confirmation before editing.",
 	"profile.tidyHint": "Opens a draft in a new Topic. You decide when to send.",
@@ -156,6 +50,7 @@ const profileEn = {
 	"profile.missed": "Answered wrong",
 	"profile.explained": "You explained it",
 	"profile.first": "How would you like Citer to explain things?",
+	"profile.chosen": "Teaching style: {style}. Change it anytime in Settings → Citer → Teaching.",
 	"profile.focus": "Teaching style",
 	"profile.engineering": "Engineering",
 	"profile.learning": "Learning",
@@ -191,20 +86,20 @@ const profileEn = {
 	"profile.reset": "Delete background, style and personal points",
 	"profile.error": "Could not save. Check the size and remove any secrets. Reopen to load newer edits.",
 	"profile.vault": "Obsidian vault",
-	"profile.vaultHint": "Optional. The model can search your notes but cannot edit them. Excerpts it reads are sent to your model provider.",
+	"profile.vaultHint": "Optional. The model can search your notes and changes them only when you ask. Excerpts it reads are sent to your model provider.",
 	"profile.path": "Absolute vault folder path",
 	"profile.detected": "Choose a detected vault",
 	"profile.disconnect": "Disconnect",
 	"profile.vaultError": "Enter an absolute folder path and try saving again."
 };
 const profileZh = {
+	"settings.changeStyle": "以后可以在「设置 → Citer → 讲解」中修改。",
+	"settings.answersOne": "1 个回答",
+	"settings.answersCount": "{count} 个回答",
+	"settings.profileUpdates": "允许 Citer 更新学习笔记",
+	"settings.profileUpdatesHint": "关闭后保留已有笔记，你仍可以自己编辑。",
 	"profile.locale": "zh-CN",
 	"profile.me": "关于我",
-	"profile.memory": "也参考主 Agent 的记忆",
-	"profile.noMemory": "这个项目没有找到主 Agent 的记忆。",
-	"profile.memoryError": "暂时无法检查主 Agent 的记忆，请重新打开这一页再试。",
-	"profile.memoryFound": "找到了主 Agent 的记忆，要一起参考吗？",
-	"profile.memoryHint": "开启后，每个项目中与问题相关的用户背景和反馈会发给该项目的 Topic 模型，额外消耗 token。Citer 只读，不修改。",
 	"profile.tidy": "整理档案",
 	"profile.tidyPrompt": "请整理我的学习档案：合并重复的，指出互相矛盾的。改之前先列出来给我看，等我确认。",
 	"profile.tidyHint": "在新 Topic 中起草，由你发送。",
@@ -218,6 +113,7 @@ const profileZh = {
 	"profile.missed": "答错",
 	"profile.explained": "你讲清楚过",
 	"profile.first": "你希望 Citer 怎么讲？",
+	"profile.chosen": "讲解方式：{style}。以后可以在「设置 → Citer → 讲解」里改。",
 	"profile.focus": "讲解方式",
 	"profile.engineering": "工程",
 	"profile.learning": "学习",
@@ -253,7 +149,7 @@ const profileZh = {
 	"profile.reset": "删除背景、讲解方式和个人知识点",
 	"profile.error": "保存失败。请检查大小和敏感信息；如有其他修改，请重新打开。",
 	"profile.vault": "Obsidian 笔记库",
-	"profile.vaultHint": "选填。模型能搜索笔记，但不能修改。读到的摘录会发送给模型提供商。",
+	"profile.vaultHint": "选填。模型可以查你的笔记，你要求时才会改。读到的摘录会发送给模型提供商。",
 	"profile.path": "笔记库文件夹的绝对路径",
 	"profile.detected": "选择本机检测到的笔记库",
 	"profile.disconnect": "断开连接",
@@ -264,8 +160,6 @@ const dictionaries = {
 	zh: profileZh
 };
 
-//#endregion
-//#region src/client/profile/profile-editor.tsx
 function answerText(text) {
 	return text.split(/(\$[^$\r\n]{1,200}\$)/gu).map((part, i) => {
 		if (i % 2 === 0) return part;
@@ -285,9 +179,13 @@ function FirstUse({ profile, main, t, keep }) {
 		try {
 			if (saveText) await profile.save({
 				...main,
-				text: backgroundChange(main, background, current ?? "balanced")
+				text: require_preferences.backgroundChange(main, background, current ?? "balanced")
 			});
-			else await profile.save(styleChange(main, focus ?? current ?? "balanced"));
+			else {
+				const style = focus ?? current ?? "balanced";
+				await profile.save(require_preferences.styleChange(main, style));
+				profile.notify(t("profile.chosen", { style: t(`profile.${style}`) }));
+			}
 			if (!focus || saveText) keep(false);
 			setStatus("idle");
 		} catch (_saveFailed) {
@@ -388,29 +286,7 @@ function Teaching(props) {
 }
 function ProfileUpdates({ profile, t }) {
 	const on = (0, react.useSyncExternalStore)(profile.updates.subscribe, profile.updates.getSnapshot);
-	const memory = (0, react.useSyncExternalStore)(profile.memory.subscribe, profile.memory.getSnapshot);
-	const [available, found] = (0, react.useState)();
-	const [offer, suggest] = (0, react.useState)(false);
 	const [error, failed] = (0, react.useState)(false);
-	(0, react.useEffect)(() => {
-		let active = true;
-		profile.memoryAvailable().then((ok) => {
-			if (!active) return;
-			found(ok);
-			if (ok && !profile.memory.getSnapshot()) try {
-				const key = "citeciter:memory-offered";
-				if (!window.localStorage.getItem(key)) {
-					window.localStorage.setItem(key, "1");
-					suggest(true);
-				}
-			} catch (_storageBlocked) {}
-		}, () => {
-			if (active) found("error");
-		});
-		return () => {
-			active = false;
-		};
-	}, [profile]);
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: profile_module_css_default.heading,
@@ -425,29 +301,6 @@ function ProfileUpdates({ profile, t }) {
 		/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: profile_module_css_default.hint,
 			children: t("settings.profileUpdatesHint")
-		}),
-		/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: profile_module_css_default.heading,
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("profile.memory") }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Switch, {
-				disabled: available !== true && !memory,
-				checked: memory,
-				label: t("profile.memory"),
-				onChange: (value) => {
-					suggest(false);
-					profile.setMemory(value).then((ok) => failed(!ok), () => failed(true));
-				}
-			})]
-		}),
-		available === false ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: profile_module_css_default.hint,
-			children: t("profile.noMemory")
-		}) : available === "error" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			className: profile_module_css_default.error,
-			role: "alert",
-			children: t("profile.memoryError")
-		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
-			className: profile_module_css_default.hint,
-			children: [offer && t("profile.memoryFound"), t("profile.memoryHint")]
 		}),
 		error && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 			className: profile_module_css_default.error,
@@ -587,7 +440,7 @@ function ProfileEditor(props) {
 					profile,
 					t
 				}),
-				personalNotes(main.text).points && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", {
+				require_preferences.personalNotes(main.text).points && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("strong", {
 					className: profile_module_css_default.title,
 					children: t("profile.me")
 				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Points, {
@@ -641,11 +494,11 @@ function ProfileEditor(props) {
 function Preferences({ profile, t, main: file, changed, saved, teaching }) {
 	const focus = require_profile.readProfile(file.text).focus ?? "balanced";
 	const [draft, change] = (0, react.useState)();
-	const { prose } = personalNotes(file.text);
+	const { prose } = require_preferences.personalNotes(file.text);
 	const content = draft ?? prose;
 	const [confirm, ask] = (0, react.useState)(false);
 	const [status, setStatus] = (0, react.useState)("idle");
-	const body = backgroundChange(file, content, focus);
+	const body = require_preferences.backgroundChange(file, content, focus);
 	const count = new TextEncoder().encode(body).length;
 	const busy = status === "busy";
 	const unchanged = content === prose;
@@ -684,7 +537,7 @@ function Preferences({ profile, t, main: file, changed, saved, teaching }) {
 					label: t(`profile.${value}`)
 				})),
 				onChange: (value) => {
-					if (value !== focus) save(styleChange(file, value).text, true);
+					if (value !== focus) save(require_preferences.styleChange(file, value).text, true);
 				}
 			})]
 		}),
@@ -765,7 +618,7 @@ function Points({ profile, t, file, changed }) {
 	const buttons = (0, react.useRef)(/* @__PURE__ */ new Map());
 	const focusAfter = (0, react.useRef)([]);
 	const personal = file.name === "profile";
-	const all = pointsOf(file.text).filter((point) => !personal || point.state !== "answers");
+	const all = require_preferences.pointsOf(file.text).filter((point) => !personal || point.state !== "answers");
 	const term = query.trim().toLocaleLowerCase();
 	const points = term ? all.filter((p) => `${p.text} ${t(`profile.${p.state}`)}`.toLocaleLowerCase().includes(term)) : all;
 	const groups = [
@@ -841,7 +694,7 @@ function Points({ profile, t, file, changed }) {
 			disabled: busy || stale,
 			variant: "danger",
 			onClick: () => {
-				save(point && (point.state !== "answers" || all.length > 1) ? editPoint(file.text, point, null) : null);
+				save(point && (point.state !== "answers" || all.length > 1) ? require_preferences.editPoint(file.text, point, null) : null);
 			},
 			children: t("profile.confirm")
 		})] });
@@ -880,7 +733,7 @@ function Points({ profile, t, file, changed }) {
 							label: t("profile.notes"),
 							value: editing.state,
 							disabled: busy,
-							options: POINT_STATES.map((value) => ({
+							options: require_preferences.POINT_STATES.map((value) => ({
 								value,
 								label: t(`profile.${value}`)
 							})),
@@ -912,7 +765,7 @@ function Points({ profile, t, file, changed }) {
 								variant: "primary",
 								disabled: busy || stale || !editing.text.trim(),
 								onClick: () => {
-									save(editPoint(file.text, point, editing));
+									save(require_preferences.editPoint(file.text, point, editing));
 								},
 								children: t("profile.save")
 							})]
@@ -1074,7 +927,6 @@ function Vault({ profile, t }) {
 	});
 }
 
-//#endregion
 exports.default = Editor;
 exports.dictionaries = dictionaries;
 return module.exports; },

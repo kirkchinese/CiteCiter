@@ -1,5 +1,30 @@
-import { A as attachFrameSchema, B as topicInputSchema, F as prepareInputSchema, G as TEACHER_SCHEMAS, H as topicsFrameSchema, I as prepareResultSchema, K as READER_METHODS, L as renameInputSchema, M as deleteResultSchema, N as deliverInputSchema, P as deliverResultSchema, T as BOARD_SCHEMAS, U as topicsInputSchema, V as topicResultSchema, W as TEACHER_METHODS, _t as PACKAGE, b as MIGRATION_SCHEMAS, ft as CODE_METHODS, g as PAPER_SCHEMAS, h as PAPER_METHODS, j as deleteInputSchema, k as archiveInputSchema, l as PROFILE_METHODS, n as NOTES_SCHEMAS, pt as CODE_SCHEMAS, q as READER_SCHEMAS, t as NOTES_METHODS, u as PROFILE_SCHEMAS, vt as SERVICE, w as BOARD_METHODS, y as MIGRATION_METHODS } from "./host-notes.js";
+import { B as renameInputSchema, D as BOARD_METHODS, Dt as SERVICE, Et as PACKAGE, F as deleteResultSchema, G as topicsFrameSchema, I as deliverInputSchema, J as TEACHER_SCHEMAS, K as topicsInputSchema, L as deliverResultSchema, M as archiveInputSchema, N as attachFrameSchema, O as BOARD_SCHEMAS, Ot as sessionIdSchema, P as deleteInputSchema, R as prepareInputSchema, U as topicInputSchema, W as topicResultSchema, X as READER_METHODS, Z as READER_SCHEMAS, b as PAPER_METHODS, bt as CODE_SCHEMAS, c as MIGRATION_METHODS, h as PROFILE_SCHEMAS, l as MIGRATION_SCHEMAS, m as PROFILE_METHODS, n as NOTES_SCHEMAS, q as TEACHER_METHODS, t as NOTES_METHODS, x as PAPER_SCHEMAS, yt as CODE_METHODS, z as prepareResultSchema } from "./host-notes.js";
+import { z } from "zod";
 
+//#region .build/host/shared/reasoning.js
+/** DSH's optional reasoning translation inside a Topic: one fragment of a Topic's thinking, as the bundle's browser part asks for it. */
+/** Language and provider names are short codes; the translator checks them and the text length itself. */
+const code = z.string().min(1).max(64);
+const translate = z.strictObject({
+	topicId: sessionIdSchema,
+	text: z.string().max(2e5),
+	provider: code.optional(),
+	targetLanguage: code,
+	sourceLanguage: code.optional()
+});
+const translated = z.strictObject({ text: z.string() });
+const REASONING_SCHEMAS = {
+	TranslateReasoningInput: translate,
+	TranslateReasoningResult: translated
+};
+/** Same meaning as the bundle's `cotTranslation.translate`, for a Topic that is open. */
+const REASONING_METHODS = { translateReasoning: {
+	mode: "unary",
+	input: "TranslateReasoningInput",
+	result: "TranslateReasoningResult"
+} };
+
+//#endregion
 //#region .build/host/shared/typert.js
 /** Wire schemas of the Topic core. */
 const TOPIC_SCHEMAS = {
@@ -65,7 +90,8 @@ const SCHEMAS = {
 	...PROFILE_SCHEMAS,
 	...CODE_SCHEMAS,
 	...PAPER_SCHEMAS,
-	...NOTES_SCHEMAS
+	...NOTES_SCHEMAS,
+	...REASONING_SCHEMAS
 };
 /**
 * The `citeciter` namespace. The Host class composed in `../host/remote.ts` decorates exactly these methods. A name
@@ -81,7 +107,8 @@ const METHODS = {
 	...PROFILE_METHODS,
 	...CODE_METHODS,
 	...PAPER_METHODS,
-	...NOTES_METHODS
+	...NOTES_METHODS,
+	...REASONING_METHODS
 };
 /**
 * Members of `RemoteNamespaceService` and its Cordis `Service` base in `@deepseek-ai/dsh-api-gateway` 0.3.0-rc.4
@@ -128,7 +155,8 @@ assertDisjoint("schema", [
 	PROFILE_SCHEMAS,
 	CODE_SCHEMAS,
 	PAPER_SCHEMAS,
-	NOTES_SCHEMAS
+	NOTES_SCHEMAS,
+	REASONING_SCHEMAS
 ]);
 assertDisjoint("method", [
 	TOPIC_METHODS,
@@ -139,7 +167,8 @@ assertDisjoint("method", [
 	PROFILE_METHODS,
 	CODE_METHODS,
 	PAPER_METHODS,
-	NOTES_METHODS
+	NOTES_METHODS,
+	REASONING_METHODS
 ]);
 for (const name of Object.keys(METHODS)) if (RESERVED_METHOD_NAMES.includes(name)) throw new Error(`citeciter: method "${name}" collides with the Remote namespace service`);
 /**
@@ -167,7 +196,10 @@ function resultCodec(spec) {
 	return {
 		...codec,
 		encode: (value, writeBytes) => ({ data: writeBytes(schema.parse(value), ["data"]) }),
-		decode: (value) => schema.parse(value?.data)
+		decode: (value) => {
+			const data = value?.data;
+			return typeof Blob !== "undefined" && data instanceof Blob ? data : schema.parse(data);
+		}
 	};
 }
 /**

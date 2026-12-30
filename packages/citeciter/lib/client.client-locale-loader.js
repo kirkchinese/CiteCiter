@@ -6,7 +6,6 @@ let react = require("react");
 let _deepseek_ai_dsh_client_store = require("@deepseek-ai/dsh-client-store");
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region src/client/locale-loader.ts
 function lazyLocale(ctx, name, parent) {
 	let disposed = false;
 	let translate;
@@ -25,12 +24,10 @@ function lazyLocale(ctx, name, parent) {
 	};
 }
 
-//#endregion
-//#region src/client/profile/index.tsx
 function createProfile(ctx, config, draft) {
 	const register = lazyLocale(ctx, "citeciterProfile");
 	const Editor = (0, react.lazy)(async () => {
-		const editor = await require.async("./client.profile-editor.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-ui-controls.module.css.js"] });
+		const editor = await require.async("./client.profile-editor.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.shared-ids.js","./client.shared-profile.js","./client.client-ui-controls.module.css.js","./client.shared-profile-points.js"] });
 		const t = register(editor.dictionaries);
 		return { default: (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(editor.default, {
 			...props,
@@ -45,7 +42,6 @@ function createProfile(ctx, config, draft) {
 	let folder = () => "";
 	let connect = (_path) => Promise.resolve(false);
 	let setUpdates = (_enabled) => Promise.resolve(false);
-	let setMemory = (_enabled) => Promise.resolve(false);
 	ctx.inject(["configForms"], (scope) => {
 		const form = scope.configForms.get("citeciter");
 		folder = () => {
@@ -54,7 +50,6 @@ function createProfile(ctx, config, draft) {
 		};
 		connect = (path) => form.set("obsidianVault", path);
 		setUpdates = (enabled) => scope.configForms.get("citeciter").set("profileUpdates", enabled);
-		setMemory = (enabled) => scope.configForms.get("citeciter").set("profileMemory", enabled);
 	});
 	const read = async (name) => {
 		const result = await ctx.remote.citeciter.profileRead({ name });
@@ -87,27 +82,18 @@ function createProfile(ctx, config, draft) {
 			subscribe: (listener) => config.profileUpdates?.subscribe(listener) ?? (() => {})
 		},
 		setUpdates: (enabled) => setUpdates(enabled),
-		memory: {
-			getSnapshot: () => config.profileMemory?.get() === true,
-			subscribe: (listener) => config.profileMemory?.subscribe(listener) ?? (() => {})
-		},
-		setMemory: (enabled) => setMemory(enabled),
-		async memoryAvailable() {
-			const sourceId = ctx.sidebarRight.mounted.getSnapshot();
-			if (!sourceId) return false;
-			const result = await ctx.remote.citeciter.profileMemory({ sourceId });
-			if (!result.ok) throw new Error(result.error.message);
-			return result.value.available;
+		notify: (text) => {
+			ctx.contextMenus.notify(text, true);
 		},
 		async tidy(title, prompt) {
-			const sourceId = ctx.sidebarRight.mounted.getSnapshot();
+			const sourceId = ctx.sidebarRight.mounted?.getSnapshot();
 			if (!sourceId || !draft) return false;
 			const result = await ctx.remote.citeciter.prepare({
 				sourceId,
 				target: "new",
 				title
 			});
-			if (!result.ok || ctx.sidebarRight.mounted.getSnapshot() !== sourceId) return false;
+			if (!result.ok || ctx.sidebarRight.mounted?.getSnapshot() !== sourceId) return false;
 			return (await draft({
 				sourceId,
 				topicId: result.value.topicId,
@@ -208,7 +194,6 @@ function ProfileSettings(props) {
 	});
 }
 
-//#endregion
 Object.defineProperty(exports, 'FocusCard', {
   enumerable: true,
   get: function () {

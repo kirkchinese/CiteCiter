@@ -2,7 +2,6 @@ window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.
 var module = { exports: {} }; var exports = module.exports;
 require("@deepseek-ai/cordis");
 
-//#region node_modules/@deepseek-ai/dsh-error/lib/index.js
 var HarnessError = class extends Error {
 	code;
 	constructor(message, code, options) {
@@ -12,8 +11,6 @@ var HarnessError = class extends Error {
 	}
 };
 
-//#endregion
-//#region node_modules/@deepseek-ai/dsh-util-values/lib/index.js
 const SIMPLE_ESCAPES = {
 	"\"": "\"",
 	"\\": "\\",
@@ -551,8 +548,6 @@ function assertNever(value, context) {
 	throw new Error(`unreachable variant${context ? ` in ${context}` : ""}: ${rendered}`);
 }
 
-//#endregion
-//#region node_modules/@deepseek-ai/dsh-typert-protocol/lib/index.js
 var RemoteError = class extends HarnessError {
 	code;
 	details;
@@ -565,6 +560,5 @@ var RemoteError = class extends HarnessError {
 	}
 };
 
-//#endregion
 exports.RemoteError = RemoteError;
 return module.exports; } });

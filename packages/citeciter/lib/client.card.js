@@ -7,7 +7,6 @@ const require_board_model = require('./client.client-board-board-model.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region \0citeciter-css:src/client/board/card.module.css.mjs
 var card_module_css_default = {
 	"card": "Q9T91G_card",
 	"icon": "Q9T91G_icon",
@@ -17,16 +16,13 @@ var card_module_css_default = {
 	"title": "Q9T91G_title"
 };
 
-//#endregion
-//#region src/client/board/card.tsx
 function textOf(content) {
 	return content.flatMap((block) => block.type === "text" && typeof block.text === "string" ? [block.text] : []).join("\n");
 }
 function LectureCard(props) {
-	const { sessionId, useSessions, useSettings, open, claimAutoOpen, isTopic, t } = props;
+	const { sessionId, callId, useSessions, open, autoOpen, isTopic, t } = props;
 	const topic = useSessions((state) => isTopic(state.byId[sessionId]));
 	const sourceId = useSessions((state) => state.byId[sessionId]?.parentId);
-	const autoOpen = useSettings((settings) => settings.boardAutoOpen);
 	const live = props.phase !== "result";
 	const root = (0, react.useRef)(null);
 	const anchor = () => {
@@ -37,16 +33,14 @@ function LectureCard(props) {
 		};
 	};
 	(0, react.useEffect)(() => {
-		if (!live || !topic || sourceId === void 0 || !autoOpen) return;
-		if (claimAutoOpen(sessionId)) open(sourceId, sessionId, void 0, anchor());
+		if (live && topic && sourceId !== void 0) autoOpen(sourceId, sessionId, callId, anchor());
 	}, [
 		live,
 		topic,
 		sourceId,
-		autoOpen,
 		sessionId,
-		open,
-		claimAutoOpen
+		callId,
+		autoOpen
 	]);
 	let model;
 	if (props.phase === "result") {
@@ -65,7 +59,7 @@ function LectureCard(props) {
 		message: ""
 	};
 	const scene = require_board_model.sceneTitle(model.scene) ?? t("untitled");
-	const summary = model.state === "writing" ? t("cardWriting") : model.state === "stopped" ? t("cardStopped") : model.state === "error" ? t("cardFailed", { message: model.message }) : model.state === "partial" ? t("cardPartial", {
+	const summary = model.state === "writing" ? t("cardWriting") : model.state === "stopped" ? t("cardStopped") : model.state === "error" ? t("cardFailed") : model.state === "partial" ? t("cardPartial", {
 		scene,
 		accepted: model.accepted,
 		total: model.total
@@ -95,7 +89,7 @@ function LectureCard(props) {
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 				className: card_module_css_default.summary,
-				title: summary,
+				title: model.state === "error" ? model.message : summary,
 				children: summary.replace(/^ · /u, "")
 			}),
 			playable && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
@@ -111,9 +105,8 @@ function LectureCard(props) {
 	});
 }
 
-//#endregion
 exports.default = LectureCard;
 return module.exports; },
 meta: () => ({ stylesheets: {
-  "src/client/board/card.module.css": { text: (context) => `.Q9T91G_card{min-height:calc(24px + var(--dsh-content-font-delta,0px));min-width:0;color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));align-items:center;gap:6px;display:flex}.Q9T91G_icon{width:14px;height:14px;color:var(--dsw-alias-label-caption);flex:none;display:inline-flex}.Q9T91G_title{color:var(--dsw-alias-label-primary);flex:none;font-weight:500}.Q9T91G_separator{corner-shape:round;background:var(--dsw-alias-label-caption);border-radius:1px;flex:none;width:2px;height:2px;margin:0 2px}.Q9T91G_summary{text-overflow:ellipsis;white-space:nowrap;flex:auto;min-width:0;overflow:hidden}.Q9T91G_card[data-state=error] .Q9T91G_summary{color:var(--dsw-alias-state-error-primary)}.Q9T91G_card[data-state=stopped] .Q9T91G_summary{color:var(--dsw-alias-state-warn-label)}.Q9T91G_card[data-state=writing] .Q9T91G_summary{color:var(--dsw-alias-label-caption)}.Q9T91G_play{flex:none}` },
+  "src/client/board/card.module.css": { text: (context) => `.Q9T91G_card{min-height:calc(24px + var(--dsh-content-font-delta,0px));min-width:0;color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));align-items:center;gap:6px;display:flex}.Q9T91G_icon{width:14px;height:14px;color:var(--dsw-alias-label-caption);flex:none;display:inline-flex}.Q9T91G_title{color:var(--dsw-alias-label-primary);flex:none;font-weight:500}.Q9T91G_separator{corner-shape:round;background:var(--dsw-alias-label-caption);border-radius:1px;flex:none;width:2px;height:2px;margin:0 2px}.Q9T91G_summary{text-overflow:ellipsis;white-space:nowrap;flex:auto;min-width:0;overflow:hidden}.Q9T91G_card[data-state=error] .Q9T91G_summary{color:var(--dsw-alias-label-tertiary)}.Q9T91G_card[data-state=stopped] .Q9T91G_summary{color:var(--dsw-alias-state-warn-label)}.Q9T91G_card[data-state=writing] .Q9T91G_summary{color:var(--dsw-alias-label-caption)}.Q9T91G_play{flex:none}` },
 } }) });

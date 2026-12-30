@@ -5,7 +5,6 @@ const require_code = require('./client.shared-code.js');
 const require_reader = require('./client.workspace-reader-src-search.js');
 let zod = require("zod");
 
-//#region src/shared/teacher.ts
 const MARKER_LIMIT = 6;
 const id = zod.z.string().regex(/^[a-f0-9]{16}$/u);
 const marker = zod.z.strictObject({
@@ -47,8 +46,6 @@ const TEACHER_METHODS = { teacher: {
 	result: "TeacherFrame"
 } };
 
-//#endregion
-//#region src/shared/protocol.ts
 const titleSchema = zod.z.string().max(500);
 const titleSourceSchema = zod.z.enum([
 	"excerpt",
@@ -67,7 +64,8 @@ const topicFacts = {
 	lecture: zod.z.object({
 		scenes: zod.z.number().int().nonnegative(),
 		beats: zod.z.number().int().nonnegative()
-	}).optional()
+	}).optional(),
+	standalone: zod.z.literal(true).optional()
 };
 const topicSummarySchema = zod.z.object({
 	topicId: require_ids.sessionIdSchema,
@@ -84,12 +82,13 @@ const topicSummarySchema = zod.z.object({
 	code: require_code.codeOriginSchema.optional(),
 	document: zod.z.object({
 		documentId: zod.z.string().min(1).max(200),
-		title: titleSchema
+		title: titleSchema,
+		revision: zod.z.string().regex(/^[a-f0-9]{64}$/u).optional()
 	}).optional(),
 	...topicFacts
 });
 const topicsInputSchema = zod.z.object({
-	sourceId: require_ids.sessionIdSchema,
+	sourceId: require_ids.sessionIdSchema.optional(),
 	includeArchived: zod.z.boolean()
 });
 const topicsFrameSchema = zod.z.discriminatedUnion("type", [
@@ -114,7 +113,8 @@ const topicsFrameSchema = zod.z.discriminatedUnion("type", [
 const chatEvidenceSchema = zod.z.object({
 	kind: zod.z.literal("chat"),
 	text: zod.z.string().min(1).max(2e4),
-	messageId: zod.z.string().min(1).max(200).optional()
+	messageId: zod.z.string().min(1).max(200).optional(),
+	own: zod.z.literal(true).optional()
 });
 const evidenceInputSchema = zod.z.discriminatedUnion("kind", [
 	chatEvidenceSchema,
@@ -129,6 +129,8 @@ const prepareInputSchema = zod.z.object({
 		zod.z.object({ topicId: require_ids.sessionIdSchema })
 	]),
 	blankCandidate: require_ids.sessionIdSchema.optional(),
+	standalone: zod.z.literal(true).optional(),
+	document: require_reader.documentPointerSchema.optional(),
 	evidence: evidenceInputSchema.optional(),
 	title: titleSchema.optional()
 });
@@ -186,8 +188,6 @@ const deleteResultSchema = zod.z.discriminatedUnion("deleted", [zod.z.object({ d
 	state: zod.z.enum(["intact", "pending"])
 })]);
 
-//#endregion
-//#region src/shared/addresses.ts
 const HOME_TAB_KIND = "citeciter";
 const TOPIC_TAB_KIND = "citeciter-topic";
 const DOC_TAB_KIND = "citeciter-doc";
@@ -210,7 +210,6 @@ function parseTopicAddress(address) {
 }
 const TOPIC_ADDRESS_PATTERN = `${TOPIC_PREFIX}**`;
 
-//#endregion
 Object.defineProperty(exports, 'DOC_TAB_KIND', {
   enumerable: true,
   get: function () {

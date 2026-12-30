@@ -2,12 +2,9 @@ window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.
 var module = { exports: {} }; var exports = module.exports;
 let zod = require("zod");
 
-//#region ../lecture-engine/src/version.ts
 const LECTURE_ENGINE_VERSION = "0.2.0";
 const ENGINE_ID = `lecture-engine@${LECTURE_ENGINE_VERSION}`;
 
-//#endregion
-//#region ../lecture-engine/src/protocol/limits.ts
 const LIMITS = {
 	beatsPerCall: 24,
 	actionsPerBeat: 12,
@@ -49,8 +46,6 @@ const LIMITS = {
 };
 const ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/u;
 
-//#endregion
-//#region ../lecture-engine/src/code/pins.ts
 const line = zod.z.int().positive();
 const offset = zod.z.int().nonnegative();
 const file = zod.z.string().min(1).max(64);
@@ -123,8 +118,6 @@ const codeSceneSchema = zod.z.strictObject({
 	})).max(50).optional()
 });
 
-//#endregion
-//#region ../lecture-engine/src/protocol/schema.ts
 const id = zod.z.string().regex(ID_PATTERN, "must be a letter followed by letters, digits, \"_\" or \"-\" (at most 32)");
 const finite = zod.z.number();
 const vec2 = zod.z.tuple([finite, finite]);
@@ -475,16 +468,37 @@ const ALIGN = {
 	top: "start",
 	bottom: "end"
 };
+const DIRECTION = {
+	right: "e",
+	left: "w",
+	up: "n",
+	above: "n",
+	top: "n",
+	down: "s",
+	below: "s",
+	bottom: "s",
+	"top-right": "ne",
+	"bottom-right": "se",
+	"bottom-left": "sw",
+	"top-left": "nw"
+};
 function alignNormalized(value) {
-	const align = value["align"];
-	return typeof align === "string" && Object.hasOwn(ALIGN, align) ? {
+	const { align, dir } = value;
+	const side = typeof align === "string" && Object.hasOwn(ALIGN, align) ? ALIGN[align] : void 0;
+	const toward = typeof dir === "string" && Object.hasOwn(DIRECTION, dir) ? DIRECTION[dir] : void 0;
+	return side === void 0 && toward === void 0 ? value : {
 		...value,
-		align: ALIGN[align]
-	} : value;
+		...side && { align: side },
+		...toward && { dir: toward }
+	};
 }
 function normalizeAction(action) {
 	if (!plainObject(action)) return action;
 	const op = action["op"];
+	if (typeof action["bend"] === "number" && Math.abs(action["bend"]) > 1) return normalizeAction({
+		...action,
+		bend: Math.sign(action["bend"])
+	});
 	if (SINGLE_TARGET.has(op) && action["target"] === void 0 && action["targets"] !== void 0) {
 		const targets = action["targets"];
 		const one = Array.isArray(targets) && targets.length === 1 ? targets[0] : typeof targets === "string" && targets !== "all" && !targets.startsWith("region:") ? targets : void 0;
@@ -610,11 +624,46 @@ function styles(value, schema, warnings) {
 	if (schema === actionSchema && out["el"] !== void 0) out["el"] = styles(out["el"], elementSchema, warnings);
 	return out;
 }
-function normalizeBeat(value, warnings) {
-	if (!plainObject(value) || !Array.isArray(value["do"])) return value;
-	const normalized = value["do"].flatMap(expandMarks).map((action) => styles(normalizeAction(action), actionSchema, warnings));
+const BEAT_KEYS = /* @__PURE__ */ new Set([...Object.keys(beatSchema.shape), "code"]);
+function dropStray(beat, known, warn) {
+	if (typeof beat["say"] !== "string" || beat["say"] === "") return beat;
+	const stray = Object.keys(beat).filter((key) => !known.has(key) && (beat[key] === null || typeof beat[key] !== "object"));
+	if (stray.length === 0) return beat;
+	warn(`ignored beat key ${stray.map((key) => key.slice(0, 24)).join(", ")}`);
+	return Object.fromEntries(Object.entries(beat).filter(([key]) => !stray.includes(key)));
+}
+function levelled(beat) {
+	if (!Array.isArray(beat["do"])) return beat;
+	const out = { ...beat };
+	let actions = beat["do"];
+	const first = actions[0];
+	if (out["at"] !== void 0 && plainObject(first)) {
+		if (first["at"] === void 0 && first["with"] === void 0) actions = [{
+			...first,
+			at: out["at"]
+		}, ...actions.slice(1)];
+		delete out["at"];
+	}
+	actions = actions.map((action) => {
+		if (!plainObject(action) || action["then"] === void 0) return action;
+		const { then, ...rest } = action;
+		out["then"] ??= then;
+		return rest;
+	});
 	return {
-		...value,
+		...out,
+		do: actions
+	};
+}
+function normalizeBeat(value, warnings) {
+	if (!plainObject(value)) return value;
+	const beat = dropStray(levelled(value), BEAT_KEYS, (message) => {
+		warnings.push(message);
+	});
+	if (!Array.isArray(beat["do"])) return beat;
+	const normalized = beat["do"].flatMap(expandMarks).map((action) => styles(normalizeAction(action), actionSchema, warnings));
+	return {
+		...beat,
 		do: normalized
 	};
 }
@@ -651,8 +700,6 @@ function parseScene(value, prefix = "scene", compiled = false) {
 	return result.success ? { scene: result.data } : { issue: firstIssue(prefix, result.error) };
 }
 
-//#endregion
-//#region ../lecture-engine/src/layout/grid.ts
 const BOARD_W = 1600;
 const BOARD_H = 900;
 const CELL = 100;
@@ -845,8 +892,6 @@ function regionRect(regions, name) {
 	};
 }
 
-//#endregion
-//#region ../lecture-engine/src/util/rect.ts
 const area = (r) => Math.max(0, r[2]) * Math.max(0, r[3]);
 const right = (r) => r[0] + r[2];
 const bottom = (r) => r[1] + r[3];
@@ -917,8 +962,6 @@ function borderPoint(r, toward, pad = 0) {
 	return [cx + dx * s, cy + dy * s];
 }
 
-//#endregion
-//#region ../lecture-engine/src/util/path.ts
 const IDENTITY = [
 	1,
 	0,
@@ -1637,8 +1680,6 @@ function arrowheadSegs(x, y, angle, size) {
 	];
 }
 
-//#endregion
-//#region ../lecture-engine/src/util/expr.ts
 const FUNCTIONS = {
 	sin: Math.sin,
 	cos: Math.cos,
@@ -1782,8 +1823,6 @@ function compileExpression(source, variables) {
 	};
 }
 
-//#endregion
-//#region ../lecture-engine/src/geometry/geo.ts
 const EPS = 1e-9;
 function geoDependencies(spec) {
 	if ("point" in spec) return [];
@@ -2078,8 +2117,6 @@ function clipLine(l, x0, x1, y0, y1) {
 	return [[l.a[0] + tMin * dx, l.a[1] + tMin * dy], [l.a[0] + tMax * dx, l.a[1] + tMax * dy]];
 }
 
-//#endregion
-//#region ../lecture-engine/src/util/colors.ts
 const NAMED = {
 	black: "#000000",
 	white: "#ffffff",
@@ -2170,8 +2207,6 @@ function cssToToken(value) {
 	return "chalk";
 }
 
-//#endregion
-//#region ../lecture-engine/src/text/font-tables.ts
 const HAND_ASCENT = 1042;
 const HAND_ADVANCES = [
 	32,
@@ -2733,8 +2768,6 @@ const PRINT_ADVANCES = [
 	167
 ];
 
-//#endregion
-//#region ../lecture-engine/src/text/metrics.ts
 const LINE_HEIGHT = 1.35;
 const MONO_ADVANCE = .6;
 const FALLBACK_ADVANCE = .6;
@@ -2791,12 +2824,25 @@ function writeMs(ch) {
 	return c === "cjk" ? 120 : 45;
 }
 
-//#endregion
-//#region ../lecture-engine/src/text/typeset.ts
+const blank = (ch) => ch === void 0 || /\s/u.test(ch);
+const stars = (source, at) => {
+	let n = 0;
+	while (source[at + n] === "*") n += 1;
+	return n;
+};
+function opensBold(source, at, count) {
+	if (count > 3 || blank(source[at + count])) return false;
+	for (let i = source.indexOf("**", at + count); i >= 0;) {
+		const n = stars(source, i);
+		if (n >= count && !blank(source[i - 1])) return !(/\d/u.test(source[at - 1] ?? "") && /\d/u.test(source[i - 1]));
+		i = source.indexOf("**", i + n);
+	}
+	return false;
+}
 function parseRich(source) {
 	const lines = [[]];
 	let plain = "";
-	let bold = false;
+	let bold = 0;
 	let i = 0;
 	let buffer = "";
 	let bufferStart = 0;
@@ -2804,7 +2850,7 @@ function parseRich(source) {
 		if (buffer !== "") lines[lines.length - 1].push({
 			t: "text",
 			s: buffer,
-			bold,
+			bold: bold > 0,
 			o: bufferStart
 		});
 		buffer = "";
@@ -2833,23 +2879,30 @@ function parseRich(source) {
 			continue;
 		}
 		if (ch === "*" && source[i + 1] === "*") {
-			flush();
-			bold = !bold;
-			i += 2;
+			const count = stars(source, i);
+			const closes = bold > 0 && count >= bold && !blank(source[i - 1]);
+			const opens = bold === 0 && opensBold(source, i, count);
+			for (let k = closes ? bold : opens ? count : 0; k < count; k += 1) add("*");
+			if (closes || opens) {
+				flush();
+				bold = closes ? 0 : count;
+			}
+			i += count;
 			continue;
 		}
 		if (ch === "$") {
-			const end = source.indexOf("$", i + 1);
-			if (end > i + 1) {
+			const mark = source[i + 1] === "$" ? "$$" : "$";
+			const end = source.indexOf(mark, i + mark.length);
+			if (end > i + mark.length) {
 				flush();
-				const tex = source.slice(i + 1, end);
+				const tex = source.slice(i + mark.length, end);
 				lines[lines.length - 1].push({
 					t: "math",
 					tex,
 					o: plain.length
 				});
 				plain += tex;
-				i = end + 1;
+				i = end + mark.length;
 				continue;
 			}
 		}
@@ -3160,8 +3213,6 @@ function scalePath(d, factor) {
 	return d.replace(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/gu, (n) => fmt(Number(n) * factor, 2));
 }
 
-//#endregion
-//#region ../lecture-engine/src/engine/build-graphics.ts
 const DRAW_MS_PER_UNIT = .6;
 function strokeInk(segs, width, color, extra = {}) {
 	const length = flatten(segs).length;
@@ -4227,8 +4278,6 @@ function markInks(kind, r, color, width) {
 	}
 }
 
-//#endregion
-//#region ../lecture-engine/src/layout/place.ts
 const OVERLAP_LIMIT = .04;
 const DIR_ORDER = [
 	"ne",
@@ -4568,8 +4617,6 @@ function dirOf(dx, dy) {
 	][(Math.round(a / 45) % 8 + 8) % 8];
 }
 
-//#endregion
-//#region ../lecture-engine/src/engine/build-text.ts
 function glyphInks(runs) {
 	return runs.map((run) => ({
 		t: "glyphs",
@@ -5059,8 +5106,6 @@ function tableSizer(rows, header, style, math) {
 	};
 }
 
-//#endregion
-//#region ../lecture-engine/src/engine/style.ts
 const FONT_SIZES = {
 	xs: 24,
 	s: 30,
@@ -5122,8 +5167,6 @@ function inkCss(theme, color) {
 	return color.startsWith("#") ? color : theme.ink[color] ?? theme.ink.chalk;
 }
 
-//#endregion
-//#region ../lecture-engine/src/geometry/svg-subset.ts
 const FORBIDDEN = /* @__PURE__ */ new Set([
 	"script",
 	"foreignobject",
@@ -5408,8 +5451,6 @@ function parseSvg(source) {
 	};
 }
 
-//#endregion
-//#region ../lecture-engine/src/timing/narration.ts
 const SHORT_PAUSE = /* @__PURE__ */ new Set([..."，、；：,;:"]);
 const LONG_PAUSE = /* @__PURE__ */ new Set([..."。！？.!?…"]);
 function parseNarration(say) {
@@ -5510,8 +5551,6 @@ function narrationTiming(n) {
 	};
 }
 
-//#endregion
-//#region ../lecture-engine/src/timing/schedule.ts
 const SPEED_FACTOR = {
 	instant: 0,
 	fast: .6,
@@ -5545,8 +5584,6 @@ function scheduleBeat(items, cues, sayMs, pause) {
 }
 const clampMs = (value, lo, hi) => Math.round(Math.max(lo, Math.min(hi, value)));
 
-//#endregion
-//#region ../lecture-engine/src/math/provider.ts
 const GREEK = {
 	alpha: "α",
 	beta: "β",
@@ -5620,8 +5657,6 @@ const textMathProvider = {
 	}
 };
 
-//#endregion
-//#region ../lecture-engine/src/util/hash.ts
 function hashString(value) {
 	let h = 2166136261;
 	for (let i = 0; i < value.length; i += 1) {
@@ -5641,8 +5676,6 @@ function seeded(seed) {
 	};
 }
 
-//#endregion
-//#region ../lecture-engine/src/engine/sheet.ts
 const HEADER = 62;
 const PAD = 17;
 const INSET = 24;
@@ -6109,8 +6142,6 @@ function sampleSheet(layout, timed, key, beat, t, reduced) {
 	};
 }
 
-//#endregion
-//#region ../lecture-engine/src/engine/accept.ts
 var BeatError = class extends Error {
 	path;
 	constructor(path, message) {
@@ -6251,7 +6282,7 @@ var Draft = class {
 	}
 	visibleIds() {
 		const ids = [...this.live.keys()].filter((id) => !id.startsWith("_"));
-		return ids.length === 0 ? "nothing yet" : ids.slice(0, 24).join(", ") + (ids.length > 24 ? ", …" : "");
+		return ids.length === 0 ? "nothing yet" : ids.join(", ");
 	}
 	need(id, path) {
 		const el = this.live.get(id);
@@ -8074,8 +8105,6 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 	};
 }
 
-//#endregion
-//#region ../lecture-engine/src/engine/call.ts
 var LiveCall = class {
 	#base;
 	#state;
@@ -8274,8 +8303,6 @@ function acceptCall(state, args, options, pinned) {
 	return call.finish(beats.length);
 }
 
-//#endregion
-//#region ../lecture-engine/src/code/schema.ts
 const text = zod.z.string().trim().min(1).max(300);
 const title = text.max(LIMITS.titleChars);
 const headerSchema = zod.z.strictObject({
@@ -8356,8 +8383,8 @@ const codeBeatSchema = zod.z.strictObject({
 	draw: zod.z.array(sketch).max(9).optional()
 });
 
-//#endregion
-//#region ../lecture-engine/src/engine/state.ts
+const CODE_BEAT_KEYS = new Set(Object.keys(codeBeatSchema.shape));
+
 const EMPTY_LECTURE = { scenes: [] };
 function sceneModel(scene) {
 	return {
@@ -8374,8 +8401,6 @@ function sceneModel(scene) {
 	};
 }
 
-//#endregion
-//#region ../lecture-engine/src/engine/timeline.ts
 function canonicalTiming(beat) {
 	const words = narrationTiming(beat.narration).words;
 	return {
@@ -8485,8 +8510,6 @@ function beatAt(timed, t) {
 	return lo;
 }
 
-//#endregion
-//#region ../lecture-engine/src/engine/display.ts
 const flatCache = /* @__PURE__ */ new Map();
 function flatOf(d) {
 	let flat = flatCache.get(d);
@@ -8734,12 +8757,11 @@ function displayList(timed, frame) {
 		camera: frame.camera,
 		elements,
 		pointer: frame.pointer,
-		eraser: frame.eraser
+		eraser: frame.eraser,
+		...timed.model.legacy === true && { plain: true }
 	};
 }
 
-//#endregion
-//#region ../lecture-engine/src/engine/frame.ts
 const easeInOut = (p) => p < .5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2;
 const clamp01 = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
 const progress = (t, track) => track.end <= track.start ? t >= track.start ? 1 : 0 : clamp01((t - track.start) / (track.end - track.start));
@@ -9101,8 +9123,6 @@ function pointOnTrail(trail, p, byX) {
 	return trail[trail.length - 1];
 }
 
-//#endregion
-//#region ../lecture-engine/src/engine/report.ts
 function describeMoment(timed, t, limit = 1200) {
 	const frame = frameAt(timed, Math.max(0, Math.min(t, timed.duration)));
 	const pointer = frame.pointer !== null && frame.pointer.alpha > .2 ? frame.pointer.at : null;
@@ -9131,8 +9151,6 @@ function describeMoment(timed, t, limit = 1200) {
 	return line;
 }
 
-//#endregion
-//#region ../lecture-engine/src/stream/scanner.ts
 const SCAN_LIMITS = Object.freeze({
 	depth: 32,
 	bytes: LIMITS.argsBytes,
@@ -9141,8 +9159,6 @@ const SCAN_LIMITS = Object.freeze({
 	number: 64
 });
 
-//#endregion
-//#region ../lecture-engine/src/projection/meta.ts
 const rect = zod.z.tuple([
 	zod.z.number(),
 	zod.z.number(),
@@ -9180,8 +9196,6 @@ function checkMeta(value) {
 	return parsed.data;
 }
 
-//#endregion
-//#region ../lecture-engine/src/legacy/v4.ts
 const SCALE = 900 / 680;
 const X_OFFSET = (1600 - 1e3 * SCALE) / 2;
 const LEGACY_SIZE = 14 * SCALE;
@@ -9213,7 +9227,7 @@ function fontSizeOf(value) {
 	return Math.max(8, Math.min(120, px * SCALE));
 }
 function markdownToText(md) {
-	return md.replace(/\r/gu, "").split("\n").map((line) => line.replace(/^#{1,6}\s+/u, "**").replace(/^(\*\*.*)$/u, (m) => m.startsWith("**") && !m.endsWith("**") ? `${m}**` : m).replace(/^\s*[-*+]\s+/u, "• ").replace(/`([^`]*)`/gu, "$1").replace(/\[([^\]]*)\]\([^)]*\)/gu, "$1")).join("\n");
+	return md.replace(/\r/gu, "").split("\n").filter((line) => !/^\s*\|[\s:|-]+\|\s*$/u.test(line)).map((line) => line.replace(/^\s*\|(.*)\|\s*$/u, (_row, cells) => cells.split("|").map((cell) => cell.trim()).join("  ·  ")).replace(/^#{1,6}\s+(.+)$/u, (_line, title) => `**${title.replaceAll("**", "").trim()}**`).replace(/^\s*[-*+]\s+/u, "• ").replace(/`([^`]*)`/gu, "$1").replace(/\[([^\]]*)\]\([^)]*\)/gu, "$1")).join("\n");
 }
 function markdownTable(md) {
 	return md.split(/\r?\n/u).filter((l) => l.trim().startsWith("|") && !/^\|[\s:|-]+\|$/u.test(l.trim())).map((l) => l.trim().replace(/^\||\|$/gu, "").split("|").map((c) => c.trim()));
@@ -9231,7 +9245,20 @@ function recolor(inks, color) {
 		color
 	} : ink);
 }
-function buildLegacy(e, options) {
+function luminance(color) {
+	const [r, g, b] = (parseCssColor(color) ?? [
+		0,
+		0,
+		0
+	]).map((c) => {
+		const v = c / 255;
+		return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+	});
+	return .2126 * r + .7152 * g + .0722 * b;
+}
+const BOARD_LUMINANCE = luminance(CHALK_THEME.background);
+const vanishes = (color) => (luminance(color) + .05) / (BOARD_LUMINANCE + .05) < 2.2;
+function buildLegacy(e, options, onPicture) {
 	const box = legacyBox(e);
 	const size = fontSizeOf(e.fontSize);
 	const math = options.math ?? textMathProvider;
@@ -9241,7 +9268,8 @@ function buildLegacy(e, options) {
 		color: "chalk",
 		align: "start"
 	};
-	const color = hexOf(e.color);
+	const own = hexOf(e.color);
+	const color = own !== null && !onPicture && vanishes(own) ? null : own;
 	try {
 		switch (e.kind) {
 			case "text":
@@ -9256,7 +9284,8 @@ function buildLegacy(e, options) {
 				};
 			}
 			case "math": {
-				const built = mathSizer(math.layout(e.content, true), e.content, {
+				const tex = e.content.trim().replace(/^\$\$?([\s\S]+?)\$\$?$/u, "$1");
+				const built = mathSizer(math.layout(tex, true), tex, {
 					...style,
 					size: size * 1.2
 				}).build(box[2], box[3]);
@@ -9459,7 +9488,7 @@ function appendLegacyBatch(lecture, call, options) {
 		generations.set(id, generation);
 		const key = `${id}:${generation}`;
 		const box = roundRect(legacyBox(merged));
-		const { built, kind } = buildLegacy(merged, options);
+		const { built, kind } = buildLegacy(merged, options, [...live.values()].some((el) => (el.model.kind === "svg" || el.model.kind === "image") && intersection(el.box, box) !== null));
 		const model = {
 			key,
 			id,
@@ -9527,8 +9556,6 @@ function appendLegacyBatch(lecture, call, options) {
 	return { scenes: [...base, next] };
 }
 
-//#endregion
-//#region ../lecture-engine/src/projection/fold.ts
 function sameRect(a, b) {
 	if (a === void 0 || b === void 0) return a === b;
 	return a.length === b.length && a.every((value, i) => value === b[i]);
@@ -9626,7 +9653,6 @@ var LectureProjection = class {
 	}
 };
 
-//#endregion
 Object.defineProperty(exports, 'CHALK_THEME', {
   enumerable: true,
   get: function () {

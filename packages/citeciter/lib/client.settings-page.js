@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.settings-page.js", deps: ["./client.client-locale-loader.js","./client.client-entries.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-notes.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js","./client.client-settings-settings.module.css.js","./client.client-settings-values.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.settings-page.js", deps: ["./client.client-locale-loader.js","./client.client-entries.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-notes.js","./client.client-ui-controls.module.css.js","./client.client-board-board-model.js","./client.client-settings-choices.js","./client.client-settings-values.js","./client.client-settings-settings.module.css.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_profile = require('./client.client-locale-loader.js');
 const require_entries = require('./client.client-entries.js');
@@ -7,13 +7,15 @@ const require_buttons = require('./client.client-ui-buttons.module.css.js');
 const require_notes = require('./client.shared-notes.js');
 const require_controls = require('./client.client-ui-controls.module.css.js');
 const require_board_model = require('./client.client-board-board-model.js');
-const require_settings_module_css = require('./client.client-settings-settings.module.css.js');
+const require_choices = require('./client.client-settings-choices.js');
 const require_values = require('./client.client-settings-values.js');
+const require_settings_module_css = require('./client.client-settings-settings.module.css.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region src/client/settings/locale.ts
 const en = {
+	...require_choices.choiceEn,
+	"settings.retry": "Retry",
 	"settings.topics": "Topics",
 	"settings.teaching": "Teaching",
 	"settings.lectureLength": "Lecture length",
@@ -31,7 +33,7 @@ const en = {
 	"settings.float": "Floating window",
 	"settings.entries": "Entry points",
 	"settings.wait": "Wait for me",
-	"settings.graceHint": "Use 0 to release memory immediately. Keeping a Topic loaded makes it faster to reopen but uses more memory.",
+	"settings.graceHint": "Use 0 to release memory immediately. The default minute keeps a Topic through a short connection drop and makes switching back immediate, but uses more memory.",
 	"settings.entryTitle": "Show Citer in",
 	"settings.selection": "Text selection menu",
 	"settings.reply": "Explain under replies",
@@ -56,7 +58,7 @@ const en = {
 	"settings.model": "Default model",
 	"settings.modelHint": "Applies to new Topics only.",
 	"settings.readOnly": "Start new Topics read-only",
-	"settings.readOnlyHint": "Each Topic’s composer can still change its permission.",
+	"settings.readOnlyHint": "Off: a new Topic takes the permission of its conversation. Each Topic’s composer can change it.",
 	"settings.followUpsHint": "Starting with your next message, Citer can suggest questions. Clicking one fills the draft without sending it.",
 	"settings.workspaceChangesHint": "When you send a message, include the files changed since the last turn or their diffs. The model provider receives this information.",
 	"settings.presets": "Selection actions",
@@ -72,7 +74,7 @@ const en = {
 	"settings.board": "Blackboard",
 	"settings.codeView": "Open code lectures in",
 	"settings.editor": "Editor",
-	"settings.autoOpen": "Open the board when a lecture starts",
+	"settings.autoOpen": "Open the board and documents by themselves",
 	"settings.captions": "Captions",
 	"settings.voice": "Voice narration",
 	"settings.voiceHint": "Speech is billed per character by the speech service.",
@@ -92,6 +94,8 @@ const en = {
 	"settings.readOnlyDocument": "These settings are managed elsewhere and cannot be changed here."
 };
 const zh = {
+	...require_choices.choiceZh,
+	"settings.retry": "重试",
 	"settings.topics": "Topic",
 	"settings.teaching": "讲解",
 	"settings.lectureLength": "讲解篇幅",
@@ -109,7 +113,7 @@ const zh = {
 	"settings.float": "悬浮窗",
 	"settings.entries": "入口",
 	"settings.wait": "一直等我",
-	"settings.graceHint": "0 表示关闭后立即释放。留一段时间，再次打开会更快，但多占内存。",
+	"settings.graceHint": "0 表示关闭后立即释放。默认一分钟：短暂断线时 Topic 不会重新加载，切回来也立即显示，但多占内存。",
 	"settings.entryTitle": "显示 Citer 入口",
 	"settings.selection": "选中文字后的“问 Citer”",
 	"settings.reply": "回答下方的“讲解”",
@@ -134,7 +138,7 @@ const zh = {
 	"settings.model": "默认模型",
 	"settings.modelHint": "仅影响之后新建的 Topic。",
 	"settings.readOnly": "新 Topic 默认只读",
-	"settings.readOnlyHint": "每个 Topic 仍可在输入框中切换权限。",
+	"settings.readOnlyHint": "关闭时，新 Topic 沿用来源对话的权限。每个 Topic 都可以在输入框里再改。",
 	"settings.followUpsHint": "从下一条消息起，Citer 可以在回答末尾建议追问。点击问题只填入草稿，不发送。",
 	"settings.workspaceChangesHint": "发送消息时，将自上一轮以来变动的文件清单或逐行改动发给模型服务商。",
 	"settings.presets": "选区动作",
@@ -150,7 +154,7 @@ const zh = {
 	"settings.board": "黑板",
 	"settings.codeView": "代码讲解打开方式",
 	"settings.editor": "编辑器",
-	"settings.autoOpen": "开讲时自动打开黑板",
+	"settings.autoOpen": "自动打开黑板和文档",
 	"settings.captions": "字幕",
 	"settings.voice": "语音旁白",
 	"settings.voiceHint": "语音由语音服务按字数计费。",
@@ -174,8 +178,6 @@ const dictionaries = {
 	zh
 };
 
-//#endregion
-//#region src/client/settings/settings-page.tsx
 const PANES = [
 	"teaching",
 	"topics",
@@ -229,7 +231,7 @@ function ModelPicker({ value, t, catalog, disabled, select }) {
 		}), models === null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 			size: "sm",
 			onClick: () => load((n) => n + 1),
-			children: t("home.retry")
+			children: t("settings.retry")
 		})]
 	});
 }
@@ -803,7 +805,6 @@ function SettingsPage({ useSettings, write, writeEntry, editPresets, defaultPres
 	});
 }
 
-//#endregion
 exports.default = SettingsPage;
 exports.dictionaries = dictionaries;
 return module.exports; } });

@@ -4,7 +4,6 @@ const require_buttons = require('./client.client-ui-buttons.module.css.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region \0citeciter-css:src/client/ui/controls.module.css.mjs
 var controls_module_css_default = {
 	"citer-fade-in": "nfzfKW_citer-fade-in",
 	"dialog": "nfzfKW_dialog",
@@ -23,8 +22,6 @@ var controls_module_css_default = {
 	"thumb": "nfzfKW_thumb"
 };
 
-//#endregion
-//#region src/client/ui/controls.tsx
 function Switch({ checked, onChange, label, disabled = false, describedBy }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 		type: "button",
@@ -160,7 +157,6 @@ function CloseGlyph() {
 	});
 }
 
-//#endregion
 Object.defineProperty(exports, 'Dialog', {
   enumerable: true,
   get: function () {

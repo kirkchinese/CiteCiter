@@ -3,7 +3,6 @@ var module = { exports: {} }; var exports = module.exports;
 const require_ids = require('./client.shared-ids.js');
 let zod = require("zod");
 
-//#region src/shared/notes.ts
 const PICTURE_BYTES = 2097152;
 const PICTURE_COUNT = 40;
 function reservedName(name) {
@@ -75,7 +74,6 @@ const NOTES_METHODS = {
 	}
 };
 
-//#endregion
 Object.defineProperty(exports, 'NOTES_METHODS', {
   enumerable: true,
   get: function () {

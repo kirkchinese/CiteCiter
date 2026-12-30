@@ -6,7 +6,6 @@ const require_settings_module_css = require('./client.client-settings-settings.m
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region \0citeciter-css:src/client/migration/views.module.css.mjs
 var views_module_css_default = {
 	"banner": "pJLqxG_banner",
 	"path": "pJLqxG_path",
@@ -14,8 +13,6 @@ var views_module_css_default = {
 	"row": "pJLqxG_row"
 };
 
-//#endregion
-//#region src/client/migration/locale.ts
 const migrationEn = {
 	"migration.offer": "Copy earlier Topics, boards and documents.",
 	"migration.title": "Earlier Citer data",
@@ -79,8 +76,6 @@ const dictionaries = {
 	zh: migrationZh
 };
 
-//#endregion
-//#region src/client/migration/views.tsx
 function useProgress(run, t) {
 	const state = (0, react.useSyncExternalStore)(run.subscribe, run.snapshot);
 	switch (state?.type) {
@@ -347,7 +342,6 @@ function Notice({ topicId, sourceId, details, open, draft, t }) {
 	});
 }
 
-//#endregion
 exports.Card = Card;
 exports.Notice = Notice;
 exports.Report = Report;

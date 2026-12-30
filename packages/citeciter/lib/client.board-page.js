@@ -1,5 +1,20 @@
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.board-page.js", deps: ["./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-version.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-board-board-model.js","./client.workspace-lecture-engine-src-player-feed.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
+var __defProp = Object.defineProperty;
+var __exportAll = (all, no_symbols) => {
+	let target = {};
+	for (var name in all) {
+		__defProp(target, name, {
+			get: all[name],
+			enumerable: true
+		});
+	}
+	if (!no_symbols) {
+		__defProp(target, Symbol.toStringTag, { value: "Module" });
+	}
+	return target;
+};
+
 const require_buttons = require('./client.client-ui-buttons.module.css.js');
 const require_src = require('./client.workspace-lecture-engine-src-version.js');
 const require_controls = require('./client.client-ui-controls.module.css.js');
@@ -9,7 +24,6 @@ const require_session = require('./client.workspace-lecture-engine-src-player-fe
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
 
-//#region ../lecture-engine/src/code/outline.ts
 function codeOutline(scenes, writing) {
 	const parts = [];
 	const effects = [];
@@ -63,15 +77,11 @@ function codeOutline(scenes, writing) {
 	};
 }
 
-//#endregion
-//#region src/client/code/location.ts
 function lineLabel(t, old, from, to = from) {
 	const lines = to > from ? `${from}–${to}` : String(from);
 	return old && t ? t("beforeLines", { lines }) : lines;
 }
 
-//#endregion
-//#region \0citeciter-css:src/client/board/board-page.module.css.mjs
 var board_page_module_css_default = {
 	"ask": "aTi2Zq_ask",
 	"board": "aTi2Zq_board",
@@ -122,8 +132,6 @@ var board_page_module_css_default = {
 	"voiceNote": "aTi2Zq_voiceNote"
 };
 
-//#endregion
-//#region src/client/board/page-locale.ts
 const en$1 = {
 	board: "Board",
 	editor: "Editor",
@@ -297,8 +305,6 @@ const dictionaries$1 = {
 	zh: zh$1
 };
 
-//#endregion
-//#region src/client/code/locale.ts
 const en = {
 	explain: "Explain these changes",
 	board: "Board",
@@ -337,6 +343,11 @@ const en = {
 	binary: "Binary file. No source to display.",
 	oversized: "This file was too large to include.",
 	protected: "Protected file. Only the name was included.",
+	secret: "Part of this change looks like a key. Only the name was included.",
+	private: "Credentials file. Only the name was included.",
+	link: "This path is a link to elsewhere. Only the name was included.",
+	special: "Not a regular file. Only the name was included.",
+	missing: "The file is gone and its change could not be rebuilt.",
 	generated: "Generated file. Only the name was included.",
 	unselected: "This file was not selected for the lecture.",
 	limit: "This file exceeded the lecture size limit.",
@@ -380,6 +391,11 @@ const zh = {
 	binary: "这是二进制文件，无法显示源码。",
 	oversized: "文件太大，未收录代码。",
 	protected: "文件受保护，只收录了文件名。",
+	secret: "改动里有像密钥的内容，只收录了文件名。",
+	private: "这是凭据文件，只收录了文件名。",
+	link: "这个路径链接到别处，只收录了文件名。",
+	special: "不是普通文件，只收录了文件名。",
+	missing: "文件已不在，改动无法还原。",
 	generated: "自动生成的文件，只收录了文件名。",
 	unselected: "讲解时未选中此文件。",
 	limit: "超出本次讲解的容量限制，未收录代码。",
@@ -390,9 +406,12 @@ const dictionaries = {
 	zh
 };
 
-//#endregion
-//#region src/client/board/board-page.tsx
-const Editor = (0, react.memo)((0, react.lazy)(() => require.async("./client.editor.js", { deps: ["./client.workspace-lecture-engine-src-version.js","./client.workspace-lecture-engine-src-code-types.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-board-board-model.js","./client.client-streams.js","./client.workspace-lecture-engine-src-player-feed.js","./client.board-page.js","./client.parts.js"] })));
+var board_page_exports = /* @__PURE__ */ __exportAll({
+	codeDictionaries: () => dictionaries,
+	default: () => BoardPage,
+	dictionaries: () => dictionaries$1
+});
+const Editor = (0, react.memo)((0, react.lazy)(() => require.async("./client.editor.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-lecture-engine-src-version.js","./client.workspace-lecture-engine-src-code-types.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-board-board-model.js","./client.client-streams.js","./client.workspace-lecture-engine-src-player-feed.js","./client.board-page.js","./client.parts.js"] })));
 const Parts = (0, react.memo)((0, react.lazy)(() => require.async("./client.parts.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-version.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-board-board-model.js","./client.client-streams.js","./client.workspace-lecture-engine-src-player-feed.js","./client.board-page.js"] })));
 function Glyph({ d }) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("svg", {
@@ -869,6 +888,11 @@ function Board(props) {
 		}
 	};
 	const onKey = (event) => {
+		if (event.key === "Escape" && props.classMode.entered && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+			event.preventDefault();
+			props.classMode.toggle();
+			return;
+		}
 		if (event.target !== event.currentTarget) return;
 		if (event.key === " ") {
 			event.preventDefault();
@@ -882,8 +906,9 @@ function Board(props) {
 			player.previous();
 		}
 	};
-	const atStart = view.status === "ready" && !view.empty && !code && !timeline.scenes[0]?.legacy && snapshot.state === "paused" && snapshot.t === 0;
-	const startTitle = require_board_model.sceneTitle(timeline.scenes[0]?.title) ?? props.topicTitle ?? names[0];
+	const blank = snapshot.state === "paused" && view.status === "ready" && !view.empty && !code ? timeline.sceneStart.lastIndexOf(snapshot.t) : -1;
+	const atStart = blank >= 0 && !timeline.scenes[blank]?.legacy;
+	const startTitle = require_board_model.sceneTitle(timeline.scenes[blank]?.title) ?? props.topicTitle ?? names[Math.max(0, blank)];
 	const status = statusLine(view, snapshot, t);
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 		className: board_page_module_css_default.container,
@@ -972,7 +997,7 @@ function Board(props) {
 										}),
 										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 											className: board_page_module_css_default.startTime,
-											children: require_board_model.clock(snapshot.duration)
+											children: require_board_model.clock(snapshot.duration - snapshot.t)
 										})
 									]
 								})
@@ -1465,7 +1490,13 @@ function QuestionSeat({ check, done, t, seconds, hidden, viewer }) {
 	});
 }
 
-//#endregion
+exports.__exportAll = __exportAll;
+Object.defineProperty(exports, 'board_page_exports', {
+  enumerable: true,
+  get: function () {
+    return board_page_exports;
+  }
+});
 exports.codeDictionaries = dictionaries;
 exports.default = BoardPage;
 exports.dictionaries = dictionaries$1;
