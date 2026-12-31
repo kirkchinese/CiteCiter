@@ -178,11 +178,15 @@ export function clientBundle(options: ClientBundleOptions): InlineConfig {
       return `export default ${JSON.stringify(classes)};`
     },
     generateBundle(_output, bundle) {
+      const chunks = Object.values(bundle).filter(file => file.type === 'chunk')
       if (options.standalone) {
-        this.emitFile({ type: 'asset', fileName: 'assets/board-screen.css', source: [...stylesheets.values()].map(sheet => sheet.template).join('\n') + '\n' })
+        // Module order, as in the other bundle; the map's own order is that in which files finished loading and differs between
+        // builds. The minifier drops a plain stylesheet's empty module from the chunk, so its element rules come first.
+        const order = chunks.flatMap(chunk => chunk.moduleIds)
+        const sheets = [...stylesheets].sort(([left], [right]) => order.indexOf(left) - order.indexOf(right) || (left < right ? -1 : 1))
+        this.emitFile({ type: 'asset', fileName: 'assets/board-screen.css', source: `${sheets.map(([, sheet]) => sheet.template).join('\n')}\n` })
         return
       }
-      const chunks = Object.values(bundle).filter(file => file.type === 'chunk')
       const byName = new Map(chunks.map(chunk => [chunk.fileName, chunk]))
       /** Chunks of this bundle a chunk requires synchronously; `imports` also lists external modules. */
       const chunkImports = (fileName: string): string[] => (byName.get(fileName)?.imports ?? []).filter(name => byName.has(name))
