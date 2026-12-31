@@ -1,7 +1,7 @@
 {
   "name": "@kirkchinese/dsh-citeciter",
   "version": "1.0.0-alpha.5",
-  "description": "Understand agent work, papers and textbooks in private Topics, with a blackboard that writes as it explains and a reader whose citations open the exact page.",
+  "description": "Let DeepSeek teach you: select what you don't understand in an answer, a code change, a paper or a textbook, and it explains on a blackboard, writing as it talks.",
   "icon": "assets/citeciter-mascot.png",
   "keywords": [
     "deepseek-harness",

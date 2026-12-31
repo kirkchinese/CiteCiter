@@ -4,11 +4,11 @@
 
 [English](README.en.md) · [使用指南](docs/guide.zh.md) · [更新记录](CHANGELOG.md) · [QQ 群 1108040435](#交流)
 
-Agent 把活干完了，你还想弄明白它是怎么做的。
+**让 DeepSeek 给你上网课，哪句没看懂就点哪句。**
 
-CiteCiter（界面里叫 Citer）是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的插件。选中助手在主对话里说的一句话，点「问 Citer」，右侧栏会单独开一段对话，Citer 叫它 Topic。你在里面接着问，想看过程，就请模型在黑板上一步一步画出来。
+CiteCiter（界面里叫 Citer）是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的插件。选中没看懂的那句话，点「问 Citer」，请 DeepSeek 上黑板讲。它边写边讲，你随时可以打断，讲完还能让它考你一题。这句话可以是 AI 的回答、它刚改的代码，也可以是论文和课本里的一段。
 
-这些追问不会进主对话。Topic 记得你引用的话出自主对话哪里；讲代码时，代码行由 Citer 从改动里取出来；读论文时，回答里的页码点一下就回到原文。
+上课在右侧栏单独的一段对话里，Citer 叫它 Topic，不会打乱主对话。Topic 记得你引用的话出自哪里；讲代码时，代码行由 Citer 从改动里取出来；读论文时，回答里的页码点一下就回到原文。
 
 ![在主对话里选中「原因：响应返回顺序和请求发起顺序不一致」，点「问 Citer」，在右侧的 Topic 里请模型用黑板画出两个请求，黑板上出现两条时间线](assets/docs/demo.zh.gif)
 
@@ -38,13 +38,21 @@ dsh plugin --profile web add @kirkchinese/dsh-citeciter
 
 ## 什么时候用
 
+### 有个东西一直没弄懂
+
+新建一个 Topic 直接问，例如：「ε-δ 到底在说什么？画给我看，讲完考我一题。」课本有 PDF 的话，用 Citer 打开，选中那一段再问。
+
+DeepSeek 一边讲，黑板一边写。没跟上就暂停，或者拖回去重看。点「就此刻提问」，眼前这一步会放进输入框，补上问题再发。题目直接出在黑板上，点一个选项，答完告诉你为什么。
+
+点「上课模式」全屏看。想听它念出来，点播放栏的扬声器，语音按字数另外计费。
+
 ### 助手的解释，你不太信
 
 选中那句话，点「问 Citer」。右侧栏打开你最近用的 Topic（没有就新建一个），你选的那句话已经作为引用放进输入框，带着它在主对话里的位置。补上你的问题，例如：「你说请求丢了，哪条日志能证明？」
 
 Topic 不出现在会话列表里，其余和普通 DSH 对话一样。工具、技能和项目指令都和主对话一样，它能读文件、跑命令，权限也沿用主对话。
 
-想看过程，就说「用黑板画出来」。模型一边讲，黑板一边写，你可以暂停或拖回去。点「就此刻提问」，眼前这一步会放进 Topic 的输入框，不会自动发送。
+想看过程，就说「用黑板画出来」。
 
 弄清楚以后，点「回传主对话」。结论作为引用放进主对话的输入框，发不发由你决定。
 
@@ -72,7 +80,6 @@ Topic 不出现在会话列表里，其余和普通 DSH 对话一样。工具、
 
 - 模型会把你的背景和哪里还没弄懂记进一份学习档案，所有 Topic 共用。你能改、能删，也能关掉模型的更新。
 - 连上 Obsidian 笔记库后，模型先查你的笔记再回答。一次黑板讲解和其中的问答能存成一篇笔记，不调用模型。
-- 黑板能开语音旁白，默认关闭。
 - DSH 装在你自己电脑上时，黑板还能在浏览器里打开，拖到第二块屏幕上看。
 - 教师模式（默认关闭）在本地标出主对话里「命令先失败后成功」这类值得回头看的时刻，不调用模型。你点「复盘」看过以后，再决定问不问。
 
@@ -118,4 +125,4 @@ Citer 的数据存在运行 DSH 的那台机器上的 `$DSH_HOME/citeciter/v1/`�
 
 问题和建议也可以发到 [GitHub Issues](https://github.com/kirkchinese/CiteCiter/issues)。请写明 DSH 和 Citer 的版本、你做了哪几步、期望看到什么、实际看到什么。截图前请遮住密钥和私人对话。
 
-开发说明见 [CONTRIBUTING.md](CONTRIBUTING.md)。MIT 许可。
+开发说明见 [CONTRIBUTING.md](CONTRIBUTING.md)。代码用 MIT 许可。图标画的是鲸鱼娘：角色「溟月」的作者是[上善无形](https://space.bilibili.com/4456176)，女仆版的作者是 [ZipZipPipe](https://space.bilibili.com/4168597)。图标按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 使用，不在 MIT 范围内。

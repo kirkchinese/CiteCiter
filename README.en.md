@@ -4,11 +4,11 @@
 
 [中文](README.md) · [User guide](docs/guide.en.md) · [Changelog](CHANGELOG.md) · [QQ group 1108040435](#community)
 
-Your agent finished the job. Now you want to understand how it did it.
+**Let DeepSeek teach you. Didn't get a sentence? Select it.**
 
-CiteCiter (called Citer in the interface) is a plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Select a sentence the assistant wrote in the main conversation and choose **Ask Citer**: the right sidebar opens a conversation of its own, which Citer calls a Topic. Keep asking there, and when you want to see how it happens, have the model draw it on a blackboard, step by step.
+CiteCiter (called Citer in the interface) is a plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Select the sentence you didn't understand, choose **Ask Citer** and have DeepSeek explain it on the blackboard. It writes while it talks, you can interrupt at any moment, and afterwards it can ask you a question to see whether you got it. The sentence can come from an answer, from code the assistant just changed, from a paper or from a textbook.
 
-These follow-ups stay out of the main conversation. The Topic knows where in the main conversation your quote came from; in a code lecture, Citer takes the lines from the change itself; when you read a paper, each page number in an answer takes you back to the source.
+The lesson happens in a conversation of its own in the right sidebar, which Citer calls a Topic, so it never disturbs the main conversation. The Topic knows where your quote came from; in a code lecture, Citer takes the lines from the change itself; when you read a paper, each page number in an answer takes you back to the source.
 
 ![Selecting “Cause: responses come back in a different order than the requests went out” in the main conversation, choosing Ask Citer, and asking the Topic beside it to draw both requests on the Blackboard, which then shows two timelines](assets/docs/demo.en.gif)
 
@@ -38,13 +38,21 @@ To stop using it, remove it on the DSH Plugins page. Citer's data stays in `$DSH
 
 ## When to use it
 
+### There is something you never quite got
+
+Open a new Topic and ask, for example: “What is ε-δ really about? Draw it for me, then test me.” If you have the textbook as a PDF, open it with Citer, select the passage and ask from there.
+
+DeepSeek explains while the Blackboard writes. Pause when you lose track, or drag back to see it again. **Ask about this moment** puts the current step into the composer for you to add your question. The test question appears on the board itself: pick an answer and it tells you why.
+
+**Class mode** fills the screen. To hear the lesson, click the speaker in the playback bar; voice is billed per character on top.
+
 ### You don't quite believe an explanation
 
 Select the sentence and choose **Ask Citer**. The right sidebar opens the Topic you used last (or a new one), with your sentence already in the composer as a quote that remembers its place in the main conversation. Add your question, such as “You said a request got lost. Which log entry shows that?”
 
 A Topic stays out of the session list; otherwise it is an ordinary DSH conversation. It has the same tools, skills and project instructions as the main conversation, so it can read files and run commands, with the same permission.
 
-To see how it happens, say “Draw it on the Blackboard.” The model explains while the board writes, and you can pause or drag back. **Ask about this moment** puts the current step into the Topic's composer without sending it.
+To see how it happens, say “Draw it on the Blackboard.”
 
 Once it is clear, choose **Send to main conversation**. The conclusion goes into the main composer as a quote, and you decide whether to send it.
 
@@ -72,7 +80,6 @@ Import a PDF into Citer's **Library** (in the Topic list, or on the large page),
 
 - The model records your background and what is still unclear to you in one learning profile that all Topics share. You can edit it, delete entries or stop the model from updating it.
 - With an Obsidian vault connected, the model looks in your notes before it answers. A Blackboard lecture with its questions and answers can be saved as a note, without a model call.
-- The Blackboard can read its narration aloud; this is off by default.
 - When DSH runs on your own computer, the Blackboard can open in a browser that you drag to a second screen.
 - Teacher mode (off by default) marks moments in the main conversation worth a second look, such as a command that failed and then worked. It does this on your computer, without a model. After **Review** you decide whether to ask about them.
 
@@ -118,4 +125,4 @@ Citer keeps its data under `$DSH_HOME/citeciter/v1/` on the machine that runs DS
 
 Questions and ideas are also welcome on [GitHub Issues](https://github.com/kirkchinese/CiteCiter/issues), in English or Chinese. Please give your DSH and Citer versions, the steps you took, what you expected and what you saw. Hide keys and private conversations in screenshots.
 
-Developer notes are in [CONTRIBUTING.md](CONTRIBUTING.md). MIT license.
+Developer notes are in [CONTRIBUTING.md](CONTRIBUTING.md). The code is under the MIT license. The icon shows the DeepSeek whale girl: the character 溟月 is by [上善无形](https://space.bilibili.com/4456176), her maid version by [ZipZipPipe](https://space.bilibili.com/4168597). The icon is used under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) and is not covered by the MIT license.
