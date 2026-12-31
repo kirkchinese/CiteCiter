@@ -63,7 +63,7 @@ const LABEL_MIN = 18
  * A label inside a box of `maxW`×`maxH`: one line at its size when it fits, else wrapped at the box's width, else
  * smaller, down to {@link LABEL_MIN}. Lines are centred.
  */
-export function fitLabel(text: string, size: number, color: InkColor, math: MathProvider, maxW: number, maxH: number) {
+export function fitLabel(text: string, size: number, color: InkColor, math: MathProvider, maxW: number, maxH: number): { readonly width: number; readonly height: number; readonly fits: boolean; readonly at: (x: number, y: number, ms?: number) => Ink[] } {
   let s = size
   let t = typeset(text, { font: 'hand', size: s, maxWidth: Math.max(s, maxW), align: 'center', color, math })
   while ((t.width > maxW + 0.5 || t.height > maxH + 0.5) && s > LABEL_MIN) {
@@ -72,7 +72,7 @@ export function fitLabel(text: string, size: number, color: InkColor, math: Math
   }
   const runs = alignRuns(t.runs, t.width, 'center')
   const at = (x: number, y: number, ms = 200): Ink[] => offsetRuns(runs, x, y).map(run => ({ t: 'glyphs', run, ms: ms / runs.length }))
-  return { width: t.width, height: t.height, at }
+  return { width: t.width, height: t.height, fits: t.width <= maxW + 0.5 && t.height <= maxH + 0.5, at }
 }
 
 /** Place a w×h label next to an anchor rect in a direction, `gap` units away. */
@@ -653,7 +653,8 @@ export type MarkKind = 'underline' | 'circle' | 'box' | 'highlight' | 'strike' |
  * Annotation ink around a board rect.
  * @param tight - the rect hugs its ink (a formula, whose fractions reach its edges) instead of a line of text.
  */
-export function markInks(kind: MarkKind, r: Rect, color: ColorToken, width: number, tight = false): { readonly inks: Ink[]; readonly labelAnchor: Rect; readonly labelDir: Dir8 } {
+/** @param room - free height below the target, for a brace that must not reach what stands there. */
+export function markInks(kind: MarkKind, r: Rect, color: ColorToken, width: number, tight = false, room = Infinity): { readonly inks: Ink[]; readonly labelAnchor: Rect; readonly labelDir: Dir8 } {
   const [x, y, w, h] = r
   const right = x + w
   const bottom = y + h
@@ -681,8 +682,11 @@ export function markInks(kind: MarkKind, r: Rect, color: ColorToken, width: numb
       return { inks: [strokeInk([['M', x - 4, y - 2], ['L', right + 4, bottom + 2], ['M', right + 4, y - 2], ['L', x - 4, bottom + 2]], width, color)], labelAnchor: r, labelDir: 'e' }
     }
     case 'brace': {
-      const depth = Math.max(14, Math.min(34, w * 0.08))
-      return { inks: [strokeInk(braceSegs(x, bottom + 8, right, bottom + 8, -depth), width, color)], labelAnchor: [x, bottom + 8, w, depth], labelDir: 's' }
+      // Flatter and closer to the box when something stands below it.
+      let depth = Math.max(14, Math.min(34, w * 0.08))
+      let gap = 8
+      if (gap + depth + width > room) { gap = Math.max(2, Math.min(8, room * 0.2)); depth = Math.max(6, room - gap - width) }
+      return { inks: [strokeInk(braceSegs(x, bottom + gap, right, bottom + gap, -depth), width, color)], labelAnchor: [x, bottom + gap, w, depth], labelDir: 's' }
     }
   }
 }

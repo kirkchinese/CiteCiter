@@ -29,7 +29,7 @@ test('the title of a title-* scene stands on the board from the first frame and 
     // Centred in its region, one line, large.
     assert.ok(Math.abs(title.box[0] + title.box[2] / 2 - (region[0] + region[2] / 2)) <= 1, `${title.box} centred in ${region}`)
     assert.equal(lines(runs(outcome.state)), 1)
-    assert.ok(runs(outcome.state).every(r => r.size === 50))
+    assert.ok(runs(outcome.state).every(r => r.size === 60))
     // No time: the same beat without a title takes as long.
     const plain = call({ title: '为什么别的队总是更快？', layout: 'full' })
     assert.deepEqual(outcome.meta.beats.map(b => [b.ms, b.actions]), plain.meta.beats.map(b => [b.ms, b.actions]))
@@ -41,7 +41,7 @@ test('the title of a title-* scene stands on the board from the first frame and 
 test('a long title shrinks to body size on one line, then wraps; TeX, bold and control characters are harmless', () => {
   const long = call({ title: '一个相当长的标题：它在一行里放不下大号字，但正文字号还放得下的那种长度啊' })
   assert.equal(lines(runs(long.state)), 1)
-  assert.ok(runs(long.state).every(r => r.size < 50 && r.size >= 38), `${runs(long.state).map(r => r.size)}`)
+  assert.ok(runs(long.state).every(r => r.size < 60 && r.size >= 38), `${runs(long.state).map(r => r.size)}`)
   const longer = call({ title: '非常非常长的标题'.repeat(8) })
   assert.equal(lines(runs(longer.state)), 2)
   const rich = call({ title: '**勾股定理**：$a^2+b^2=c^2$\n第二行\u0007结束' })

@@ -121,6 +121,8 @@ export interface ElementModel {
   readonly kept?: boolean
   /** Written by Citer, not the model: the scene's title (see sceneTitle in accept.ts). */
   readonly byCiter?: true
+  /** The cells a shape fills (board rect as parseCells gives it): writing in them is its label. */
+  readonly cells?: Rect
 }
 
 /** Solved together: local ink, its current board-space bounds and the evidence derived from it. */

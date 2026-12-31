@@ -3602,6 +3602,7 @@ function fitLabel(text, size, color, math, maxW, maxH) {
 	return {
 		width: t.width,
 		height: t.height,
+		fits: t.width <= maxW + .5 && t.height <= maxH + .5,
 		at
 	};
 }
@@ -4610,7 +4611,8 @@ function trailOf(segs) {
 * Annotation ink around a board rect.
 * @param tight - the rect hugs its ink (a formula, whose fractions reach its edges) instead of a line of text.
 */
-function markInks(kind, r, color, width, tight = false) {
+/** @param room - free height below the target, for a brace that must not reach what stands there. */
+function markInks(kind, r, color, width, tight = false, room = Infinity) {
 	const [x, y, w, h] = r;
 	const right = x + w;
 	const bottom = y + h;
@@ -4739,12 +4741,17 @@ function markInks(kind, r, color, width, tight = false) {
 			labelDir: "e"
 		};
 		case "brace": {
-			const depth = Math.max(14, Math.min(34, w * .08));
+			let depth = Math.max(14, Math.min(34, w * .08));
+			let gap = 8;
+			if (gap + depth + width > room) {
+				gap = Math.max(2, Math.min(8, room * .2));
+				depth = Math.max(6, room - gap - width);
+			}
 			return {
-				inks: [strokeInk(braceSegs(x, bottom + 8, right, bottom + 8, -depth), width, color)],
+				inks: [strokeInk(braceSegs(x, bottom + gap, right, bottom + gap, -depth), width, color)],
 				labelAnchor: [
 					x,
-					bottom + 8,
+					bottom + gap,
 					w,
 					depth
 				],
@@ -4883,7 +4890,7 @@ function flowPlace(env, req, regionName, warnings) {
 	for (let guard = 0; guard < 8; guard += 1) {
 		const key = regionKey(base, panel);
 		const top = env.cursor(key) ?? region[1];
-		const maxH = Math.max(80, bottom(region) - top);
+		const maxH = req.center === true ? Math.max(1, bottom(region) - top) : Math.max(80, bottom(region) - top);
 		const [w, h] = req.natural(req.spec.w ?? region[2], maxH);
 		let y = top;
 		const x = req.center === true ? region[0] + (region[2] - Math.min(w, region[2])) / 2 : alignX(req.spec.align, region[0], region[2], Math.min(w, region[2]));
@@ -4937,6 +4944,83 @@ function flowPlace(env, req, regionName, warnings) {
 	throw new PlacementError(`no room for ${req.label}`);
 }
 var PlacementError = class extends Error {};
+/** Least width a chain wraps to in a second column: a third of the board. */
+const COLUMN_MIN = BOARD_W / 3;
+/**
+* A `below` element whose chain has reached the bottom: where a teacher would go on. Pushed down past what it would
+* cover it still fits, so it stays; otherwise it starts a second column right of the writing in its column, at the
+* top of its region, if it fits there at its width or wrapped to a third of the board; otherwise the next panel, at
+* the chain's x (the camera pans). Never onto writing: if nothing fits, it says what it covers and how to make room.
+* @returns null when the element fits below its reference as it is.
+*/
+function continueBelow(env, req, box, panel, region, refId) {
+	const obstacles = env.obstacles(req.exclude);
+	const limit = 900 - env.margin;
+	const pushDown = (b) => {
+		let first = null;
+		for (let k = 0; k < 40; k += 1) {
+			const hit = collider(b, obstacles);
+			if (hit === null) return {
+				box: b,
+				hit: first
+			};
+			first ??= hit;
+			b = [
+				b[0],
+				bottom(hit.box) + 16,
+				b[2],
+				b[3]
+			];
+		}
+		return {
+			box: b,
+			hit: first
+		};
+	};
+	const here = pushDown(box);
+	if (bottom(here.box) <= limit + .5) return null;
+	const p = panelRect(panel);
+	const top = Math.max(region[1], env.margin);
+	let edge = box[0] + box[2];
+	for (const o of obstacles) if (o.thin !== true && o.box[0] < box[0] + box[2] && o.box[0] + o.box[2] > box[0] && o.box[1] < limit && o.box[1] + o.box[3] > top) edge = Math.max(edge, o.box[0] + o.box[2]);
+	const x2 = Math.max(edge + 60, p[0] + 1600 / 2 <= edge + 60 ? edge + 60 : p[0] + 1600 / 2 > edge ? p[0] + BOARD_W / 2 : edge + 60);
+	const room = p[0] + p[2] - env.margin - x2;
+	if (room >= Math.min(COLUMN_MIN, box[2])) {
+		const [w, h] = req.natural(Math.min(room, Math.max(box[2], COLUMN_MIN)), 900);
+		if (w <= room + .5) {
+			const there = pushDown([
+				x2,
+				top,
+				w,
+				h
+			]);
+			if (bottom(there.box) <= limit + .5) return {
+				box: there.box,
+				panel,
+				warnings: [`${req.label} goes on in a second column: the first is full`]
+			};
+		}
+	}
+	const [w, h] = req.natural(box[2], 900);
+	if (panel < 8) return {
+		box: [
+			box[0] + BOARD_W,
+			top,
+			w,
+			h
+		],
+		panel: panel + 1,
+		pannedTo: panel + 1,
+		warnings: [`${req.label} goes on on panel ${panel + 1}: this one is full (camera pans)`]
+	};
+	const clamped = clampToPanel(here.box, panel).box;
+	const covered = collider(clamped, obstacles);
+	return {
+		box: clamped,
+		panel,
+		warnings: [`${req.label} does not fit below ${refId}${covered === null ? "" : ` and covers ${covered.label ?? covered.id}`}; erase something, use another region or start a new scene`]
+	};
+}
 /** Resolve a placement. @throws PlacementError for unknown regions or references. */
 function place(env, req) {
 	const s = req.spec;
@@ -4989,6 +5073,16 @@ function place(env, req) {
 	if (s.cells !== void 0) {
 		const cells = parseCells(s.cells);
 		if (cells === null) throw new PlacementError(`cells "${s.cells}" are not like "B2:H4"`);
+		if (req.inside !== void 0) {
+			const r = req.inside;
+			const [w, h] = req.natural(s.w ?? r[2], s.h ?? r[3]);
+			return finish([
+				s.align === "start" ? r[0] : s.align === "end" ? r[0] + r[2] - w : r[0] + (r[2] - w) / 2,
+				r[1] + Math.max(0, (r[3] - h) / 2),
+				w,
+				h
+			], cells.panel);
+		}
 		if (env.margin <= 16) {
 			const [w, h] = req.natural(s.w ?? cells.rect[2], s.h ?? cells.rect[3]);
 			const x = alignX(s.align, cells.rect[0], cells.rect[2], Math.min(w, cells.rect[2]));
@@ -5055,7 +5149,7 @@ function place(env, req) {
 		const panel = panelOf(ref);
 		const p = panelRect(panel);
 		if (relative === "below" || relative === "above") {
-			const span = [...[
+			const region = [...[
 				"main",
 				"side",
 				"left",
@@ -5065,7 +5159,8 @@ function place(env, req) {
 				"b",
 				"c",
 				"d"
-			]].map((n) => env.regionRect(`${n}@${panel}`)).find((r) => r !== null && center(ref)[0] >= r.rect[0] && center(ref)[0] <= right(r.rect))?.rect ?? [
+			]].map((n) => env.regionRect(`${n}@${panel}`)).find((r) => r !== null && center(ref)[0] >= r.rect[0] && center(ref)[0] <= right(r.rect));
+			const span = region?.rect ?? [
 				p[0] + env.margin,
 				0,
 				p[2] - 2 * env.margin,
@@ -5073,9 +5168,20 @@ function place(env, req) {
 			];
 			const maxW = s.w ?? Math.max(120, right(span) - (s.align === "center" || s.align === "end" ? span[0] : ref[0]));
 			const [w, h] = req.natural(maxW, 900);
+			const x = s.align === "center" ? ref[0] + (ref[2] - w) / 2 : s.align === "end" ? right(ref) - w : ref[0];
+			const y = relative === "below" ? bottom(ref) + gap : ref[1] - gap - h;
+			if (relative === "below" && env.columns === true) {
+				const placed = continueBelow(env, req, [
+					x,
+					y,
+					w,
+					h
+				], panel, region?.rect ?? span, refId);
+				if (placed !== null) return placed;
+			}
 			return finish([
-				s.align === "center" ? ref[0] + (ref[2] - w) / 2 : s.align === "end" ? right(ref) - w : ref[0],
-				relative === "below" ? bottom(ref) + gap : ref[1] - gap - h,
+				x,
+				y,
 				w,
 				h
 			], panel, relative === "below" ? "down" : "up");
@@ -6792,7 +6898,7 @@ function sceneTitle(spec, regions, math) {
 		}
 		return null;
 	};
-	let size = FONT_SIZES.l;
+	let size = 60;
 	let laid = lay(size, Infinity);
 	while (laid !== null && laid.width > region[2] && size > FONT_SIZES.m) laid = lay(size = Math.max(FONT_SIZES.m, size - 2), Infinity);
 	if (laid !== null && laid.width > region[2]) {
@@ -6974,6 +7080,8 @@ var Draft = class {
 	options;
 	pinned;
 	beat;
+	/** Cells of the boxes this beat draws, so text written into them before the box is its label too. */
+	boxCells = [];
 	constructor(scene, options, beat, pinned) {
 		this.scene = scene;
 		this.options = options;
@@ -7020,6 +7128,7 @@ var Draft = class {
 			regionRect: (name) => regionRect(scene.regions, name),
 			main: scene.main,
 			margin: scene.era.margin,
+			...scene.era.fillCells ? { columns: true } : {},
 			cursor: (key) => this.cursors.get(key),
 			obstacles: (exclude) => [...this.live.values()].filter((el) => !exclude.has(el.id) && (el.model.role === "content" || el.model.role === "frame") && el.model.kind !== "group" && !(el.model.frame !== void 0 && exclude.has(el.model.frame))).map((el) => ({
 				id: el.id,
@@ -7588,8 +7697,21 @@ function sizerFor(d, el, kind, style, path) {
 						if (el.label !== void 0 && shape !== "dot") {
 							const size = fontSize(el.size, "s");
 							const room = shape === "circle" || shape === "ellipse" ? .7 : 1;
-							const label = fitted && area ? fitLabel(el.label, size, style.color, d.math, Math.max(size, bw * room - 2 * sw - 12), Math.max(size, bh * room - 2 * sw - 8)) : layoutLabel(el.label, size, style.color, d.math);
+							const label = fitted && area ? fitLabel(el.label, size, style.color, d.math, Math.max(size, bw * room - 2 * sw - 12), Math.max(size, bh * room - 2 * sw - 8)) : {
+								...layoutLabel(el.label, size, style.color, d.math),
+								fits: true
+							};
 							inks.push(...label.at((bw - label.width) / 2, (bh - label.height) / 2, 300));
+							if (!label.fits) {
+								const len = inks.reduce((s, i) => s + (i.t === "stroke" ? i.length : 0), 0);
+								return {
+									inks,
+									parts: {},
+									text: `${shape} "${el.label}"`,
+									revealMs: len,
+									warnings: ["its label does not fit inside it; give it more cells or write the label as its own text"]
+								};
+							}
 						}
 						const len = inks.reduce((s, i) => s + (i.t === "stroke" ? i.length : 0), 0);
 						return {
@@ -7944,6 +8066,7 @@ function buildElement(d, el, op, path, reading) {
 	};
 	let box;
 	let flow;
+	let pans = false;
 	const env = d.env();
 	const repin = pinnedBox !== void 0 && frame !== void 0 && spec.pos !== void 0;
 	if (pinnedBox !== void 0 && !repin) {
@@ -7978,6 +8101,7 @@ function buildElement(d, el, op, path, reading) {
 		try {
 			const elastic = kind === "axes" || kind === "image" || kind === "svg" || fills === true;
 			const centred = fills === true && kind !== "axes";
+			const inside = (kind === "text" || kind === "list" || kind === "math") && d.scene.era.fillCells && spec.cells !== void 0 ? labelRoom(d, spec.cells) : null;
 			const placed = place(env, {
 				spec,
 				natural: measure,
@@ -7986,10 +8110,12 @@ function buildElement(d, el, op, path, reading) {
 				label,
 				...near === void 0 ? {} : { near },
 				...elastic ? { elastic } : {},
-				...centred ? { center: true } : {}
+				...centred ? { center: true } : {},
+				...inside === null ? {} : { inside }
 			});
 			box = roundRect(placed.box);
 			flow = placed.flow;
+			if (placed.pannedTo !== void 0 && flow === void 0) pans = true;
 			if (pinnedBox === void 0) warnings.push(...placed.warnings);
 		} catch (error) {
 			if (error instanceof PlacementError) throw new BeatError(path, error.message);
@@ -8010,6 +8136,10 @@ function buildElement(d, el, op, path, reading) {
 	if (spec.near !== void 0 && typeof spec.near === "object" && spec.near.el !== void 0) Object.assign(extra, { target: spec.near.el });
 	if (frame !== void 0 && !d.scene.era.frameByNumbers) Object.assign(extra, { frame: frame.el.id });
 	if (kind === "shape" && el.shape !== void 0) Object.assign(extra, { shape: el.shape });
+	if (fills === true && spec.cells !== void 0) {
+		const c = parseCells(spec.cells);
+		if (c !== null) Object.assign(extra, { cells: c.rect });
+	}
 	if (flow !== void 0) d.cursors.set(flow, Math.max(d.cursors.get(flow) ?? 0, bottom(box) + gap));
 	const model = baseModel(id, key, kind, role, box, built, reveal, color, extra);
 	const ms = op === "show" ? 300 : natural(built);
@@ -8018,7 +8148,8 @@ function buildElement(d, el, op, path, reading) {
 		...flow === void 0 ? {} : { flow },
 		natural: ms,
 		warnings,
-		...repin && pinnedBox !== void 0 ? { pin: pinnedBox } : {}
+		...repin && pinnedBox !== void 0 ? { pin: pinnedBox } : {},
+		...pans ? { pans: true } : {}
 	};
 }
 /** @param reading - `board` draws a scene's old shape as its engine did: connectors, path data and radius on the board, uncut. */
@@ -8200,6 +8331,7 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 		const shape = el.shape;
 		const map = frame?.map;
 		const name = el.id ?? unnamed(kind, shape);
+		let head = Math.max(14, sw * 3.2);
 		/**
 		* Points and outline. `inAxes` false reads connector points, path data and a centre in board units, as engines
 		* before 0.4 did; only a stored lecture whose shape the axes would put out of sight is rebuilt that way.
@@ -8211,7 +8343,11 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 				if (el.from === void 0 || el.to === void 0) throw new BeatError(path, "connectors need both \"from\" and \"to\"");
 				const a = resolveTarget(d, el.from, `${path}.from`, axes);
 				const b = resolveTarget(d, el.to, `${path}.to`, axes);
-				points = [a.exact === true ? a.point : borderPoint(a.rect, b.point, 8), b.exact === true ? b.point : borderPoint(b.rect, a.point, 8)];
+				if (d.scene.era.fillCells) {
+					const ends = connectorEnds(a, b, 8, shape === "line" ? 0 : head);
+					points = [ends.p0, ends.p1];
+					if (shape !== "line") head = ends.head;
+				} else points = [a.exact === true ? a.point : borderPoint(a.rect, b.point, 8), b.exact === true ? b.point : borderPoint(b.rect, a.point, 8)];
 				target = a.el?.id;
 				if (a.el !== void 0) exclude.add(a.el.id);
 				if (b.el !== void 0) exclude.add(b.el.id);
@@ -8288,10 +8424,10 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 		})];
 		if (shape === "arrow" || shape === "doubleArrow") {
 			const end = endTangent(segs);
-			inks.push(strokeInk(arrowheadSegs(end.x, end.y, end.angle, Math.max(14, sw * 3.2)), sw, color));
+			inks.push(strokeInk(arrowheadSegs(end.x, end.y, end.angle, head), sw, color));
 			if (shape === "doubleArrow") {
 				const start = endTangent(segs, true);
-				inks.push(strokeInk(arrowheadSegs(start.x, start.y, start.angle, Math.max(14, sw * 3.2)), sw, color));
+				inks.push(strokeInk(arrowheadSegs(start.x, start.y, start.angle, head), sw, color));
 			}
 		}
 		trail = trailOf(segs);
@@ -8409,7 +8545,7 @@ function createMark(d, action, path) {
 		inks: cover,
 		labelAnchor: target.rect,
 		labelDir: "ne"
-	} : target.side !== void 0 ? sideMarkInks(as, target.side, d, target, color, width) : markInks(as, target.rect, color, width, target.el?.model.kind === "math");
+	} : target.side !== void 0 ? sideMarkInks(as, target.side, d, target, color, width) : markInks(as, target.rect, color, width, target.el?.model.kind === "math", as === "brace" && d.scene.era.fillCells ? roomBelow(d, target) : Infinity);
 	const inks = [...m.inks];
 	const exclude = /* @__PURE__ */ new Set([id, ...target.el === void 0 ? [] : [target.el.id]]);
 	if (action.label !== void 0) inks.push(...placeLabel(d, action.label, m.labelAnchor, color, fontSize("s", "s"), exclude, m.labelDir, void 0).inks);
@@ -8581,6 +8717,82 @@ function sideMarkInks(kind, side, d, target, color, width) {
 		}
 	}
 }
+/**
+* Ends of a connector from `a` to `b`, `gap` short of each, with an arrowhead of `head`. Where things stand close the
+* gaps go first and then the head shrinks; under 14 units of free distance a short arrow crosses the edge of the bigger
+* of the two, so the direction never turns round.
+*/
+function connectorEnds(a, b, gap, head) {
+	const ga = a.exact === true ? 0 : gap;
+	const gb = b.exact === true ? 0 : gap;
+	const q0 = a.exact === true ? a.point : borderPoint(a.rect, b.point, 0);
+	const q1 = b.exact === true ? b.point : borderPoint(b.rect, a.point, 0);
+	const dx = b.point[0] - a.point[0];
+	const dy = b.point[1] - a.point[1];
+	const len = Math.hypot(dx, dy) || 1;
+	const u = [dx / len, dy / len];
+	const free = (q1[0] - q0[0]) * u[0] + (q1[1] - q0[1]) * u[1];
+	if (free >= ga + gb + head * 1.5) return {
+		p0: a.exact === true ? a.point : borderPoint(a.rect, b.point, ga),
+		p1: b.exact === true ? b.point : borderPoint(b.rect, a.point, gb),
+		head
+	};
+	if (free >= 14) {
+		const spare = Math.max(0, (free - Math.min(head, free * .45) * 2) / 2);
+		const g = Math.min(spare, ga, gb);
+		return {
+			p0: [q0[0] + u[0] * g, q0[1] + u[1] * g],
+			p1: [q1[0] - u[0] * g, q1[1] - u[1] * g],
+			head: Math.min(head, free * .45)
+		};
+	}
+	const edge = a.rect[2] * a.rect[3] >= b.rect[2] * b.rect[3] ? q0 : q1;
+	return {
+		p0: [edge[0] - u[0] * 13, edge[1] - u[1] * 13],
+		p1: [edge[0] + u[0] * 13, edge[1] + u[1] * 13],
+		head: 9
+	};
+}
+/**
+* Where writing placed in cells that lie inside the cells of a box (a rect, ellipse or circle filling them, drawn
+* before or in the same beat) goes: inside that box, its cells' part of it, with room to the outline. A model that
+* writes 膨胀阀 into the cells of its box means it as the box's label.
+*/
+function labelRoom(d, cells) {
+	const own = parseCells(cells)?.rect;
+	if (own === void 0) return null;
+	const within = (outer) => own[0] >= outer[0] - .5 && own[1] >= outer[1] - .5 && own[0] + own[2] <= outer[0] + outer[2] + .5 && own[1] + own[3] <= outer[1] + outer[3] + .5;
+	let box = null;
+	for (const el of d.live.values()) if (el.model.cells !== void 0 && within(el.model.cells)) box = el.box;
+	if (box === null) {
+		const later = d.boxCells.find(within);
+		if (later === void 0) return null;
+		box = insideMargin(later, panelOf(later), d.scene.era.margin);
+	}
+	const x0 = Math.max(own[0], box[0]);
+	const y0 = Math.max(own[1], box[1]);
+	const x1 = Math.min(own[0] + own[2], box[0] + box[2]);
+	const y1 = Math.min(own[1] + own[3], box[1] + box[3]);
+	const pad = (a, b) => Math.abs(a - b) < 9 ? 14 : 4;
+	const r = [
+		x0 + pad(x0, box[0]),
+		y0 + pad(y0, box[1]),
+		x1 - x0 - pad(x0, box[0]) - pad(x1, box[0] + box[2]),
+		y1 - y0 - pad(y0, box[1]) - pad(y1, box[1] + box[3])
+	];
+	return r[2] > 20 && r[3] > 20 ? r : null;
+}
+/** Free height below a target before the next content that stands under it. */
+function roomBelow(d, target) {
+	const [x, , w] = target.rect;
+	const base = bottom(target.rect);
+	let room = Infinity;
+	for (const el of d.live.values()) {
+		if (el.id === target.el?.id || el.model.role !== "content" && el.model.role !== "frame" || el.box[1] < base - 2) continue;
+		if (el.box[0] < x + w && el.box[0] + el.box[2] > x) room = Math.min(room, el.box[1] - base);
+	}
+	return Math.max(0, room);
+}
 function createArrow(d, action, path) {
 	if (action.from === void 0 || action.to === void 0) throw new BeatError(path, "arrow needs \"from\" and \"to\"");
 	const a = resolveTarget(d, action.from, `${path}.from`);
@@ -8590,8 +8802,12 @@ function createArrow(d, action, path) {
 	const key = d.nextKey(id);
 	const color = action.color ?? "chalk";
 	const width = strokeWidth("normal");
-	const p0 = borderPoint(a.rect, b.point, 10);
-	const p1 = borderPoint(b.rect, a.point, 10);
+	const ends = d.scene.era.fillCells ? connectorEnds(a, b, 10, 16) : {
+		p0: borderPoint(a.rect, b.point, 10),
+		p1: borderPoint(b.rect, a.point, 10),
+		head: 16
+	};
+	const { p0, p1 } = ends;
 	const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
 	const bend = action.bend ?? 0;
 	let segs;
@@ -8617,7 +8833,7 @@ function createArrow(d, action, path) {
 		mid = [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2];
 	}
 	const end = endTangent(segs);
-	const inks = [strokeInk(segs, width, color), strokeInk(arrowheadSegs(end.x, end.y, end.angle, 16), width, color)];
+	const inks = [strokeInk(segs, width, color), strokeInk(arrowheadSegs(end.x, end.y, end.angle, ends.head), width, color)];
 	const exclude = /* @__PURE__ */ new Set([
 		id,
 		...a.el === void 0 ? [] : [a.el.id],
@@ -8750,7 +8966,7 @@ function runAction(d, action, index, path) {
 				key: created.model.key,
 				mode: created.model.reveal
 			});
-			if (created.flow !== void 0 && created.model.panel !== previousPanel) {
+			if ((created.flow !== void 0 || created.pans === true) && created.model.panel !== previousPanel) {
 				const to = panelRect(created.model.panel);
 				d.camera = to;
 				tracks.unshift({
@@ -9146,6 +9362,11 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 		};
 	}
 	const draft = new Draft(scene, options, index, pinned);
+	draft.boxCells = actions.flatMap((a) => {
+		const el = a.op === "draw" || a.op === "show" ? a.el : void 0;
+		const c = el !== void 0 && (el.shape === "rect" || el.shape === "ellipse" || el.shape === "circle") && el.cells !== void 0 ? parseCells(el.cells) : null;
+		return c === null ? [] : [c.rect];
+	});
 	const tracks = [];
 	const items = [];
 	for (let i = 0; i < actions.length; i += 1) {

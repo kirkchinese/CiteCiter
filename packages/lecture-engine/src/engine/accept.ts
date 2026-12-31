@@ -9,7 +9,7 @@ import { ID_PATTERN, LIMITS } from '../protocol/limits.ts'
 import { parseBeat, parseScene } from '../protocol/schema.ts'
 import type { BeatModel, ElementKind, ElementModel, ElementRole, FrameMap, GeoValue, Ink, RebuildEnv, RevealMode, TrackBody, TrackSpec } from './model.ts'
 import type { EngineOptions, LectureState, LiveElement, SceneState } from './state.ts'
-import { BOARD_H, BOARD_W, MARGIN, type RegionDef, panelOf, panelRect, parseCells, regionRect, sceneRegions } from '../layout/grid.ts'
+import { BOARD_H, BOARD_W, MARGIN, type RegionDef, insideMargin, panelOf, panelRect, parseCells, regionRect, sceneRegions } from '../layout/grid.ts'
 import { type PlaceEnv, PlacementError, dirOf, place } from '../layout/place.ts'
 import { eraOf } from './era.ts'
 import { codeSizer, listSizer, mathSizer, substringRect, tableSizer, textSizer, type Built, type Sizer, type TextStyle } from './build-text.ts'
@@ -77,7 +77,8 @@ function sceneTitle(spec: SceneSpec, regions: ReadonlyMap<string, RegionDef>, ma
     }
     return null
   }
-  let size = FONT_SIZES.l
+  // Larger than a line of body text in size l, so it reads as the heading.
+  let size = 60
   let laid = lay(size, Infinity)
   while (laid !== null && laid.width > region[2] && size > FONT_SIZES.m) laid = lay(size = Math.max(FONT_SIZES.m, size - 2), Infinity)
   if (laid !== null && laid.width > region[2]) {
@@ -225,6 +226,8 @@ class Draft {
   readonly options: EngineOptions
   readonly pinned: ResolvedBeat | undefined
   readonly beat: number
+  /** Cells of the boxes this beat draws, so text written into them before the box is its label too. */
+  boxCells: readonly Rect[] = []
 
   constructor(scene: SceneState, options: EngineOptions, beat: number, pinned: ResolvedBeat | undefined) {
     this.scene = scene
@@ -274,6 +277,7 @@ class Draft {
       regionRect: name => regionRect(scene.regions, name),
       main: scene.main,
       margin: scene.era.margin,
+      ...(scene.era.fillCells ? { columns: true } : {}),
       cursor: key => this.cursors.get(key),
       obstacles: exclude => [...this.live.values()].filter(el => !exclude.has(el.id) && (el.model.role === 'content' || el.model.role === 'frame') && el.model.kind !== 'group' && !(el.model.frame !== undefined && exclude.has(el.model.frame))).map(el => ({
         id: el.id,
@@ -545,6 +549,8 @@ interface Created {
   readonly warnings: readonly string[]
   /** A pinned box this engine draws elsewhere; the resolution keeps it, so the replay still honors its pin. */
   readonly pin?: Rect
+  /** Placed on another panel than the camera shows, as a full region or chain goes on: the camera pans there. */
+  readonly pans?: true
 }
 
 function checkTex(d: Draft, tex: string, path: string): void {
@@ -647,8 +653,12 @@ function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle
               const size = fontSize(el.size, 's')
               // Inside a shape with an area the label fits its box: wrapped, then smaller (an ellipse leaves less room).
               const room = shape === 'circle' || shape === 'ellipse' ? 0.7 : 1
-              const label = fitted && area ? fitLabel(el.label, size, style.color, d.math, Math.max(size, bw * room - 2 * sw - 12), Math.max(size, bh * room - 2 * sw - 8)) : layoutLabel(el.label, size, style.color, d.math)
+              const label = fitted && area ? fitLabel(el.label, size, style.color, d.math, Math.max(size, bw * room - 2 * sw - 12), Math.max(size, bh * room - 2 * sw - 8)) : { ...layoutLabel(el.label, size, style.color, d.math), fits: true }
               inks.push(...label.at((bw - label.width) / 2, (bh - label.height) / 2, 300))
+              if (!label.fits) {
+                const len = inks.reduce((s, i) => s + (i.t === 'stroke' ? i.length : 0), 0)
+                return { inks, parts: {}, text: `${shape} "${el.label}"`, revealMs: len, warnings: ['its label does not fit inside it; give it more cells or write the label as its own text'] }
+              }
             }
             const len = inks.reduce((s, i) => s + (i.t === 'stroke' ? i.length : 0), 0)
             return { inks, parts: {}, text: `${shape}${el.label === undefined ? '' : ` "${el.label}"`}`, revealMs: len }
@@ -922,6 +932,7 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
   if (frame !== undefined && spec.pos !== undefined) spec = { ...spec, pos: frameToBoard(frame.map, spec.pos) }
   let box: Rect
   let flow: string | undefined
+  let pans = false
   const env = d.env()
   // An older engine placed a framed pos in board units; replay keeps the pinned size at the point the axes give.
   const repin = pinnedBox !== undefined && frame !== undefined && spec.pos !== undefined
@@ -946,9 +957,11 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
       // Graphics, and shapes that fill their place, scale to any width; those that fill it stand in its middle.
       const elastic = kind === 'axes' || kind === 'image' || kind === 'svg' || fills === true
       const centred = fills === true && kind !== 'axes'
-      const placed = place(env, { spec, natural: measure, gap, exclude, label, ...(near === undefined ? {} : { near }), ...(elastic ? { elastic } : {}), ...(centred ? { center: true } : {}) })
+      const inside = (kind === 'text' || kind === 'list' || kind === 'math') && d.scene.era.fillCells && spec.cells !== undefined ? labelRoom(d, spec.cells) : null
+      const placed = place(env, { spec, natural: measure, gap, exclude, label, ...(near === undefined ? {} : { near }), ...(elastic ? { elastic } : {}), ...(centred ? { center: true } : {}), ...(inside === null ? {} : { inside }) })
       box = roundRect(placed.box)
       flow = placed.flow
+      if (placed.pannedTo !== undefined && flow === undefined) pans = true
       if (pinnedBox === undefined) warnings.push(...placed.warnings)
     } catch (error) {
       if (error instanceof PlacementError) throw new BeatError(path, error.message)
@@ -970,10 +983,11 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
   // An old scene's text and shapes given by a position were never part of their axes: they stay when the axes go.
   if (frame !== undefined && !d.scene.era.frameByNumbers) Object.assign(extra, { frame: frame.el.id })
   if (kind === 'shape' && el.shape !== undefined) Object.assign(extra, { shape: el.shape })
+  if (fills === true && spec.cells !== undefined) { const c = parseCells(spec.cells); if (c !== null) Object.assign(extra, { cells: c.rect }) }
   if (flow !== undefined) d.cursors.set(flow, Math.max(d.cursors.get(flow) ?? 0, bottom(box) + gap))
   const model = baseModel(id, key, kind, role, box, built, reveal, color, extra)
   const ms = op === 'show' ? 300 : natural(built)
-  return { model, ...(flow === undefined ? {} : { flow }), natural: ms, warnings, ...(repin && pinnedBox !== undefined ? { pin: pinnedBox } : {}) }
+  return { model, ...(flow === undefined ? {} : { flow }), natural: ms, warnings, ...(repin && pinnedBox !== undefined ? { pin: pinnedBox } : {}), ...(pans ? { pans: true as const } : {}) }
 }
 
 /** @param reading - `board` draws a scene's old shape as its engine did: connectors, path data and radius on the board, uncut. */
@@ -1090,6 +1104,8 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
     const shape = el.shape!
     const map = frame?.map
     const name = el.id ?? unnamed(kind, shape)
+    // Arrowhead size; connectors between things that stand close shrink it.
+    let head = Math.max(14, sw * 3.2)
     /**
      * Points and outline. `inAxes` false reads connector points, path data and a centre in board units, as engines
      * before 0.4 did; only a stored lecture whose shape the axes would put out of sight is rebuilt that way.
@@ -1102,7 +1118,11 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
         const a = resolveTarget(d, el.from, `${path}.from`, axes)
         const b = resolveTarget(d, el.to, `${path}.to`, axes)
         // A point in axes units is where the shape ends; an element or a board point keeps a gap before it.
-        points = [a.exact === true ? a.point : borderPoint(a.rect, b.point, 8), b.exact === true ? b.point : borderPoint(b.rect, a.point, 8)]
+        if (d.scene.era.fillCells) {
+          const ends = connectorEnds(a, b, 8, shape === 'line' ? 0 : head)
+          points = [ends.p0, ends.p1]
+          if (shape !== 'line') head = ends.head
+        } else points = [a.exact === true ? a.point : borderPoint(a.rect, b.point, 8), b.exact === true ? b.point : borderPoint(b.rect, a.point, 8)]
         target = a.el?.id
         if (a.el !== undefined) exclude.add(a.el.id)
         if (b.el !== undefined) exclude.add(b.el.id)
@@ -1173,10 +1193,10 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
     else inks = [strokeInk(segs, sw, color, { ...(el.dash === true ? { dash: true } : {}), ...(fillToken === undefined ? {} : { fill: fillToken }) })]
     if (shape === 'arrow' || shape === 'doubleArrow') {
       const end = endTangent(segs)
-      inks.push(strokeInk(arrowheadSegs(end.x, end.y, end.angle, Math.max(14, sw * 3.2)), sw, color))
+      inks.push(strokeInk(arrowheadSegs(end.x, end.y, end.angle, head), sw, color))
       if (shape === 'doubleArrow') {
         const start = endTangent(segs, true)
-        inks.push(strokeInk(arrowheadSegs(start.x, start.y, start.angle, Math.max(14, sw * 3.2)), sw, color))
+        inks.push(strokeInk(arrowheadSegs(start.x, start.y, start.angle, head), sw, color))
       }
     }
     trail = trailOf(segs)
@@ -1257,7 +1277,7 @@ function createMark(d: Draft, action: ActionSpec, path: string): Created {
   const cover = as === 'highlight' && target.side === undefined ? highlightCover(target, color) : null
   const m = cover !== null ? { inks: cover, labelAnchor: target.rect, labelDir: 'ne' as const }
     : target.side !== undefined ? sideMarkInks(as, target.side, d, target, color, width)
-    : markInks(as, target.rect, color, width, target.el?.model.kind === 'math')
+    : markInks(as, target.rect, color, width, target.el?.model.kind === 'math', as === 'brace' && d.scene.era.fillCells ? roomBelow(d, target) : Infinity)
   const inks = [...m.inks]
   const exclude = new Set<Id>([id, ...(target.el === undefined ? [] : [target.el.id])])
   if (action.label !== undefined) inks.push(...placeLabel(d, action.label, m.labelAnchor, color, fontSize('s', 's'), exclude, m.labelDir, undefined).inks)
@@ -1377,6 +1397,70 @@ function sideMarkInks(kind: MarkKind, side: readonly [Vec2, Vec2], d: Draft, tar
   }
 }
 
+/**
+ * Ends of a connector from `a` to `b`, `gap` short of each, with an arrowhead of `head`. Where things stand close the
+ * gaps go first and then the head shrinks; under 14 units of free distance a short arrow crosses the edge of the bigger
+ * of the two, so the direction never turns round.
+ */
+function connectorEnds(a: Resolved, b: Resolved, gap: number, head: number): { readonly p0: Vec2; readonly p1: Vec2; readonly head: number } {
+  const ga = a.exact === true ? 0 : gap
+  const gb = b.exact === true ? 0 : gap
+  const q0: Vec2 = a.exact === true ? a.point : borderPoint(a.rect, b.point, 0)
+  const q1: Vec2 = b.exact === true ? b.point : borderPoint(b.rect, a.point, 0)
+  const dx = b.point[0] - a.point[0]
+  const dy = b.point[1] - a.point[1]
+  const len = Math.hypot(dx, dy) || 1
+  const u: Vec2 = [dx / len, dy / len]
+  const free = (q1[0] - q0[0]) * u[0] + (q1[1] - q0[1]) * u[1]
+  if (free >= ga + gb + head * 1.5) return { p0: a.exact === true ? a.point : borderPoint(a.rect, b.point, ga), p1: b.exact === true ? b.point : borderPoint(b.rect, a.point, gb), head }
+  if (free >= 14) {
+    // As much gap as is left over a stub of twice the head.
+    const spare = Math.max(0, (free - Math.min(head, free * 0.45) * 2) / 2)
+    const g = Math.min(spare, ga, gb)
+    return { p0: [q0[0] + u[0] * g, q0[1] + u[1] * g], p1: [q1[0] - u[0] * g, q1[1] - u[1] * g], head: Math.min(head, free * 0.45) }
+  }
+  const edge = a.rect[2] * a.rect[3] >= b.rect[2] * b.rect[3] ? q0 : q1
+  return { p0: [edge[0] - u[0] * 13, edge[1] - u[1] * 13], p1: [edge[0] + u[0] * 13, edge[1] + u[1] * 13], head: 9 }
+}
+
+/**
+ * Where writing placed in cells that lie inside the cells of a box (a rect, ellipse or circle filling them, drawn
+ * before or in the same beat) goes: inside that box, its cells' part of it, with room to the outline. A model that
+ * writes 膨胀阀 into the cells of its box means it as the box's label.
+ */
+function labelRoom(d: Draft, cells: string): Rect | null {
+  const own = parseCells(cells)?.rect
+  if (own === undefined) return null
+  const within = (outer: Rect) => own[0] >= outer[0] - 0.5 && own[1] >= outer[1] - 0.5 && own[0] + own[2] <= outer[0] + outer[2] + 0.5 && own[1] + own[3] <= outer[1] + outer[3] + 0.5
+  let box: Rect | null = null
+  for (const el of d.live.values()) if (el.model.cells !== undefined && within(el.model.cells)) box = el.box
+  if (box === null) {
+    const later = d.boxCells.find(within)
+    if (later === undefined) return null
+    box = insideMargin(later, panelOf(later), d.scene.era.margin)
+  }
+  const x0 = Math.max(own[0], box[0])
+  const y0 = Math.max(own[1], box[1])
+  const x1 = Math.min(own[0] + own[2], box[0] + box[2])
+  const y1 = Math.min(own[1] + own[3], box[1] + box[3])
+  // Room to the outline where the writing's cells meet it.
+  const pad = (a: number, b: number) => Math.abs(a - b) < 9 ? 14 : 4
+  const r: Rect = [x0 + pad(x0, box[0]), y0 + pad(y0, box[1]), x1 - x0 - pad(x0, box[0]) - pad(x1, box[0] + box[2]), y1 - y0 - pad(y0, box[1]) - pad(y1, box[1] + box[3])]
+  return r[2] > 20 && r[3] > 20 ? r : null
+}
+
+/** Free height below a target before the next content that stands under it. */
+function roomBelow(d: Draft, target: Resolved): number {
+  const [x, , w] = target.rect
+  const base = bottom(target.rect)
+  let room = Infinity
+  for (const el of d.live.values()) {
+    if (el.id === target.el?.id || (el.model.role !== 'content' && el.model.role !== 'frame') || el.box[1] < base - 2) continue
+    if (el.box[0] < x + w && el.box[0] + el.box[2] > x) room = Math.min(room, el.box[1] - base)
+  }
+  return Math.max(0, room)
+}
+
 function createArrow(d: Draft, action: ActionSpec, path: string): Created {
   if (action.from === undefined || action.to === undefined) throw new BeatError(path, 'arrow needs "from" and "to"')
   const a = resolveTarget(d, action.from, `${path}.from`)
@@ -1386,8 +1470,8 @@ function createArrow(d: Draft, action: ActionSpec, path: string): Created {
   const key = d.nextKey(id)
   const color: ColorToken = action.color ?? 'chalk'
   const width = strokeWidth('normal')
-  const p0 = borderPoint(a.rect, b.point, 10)
-  const p1 = borderPoint(b.rect, a.point, 10)
+  const ends = d.scene.era.fillCells ? connectorEnds(a, b, 10, 16) : { p0: borderPoint(a.rect, b.point, 10), p1: borderPoint(b.rect, a.point, 10), head: 16 }
+  const { p0, p1 } = ends
   const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1])
   const bend = action.bend ?? 0
   let segs: Seg[]
@@ -1403,7 +1487,7 @@ function createArrow(d: Draft, action: ActionSpec, path: string): Created {
     mid = [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2]
   }
   const end = endTangent(segs)
-  const inks: Ink[] = [strokeInk(segs, width, color), strokeInk(arrowheadSegs(end.x, end.y, end.angle, 16), width, color)]
+  const inks: Ink[] = [strokeInk(segs, width, color), strokeInk(arrowheadSegs(end.x, end.y, end.angle, ends.head), width, color)]
   const exclude = new Set<Id>([id, ...(a.el === undefined ? [] : [a.el.id]), ...(b.el === undefined ? [] : [b.el.id])])
   if (action.label !== undefined) inks.push(...placeLabel(d, action.label, [mid[0] - 2, mid[1] - 2, 4, 4], color, fontSize('s', 's'), exclude, dirOf(nx * (bend < 0 ? -1 : 1), ny * (bend < 0 ? -1 : 1)), undefined).inks)
   const pinned = d.pinnedBox(id)
@@ -1494,7 +1578,7 @@ function runAction(d: Draft, action: ActionSpec, index: number, path: string): A
       d.add(created.model, created.flow, created.pin)
       const tracks: (TrackBody & { rel?: readonly [number, number | null] })[] = []
       if (created.model.kind !== 'group') tracks.push({ kind: 'reveal', key: created.model.key, mode: created.model.reveal })
-      if (created.flow !== undefined && created.model.panel !== previousPanel) {
+      if ((created.flow !== undefined || created.pans === true) && created.model.panel !== previousPanel) {
         const to = panelRect(created.model.panel)
         d.camera = to
         tracks.unshift({ kind: 'camera', to, rel: [0, 900] })
@@ -1736,6 +1820,11 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
     }
   }
   const draft = new Draft(scene, options, index, pinned)
+  draft.boxCells = actions.flatMap(a => {
+    const el = a.op === 'draw' || a.op === 'show' ? a.el : undefined
+    const c = el !== undefined && (el.shape === 'rect' || el.shape === 'ellipse' || el.shape === 'circle') && el.cells !== undefined ? parseCells(el.cells) : null
+    return c === null ? [] : [c.rect]
+  })
   const tracks: TrackSpec[] = []
   const items: ScheduleItem[] = []
   for (let i = 0; i < actions.length; i += 1) {

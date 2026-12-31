@@ -28,6 +28,11 @@ export interface PlaceEnv {
   readonly main: string
   /** Margin kept free at the board's edges (the scene's era: 40, or EDGE for scenes of engines before 0.5). */
   readonly margin: number
+  /**
+   * A `below` chain that reaches the bottom goes on in a second column or on the next panel instead of being clamped
+   * onto the writing above it (scenes from engine 0.6 on).
+   */
+  readonly columns?: boolean
   /** Current flow cursor (y) of a region key such as "main@1". */
   cursor(key: string): number | undefined
   /** Content boxes that new content must not cover. */
@@ -54,6 +59,8 @@ export interface PlaceRequest {
   readonly elastic?: boolean
   /** Content that fills its cells or region where it can and stands in their middle where it cannot. */
   readonly center?: boolean
+  /** Writing in the cells of a box: laid out inside this rect, centred both ways unless `align` says left or right. */
+  readonly inside?: Rect
 }
 
 export interface Placed {
@@ -134,7 +141,8 @@ function flowPlace(env: PlaceEnv, req: PlaceRequest, regionName: string, warning
   for (let guard = 0; guard < 8; guard += 1) {
     const key = regionKey(base, panel)
     const top = env.cursor(key) ?? region[1]
-    const maxH = Math.max(80, bottom(region) - top)
+    // A shape that fills its region takes what is left of it, however little; text gets at least 80 to wrap in.
+    const maxH = req.center === true ? Math.max(1, bottom(region) - top) : Math.max(80, bottom(region) - top)
     const [w, h] = req.natural(req.spec.w ?? region[2], maxH)
     let y = top
     const x = req.center === true ? region[0] + (region[2] - Math.min(w, region[2])) / 2 : alignX(req.spec.align, region[0], region[2], Math.min(w, region[2]))
@@ -164,6 +172,54 @@ function flowPlace(env: PlaceEnv, req: PlaceRequest, regionName: string, warning
 
 export class PlacementError extends Error {}
 
+/** Least width a chain wraps to in a second column: a third of the board. */
+const COLUMN_MIN = BOARD_W / 3
+
+/**
+ * A `below` element whose chain has reached the bottom: where a teacher would go on. Pushed down past what it would
+ * cover it still fits, so it stays; otherwise it starts a second column right of the writing in its column, at the
+ * top of its region, if it fits there at its width or wrapped to a third of the board; otherwise the next panel, at
+ * the chain's x (the camera pans). Never onto writing: if nothing fits, it says what it covers and how to make room.
+ * @returns null when the element fits below its reference as it is.
+ */
+function continueBelow(env: PlaceEnv, req: PlaceRequest, box: Rect, panel: number, region: Rect, refId: Id): Placed | null {
+  const obstacles = env.obstacles(req.exclude)
+  const limit = BOARD_H - env.margin
+  const pushDown = (b: Rect): { readonly box: Rect; readonly hit: Obstacle | null } => {
+    let first: Obstacle | null = null
+    for (let k = 0; k < 40; k += 1) {
+      const hit = collider(b, obstacles)
+      if (hit === null) return { box: b, hit: first }
+      first ??= hit
+      b = [b[0], bottom(hit.box) + 16, b[2], b[3]]
+    }
+    return { box: b, hit: first }
+  }
+  const here = pushDown(box)
+  if (bottom(here.box) <= limit + 0.5) return null
+  const p = panelRect(panel)
+  const top = Math.max(region[1], env.margin)
+  // Writing in this column: everything that shares its horizontal span.
+  let edge = box[0] + box[2]
+  // Writing above the column's top (a title across the board) is not part of it.
+  for (const o of obstacles) if (o.thin !== true && o.box[0] < box[0] + box[2] && o.box[0] + o.box[2] > box[0] && o.box[1] < limit && o.box[1] + o.box[3] > top) edge = Math.max(edge, o.box[0] + o.box[2])
+  const x2 = Math.max(edge + 60, p[0] + BOARD_W / 2 <= edge + 60 ? edge + 60 : p[0] + BOARD_W / 2 > edge ? p[0] + BOARD_W / 2 : edge + 60)
+  const room = p[0] + p[2] - env.margin - x2
+  if (room >= Math.min(COLUMN_MIN, box[2])) {
+    const [w, h] = req.natural(Math.min(room, Math.max(box[2], COLUMN_MIN)), BOARD_H)
+    if (w <= room + 0.5) {
+      const there = pushDown([x2, top, w, h])
+      if (bottom(there.box) <= limit + 0.5) return { box: there.box, panel, warnings: [`${req.label} goes on in a second column: the first is full`] }
+    }
+  }
+  // The same chain on the next panel; the measurement for it is the last one, so the build uses its width.
+  const [w, h] = req.natural(box[2], BOARD_H)
+  if (panel < 8) return { box: [box[0] + BOARD_W, top, w, h], panel: panel + 1, pannedTo: panel + 1, warnings: [`${req.label} goes on on panel ${panel + 1}: this one is full (camera pans)`] }
+  const clamped = clampToPanel(here.box, panel).box
+  const covered = collider(clamped, obstacles)
+  return { box: clamped, panel, warnings: [`${req.label} does not fit below ${refId}${covered === null ? '' : ` and covers ${covered.label ?? covered.id}`}; erase something, use another region or start a new scene`] }
+}
+
 /** Resolve a placement. @throws PlacementError for unknown regions or references. */
 export function place(env: PlaceEnv, req: PlaceRequest): Placed {
   const s = req.spec
@@ -192,6 +248,12 @@ export function place(env: PlaceEnv, req: PlaceRequest): Placed {
   if (s.cells !== undefined) {
     const cells = parseCells(s.cells)
     if (cells === null) throw new PlacementError(`cells "${s.cells}" are not like "B2:H4"`)
+    if (req.inside !== undefined) {
+      const r = req.inside
+      const [w, h] = req.natural(s.w ?? r[2], s.h ?? r[3])
+      const x = s.align === 'start' ? r[0] : s.align === 'end' ? r[0] + r[2] - w : r[0] + (r[2] - w) / 2
+      return finish([x, r[1] + Math.max(0, (r[3] - h) / 2), w, h], cells.panel)
+    }
     // Scenes of engines before 0.5 kept no margin: their cells are placed and clamped as those engines did.
     if (env.margin <= EDGE) {
       const [w, h] = req.natural(s.w ?? cells.rect[2], s.h ?? cells.rect[3])
@@ -251,6 +313,10 @@ export function place(env: PlaceEnv, req: PlaceRequest): Placed {
       const [w, h] = req.natural(maxW, BOARD_H)
       const x = s.align === 'center' ? ref[0] + (ref[2] - w) / 2 : s.align === 'end' ? right(ref) - w : ref[0]
       const y = relative === 'below' ? bottom(ref) + gap : ref[1] - gap - h
+      if (relative === 'below' && env.columns === true) {
+        const placed = continueBelow(env, req, [x, y, w, h], panel, region?.rect ?? span, refId)
+        if (placed !== null) return placed
+      }
       return finish([x, y, w, h], panel, relative === 'below' ? 'down' : 'up')
     }
     const maxW = s.w ?? Math.max(120, relative === 'rightOf' ? right(p) - env.margin - right(ref) - gap : ref[0] - gap - p[0] - env.margin)

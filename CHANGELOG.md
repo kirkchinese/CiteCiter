@@ -10,6 +10,7 @@
 - New lectures keep their writing 40 units from the board's edges, as the layout templates do, instead of writing on the board's frame; old lectures keep their places.
 - A box, ellipse, circle, line, picture or graph placed by grid cells fills those cells, so doors, cards and diagrams are as large as the model laid them out and what it writes into their middle lies inside them; sizes it gives still win, a shape's label wraps or shrinks to stay inside it, and old lectures keep their sizes.
 - Citer writes the scene's title at the top of boards with a title layout, from the first moment of the scene and at no cost in time, instead of leaving the band the model expects it to fill empty; the model's own title in its first beat takes its place, and old lectures show no title they did not have.
+- Writing placed in the cells of a box stands in the box's middle as its label, an arrow between things that stand close keeps pointing the right way, a brace under a box keeps clear of what is written below it, and lines written one below the other that reach the bottom go on in a second column or on the next panel instead of piling up on the last row.
 
 ### Fixed
 
