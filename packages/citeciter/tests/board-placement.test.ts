@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { READABLE_BOARD_WIDTH, readableFloatRect } from '../src/client/board/board-placement.ts'
-import { sceneNames, sceneTitle } from '../src/client/board/board-model.ts'
+import { longChoices, readingTime, sceneNames, sceneTitle } from '../src/client/board/board-model.ts'
 
 test('an implicit scene leaves the tab free to fall back to the Topic title and uses a localized outline name', () => {
   for (const title of [undefined, '', '  ', 'Lecture']) {
@@ -16,6 +16,22 @@ test('only multiple unnamed scenes need numbering in outlines and moment quotes'
   assert.deepEqual(sceneNames(scenes, '板书'), ['板书 1', '例题', '板书 2'])
   assert.deepEqual(sceneNames(scenes, 'Board'), ['Board 1', '例题', 'Board 2'])
   assert.deepEqual(sceneNames(scenes.slice(0, 2), 'Board'), ['Board', '例题'])
+})
+
+test('sentences to choose from get equal columns; words, numbers and short phrases keep their own width', () => {
+  assert.equal(longChoices(['2', '4', '6', '8']), false)
+  assert.equal(longChoices(['δ 取 0.005：ε 换了，δ 可以跟着换', '找不到这样的 δ，所以极限不是 6']), false)
+  assert.equal(longChoices(['δ = 0.005: ε changed, so δ can change too', 'δ must equal ε, so take 0.01']), false)
+  assert.equal(longChoices(['做得到', '每来一个 ε，都能重新找一个 δ 作为回应；找得到就算过关，δ 可以一起变']), true)
+  assert.equal(longChoices(['Every ε gets a δ of its own, which may shrink together with it']), true)
+})
+
+test('an explanation stays long enough to be read, never less than five seconds', () => {
+  assert.equal(readingTime('答对了。'), 5000)
+  const chinese = readingTime('因'.repeat(60)), english = readingTime('because '.repeat(60))
+  // A person reads about 300 Chinese characters or 240 English words a minute.
+  assert.ok(chinese >= 12_000 && chinese < 20_000, String(chinese))
+  assert.ok(english >= 15_000 && english < 60_000, String(english))
 })
 
 test('a floating board is readable, 16:9 and inside the window', () => {

@@ -218,7 +218,7 @@ Closing the DSH board doesn't stop the browser player. To end access immediately
 
 ## Answer a Blackboard question
 
-Choose an option or enter text and choose **Answer**. The lecture continues immediately and briefly shows any feedback. Choose **Continue** to skip. Hovering over the card or moving keyboard focus into it pauses the countdown.
+Choose an option or enter text and choose **Answer**. The lecture continues immediately. The feedback and its explanation stay below the board, longer when there is more to read. Stuck? Choose **Hint**: a hint shows only when you ask for it and does not count as an answer. Choose **Continue** to skip. Hovering over the card or moving keyboard focus into it pauses the countdown.
 
 Unanswered questions advance after 30 seconds by default. A simple **Continue when ready** pause lasts 10 seconds. Set **Settings → Citer → Blackboard → Continue after a question** to 15, 30 or 60 seconds. **Wait for me** turns off both countdowns.
 

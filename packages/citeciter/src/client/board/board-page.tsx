@@ -14,7 +14,7 @@ import { Button, IconButton, TextInput, Tooltip, type Portal } from '../ui/contr
 import { CLOSING, OPENING, touching } from '../ui/glue.ts'
 import type { BoardClient } from './board-client.ts'
 import type { PlayRequest } from './index.tsx'
-import { BOARD_SPEEDS, clock, sceneNames, sceneTitle } from './board-model.ts'
+import { BOARD_SPEEDS, clock, longChoices, readingTime, sceneNames, sceneTitle } from './board-model.ts'
 import type { BoardSettings } from './board-settings.ts'
 import css from './board-page.module.css'
 import { BoardSession, type BoardView } from './session.ts'
@@ -147,6 +147,9 @@ function richLine(line: RichLine): ReactNode[] {
   })
 }
 
+/** Text as it reads with its formulas written out. */
+const plain = (text: string): string => text.replace(/\$([^$]+)\$/gu, (_, tex: string) => plainMath(tex))
+
 /** Animate only a change of seats, never each resize or karaoke tick. The canvas takes the remaining height. */
 function Seat({ kind, motion, children }: { kind: string; motion: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -189,7 +192,7 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
     setSavingSpeed(false)
   }
   const [opening, setOpening] = useState(false)
-  const [feedback, setFeedback] = useState<{ text: string; start: number; correct: boolean | undefined } | null>(null)
+  const [feedback, setFeedback] = useState<{ text: string; start: number; end: number; beat: number | undefined; correct: boolean | undefined } | null>(null)
   const board = useRef<HTMLDivElement>(null)
   const timeline = player.timeline()
   const fallback = t('untitled')
@@ -315,7 +318,7 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
       const expected = check.answer === undefined ? undefined : check.choices?.[check.answer]
       const text = [correct === undefined ? '' : correct ? t('correct') : t('wrong'),
         expected === undefined || correct ? '' : t('answer', { answer: expected }), check.explain].filter(Boolean).join(' ')
-      setFeedback(text ? { text, start: snapshot.t, correct } : null)
+      setFeedback(text ? { text, start: snapshot.t, end: snapshot.t + readingTime(plain(text)) * snapshot.rate, beat: beat.index, correct } : null)
       if (answer !== undefined && props.client.answer) {
         void props.client.answer({ topicId: props.topicId, sceneId: scene.id, beatId: beat.id, question: check.ask, answer, correct })
           .catch((_lost: unknown) => false).then(saved => { if (!saved) setNotice(t('answerFailed')) })
@@ -324,7 +327,7 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
     if (board.current?.contains(document.activeElement)) board.current.focus({ preventScroll: true })
     session.continue()
   }
-  const showFeedback = feedback !== null && snapshot.t >= feedback.start && snapshot.t < feedback.start + 5000 && !waiting
+  const showFeedback = feedback !== null && snapshot.t >= feedback.start && snapshot.t < feedback.end && !waiting
   useEffect(() => { if (feedback && !showFeedback && !waiting) setFeedback(null) }, [feedback, showFeedback, waiting])
   const remoteVoice = settings.boardVoice && view.speaker !== 'here'
   const voice = saving || snapshot.state === 'buffering' ? 'preparing' : remoteVoice ? 'elsewhere' : view.voice.state
@@ -394,6 +397,9 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
   const atStart = blank >= 0 && !timeline.scenes[blank]?.legacy
   const startTitle = sceneTitle(timeline.scenes[blank]?.title) ?? props.topicTitle ?? names[Math.max(0, blank)]
   const status = statusLine(view, snapshot, t)
+  // Beside the words, so the board keeps its size when the state comes and goes. The words of an answered question are over.
+  const state = !code && status?.tone === 'info' ? status.text : null
+  const caption = !editor && settings.boardCaptions && !(showFeedback && snapshot.beat?.index === feedback.beat)
   return (
     <div className={css.container}><div className={css.layout} data-split={code && !editor || undefined}>
     <div ref={board} className={css.root} tabIndex={0} onKeyDown={onKey} aria-label={names[snapshot.scene?.index ?? 0] ?? t('title')} data-citeciter-board={props.topicId} data-viewer={props.viewer ? '' : undefined}
@@ -424,11 +430,16 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
       <Seat kind={waiting ? 'question' : showFeedback ? 'feedback' : 'caption'} motion={settings.boardMotion === 'full'}>
         {waiting ? <QuestionSeat key={`${snapshot.scene?.id}:${snapshot.beat?.id}`} check={snapshot.check} seconds={timeout} viewer={!!props.viewer}
           hidden={!(props.visible && inView && pageVisible) && view.voice.state !== 'on'} done={respond} t={t} /> : <>
-          {showFeedback && <section className={css.seat} role="status"><div className={css.result}>
-            {feedback.correct !== undefined && <span aria-hidden="true"><Glyph d={feedback.correct ? 'M3 8l3.2 3.5L13 4' : 'M4 4l8 8M12 4l-8 8'} /></span>}
-            <p className={css.feedback}><Rich text={feedback.text} /></p>
-          </div></section>}
-          {!editor && settings.boardCaptions && <Caption snapshot={snapshot} />}
+          {(showFeedback || caption || state !== null) && <div className={css.line}>
+            <div className={css.words}>
+              {showFeedback && <div className={css.result} role="status">
+                {feedback.correct !== undefined && <span aria-hidden="true"><Glyph d={feedback.correct ? 'M3 8l3.2 3.5L13 4' : 'M4 4l8 8M12 4l-8 8'} /></span>}
+                <p className={css.explain}><Rich text={feedback.text} /></p>
+              </div>}
+              {caption && <Caption snapshot={snapshot} />}
+            </div>
+            {state !== null && <span className={css.status} role="status">{state}</span>}
+          </div>}
           {code && !editor && active && <div className={css.place}>
             {active.reason?.quoted && active.reason.seq !== undefined && actions.openReason && <button type="button" title={active.reason.text} onClick={() => actions.openReason?.(active.reason!.seq!)}>{t('reason')} ↗</button>}
             {path && line && (!old && actions.openFile ? <button type="button" title={path} onClick={() => actions.openFile?.(path, line)}>{locationLabel} ↗</button> : <span title={path}>{locationLabel}</span>)}
@@ -454,7 +465,7 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
       {notice && <div className={css.voiceNote} role="status"><span>{notice}</span>
         <IconButton label={t('dismiss')} icon={<Glyph d="M4 4l8 8M12 4l-8 8" />} onClick={() => { setNotice(null) }} />
       </div>}
-      {status !== null && (!code || status.tone !== 'info') && <p className={css.status} data-tone={status.tone} role={status.tone === 'error' ? 'alert' : undefined}>{status.text}</p>}
+      {status !== null && status.tone !== 'info' && <p className={css.status} data-tone={status.tone} role={status.tone === 'error' ? 'alert' : undefined}>{status.text}</p>}
       {snapshot.state === 'ended' && !view.empty && !view.writing && props.SaveNote && <props.SaveNote topicId={props.topicId} />}
       <div className={css.transport} data-board-transport="">
         <IconButton label={t('previous')} portal={props.portal} tooltipSide="top" icon={<Glyph d={PREVIOUS} />} onClick={() => { player.previous() }} />
@@ -527,7 +538,7 @@ const Outline = memo(function Outline({ player, timeline, names, current, t }: {
             {beat.local === 0 && <h3 className={css.scene}>{names[beat.scene]}</h3>}
             <button type="button" aria-current={current === index ? 'step' : undefined} className={css.step} onClick={() => { player.seekBeat(index) }}>
               <span>{clock(beat.start)}</span>
-              <span>{beat.info.text.replace(/\$([^$]+)\$/gu, (_, tex: string) => plainMath(tex)) || beat.chapter || t('step', { number: index + 1 })}</span>
+              <span>{plain(beat.info.text) || beat.chapter || t('step', { number: index + 1 })}</span>
             </button>
           </div>
         ))}
@@ -577,7 +588,10 @@ function Caption({ snapshot }: { readonly snapshot: PlayerSnapshot }) {
   )
 }
 
-/** One countdown per hold. Preserve the remaining fraction of a second while the student reads or types. */
+/**
+ * One countdown per hold. Preserve the remaining fraction of a second while the student reads or types. The hint often
+ * gives the answer away, so it shows only when asked for; reading it holds the countdown like any other focus in the card.
+ */
 function QuestionSeat({ check, done, t, seconds, hidden, viewer }: {
   readonly check: PlayerSnapshot['check']
   readonly done: (answer?: string, correct?: boolean) => void
@@ -590,6 +604,10 @@ function QuestionSeat({ check, done, t, seconds, hidden, viewer }: {
   const [hover, setHover] = useState(false)
   const [focus, setFocus] = useState(false)
   const [left, setLeft] = useState(seconds)
+  const [hinted, setHinted] = useState(false)
+  const hint = useRef<HTMLParagraphElement>(null)
+  // The button goes when the hint shows; the focus it had moves to the hint instead of leaving the card.
+  useLayoutEffect(() => { if (hinted) hint.current?.focus({ preventScroll: true }) }, [hinted])
   const remaining = useRef(seconds * 1000)
   const frozen = hover || focus || hidden
   const finish = useRef(done)
@@ -614,25 +632,27 @@ function QuestionSeat({ check, done, t, seconds, hidden, viewer }: {
     <section className={css.seat} aria-label={check ? t('check') : t('think')} data-board-question={check ? 'check' : 'wait'}
       onPointerEnter={event => { if (event.pointerType !== 'touch') setHover(true) }} onPointerLeave={() => { setHover(false) }}
       onFocus={() => { setFocus(true) }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocus(false) }}>
-      <div className={css.seatActions}>
-        <span className={css.seatLabel}>{check ? t('check') : t('think')}</span>
-        {seconds !== 0 && <span className={css.timer} role="timer">{t(frozen ? 'frozen' : 'countdown', { seconds: left })}</span>}
-        <Button size="sm" variant="outline" onClick={submit}>{answer.trim() ? t('reply') : t('continue')}</Button>
+      <div className={css.seatHead}>
+        {check ? <p className={css.question}><Rich text={check.ask} /></p> : <p className={css.seatLabel}>{t('think')}</p>}
+        <div className={css.seatActions}>
+          {seconds !== 0 && <span className={css.timer} role="timer">{t(frozen ? 'frozen' : 'countdown', { seconds: left })}</span>}
+          {check?.hint !== undefined && !hinted && <Button size="sm" variant="outline" onClick={() => { setHinted(true) }}>{t('showHint')}</Button>}
+          <Button size="sm" variant="outline" onClick={submit}>{answer.trim() ? t('reply') : t('continue')}</Button>
+        </div>
       </div>
       {check !== null && <>
-        <p className={css.question}><Rich text={check.ask} /></p>
-        {viewer && <p className={css.feedback}>{t('answerInDSH')}</p>}
+        {hinted && check.hint !== undefined && <p ref={hint} tabIndex={-1} className={css.hint}><Rich text={t('hint', { hint: check.hint })} /></p>}
         {check.choices !== undefined ? (
-          <div className={css.choices}>
+          <div className={css.choices} data-long={longChoices(check.choices.map(plain)) || undefined}>
             {check.choices.map((choice, i) => (
               viewer ? <span key={i} className={css.readChoice}><Rich text={choice} /></span> :
                 <Button key={i} variant="outline" size="sm" className={css.choice}
                   onClick={() => { done(choice, check.answer === undefined ? undefined : check.answer === i) }}><Rich text={choice} /></Button>
             ))}
+            {viewer && <span className={css.hint}>{t('answerInDSH')}</span>}
           </div>
-        ) : !viewer && <TextInput aria-label={t('answerLabel')} placeholder={t('answerPlaceholder')} value={answer} maxLength={500}
+        ) : viewer ? <p className={css.hint}>{t('answerInDSH')}</p> : <TextInput aria-label={t('answerLabel')} placeholder={t('answerPlaceholder')} value={answer} maxLength={500}
           onChange={event => { setAnswer(event.currentTarget.value) }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) submit() }} />}
-        {check.hint !== undefined && <p className={css.feedback}><Rich text={t('hint', { hint: check.hint })} /></p>}
       </>}
     </section>
   )

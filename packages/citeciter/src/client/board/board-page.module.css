@@ -180,17 +180,34 @@
 
 .seatSlot { overflow: hidden; }
 .seatSlot:empty { display: none; }
-.seatSlot .seat + .caption { margin-top: 8px; }
-.result { display: flex; align-items: center; gap: 8px; }
-.result > span { display: flex; }
-.result .feedback { color: var(--dsw-alias-label-primary); }
+
+/* What is being said or was answered, with the lecture's state at the end of the same line. */
+.line { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.words { flex: 1 1 14em; min-width: 0; }
+.line > .status { margin-left: auto; line-height: calc(22px + var(--dsh-content-font-delta, 0px)); }
+.result { display: flex; gap: 8px; }
+.result > span { display: flex; align-items: center; height: 1lh; line-height: calc(22px + var(--dsh-content-font-delta, 0px)); }
+.explain {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  max-height: var(--seat-max);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: calc(22px + var(--dsh-content-font-delta, 0px));
+}
+.result + .caption { margin-top: 4px; }
+
+/* In a tall pane the room under a board of full width is free; only in a flat one does a long card scroll. */
+.seatSlot { --seat-max: max(40cqh, 100cqh - 56.25cqw - 110px); }
 
 .seat {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-height: 40cqh;
+  gap: 6px;
+  max-height: var(--seat-max);
   overflow: auto;
   padding: 8px 12px;
   border: 0.5px solid var(--dsw-alias-border-l1);
@@ -198,15 +215,20 @@
   background: var(--dsw-alias-bg-layer-1);
 }
 
+/* The question and what can be done with it share a row; the actions go below only when the question had no room left. */
+.seatHead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 12px; }
+
 .seatLabel {
-  margin-right: auto;
+  margin: 6px 0;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 16px;
 }
 
 .question {
-  margin: 0;
+  flex: 1 1 18em;
+  min-width: 0;
+  margin: 3px 0;
   font-size: var(--dsh-content-font-size, 14px);
   font-weight: 500;
   line-height: calc(22px + var(--dsh-content-font-delta, 0px));
@@ -219,6 +241,9 @@
   gap: 6px;
 }
 
+/* Sentences to choose from stand in one or two equal columns: at their own widths each would take a row. */
+.choices[data-long] { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 22em), (100% - 6px) / 2), 1fr)); }
+
 .readChoice {
   padding: 4px 10px;
   border-radius: var(--dsw-radius-sm);
@@ -230,14 +255,13 @@
   max-width: 100%;
   height: auto;
   min-height: 28px;
+  padding-block: 4px;
+  justify-content: flex-start;
   white-space: normal;
   text-align: start;
 }
 
-.feedback {
-  min-height: 20px;
-  max-height: 3lh;
-  overflow: auto;
+.hint {
   overflow-wrap: anywhere;
   margin: 0;
   color: var(--dsw-alias-label-secondary);
@@ -245,15 +269,19 @@
   line-height: 20px;
 }
 
+.choices > .hint { align-self: center; }
+.choices[data-long] > .hint { grid-column: 1 / -1; }
+
 .seatActions {
   display: flex;
-  flex-wrap: wrap;
+  margin-left: auto;
   align-items: center;
   gap: 6px;
 }
 
 .seat > * { flex: none; }
-.timer { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
+/* As wide as its longest text: pausing must not wrap the question anew. */
+.timer { min-width: 8.5em; text-align: end; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
 
 .caption {
   margin: 0;
@@ -368,6 +396,8 @@
   .transport { justify-content: space-between; }
   .scrub { order: 1; flex-basis: calc(100% - 104px); }
   .time { order: 2; }
+  .choice, .readChoice { flex-grow: 1; }
+  .line:has(.result) > .words { flex-basis: 100%; }
 }
 
 @container board (height < 320px) {

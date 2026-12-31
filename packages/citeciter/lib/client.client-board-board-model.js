@@ -1,5 +1,12 @@
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-board-board-model.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
+const ems = (text) => [...text].reduce((sum, c) => sum + (c > "⹿" ? 1 : .55), 0);
+function longChoices(choices) {
+	return choices.some((choice) => ems(choice) > 28);
+}
+function readingTime(text) {
+	return Math.max(5e3, 1500 + Math.round(ems(text) * 180));
+}
 const BOARD_SPEEDS = [
 	.5,
 	.75,
@@ -91,6 +98,18 @@ Object.defineProperty(exports, 'lectureCardModel', {
   enumerable: true,
   get: function () {
     return lectureCardModel;
+  }
+});
+Object.defineProperty(exports, 'longChoices', {
+  enumerable: true,
+  get: function () {
+    return longChoices;
+  }
+});
+Object.defineProperty(exports, 'readingTime', {
+  enumerable: true,
+  get: function () {
+    return readingTime;
   }
 });
 Object.defineProperty(exports, 'sceneNames', {

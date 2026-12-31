@@ -6,6 +6,9 @@
 
 - Citer describes itself as a teacher on the plugin page and in the README: DeepSeek explains at the blackboard whatever you select.
 - The README names the authors of the whale girl on the icon and the licence of that picture, which the MIT license does not cover.
+- A question on the board shows its hint only after a click on Hint, because the hint often gave the answer away.
+- The question card takes less room, so the board stays larger while you answer. The explanation after an answer is no longer boxed, cut to three lines or gone after five seconds.
+- The lecture's state, such as "Writing…", stands beside the caption, so the board no longer changes its size when it comes and goes.
 - The blackboard tool tells the model that its description and schema are the whole board format, so it no longer searches files and the web for it before a lecture.
 - New lectures keep their writing 40 units from the board's edges, as the layout templates do, instead of writing on the board's frame; old lectures keep their places.
 - A box, ellipse, circle, line, picture or graph placed by grid cells fills those cells, so doors, cards and diagrams are as large as the model laid them out and what it writes into their middle lies inside them; sizes it gives still win, a shape's label wraps or shrinks to stay inside it, and old lectures keep their sizes.

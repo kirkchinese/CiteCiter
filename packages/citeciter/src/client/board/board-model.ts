@@ -1,5 +1,18 @@
 /** Pure board view logic for the lazy board chunks: the lecture card's view model and time labels. No DOM, no Cordis. */
 
+/** Rough width in ems of text without formulas: a Chinese, Japanese or Korean character is as wide as the font is high. */
+const ems = (text: string): number => [...text].reduce((sum, c) => sum + (c > '\u2e7f' ? 1 : 0.55), 0)
+
+/** Whether answers to choose from are sentences, which read better in equal columns than each at its own width. */
+export function longChoices(choices: readonly string[]): boolean {
+  return choices.some(choice => ems(choice) > 28)
+}
+
+/** How long an explanation stays on, in milliseconds: at least five seconds, longer when there is more to read. */
+export function readingTime(text: string): number {
+  return Math.max(5000, 1500 + Math.round(ems(text) * 180))
+}
+
 /** One set of choices for the DSH transport, its settings and the isolated second-screen transport. */
 export const BOARD_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const
 
