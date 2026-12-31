@@ -23,7 +23,7 @@ function answerText(text: string) {
   })
 }
 
-function FirstUse({ profile, main, t, keep }: Props) {
+function FirstUse({ profile, main, t, keep, running }: Props) {
   const [background, change] = useState('')
   const [status, setStatus] = useState<'idle' | 'busy' | 'error'>('idle')
   const busy = status === 'busy'
@@ -37,7 +37,7 @@ function FirstUse({ profile, main, t, keep }: Props) {
         const style = focus ?? current ?? 'balanced'
         await profile.save(styleChange(main, style))
         // The card goes away with the choice, so the notice is the only answer to the click.
-        profile.notify(t('profile.chosen', { style: t(`profile.${style}`) }))
+        profile.notify(t(running && style !== 'balanced' ? 'profile.chosenNext' : 'profile.chosen', { style: t(`profile.${style}`) }))
       }
       if (!focus || saveText) keep(false)
       setStatus('idle')
@@ -54,7 +54,7 @@ function FirstUse({ profile, main, t, keep }: Props) {
         <span className={css.hint}>{t(`profile.${value}Hint`)}</span>
       </button>)}
     </div>
-    <p className={css.hint}>{t('settings.changeStyle')}</p>
+    <p className={css.hint}>{t(running ? 'profile.firstRunning' : 'settings.changeStyle')}</p>
     <details className={css.extra}>
       <summary>{t('profile.background')}</summary>
       <TextInput value={background} onChange={e => { change(e.target.value); keep(!!e.target.value) }} maxLength={160} disabled={busy}

@@ -61,6 +61,12 @@ export interface CiterClientHost {
    * @returns whether the composer took the quote.
    */
   draft(request: TopicDraftRequest): Promise<TopicDraftResult>
+  /**
+   * 上黑板讲: show the Topic and send the quote with the request for a board lecture at once; what the Host refuses goes
+   * into the composer instead.
+   * @returns whether it reached the Topic; if not, or if that is unknown, the user has been told.
+   */
+  teach(request: TopicDraftRequest): Promise<boolean>
   /** Insert an attributed quote into the source composer. Never sends. */
   sendBack(topicId: string, text: string): Promise<void>
   /** Reveal the source message behind a checked reason. */

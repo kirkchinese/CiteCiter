@@ -270,6 +270,7 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
   const nav = useRef(1), seq = useRef(0), last = useRef<ReadingPlace | undefined>(info.place)
   const history = useRef<ReadingPlace[]>([])
   const [hasBack, setBack] = useState(false)
+  const teaching = useSyncExternalStore(client.teaching.subscribe, client.teaching.getSnapshot)
   const [frameWidth, frameRef] = useWidth()
   const linked = useSyncExternalStore(client.links.subscribe, () => client.links.get(sourceId, edition.documentId))
   const deleted = useSyncExternalStore(client.links.subscribe, () => client.links.lost(sourceId, edition.documentId))
@@ -423,7 +424,7 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
   const selectedUnits = selection ? selectionLabel(t, flow, selection) : ''
   const preview = crop?.anchor === selection ? crop : undefined
   const regionSelected = !!selection && !selection.parts[0]?.quote
-  async function act(intent: 'ask' | 'quote' | 'highlight' | 'save') {
+  async function act(intent: 'ask' | 'teach' | 'quote' | 'highlight' | 'save') {
     const signal = life.current?.signal
     if (!signal || working) return
     setWorking(true); setError(undefined)
@@ -440,10 +441,15 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
       } else {
         const png = preview ? await base64(preview.blob) : undefined
         const valid = await call('readerValidate', { handle, anchor: selected, png }, signal)
-        link(await client.draft(sourceId, valid, intent, draftTarget(), signal, selectedUnits))
+        if (intent === 'teach') {
+          const request = await client.prepare(sourceId, valid, 'ask', draftTarget(), signal, selectedUnits)
+          link(request.topicId)
+          // The notice said why; the selection stays for another try.
+          if (!await client.teach(request)) return
+        } else link(await client.draft(sourceId, valid, intent, draftTarget(), signal, selectedUnits))
       }
       setSelection(undefined); setCrop(undefined); setRegion(false)
-    } catch (failure) { if (!signal.aborted) setError((intent === 'ask' || intent === 'quote' ? t('issue') : t('failedAction')) + reasonOf(t, failure)) }
+    } catch (failure) { if (!signal.aborted) setError((intent === 'ask' || intent === 'quote' ? t('issue') : t(intent === 'teach' ? 'teachIssue' : 'failedAction')) + reasonOf(t, failure)) }
     finally { setWorking(false) }
   }
   const openFind = () => { setRail('find'); searchField.current?.focus() }
@@ -801,7 +807,7 @@ function Reader(props: Props & { document: ReaderEntryInfo; update(value: Reader
       </div>
       <small>{t(regionSelected ? 'areaSends' : 'selectionSends')}</small>
       <SelectionActions t={t} portal={portal} topic={topicLink} working={working} pending={regionSelected && !preview} note={note} setNote={setNote} act={act}
-        code={canCode ? () => void pick() : undefined} />
+        teach={teaching} code={canCode ? () => void pick() : undefined} />
     </div>}
   </div>
 }

@@ -312,6 +312,44 @@ export const STEPS: Step[] = [
     },
   },
   {
+    id: 'click', does: '在对话里选一句，点“上黑板讲”；再到文档里选一句，也点一下', expect: '不用打字也不用按发送，两次都马上开讲，黑板自己打开', needs: ['code', 'doc'], gives: [],
+    async run(w) {
+      const board = w.page.locator('[data-citeciter-board]').locator('visible=true').first()
+      /** The one message a click sends, then a lecture that plays by itself. */
+      const taught = async (scope: Locator, before: number, words: string): Promise<string> => {
+        const asked = scope.locator('[data-chat-flow-kind=user]').filter({ hasText: '用黑板把这段讲明白，讲完考我一题。' })
+        await until('发出去的那条消息', async () => await asked.count() > before, 15_000)
+        if (!(await asked.last().innerText()).includes(words)) throw new Seen(`发出去的消息里没有选中的那句：${(await asked.last().innerText()).slice(0, 80)}`)
+        await until('自己打开的黑板', () => board.count(), 20_000)
+        await until('自己播放的课', async () => PLAYING.has(await board.getAttribute('data-state') ?? ''), 6000)
+        await until('讲完后的那道题', async () => /这一段讲完了[^]*考你一题/u.test(await scope.locator('[data-chat-flow-kind]').last().innerText()) || (await scope.innerText()).split('这一段讲完了').length > before + 1, 20_000)
+        if (await asked.count() !== before + 1) throw new Seen(`点一次发了 ${String(await asked.count() - before)} 条消息`)
+        return scope.innerText()
+      }
+      await w.user.openConversation(w.facts.get('code') ?? '')
+      await w.user.select(w.user.main, '两周的天数没有改')
+      await w.user.teachMe(w.user.selectionBar)
+      await until('对话旁的 Citer', () => w.user.sideTopic.count(), 10_000)
+      await taught(w.user.sideTopic, 0, '两周的天数没有改')
+      await w.user.closeFloating()
+      await openTopic(w, w.facts.get('doc') ?? '')
+      const field = w.page.getByRole('textbox', { name: /页码|Page/u }).locator('visible=true').first()
+      await until('打开的文档（页码框）', () => field.count(), 20_000)
+      await field.fill('2')
+      await field.press('Enter')
+      const reader = w.page.locator('[data-citer-reader]').locator('visible=true').first()
+      const words = 'Participants were text-messaged 5 times per day'
+      await until('第 2 页的文字', () => reader.getByText(words).count(), 10_000)
+      await reader.getByText(words).first().scrollIntoViewIfNeeded()
+      await w.user.settled(reader.getByText(words).first())
+      await w.user.select(reader, words)
+      await w.user.teachMe(w.page.locator('[data-citer-selection]'))
+      const text = await taught(w.user.pageChat, 0, words)
+      if (!/这一段讲完了（doc D[0-9a-f]{8}）/u.test(text)) throw new Seen('模型不知道这句话来自哪份文档')
+      return '对话里和文档里各点一次，都只发了一条消息，黑板自己打开开讲，讲完有一道题'
+    },
+  },
+  {
     id: 'change', does: '在改了文件的回答下点“讲讲这次改动”', expect: '讲改动的黑板课，也能换成编辑器看', needs: ['code'], gives: [],
     async run(w) {
       await w.user.openConversation(w.facts.get('code') ?? '')

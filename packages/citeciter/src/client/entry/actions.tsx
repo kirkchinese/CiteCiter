@@ -1,5 +1,5 @@
 /**
- * Citer's entry points inside host surfaces: the selection pill (Ask Citer with its menu, Send back), the reply action
+ * Citer's entry points inside host surfaces: the selection pill (Ask Citer with its menu, 上黑板讲, Send back), the reply action
  * row (Explain, or Send back inside a Topic), the conversation header button and the document preview header action.
  * Components receive callbacks through their registration's `inject` and never look up services.
  */
@@ -16,7 +16,7 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-cli
 import type { AskOrigin, AskRequest } from '../controller.ts'
 import { isTopicSession, replyText, type CiterPreset } from '../model.ts'
 import { preloadWorkspace } from '../tabs.tsx'
-import { Button, IconButton } from '../ui/buttons.tsx'
+import { Button, IconButton, Tooltip } from '../ui/buttons.tsx'
 import { BookIcon, ChevronDownIcon, CiterIcon, ExplainIcon, SendBackIcon } from '../ui/icons.tsx'
 import css from './actions.module.css'
 
@@ -67,16 +67,19 @@ function useSessionFacts(props: Pick<PropsRuntime<'conversation.chat.selection-a
 export type AskActionProps = PropsRuntime<'conversation.chat.selection-actions'> & InjectFace<EntryInjected> & PropsLocale<'citeciter'>
 
 /**
- * "Ask Citer" after Quote in the selection pill, with a chevron opening the preset menu.
+ * "Ask Citer" after Quote in the selection pill, with a chevron opening the preset menu, and 上黑板讲, which sends the
+ * selection with a request for a board lecture at once; its tooltip says so.
  * @param props - pill callbacks, Session hooks and injected verbs.
- * @returns the two pill buttons, or nothing where Citer does not act.
+ * @returns the pill buttons the settings show, or nothing where Citer does not act.
  */
 export function AskAction(props: AskActionProps) {
   const { readText, clearSelection, dismiss, ask, openAskMenu, notify, t } = props
   const facts = useSessionFacts(props)
   const opener = useId()
-  const enabled = props.useEntries(value => entryEnabled(value, 'selection'))
-  if (!facts.visible || !enabled) return null
+  const portal = props.useDocumentPortal()
+  const asks = props.useEntries(value => entryEnabled(value, 'selection'))
+  const teaches = props.useEntries(value => entryEnabled(value, 'teach'))
+  if (!facts.visible) return null
   const read = (): string | undefined => {
     const text = readText()
     if (text === null || text.trim() === '') {
@@ -86,32 +89,38 @@ export function AskAction(props: AskActionProps) {
     return quoted(text, notify, t)
   }
   const keep = (event: { preventDefault(): void }): void => { event.preventDefault() }
+  const button = (label: string, teach?: true) => (
+    <button type="button" className={css.pillAction} onPointerEnter={preloadWorkspace} onFocus={preloadWorkspace} onPointerDown={keep} onClick={() => {
+      const text = read()
+      if (text === undefined) return
+      ask({ origin: facts.origin, text, teach })
+      clearSelection()
+      dismiss()
+    }}>
+      {label}
+    </button>
+  )
   return (
     <>
-      <button type="button" className={css.pillAction} onPointerEnter={preloadWorkspace} onFocus={preloadWorkspace} onPointerDown={keep} onClick={() => {
-        const text = read()
-        if (text === undefined) return
-        ask({ origin: facts.origin, text })
-        clearSelection()
-        dismiss()
-      }}>
-        {t('ask.button')}
-      </button>
-      <button
-        type="button"
-        className={`${css.pillAction} ${css.pillChevron}`}
-        aria-label={t('ask.more')}
-        aria-haspopup="menu"
-        onPointerDown={keep}
-        onClick={(event: MouseEvent<HTMLButtonElement>) => {
-          const text = read()
-          if (text === undefined) return
-          const rect = event.currentTarget.getBoundingClientRect()
-          openAskMenu({ origin: facts.origin, text, done: () => { clearSelection(); dismiss() } }, { x: rect.left, y: rect.bottom + 4 }, opener)
-        }}
-      >
-        <ChevronDownIcon />
-      </button>
+      {asks && <>
+        {button(t('ask.button'))}
+        <button
+          type="button"
+          className={`${css.pillAction} ${css.pillChevron}`}
+          aria-label={t('ask.more')}
+          aria-haspopup="menu"
+          onPointerDown={keep}
+          onClick={(event: MouseEvent<HTMLButtonElement>) => {
+            const text = read()
+            if (text === undefined) return
+            const rect = event.currentTarget.getBoundingClientRect()
+            openAskMenu({ origin: facts.origin, text, done: () => { clearSelection(); dismiss() } }, { x: rect.left, y: rect.bottom + 4 }, opener)
+          }}
+        >
+          <ChevronDownIcon />
+        </button>
+      </>}
+      {teaches && <Tooltip label={t('teach.tip')} portal={portal} side="top">{button(t('teach.button'), true)}</Tooltip>}
     </>
   )
 }

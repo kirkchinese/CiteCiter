@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-home-focus.js", deps: ["./client.shared-teacher.js","./client.client-drafts.js","./client.client-locale-loader.js","./client.client-topic-title.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-home-focus.js", deps: ["./client.shared-teacher.js","./client.client-drafts.js","./client.client-locale-loader.js","./client.client-topic-title.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-lessons.js","./client.client-ui-controls.module.css.js","./client.client-topic-icons.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_addresses = require('./client.shared-teacher.js');
 const require_drafts = require('./client.client-drafts.js');
@@ -6,6 +6,7 @@ const require_profile = require('./client.client-locale-loader.js');
 const require_title = require('./client.client-topic-title.js');
 const require_icons = require('./client.client-ui-icons.js');
 const require_buttons = require('./client.client-ui-buttons.module.css.js');
+const require_lessons = require('./client.client-lessons.js');
 const require_controls = require('./client.client-ui-controls.module.css.js');
 const require_icons$1 = require('./client.client-topic-icons.js');
 let react = require("react");
@@ -13,7 +14,7 @@ let react_jsx_runtime = require("react/jsx-runtime");
 let react_dom = require("react-dom");
 
 const first = /* @__PURE__ */ new WeakMap();
-function WorkspaceFocus({ profile, t, landing, visible }) {
+function WorkspaceFocus({ profile, t, landing, visible, running }) {
 	const { editing } = (0, react.useSyncExternalStore)(profile.state.subscribe, profile.state.getSnapshot);
 	const [owner, setOwner] = (0, react.useState)(first.get(profile));
 	(0, react.useLayoutEffect)(() => {
@@ -28,7 +29,8 @@ function WorkspaceFocus({ profile, t, landing, visible }) {
 	if (!visible || !editing && owner !== landing) return null;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_profile.FocusCard, {
 		profile,
-		t
+		t,
+		running
 	});
 }
 
@@ -549,6 +551,11 @@ function questionsOf(code) {
 	return questions.size >= 2 ? [...questions] : [];
 }
 
+function hasUnsettledInput(session) {
+	const shape = session;
+	return shape.inbox?.hasUnsettled === true || (shape.pendingSubmissions?.length ?? 0) > 0;
+}
+
 var follow_ups_module_css_default = {
 	"chips": "wqz7Ya_chips",
 	"dock": "wqz7Ya_dock",
@@ -557,33 +564,56 @@ var follow_ups_module_css_default = {
 
 const TopicContext = (0, react.createContext)(null);
 const Blank = (0, react.createContext)(false);
-function TopicDock({ sessionId, useInput }) {
+function usePrepared(topicId, running) {
+	const lesson = (0, react.useSyncExternalStore)(require_lessons.lessons.subscribe, () => require_lessons.lessons.getSnapshot().get(topicId));
+	const ran = (0, react.useRef)(false);
+	(0, react.useEffect)(() => {
+		if (lesson === void 0) ran.current = false;
+		else if (running) ran.current = true;
+		else if (require_lessons.lessonLost(lesson, ran.current)) require_lessons.lessonOver(topicId);
+	}, [
+		lesson,
+		running,
+		topicId
+	]);
+	return running ? lesson : void 0;
+}
+function TopicDock({ sessionId, useInput, useSession }) {
 	const view = (0, react.useContext)(TopicContext);
 	const blank = (0, react.useContext)(Blank);
 	const own = view?.topicId === sessionId ? view : void 0;
 	const waiting = useInput((input) => own?.filled !== void 0 && input.draft.includes(own.filled));
+	const lesson = usePrepared(sessionId, useSession((session) => session.running || session.awaitingFirstTurn || hasUnsettledInput(session)));
 	const chips = blank ? void 0 : own?.chips;
-	if (own === void 0 || !waiting && !chips?.items.length) return null;
+	if (own === void 0 || !waiting && !lesson && !chips?.items.length) return null;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: follow_ups_module_css_default.dock,
 		"data-text-interaction-exclude": "",
-		children: [waiting && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-			role: "status",
-			"data-citeciter-filled": "",
-			children: own.t("topic.filled")
-		}), !!chips?.items.length && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-			className: follow_ups_module_css_default.chips,
-			role: "group",
-			"aria-label": chips.label,
-			"data-citeciter-chips": "",
-			children: chips.items.map((chip) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-				type: "button",
-				onClick: () => {
-					own.starter(chip.prompt);
-				},
-				children: chip.label
-			}, chip.key))
-		})]
+		children: [
+			lesson && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				role: "status",
+				"data-citeciter-preparing": "",
+				children: own.t(lesson.opens ? "topic.preparingOpens" : "topic.preparing")
+			}),
+			waiting && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				role: "status",
+				"data-citeciter-filled": "",
+				children: own.t("topic.filled")
+			}),
+			!!chips?.items.length && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: follow_ups_module_css_default.chips,
+				role: "group",
+				"aria-label": chips.label,
+				"data-citeciter-chips": "",
+				children: chips.items.map((chip) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: () => {
+						own.starter(chip.prompt);
+					},
+					children: chip.label
+				}, chip.key))
+			})
+		]
 	});
 }
 function registerDock(slots) {
@@ -667,11 +697,6 @@ function clampToAnswer(selection, root) {
 	if (anchor === void 0 || focus === void 0) return false;
 	selection.setBaseAndExtent(anchor[0], anchor[1], focus[0], focus[1]);
 	return true;
-}
-
-function hasUnsettledInput(session) {
-	const shape = session;
-	return shape.inbox?.hasUnsettled === true || (shape.pendingSubmissions?.length ?? 0) > 0;
 }
 
 var TopicSeats = class {
@@ -988,7 +1013,8 @@ function TopicSeat(props) {
 				profile,
 				t,
 				visible,
-				landing: "topic"
+				landing: "topic",
+				running: row?.running
 			}), TopicNotice !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TopicNotice, {
 				sourceId: sessionId,
 				topicId

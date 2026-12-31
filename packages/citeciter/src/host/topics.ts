@@ -638,21 +638,23 @@ export class TopicRuntime implements TopicHost {
   }
 
   /**
-   * Run a preset with direct-send delivery in a Topic, through the same agent prompt path as the composer. The send
-   * is never retried (product rule 2). The quote is `text`, or the chat quote `prepare` returned for `evidenceId`.
-   * @param input - Topic, preset and quote.
+   * Run a preset with direct-send delivery, or the request of 上黑板讲, in a Topic, through the same agent prompt path as
+   * the composer. The send is never retried (product rule 2). The quote is `text`, or the chat quote `prepare` returned
+   * for `evidenceId`.
+   * @param input - Topic, preset or prompt, and quote.
    * @param signal - cancellation before the send.
    * @returns the request id, or why it was refused.
    */
   async deliver(input: DeliverInput, signal: AbortSignal): Promise<DeliverResult> {
     await this.ready()
     this.#require(input.topicId)
-    // Only a preset the user set to direct send may call the model (product rule 1).
-    const preset = (this.#config.presets.get() ?? []).find(candidate => candidate.id === input.preset)
-    if (preset?.delivery !== 'send') return { accepted: false, reason: 'unknown-preset' }
+    // Of the presets, only one the user set to direct send may call the model (product rule 1).
+    const preset = input.prompt === undefined ? (this.#config.presets.get() ?? []).find(candidate => candidate.id === input.preset) : undefined
+    const prompt = input.prompt ?? (preset?.delivery === 'send' ? preset.prompt : undefined)
+    if (prompt === undefined) return { accepted: false, reason: 'unknown-preset' }
     const pending = input.evidenceId === undefined ? undefined : this.#pending.get(input.topicId)?.get(input.evidenceId)
     const quote = input.text ?? (pending?.topicId === input.topicId ? pending.text : undefined)
-    const text = [quote === undefined ? '' : quote.replace(/\r\n?/gu, '\n').split('\n').map(line => `> ${line}`).join('\n'), preset.prompt]
+    const text = [quote === undefined ? '' : quote.replace(/\r\n?/gu, '\n').split('\n').map(line => `> ${line}`).join('\n'), prompt]
       .filter(part => part.trim() !== '').join('\n\n')
     if (text === '') return { accepted: false, reason: 'unknown-preset' }
     return this.#send(input.topicId, text, signal)

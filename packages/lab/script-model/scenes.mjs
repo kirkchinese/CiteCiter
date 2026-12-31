@@ -82,6 +82,12 @@ function changeScene(text, step) {
     [{ text: '这次改动讲完了：$RESULT' }],
   ][step]
 }
+// walk: 上黑板讲, one lecture and a question; the answer names the passage and the document it came from, if any.
+function teachScene(text, step, request) {
+  if (!/用黑板把这段讲明白|Teach me this passage on the blackboard/u.test(text)) return null
+  const doc = /doc=\\?"(D[0-9a-f]{8})/u.exec(JSON.stringify((request.all ?? []).slice(-6)))?.[1]
+  return [[lecture('这一段', ['先看这一段说了什么。', '再看它为什么这样说。'])], [{ text: `这一段讲完了${doc ? `（doc ${doc}）` : ''}。考你一题：它说的是什么？` }]][step]
+}
 // walk: a main conversation too long to read in one tool result: about 60 000 Chinese characters of numbered
 // sentences, then a turn with tool calls whose last sentence must still be readable.
 function wholeScene(text, step) {
@@ -90,7 +96,7 @@ function wholeScene(text, step) {
   return null
 }
 export default (text, step, request) => {
-  for (const scene of [editScene, aloneScene, twoScene, changeScene, wholeScene]) {
+  for (const scene of [editScene, aloneScene, twoScene, teachScene, changeScene, wholeScene]) {
     const blocks = scene(text, step, request ?? {})
     if (blocks !== null) return blocks
   }

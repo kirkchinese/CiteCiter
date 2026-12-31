@@ -154,7 +154,7 @@ export default function SettingsPage({ useSettings, write, writeEntry, editPrese
   const writable = useSettings(form => form.writable)
   const value = useSettings(form => form.value)
   const [error, setError] = useState<string | undefined>(undefined)
-  const hintIds = { readOnly: useId(), voice: useId(), teacher: useId(), followUps: useId(), changes: useId() }
+  const hintIds = { readOnly: useId(), voice: useId(), teacher: useId(), followUps: useId(), changes: useId(), teach: useId() }
   const notesHintId = useId()
   if (status === 'loading') return <p className={css.status}>{t('settings.loading')}</p>
   if (status === 'unavailable') return <p className={css.status}>{t('settings.unavailable')}</p>
@@ -222,8 +222,9 @@ export default function SettingsPage({ useSettings, write, writeEntry, editPrese
       {pane === 'entries' && <>
       <Group title={t('settings.entryTitle')}>
         {ENTRY_KEYS.map(key => <Row key={key} label={t(`settings.${key}`)}
-          hint={key === 'changes' ? t('settings.changesHint') : undefined} id={hintIds.changes}>
-          <Switch label={t(`settings.${key}`)} disabled={disabled} checked={settings.entries[key]} describedBy={key === 'changes' ? hintIds.changes : undefined}
+          hint={key === 'changes' || key === 'teach' ? t(`settings.${key}Hint`) : undefined} id={key === 'teach' ? hintIds.teach : hintIds.changes}>
+          <Switch label={t(`settings.${key}`)} disabled={disabled} checked={settings.entries[key]}
+            describedBy={key === 'changes' || key === 'teach' ? hintIds[key] : undefined}
             onChange={enabled => {
               setError(undefined)
               void writeEntry(key, enabled).catch(() => false).then(ok => { if (!ok) setError(t('settings.saveFailed', { message: t(`settings.${key}`) })) })

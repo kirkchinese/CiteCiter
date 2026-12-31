@@ -14,6 +14,7 @@ import { dictionaries as profile } from '../src/client/profile/locale.ts'
 import { dictionaries as migration } from '../src/client/migration/locale.ts'
 import { dictionaries as code } from '../src/client/code/locale.ts'
 import { dictionaries as changes } from '../src/client/entry/locale.ts'
+import { dictionaries as teach } from '../src/client/teach-locale.ts'
 import { dictionaries as topics } from '../src/client/topic/locale.ts'
 import { lazyLocale } from '../src/client/locale-loader.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -50,8 +51,14 @@ test('every user-facing Host field has a write path in the Citer settings page',
 test('upgrading keeps all entry points enabled and the existing placement, learning and destination defaults', () => {
   const value = readSettings({ questions: 'bad', lectureLength: 'bad', askTarget: false, boardPlacement: 3, profileUpdates: 'false' })
   assert.deepEqual(value, DEFAULT_SETTINGS)
-  assert.deepEqual(ENTRY_KEYS, ['selection', 'reply', 'changes', 'header', 'panel', 'file'])
-  assert.deepEqual(readEntries({ reply: false, file: 'no' }), { selection: true, reply: false, changes: true, header: true, panel: true, file: true })
+  assert.deepEqual(ENTRY_KEYS, ['selection', 'teach', 'reply', 'changes', 'header', 'panel', 'file'])
+  assert.deepEqual(readEntries({ reply: false, file: 'no' }), { selection: true, teach: true, reply: false, changes: true, header: true, panel: true, file: true })
+  assert.equal(readEntries({ teach: false }).selection, true, 'the button that sends has a switch of its own')
+  for (const [stored, teach] of [[{ selection: false }, false], [{ selection: true }, true], [{ selection: false, teach: true }, true]] as const) {
+    // Through the Host's schema, as the page gets it: a default there would hide that nothing was stored.
+    const synced = new Config({ entries: stored }).entries.get()
+    assert.equal(readEntries(synced).teach, teach, JSON.stringify(stored))
+  }
   const options = { questions: 'none', lectureLength: 'short', askTarget: 'new', boardPlacement: 'float', profileUpdates: false }
   assert.deepEqual(readSettings(options), { ...DEFAULT_SETTINGS, ...options })
   assert.deepEqual(openingPlacement('auto', false), { preferNewPane: true, adjust: true })
@@ -120,6 +127,7 @@ test('lazy dictionaries register once, route every key in both languages and nev
   check('citeciterCode', code)
   check('citeciterChanges', changes)
   check('citeciterTopics', topics)
+  check('citeciterTeach', teach)
   const late = lazyLocale(ctx, 'citeciterSettings')
   cleanup.reverse().forEach(dispose => dispose())
   assert.deepEqual([...registry.keys()], ['citeciter'])

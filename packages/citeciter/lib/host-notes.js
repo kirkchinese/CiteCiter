@@ -1030,10 +1030,11 @@ const attachFrameSchema = z.discriminatedUnion("type", [z.object({
 })]);
 /** Preset action identity, such as `explain`. */
 const presetIdSchema = z.string().min(1).max(64).regex(/^[a-z][a-z0-9-]*$/u);
-/** `deliver` input: an explicit preset action with direct-send delivery. */
+/** `deliver` input: an explicit preset action with direct-send delivery, or with `prompt` the words of 上黑板讲. */
 const deliverInputSchema = z.object({
 	topicId: sessionIdSchema,
-	preset: presetIdSchema,
+	preset: presetIdSchema.optional(),
+	prompt: z.string().min(1).max(2e3).optional(),
 	evidenceId: z.string().min(1).max(200).optional(),
 	text: z.string().min(1).max(2e4).optional()
 });

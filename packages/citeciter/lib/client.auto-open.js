@@ -1,5 +1,7 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.auto-open.js", factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.auto-open.js", deps: ["./client.client-lessons.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
+const require_lessons = require('./client.client-lessons.js');
+
 const AUTO_OPEN_QUIET_MS = 6e5;
 function autoOpenDecision(input) {
 	if (!input.enabled || !input.shown) return "skip";
@@ -15,12 +17,13 @@ function autoOpenBoard(seat, sourceId, topicId, callId, anchor) {
 	if (seat.claimed.has(callId)) return;
 	seat.claimed.add(callId);
 	const now = Date.now();
+	const asked = require_lessons.lessonOver(topicId);
 	const decision = autoOpenDecision({
 		enabled: seat.settings.getSnapshot().boardAutoOpen,
 		shown: anchor === void 0 ? seat.topics.shown(topicId) : anchor.width > 0,
 		topicId,
 		boards: seat.client.boards,
-		last: seat.opened.get(topicId),
+		last: asked ? void 0 : seat.opened.get(topicId),
 		now
 	});
 	if (decision === "skip") return;

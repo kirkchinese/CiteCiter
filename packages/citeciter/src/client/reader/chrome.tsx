@@ -291,14 +291,16 @@ export function StageHeader(props: StageHeaderProps) {
 
 interface SelectionProps extends Common {
   working: boolean; pending: boolean
-  note: string; setNote(note: string): void; act(action: 'ask' | 'quote' | 'highlight'): void
+  note: string; setNote(note: string): void; act(action: 'ask' | 'teach' | 'quote' | 'highlight'): void
+  /** Offer 上黑板讲, which sends at once. */
+  teach: boolean
   /** Collect the selection as a passage for 对照代码; absent when the source has no working folder. */
   code?: (() => void) | undefined
   /** The reader's Topic, the same as in the header: a draft goes there, and choosing here changes it there too. */
   topic: TopicLinkProps
 }
 
-export function SelectionActions({ portal, t, working, pending, act, note, setNote, code, topic }: SelectionProps) {
+export function SelectionActions({ portal, t, working, pending, act, note, setNote, teach, code, topic }: SelectionProps) {
   const [editing, setEditing] = useState(false)
   return <>
     <div className={css.selectionBar} data-citer-selection-actions="">
@@ -308,6 +310,8 @@ export function SelectionActions({ portal, t, working, pending, act, note, setNo
         { label: t('fresh'), icon: <PlusIcon />, selected: !topic.topicId, action: () => topic.choose('new') },
       ]} />
       <Button size="sm" variant="primary" disabled={working || pending} onClick={() => act('ask')}>{t('ask')}</Button>
+      {teach && <Tooltip portal={portal} label={t('teachTip')} side="top"><Button size="sm" variant="outline" disabled={working || pending}
+        onClick={() => act('teach')}>{t('teach')}</Button></Tooltip>}
       <div className={css.actions}>
         <Tooltip portal={portal} label={t('quote')} side="top"><Button size="sm" aria-label={t('quote')} disabled={working || pending}
           onClick={() => act('quote')}><QuoteIcon /><span>{t('quote')}</span></Button></Tooltip>

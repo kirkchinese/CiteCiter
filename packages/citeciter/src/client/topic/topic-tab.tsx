@@ -187,7 +187,7 @@ export function TopicSeat(props: TopicSeatProps) {
       label: t('home.more', { title }), size: 'row',
     }),
     notices: <div className={css.notices}>
-      <WorkspaceFocus profile={profile} t={t} visible={visible} landing="topic" />
+      <WorkspaceFocus profile={profile} t={t} visible={visible} landing="topic" running={row?.running} />
       {TopicNotice !== undefined && <TopicNotice sourceId={sessionId} topicId={topicId} />}
     </div>,
   }

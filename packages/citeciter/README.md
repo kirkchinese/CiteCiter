@@ -87,7 +87,7 @@ The [user guide](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.5/do
 
 ## Cost
 
-The model runs when you act: sending a message, choosing **Explain these changes**, choosing **Start** in the panel of **Key points** or **Compare code**, or using a selection action you set to send directly (by default it only fills the composer). Goals and scheduled tasks you set in a Topic run when you scheduled them.
+The model runs when you act: sending a message, choosing **Teach me** (one click sends), choosing **Explain these changes**, choosing **Start** in the panel of **Key points** or **Compare code**, or using a selection action you set to send directly (by default it only fills the composer). Goals and scheduled tasks you set in a Topic run when you scheduled them.
 
 Your model provider bills it like any conversation, and repeated parts mostly hit the provider's cache. Some runs we measured:
 

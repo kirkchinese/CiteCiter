@@ -1,8 +1,8 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shell.js", deps: ["./client.workspace-reader-src-search.js","./client.client-streams.js","./client.client-locale-loader.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-new-id.js","./client.client-home-focus.js","./client.client-topic-icons.js","./client.client-page-places.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.shell.js", deps: ["./client.workspace-reader-src-search.js","./client.client-locale-loader.js","./client.client-streams.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-new-id.js","./client.client-home-focus.js","./client.client-topic-icons.js","./client.client-page-places.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_reader = require('./client.workspace-reader-src-search.js');
-const require_streams = require('./client.client-streams.js');
 const require_profile = require('./client.client-locale-loader.js');
+const require_streams = require('./client.client-streams.js');
 const require_icons = require('./client.client-ui-icons.js');
 const require_buttons = require('./client.client-ui-buttons.module.css.js');
 const require_new_id = require('./client.client-new-id.js');

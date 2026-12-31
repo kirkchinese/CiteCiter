@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- Added Teach me next to Ask Citer, for text selected in a conversation, a Topic or the Reader and for an area framed there. One click sends the selection and starts a Blackboard lecture that ends with a question; until it begins, a line above the composer says how long that usually takes. Settings → Citer → Entry points hides it, and it starts hidden where Ask Citer was hidden.
+
 ### Changed
 
+- While an answer is on its way, the first-use card for the teaching style says that a choice counts from the next question.
 - Citer describes itself as a teacher on the plugin page and in the README: DeepSeek explains at the blackboard whatever you select.
 - The README names the authors of the whale girl on the icon and the licence of that picture, which the MIT license does not cover.
 - A question on the board shows its hint only after a click on Hint, because the hint often gave the answer away.

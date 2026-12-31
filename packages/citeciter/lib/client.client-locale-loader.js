@@ -145,7 +145,7 @@ function createProfile(ctx, config, draft) {
 		}
 	};
 }
-function Profile({ profile, t, settings, teaching, notes }) {
+function Profile({ profile, t, settings, teaching, notes, running }) {
 	const [keepFirst, keep] = (0, react.useState)(false);
 	const state = (0, react.useSyncExternalStore)(profile.state.subscribe, profile.state.getSnapshot);
 	(0, react.useEffect)(() => {
@@ -177,6 +177,7 @@ function Profile({ profile, t, settings, teaching, notes }) {
 			settings,
 			teaching,
 			notes,
+			running,
 			keep
 		})
 	});

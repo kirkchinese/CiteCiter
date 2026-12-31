@@ -24,7 +24,7 @@ const en = {
 	"settings.short": "Short",
 	"settings.long": "Long",
 	"settings.askTarget": "Where to ask",
-	"settings.targetHint": "For Ask Citer and Explain in the main conversation.",
+	"settings.targetHint": "For Ask Citer, Teach me and Explain in the main conversation.",
 	"settings.recent": "Latest Topic",
 	"settings.new": "New Topic",
 	"settings.placement": "Open the blackboard",
@@ -35,7 +35,9 @@ const en = {
 	"settings.wait": "Wait for me",
 	"settings.graceHint": "Use 0 to release memory immediately. The default minute keeps a Topic through a short connection drop and makes switching back immediate, but uses more memory.",
 	"settings.entryTitle": "Show Citer in",
-	"settings.selection": "Text selection menu",
+	"settings.selection": "“Ask Citer” for selected text",
+	"settings.teach": "“Teach me” for selected text",
+	"settings.teachHint": "One click sends the selection to the model for a board lecture, which uses tokens. Also in the Reader.",
 	"settings.reply": "Explain under replies",
 	"settings.changes": "Explain these changes below edited files",
 	"settings.changesHint": "Starting a lecture sends code to the model in a new Topic and uses tokens.",
@@ -104,7 +106,7 @@ const zh = {
 	"settings.short": "简短",
 	"settings.long": "详细",
 	"settings.askTarget": "提问去向",
-	"settings.targetHint": "适用于主对话中的“问 Citer”和“讲解”。",
+	"settings.targetHint": "适用于主对话中的“问 Citer”“上黑板讲”和“讲解”。",
 	"settings.recent": "最近的 Topic",
 	"settings.new": "新 Topic",
 	"settings.placement": "黑板打开方式",
@@ -116,6 +118,8 @@ const zh = {
 	"settings.graceHint": "0 表示关闭后立即释放。默认一分钟：短暂断线时 Topic 不会重新加载，切回来也立即显示，但多占内存。",
 	"settings.entryTitle": "显示 Citer 入口",
 	"settings.selection": "选中文字后的“问 Citer”",
+	"settings.teach": "选中文字后的“上黑板讲”",
+	"settings.teachHint": "点一下就把选中的内容发给模型，用黑板讲，消耗 token。阅读器里也有。",
 	"settings.reply": "回答下方的“讲解”",
 	"settings.changes": "文件改动下方的“讲讲这次改动”",
 	"settings.changesHint": "开讲时会在新 Topic 中把代码发给模型，消耗 token。",
@@ -395,7 +399,8 @@ function SettingsPage({ useSettings, write, writeEntry, editPresets, defaultPres
 		voice: (0, react.useId)(),
 		teacher: (0, react.useId)(),
 		followUps: (0, react.useId)(),
-		changes: (0, react.useId)()
+		changes: (0, react.useId)(),
+		teach: (0, react.useId)()
 	};
 	const notesHintId = (0, react.useId)();
 	if (status === "loading") return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
@@ -595,13 +600,13 @@ function SettingsPage({ useSettings, write, writeEntry, editPresets, defaultPres
 					title: t("settings.entryTitle"),
 					children: require_entries.ENTRY_KEYS.map((key) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
 						label: t(`settings.${key}`),
-						hint: key === "changes" ? t("settings.changesHint") : void 0,
-						id: hintIds.changes,
+						hint: key === "changes" || key === "teach" ? t(`settings.${key}Hint`) : void 0,
+						id: key === "teach" ? hintIds.teach : hintIds.changes,
 						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Switch, {
 							label: t(`settings.${key}`),
 							disabled,
 							checked: settings.entries[key],
-							describedBy: key === "changes" ? hintIds.changes : void 0,
+							describedBy: key === "changes" || key === "teach" ? hintIds[key] : void 0,
 							onChange: (enabled) => {
 								setError(void 0);
 								writeEntry(key, enabled).catch(() => false).then((ok) => {

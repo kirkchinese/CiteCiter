@@ -51,6 +51,8 @@ const profileEn = {
 	"profile.explained": "You explained it",
 	"profile.first": "How would you like Citer to explain things?",
 	"profile.chosen": "Teaching style: {style}. Change it anytime in Settings → Citer → Teaching.",
+	"profile.chosenNext": "Teaching style: {style}, from your next question. Change it anytime in Settings → Citer → Teaching.",
+	"profile.firstRunning": "This answer uses Balanced; your choice applies from your next question. Change it anytime in Settings → Citer → Teaching.",
 	"profile.focus": "Teaching style",
 	"profile.engineering": "Engineering",
 	"profile.learning": "Learning",
@@ -114,6 +116,8 @@ const profileZh = {
 	"profile.explained": "你讲清楚过",
 	"profile.first": "你希望 Citer 怎么讲？",
 	"profile.chosen": "讲解方式：{style}。以后可以在「设置 → Citer → 讲解」里改。",
+	"profile.chosenNext": "讲解方式：{style}，从下一个问题起生效。以后也能在「设置 → Citer → 讲解」里改。",
+	"profile.firstRunning": "这一次先按「均衡」讲，你选的从下一个问题起生效。以后也能在「设置 → Citer → 讲解」里改。",
 	"profile.focus": "讲解方式",
 	"profile.engineering": "工程",
 	"profile.learning": "学习",
@@ -168,7 +172,7 @@ function answerText(text) {
 		return simple ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [simple[1], /* @__PURE__ */ (0, react_jsx_runtime.jsx)("sub", { children: simple[2] })] }, i) : formula;
 	});
 }
-function FirstUse({ profile, main, t, keep }) {
+function FirstUse({ profile, main, t, keep, running }) {
 	const [background, change] = (0, react.useState)("");
 	const [status, setStatus] = (0, react.useState)("idle");
 	const busy = status === "busy";
@@ -184,7 +188,7 @@ function FirstUse({ profile, main, t, keep }) {
 			else {
 				const style = focus ?? current ?? "balanced";
 				await profile.save(require_preferences.styleChange(main, style));
-				profile.notify(t("profile.chosen", { style: t(`profile.${style}`) }));
+				profile.notify(t(running && style !== "balanced" ? "profile.chosenNext" : "profile.chosen", { style: t(`profile.${style}`) }));
 			}
 			if (!focus || saveText) keep(false);
 			setStatus("idle");
@@ -225,7 +229,7 @@ function FirstUse({ profile, main, t, keep }) {
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				className: profile_module_css_default.hint,
-				children: t("settings.changeStyle")
+				children: t(running ? "profile.firstRunning" : "settings.changeStyle")
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("details", {
 				className: profile_module_css_default.extra,

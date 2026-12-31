@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { messageText, quotesOf } from '../src/host/evidence.ts'
 import type { Config } from '../src/host/settings.ts'
 import { TopicRuntime } from '../src/host/topics.ts'
 
@@ -19,7 +21,8 @@ async function host(t: TestContext) {
   t.after(() => rm(root, { recursive: true, force: true }))
   const model = { provider: 'p', model: 'm' }
   const listeners = new Map<string, (...args: any[]) => any>()
-  const work = { subagents: 0, jobs: [] as { owner?: string; status: string }[] }
+  const work = { subagents: 0, jobs: [] as { owner?: string; status: string }[], status: 'idle', catalog: true }
+  const messages: UserMessage[] = []
   const drained: string[] = [], disposed: string[] = [], warnings: string[] = []
   const stored = new Set<string>()
   const sessions = new Map<string, unknown>([[SOURCE, { header: { cwd: root }, requestHeader: () => ({ config: model }) }]])
@@ -30,7 +33,7 @@ async function host(t: TestContext) {
   const ctx = {
     on(name: string, handler: (...args: any[]) => any) { listeners.set(name, handler) }, get: (name: string) => services[name],
     logger: { warn: (...args: unknown[]) => warnings.push(args.join(' ')), info() {} },
-    sessions: { get: (id: string) => sessions.get(id) }, llm: { isModelInCatalog: () => true }, sessionData: {},
+    sessions: { get: (id: string) => sessions.get(id) }, llm: { isModelInCatalog: () => work.catalog }, sessionData: {},
     sessionProjections: { getProjections: () => ({ values: {} }) }, sessionTitle: { get() {}, rename() {} },
     sessionPersistence: {
       stat: (id: string) => stored.has(id) ? { id } : undefined, create: (header: { id: string }) => { stored.add(header.id); return { close() {} } },
@@ -38,17 +41,17 @@ async function host(t: TestContext) {
     },
     agents: { get() {}, turnBoundaryOf: () => ({ lastTurn: 0, openTurnStartSeq: null }),
       async createFromData(data: { header: { id: string }; close(): Promise<void> }) {
-        const agent = { session: { id: data.header.id }, status: 'idle', model: { current: () => model }, followup() {} }
+        const agent = { session: { id: data.header.id }, get status() { return work.status }, model: { current: () => model }, followup(message: UserMessage) { messages.push(message) } }
         return { agent, async dispose() { disposed.push(agent.session.id); await data.close() } }
       } },
   } as unknown as Context
-  const config = { root, topicPermission: { get: () => 'read-only' }, topicModel: { get: () => '' }, residencyGraceMs: { get: () => 0 } } as Config
+  const config = { root, presets: { get: () => [{ id: 'explain', label: 'Explain', prompt: 'Explain.', delivery: 'draft' as const }] }, topicPermission: { get: () => 'read-only' }, topicModel: { get: () => '' }, residencyGraceMs: { get: () => 0 } } as unknown as Config
   const runtime = new TopicRuntime(ctx, config)
   t.after(() => runtime.close())
   const { topicId } = await runtime.prepare({ sourceId: SOURCE, target: 'new' }, undefined, signal)
   const event = (type: string) => { listeners.get('session/event')!({ id: topicId }, { type, seq: 0, time: 0, data: {} } as unknown as SessionEvent) }
   const resolveAgent = (id: string) => listeners.get('schedule/resolve-agent')!(id, async () => 'the host') as Promise<unknown>
-  return { runtime, topicId, work, sessions, drained, disposed, warnings, event, resolveAgent }
+  return { runtime, topicId, work, messages, sessions, drained, disposed, warnings, event, resolveAgent }
 }
 
 test('closing the tab of a Topic waits for its subagents and background jobs', async t => {
@@ -105,4 +108,29 @@ test('a document opened without a question returns to its Topic; only the first 
   const wanted = await open('new')
   assert.notEqual(wanted.topicId, first.topicId)
   assert.equal((await open('active')).topicId, wanted.topicId, 'the Topic used last wins')
+})
+
+test('上黑板讲 sends the quote the reader prepared, whole, so its document is known; busy or without a model it sends nothing', async t => {
+  const { runtime, topicId, work, messages } = await host(t)
+  const quote = 'survey.pdf · 第 2 页\nFirst line.\n\nSecond line.'
+  runtime.register({ name: 'reader', evidence: { kind: 'document', prepare: async () => ({ evidenceId: 'C1', quote }), claim: async () => [] } })
+  const evidence = { kind: 'document' as const, selectionId: randomUUID(), intent: 'ask' as const }
+  const { draft } = await runtime.prepare({ sourceId: SOURCE, target: { topicId }, evidence }, undefined, signal)
+  const input = { topicId, prompt: '用黑板把这段讲明白，讲完考我一题。', text: draft!.quote }
+  const lease = await runtime.acquire(topicId, signal)
+  t.after(lease.release)
+  work.status = 'running'
+  assert.deepEqual(await runtime.deliver(input, signal), { accepted: false, reason: 'running' })
+  work.status = 'idle'; work.catalog = false
+  assert.deepEqual(await runtime.deliver(input, signal), { accepted: false, reason: 'unavailable' })
+  work.catalog = true
+  assert.deepEqual(await runtime.deliver({ topicId, preset: 'explain', text: 'x' }, signal), { accepted: false, reason: 'unknown-preset' }, 'a preset that only drafts never sends')
+  assert.deepEqual(await runtime.deliver({ topicId, text: 'x' }, signal), { accepted: false, reason: 'unknown-preset' })
+  assert.equal(messages.length, 0)
+  assert.equal((await runtime.deliver(input, signal)).accepted, true)
+  assert.equal(messages.length, 1)
+  const text = messageText(messages[0]!.content)
+  assert.deepEqual(quotesOf(text), [quote])
+  assert.equal(text.split('\n').at(-1), input.prompt)
+  assert.equal(messages[0]!.source.kind, 'user', 'a message like any other, so the quote is located')
 })

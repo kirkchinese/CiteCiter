@@ -139,7 +139,7 @@ function register(ctx: Context, config: SyncedFields): void {
   // Set below once the tabs exist; every call into it happens after registration.
   let page!: PageEntry
   const host: CiterClientHost = {
-    routeResources: resources.route, draft: controller.draft, isTopicSession, sendBack: controller.sendBack,
+    routeResources: resources.route, draft: controller.draft, teach: controller.teach, isTopicSession, sendBack: controller.sendBack,
     modelGroups: id => ({
       getSnapshot: () => directory(id)?.getSnapshot(),
       subscribe(listener) {

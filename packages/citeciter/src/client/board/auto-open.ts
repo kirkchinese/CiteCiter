@@ -1,7 +1,8 @@
 /** When a lecture new for this window opens the board by itself; loaded with the first new lecture, outside the entry. */
+import { lessonOver } from '../lessons.ts'
 import type { MountedBoard } from './board-client.ts'
 
-/** A board opens by itself at most once per Topic in this window in this time (ms), so a closed board stays closed. */
+/** A board opens by itself at most once per Topic in this window in this time (ms), so a closed board stays closed. A click on 上黑板讲 asks for the board anew. */
 export const AUTO_OPEN_QUIET_MS = 10 * 60_000
 
 /**
@@ -63,8 +64,9 @@ export function autoOpenBoard(seat: AutoOpenSeat, sourceId: string, topicId: str
   if (seat.claimed.has(callId)) return
   seat.claimed.add(callId)
   const now = Date.now()
+  const asked = lessonOver(topicId)
   const decision = autoOpenDecision({ enabled: seat.settings.getSnapshot().boardAutoOpen, shown: anchor === undefined ? seat.topics.shown(topicId) : anchor.width > 0,
-    topicId, boards: seat.client.boards, last: seat.opened.get(topicId), now })
+    topicId, boards: seat.client.boards, last: asked ? undefined : seat.opened.get(topicId), now })
   if (decision === 'skip') return
   seat.request(topicId, callId, true)
   if (decision === 'play') return

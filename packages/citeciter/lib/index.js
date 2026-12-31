@@ -31490,6 +31490,7 @@ const Config = z$1.object({
 	codeView: z$1.union(["board", "editor"]).default("board").volatile().description("Initial view of code lectures."),
 	entries: z$1.object({
 		selection: z$1.boolean().default(true),
+		teach: z$1.boolean().description("Unset follows selection."),
 		reply: z$1.boolean().default(true),
 		header: z$1.boolean().default(true),
 		panel: z$1.boolean().default(true),
@@ -32956,23 +32957,25 @@ var TopicRuntime = class {
 		};
 	}
 	/**
-	* Run a preset with direct-send delivery in a Topic, through the same agent prompt path as the composer. The send
-	* is never retried (product rule 2). The quote is `text`, or the chat quote `prepare` returned for `evidenceId`.
-	* @param input - Topic, preset and quote.
+	* Run a preset with direct-send delivery, or the request of 上黑板讲, in a Topic, through the same agent prompt path as
+	* the composer. The send is never retried (product rule 2). The quote is `text`, or the chat quote `prepare` returned
+	* for `evidenceId`.
+	* @param input - Topic, preset or prompt, and quote.
 	* @param signal - cancellation before the send.
 	* @returns the request id, or why it was refused.
 	*/
 	async deliver(input, signal) {
 		await this.ready();
 		this.#require(input.topicId);
-		const preset = (this.#config.presets.get() ?? []).find((candidate) => candidate.id === input.preset);
-		if (preset?.delivery !== "send") return {
+		const preset = input.prompt === void 0 ? (this.#config.presets.get() ?? []).find((candidate) => candidate.id === input.preset) : void 0;
+		const prompt = input.prompt ?? (preset?.delivery === "send" ? preset.prompt : void 0);
+		if (prompt === void 0) return {
 			accepted: false,
 			reason: "unknown-preset"
 		};
 		const pending = input.evidenceId === void 0 ? void 0 : this.#pending.get(input.topicId)?.get(input.evidenceId);
 		const quote = input.text ?? (pending?.topicId === input.topicId ? pending.text : void 0);
-		const text = [quote === void 0 ? "" : quote.replace(/\r\n?/gu, "\n").split("\n").map((line) => `> ${line}`).join("\n"), preset.prompt].filter((part) => part.trim() !== "").join("\n\n");
+		const text = [quote === void 0 ? "" : quote.replace(/\r\n?/gu, "\n").split("\n").map((line) => `> ${line}`).join("\n"), prompt].filter((part) => part.trim() !== "").join("\n\n");
 		if (text === "") return {
 			accepted: false,
 			reason: "unknown-preset"

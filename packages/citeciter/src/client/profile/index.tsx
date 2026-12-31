@@ -27,7 +27,7 @@ export interface ProfileClient {
   /** Say that a choice was taken. */
   notify(text: string): void
 }
-export interface ProfileProps { profile: ProfileClient; t: TranslateNS<'citeciter'>; teaching?: ReactNode; notes?: ReactNode }
+export interface ProfileProps { profile: ProfileClient; t: TranslateNS<'citeciter'>; teaching?: ReactNode; notes?: ReactNode; running?: boolean | undefined }
 
 export function createProfile(ctx: Context, config: SyncedFields, draft?: CiterController['draft']): ProfileClient {
   const register = lazyLocale(ctx, 'citeciterProfile')
@@ -107,7 +107,7 @@ export function createProfile(ctx: Context, config: SyncedFields, draft?: CiterC
   }
 }
 
-function Profile({ profile, t, settings, teaching, notes }: ProfileProps & { settings: boolean }) {
+function Profile({ profile, t, settings, teaching, notes, running }: ProfileProps & { settings: boolean }) {
   const [keepFirst, keep] = useState(false)
   const state = useSyncExternalStore(profile.state.subscribe, profile.state.getSnapshot)
   useEffect(() => { void profile.load() }, [profile])
@@ -115,7 +115,7 @@ function Profile({ profile, t, settings, teaching, notes }: ProfileProps & { set
   if (!state.main) return null
   const first = !settings && !state.editing
   if (first && !keepFirst && readProfile(state.main.text).focus) return null
-  return <Suspense fallback={null}><profile.Editor profile={profile} main={state.main} first={first} settings={settings} teaching={teaching} notes={notes} keep={keep} /></Suspense>
+  return <Suspense fallback={null}><profile.Editor profile={profile} main={state.main} first={first} settings={settings} teaching={teaching} notes={notes} running={running} keep={keep} /></Suspense>
 }
 
 export function FocusCard(props: ProfileProps) { return <Profile {...props} settings={false} /> }

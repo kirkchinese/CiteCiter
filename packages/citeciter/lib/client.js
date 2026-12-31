@@ -1203,7 +1203,8 @@ const attachFrameSchema = zod.z.discriminatedUnion("type", [zod.z.object({
 const presetIdSchema = zod.z.string().min(1).max(64).regex(/^[a-z][a-z0-9-]*$/u);
 const deliverInputSchema = zod.z.object({
 	topicId: require_ids.sessionIdSchema,
-	preset: presetIdSchema,
+	preset: presetIdSchema.optional(),
+	prompt: zod.z.string().min(1).max(2e3).optional(),
 	evidenceId: zod.z.string().min(1).max(200).optional(),
 	text: zod.z.string().min(1).max(2e4).optional()
 });
@@ -1648,44 +1649,6 @@ Object.defineProperty(exports, 'reusableTopic', {
   }
 });
 return module.exports; } });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-streams.js", factory: (require) => {
-var module = { exports: {} }; var exports = module.exports;
-function carrierLost(message) {
-	return Object.assign(new Error(message), { code: "gateway/carrier-lost" });
-}
-function failureText(error) {
-	return error instanceof Error ? error.message : String(error);
-}
-const unreachable = (error) => /^client api: \S+ (?:failed: |has no active Connection)/u.test(failureText(error));
-function failureReason(t, error) {
-	return unreachable(error) ? t("notice.unreachable") : failureText(error);
-}
-
-Object.defineProperty(exports, 'carrierLost', {
-  enumerable: true,
-  get: function () {
-    return carrierLost;
-  }
-});
-Object.defineProperty(exports, 'failureReason', {
-  enumerable: true,
-  get: function () {
-    return failureReason;
-  }
-});
-Object.defineProperty(exports, 'failureText', {
-  enumerable: true,
-  get: function () {
-    return failureText;
-  }
-});
-Object.defineProperty(exports, 'unreachable', {
-  enumerable: true,
-  get: function () {
-    return unreachable;
-  }
-});
-return module.exports; } });
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-ui-buttons.module.css.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 let react = require("react");
@@ -2119,7 +2082,7 @@ function createProfile(ctx, config, draft) {
 		}
 	};
 }
-function Profile({ profile, t, settings, teaching, notes }) {
+function Profile({ profile, t, settings, teaching, notes, running }) {
 	const [keepFirst, keep] = (0, react.useState)(false);
 	const state = (0, react.useSyncExternalStore)(profile.state.subscribe, profile.state.getSnapshot);
 	(0, react.useEffect)(() => {
@@ -2151,6 +2114,7 @@ function Profile({ profile, t, settings, teaching, notes }) {
 			settings,
 			teaching,
 			notes,
+			running,
 			keep
 		})
 	});
@@ -2193,10 +2157,49 @@ Object.defineProperty(exports, 'lazyLocale', {
   }
 });
 return module.exports; } });
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-streams.js", factory: (require) => {
+var module = { exports: {} }; var exports = module.exports;
+function carrierLost(message) {
+	return Object.assign(new Error(message), { code: "gateway/carrier-lost" });
+}
+function failureText(error) {
+	return error instanceof Error ? error.message : String(error);
+}
+const unreachable = (error) => /^client api: \S+ (?:failed: |has no active Connection)/u.test(failureText(error));
+function failureReason(t, error) {
+	return unreachable(error) ? t("notice.unreachable") : failureText(error);
+}
+
+Object.defineProperty(exports, 'carrierLost', {
+  enumerable: true,
+  get: function () {
+    return carrierLost;
+  }
+});
+Object.defineProperty(exports, 'failureReason', {
+  enumerable: true,
+  get: function () {
+    return failureReason;
+  }
+});
+Object.defineProperty(exports, 'failureText', {
+  enumerable: true,
+  get: function () {
+    return failureText;
+  }
+});
+Object.defineProperty(exports, 'unreachable', {
+  enumerable: true,
+  get: function () {
+    return unreachable;
+  }
+});
+return module.exports; } });
 window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.client-entries.js", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const ENTRY_KEYS = [
 	"selection",
+	"teach",
 	"reply",
 	"changes",
 	"header",
@@ -2204,7 +2207,9 @@ const ENTRY_KEYS = [
 	"file"
 ];
 function entryEnabled(value, key) {
-	return typeof value !== "object" || value === null || value[key] !== false;
+	if (typeof value !== "object" || value === null) return true;
+	const stored = value[key];
+	return key === "teach" && typeof stored !== "boolean" ? entryEnabled(value, "selection") : stored !== false;
 }
 function readEntries(value) {
 	return Object.fromEntries(ENTRY_KEYS.map((key) => [key, entryEnabled(value, key)]));
@@ -2807,7 +2812,7 @@ Object.defineProperty(exports, 'validNotesFolder', {
   }
 });
 return module.exports; } });
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-follow-ups.js","./client.client-drafts.js","./client.client-streams.js","./client.client-locale-loader.js","./client.client-entries.js","./client.client-topic-title.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-profile.js","./client.client-new-id.js","./client.shared-board.js","./client.client-board-board-placement.js","./client.shared-notes.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-follow-ups.js","./client.client-drafts.js","./client.client-locale-loader.js","./client.client-streams.js","./client.client-entries.js","./client.client-topic-title.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-profile.js","./client.client-new-id.js","./client.shared-board.js","./client.client-board-board-placement.js","./client.shared-notes.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 const require_ids = require('./client.shared-ids.js');
@@ -2817,8 +2822,8 @@ const require_reader = require('./client.workspace-reader-src-search.js');
 const require_addresses = require('./client.shared-teacher.js');
 const require_model$1 = require('./client.client-follow-ups.js');
 const require_drafts = require('./client.client-drafts.js');
-const require_streams = require('./client.client-streams.js');
 const require_profile = require('./client.client-locale-loader.js');
+const require_streams = require('./client.client-streams.js');
 const require_entries = require('./client.client-entries.js');
 const require_title = require('./client.client-topic-title.js');
 const require_icons = require('./client.client-ui-icons.js');
@@ -3038,6 +3043,18 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 		return fill(binding, request, before);
 	};
 	const draft = (request) => land(request, doc === void 0 ? void 0 : placeOf(doc));
+	let words;
+	const teach = (request) => require.async("./client.teach.js", { deps: ["./client.client-lessons.js"] }).then((module) => module.teach({
+		ctx,
+		config,
+		notify,
+		draft,
+		t: (words ??= require_profile.lazyLocale(ctx, "citeciterTeach"))(module.dictionaries),
+		open: async (sourceId, topicId) => await bindTopic(sourceId, topicId, true) !== void 0
+	}, request)).catch((error) => {
+		failed(error);
+		return false;
+	});
 	const prepare = async (input, say = notify) => {
 		try {
 			const reuse = input.target === "new" && input.evidence === void 0 ? require_drafts.reusableTopic(catalog.get(input.sourceId).getSnapshot().topics.topics.filter((row) => row.standalone === input.standalone), drafts.state.getSnapshot()) : void 0;
@@ -3136,6 +3153,7 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 			ctx.conversation.input.for(binding.ctx).focus();
 		},
 		draft,
+		teach,
 		async compose({ sourceId, standalone, prompt, title, quote = "" }, say = notify) {
 			let done;
 			await enqueue(sourceId, async () => {
@@ -3176,7 +3194,7 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 			};
 			const known = typeof route.target === "object" ? route.target.topicId : route.target === "active" ? activating.get(route.sourceId) ?? catalog.get(route.sourceId).getSnapshot().topics.activeTopicId ?? void 0 : void 0;
 			const bound = known === void 0 ? void 0 : ctx.sessions.binding(known);
-			if (known !== void 0 && bound !== void 0 && preset?.delivery !== "send" && !handoffs.has(route.sourceId) && !rowOf(route.sourceId, known)?.archived) {
+			if (known !== void 0 && bound !== void 0 && preset?.delivery !== "send" && !request.teach && !handoffs.has(route.sourceId) && !rowOf(route.sourceId, known)?.archived) {
 				const topicId = known;
 				await Promise.resolve();
 				workspace.show(route.sourceId, topicId, true);
@@ -3202,6 +3220,14 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 				});
 				if (prepared === void 0) return;
 				const { topicId } = prepared;
+				if (request.teach) {
+					await teach({
+						sourceId: route.sourceId,
+						topicId,
+						quote: text
+					});
+					return;
+				}
 				if (preset?.delivery === "send") {
 					workspace.show(route.sourceId, topicId);
 					try {
@@ -3285,7 +3311,7 @@ const start = (module) => {
 	module.registerDock(slots);
 	module.registerReasoning(slots, reasoning);
 };
-const load = () => preparing ??= require.async("./client.home-tab.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-board.js","./client.client-ui-controls.module.css.js","./client.shared-teacher.js","./client.client-drafts.js","./client.shared-profile.js","./client.client-locale-loader.js","./client.client-topic-title.js","./client.client-topic-icons.js","./client.client-home-focus.js","./client.client-settings-choices.js","./client.client-follow-ups.js","./client.client-entries.js","./client.shared-notes.js","./client.client-settings-values.js"] }).then((module) => {
+const load = () => preparing ??= require.async("./client.home-tab.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-board.js","./client.client-ui-controls.module.css.js","./client.shared-teacher.js","./client.client-drafts.js","./client.shared-profile.js","./client.client-locale-loader.js","./client.client-topic-title.js","./client.client-lessons.js","./client.client-topic-icons.js","./client.client-home-focus.js","./client.client-settings-choices.js","./client.client-follow-ups.js","./client.client-entries.js","./client.shared-notes.js","./client.client-settings-values.js"] }).then((module) => {
 	start(module);
 	return ready = module;
 }).catch((error) => {
@@ -3381,8 +3407,10 @@ function AskAction(props) {
 	const { readText, clearSelection, dismiss, ask, openAskMenu, notify, t } = props;
 	const facts = useSessionFacts(props);
 	const opener = (0, react.useId)();
-	const enabled = props.useEntries((value) => require_entries.entryEnabled(value, "selection"));
-	if (!facts.visible || !enabled) return null;
+	const portal = props.useDocumentPortal();
+	const asks = props.useEntries((value) => require_entries.entryEnabled(value, "selection"));
+	const teaches = props.useEntries((value) => require_entries.entryEnabled(value, "teach"));
+	if (!facts.visible) return null;
 	const read = () => {
 		const text = readText();
 		if (text === null || text.trim() === "") {
@@ -3394,7 +3422,7 @@ function AskAction(props) {
 	const keep = (event) => {
 		event.preventDefault();
 	};
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+	const button = (label, teach) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 		type: "button",
 		className: actions_module_css_default.pillAction,
 		onPointerEnter: preloadWorkspace,
@@ -3405,13 +3433,15 @@ function AskAction(props) {
 			if (text === void 0) return;
 			ask({
 				origin: facts.origin,
-				text
+				text,
+				teach
 			});
 			clearSelection();
 			dismiss();
 		},
-		children: t("ask.button")
-	}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+		children: label
+	});
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [asks && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [button(t("ask.button")), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 		type: "button",
 		className: `${actions_module_css_default.pillAction} ${actions_module_css_default.pillChevron}`,
 		"aria-label": t("ask.more"),
@@ -3434,6 +3464,11 @@ function AskAction(props) {
 			}, opener);
 		},
 		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.ChevronDownIcon, {})
+	})] }), teaches && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Tooltip, {
+		label: t("teach.tip"),
+		portal,
+		side: "top",
+		children: button(t("teach.button"), true)
 	})] });
 }
 function SendBackSelection(props) {
@@ -3653,6 +3688,8 @@ const en$1 = {
 	"ask.button": "Ask Citer",
 	"ask.more": "More ways to ask Citer",
 	"ask.newTopic": "Ask in new Topic",
+	"teach.button": "Teach me",
+	"teach.tip": "Sends now for a board lecture",
 	"explain.action": "Explain in Citer",
 	"sendBack.action": "Send to main conversation",
 	"sendBack.button": "Send to main",
@@ -3715,6 +3752,8 @@ const zh$1 = {
 	"ask.button": "问 Citer",
 	"ask.more": "更多提问方式",
 	"ask.newTopic": "在新 Topic 中提问",
+	"teach.button": "上黑板讲",
+	"teach.tip": "直接发送，用黑板讲",
 	"explain.action": "在 Citer 中讲解",
 	"sendBack.action": "回传主对话",
 	"sendBack.button": "回传主对话",
@@ -4404,7 +4443,7 @@ function registerReader(ctx, host, config, feeds, floats) {
 		disposed = true;
 	}, "citeciter: reader lifetime");
 	const load = async () => {
-		const surface = await require.async("./client.surface.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-streams.js","./client.client-ui-buttons.module.css.js","./client.client-float-place.js"] });
+		const surface = await require.async("./client.surface.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.shared-teacher.js","./client.client-streams.js","./client.client-entries.js","./client.client-ui-buttons.module.css.js","./client.client-float-place.js"] });
 		if (disposed) throw new Error("Reader was unloaded");
 		ctx.effect(() => ctx.locale.register("citeciterReader", surface.dictionaries), "citeciter: reader dictionary");
 		return {
@@ -4725,7 +4764,7 @@ function registerBoard(ctx, host, config, topics, SaveNote) {
 			place(sourceId, topicId, anchor);
 		},
 		autoOpen: (...args) => {
-			require.async("./client.auto-open.js").then((module) => module.autoOpenBoard(seat, ...args)).catch((_unloaded) => void 0);
+			require.async("./client.auto-open.js", { deps: ["./client.client-lessons.js"] }).then((module) => module.autoOpenBoard(seat, ...args)).catch((_unloaded) => void 0);
 		}
 	};
 	function place(sourceId, topicId, anchor) {
@@ -5802,6 +5841,7 @@ function register(ctx, config) {
 	const host = {
 		routeResources: resources.route,
 		draft: controller.draft,
+		teach: controller.teach,
 		isTopicSession: require_model$1.isTopicSession,
 		sendBack: controller.sendBack,
 		modelGroups: (id) => ({

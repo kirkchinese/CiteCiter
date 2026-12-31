@@ -1,7 +1,7 @@
 /**
  * Citer's browser actions over documented host services: open tabs, prepare Topics, seed drafts, send a passage back to
  * the main conversation, and the Topic catalog verbs. Nothing here calls a model except `deliver` for a preset the user
- * configured to send (product rule 1); nothing runs on a timer.
+ * configured to send and for 上黑板讲 (product rule 1); nothing runs on a timer.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -16,6 +16,7 @@ import { createDraftIndex, draftMarker, reusableTopic, type DraftIndex, type Dra
 import { askRoute, readPresets, type CiterPreset } from './model.ts'
 import { createWorkspaces } from './workspace.ts'
 import type { TopicFeeds } from './topic-feed.ts'
+import { lazyLocale } from './locale-loader.ts'
 import { failureReason } from './streams.ts'
 import { busySince, placeOf, restorePlace, type PlaceDocument, type UserPlace } from './user-place.ts'
 
@@ -39,6 +40,8 @@ export interface AskRequest {
   /** "Ask in new Topic". */
   readonly fresh?: boolean | undefined
   readonly preset?: CiterPreset | undefined
+  /** 上黑板讲: send at once. */
+  readonly teach?: true | undefined
 }
 
 /** What the Citer surfaces call. */
@@ -52,6 +55,8 @@ export interface CiterController {
   starter(topicId: string, prompt: string): void
   ask(request: AskRequest): Promise<void>
   draft(request: TopicDraftRequest): Promise<TopicDraftResult>
+  /** See `CiterClientHost.teach`. */
+  teach(request: TopicDraftRequest): Promise<boolean>
   /** Put a prepared question into a new Topic of `sourceId` (an unused blank one is reused), one at a time per source. Never sends. Resolves the Topic once the composer holds it; otherwise `say` gets the reason, by default as a notice. */
   compose(request: { readonly sourceId: string; readonly standalone?: true | undefined; readonly prompt: string; readonly title?: string | undefined; readonly quote?: string | undefined }, say?: (text: string) => void): Promise<string | undefined>
   /** Open the source's active Topic, creating a blank one when none exists, and focus its composer. */
@@ -179,6 +184,12 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
 
   const draft: CiterController['draft'] = request => land(request, doc === undefined ? undefined : placeOf(doc))
 
+  let words: ReturnType<typeof lazyLocale<'citeciterTeach'>> | undefined
+  const teach: CiterController['teach'] = request => import('./teach.ts').then(module => module.teach({
+    ctx, config, notify, draft, t: (words ??= lazyLocale(ctx, 'citeciterTeach'))(module.dictionaries),
+    open: async (sourceId, topicId) => await bindTopic(sourceId, topicId, true) !== undefined,
+  }, request)).catch((error: unknown) => { failed(error); return false })
+
   const prepare = async (input: Parameters<Context['remote']['citeciter']['prepare']>[0], say: (text: string) => void = notify): Promise<PrepareResult | undefined> => {
     try {
       const reuse = input.target === 'new' && input.evidence === undefined
@@ -255,6 +266,7 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
       ctx.conversation.input.for(binding.ctx).focus()
     },
     draft,
+    teach,
     async compose({ sourceId, standalone, prompt, title, quote = '' }, say = notify) {
       let done: string | undefined
       await enqueue(sourceId, async () => {
@@ -285,7 +297,7 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
       const known = typeof route.target === 'object' ? route.target.topicId
         : route.target === 'active' ? activating.get(route.sourceId) ?? catalog.get(route.sourceId).getSnapshot().topics.activeTopicId ?? undefined : undefined
       const bound = known === undefined ? undefined : ctx.sessions.binding(known as SessionId)
-      if (known !== undefined && bound !== undefined && preset?.delivery !== 'send' && !handoffs.has(route.sourceId)
+      if (known !== undefined && bound !== undefined && preset?.delivery !== 'send' && !request.teach && !handoffs.has(route.sourceId)
         && !rowOf(route.sourceId, known)?.archived) {
         const topicId = known
         // After the pill cleared its selection, in the same task as the click.
@@ -304,6 +316,10 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
       })
       if (prepared === undefined) return
       const { topicId } = prepared
+      if (request.teach) {
+        await teach({ sourceId: route.sourceId, topicId, quote: text })
+        return
+      }
       if (preset?.delivery === 'send') {
         workspace.show(route.sourceId, topicId)
         try {

@@ -209,6 +209,13 @@ export class User {
     await button.click()
   }
 
+  /** Press 上黑板讲 on a bar over or under selected text. */
+  async teachMe(bar: Locator): Promise<void> {
+    const button = bar.getByRole('button', { name: /^(上黑板讲|Teach me)$/u }).first()
+    await until('选中文字后的「上黑板讲」', async () => await button.count() > 0 && await button.isEnabled(), 4000)
+    await button.click()
+  }
+
   /**
    * The quotes in the composers of an area.
    * @param scope - the area.

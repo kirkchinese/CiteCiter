@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { newCallWatch, TopicCalls, type EventWindow, type NewCall, type WindowEntry } from '../../src/client/new-calls.ts'
+import { lessonAsked, lessonLost, lessons } from '../../src/client/lessons.ts'
 import { autoOpenBoard, autoOpenDecision, AUTO_OPEN_QUIET_MS } from '../../src/client/board/auto-open.ts'
 import { alreadyPlaying } from '../../src/client/board/playing.ts'
 
@@ -137,4 +138,25 @@ test('the row and the watcher ask for one call: it opens and plays once; a board
   boards[0]!.visible = false
   autoOpenBoard(seat, 's', 't', 'c4')
   assert.deepEqual(done.slice(3), ['play t c4 true', 'open s t'], 'a board behind another tab is brought to the front')
+})
+
+test('a lesson asked for with 上黑板讲 opens a board closed a moment ago, once, and is over when it begins', () => {
+  const placed: string[] = []
+  const seat = { claimed: new Set<string>(), opened: new Map([['t', Date.now()]]), settings: { getSnapshot: () => ({ boardAutoOpen: true }) },
+    client: { boards: [] }, topics: { shown: () => true }, request() {}, place(_source: string, topic: string) { placed.push(topic) } }
+  autoOpenBoard(seat, 's', 't', 'c1')
+  assert.deepEqual(placed, [], 'an ordinary lecture leaves a closed board closed')
+  lessonAsked('t', true)
+  autoOpenBoard(seat, 's', 't', 'c2')
+  assert.deepEqual(placed, ['t'])
+  assert.equal(lessons.getSnapshot().has('t'), false)
+  autoOpenBoard(seat, 's', 't', 'c3')
+  assert.deepEqual(placed, ['t'])
+})
+
+test('a lesson whose run ended is forgotten; one whose run has not shown yet is not', () => {
+  const lesson = { at: 1000, opens: true }
+  assert.equal(lessonLost(lesson, false, 1500), false)
+  assert.equal(lessonLost(lesson, true, 1500), true)
+  assert.equal(lessonLost(lesson, false, 60_000), true)
 })

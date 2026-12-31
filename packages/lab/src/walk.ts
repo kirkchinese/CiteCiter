@@ -25,7 +25,7 @@ export interface WalkOptions {
 }
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
-const ORDER = ['first', 'ask', 'paper', 'marks', 'code', 'compare', 'board', 'quote', 'own-quote', 'sendback', 'files', 'branch', 'change', 'long', 'model', 'drop', 'restart', 'tidy', 'whole', 'idle']
+const ORDER = ['first', 'ask', 'paper', 'marks', 'code', 'compare', 'board', 'quote', 'own-quote', 'sendback', 'files', 'branch', 'click', 'change', 'long', 'model', 'drop', 'restart', 'tidy', 'whole', 'idle']
 const STEP_MS = 120_000
 /** How much later the host hears the page during the first visit, so that DSH still makes its first session when Citer is opened. */
 const SLOW_MS = 700

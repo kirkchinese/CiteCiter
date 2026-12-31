@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { z } from 'zod'
 import type { PAPER_METHODS, PAPER_SCHEMAS, PaperFrame } from '../../shared/paper.ts'
@@ -8,7 +9,8 @@ import type { ReaderInput, ReaderMethod, ReaderOpenMeta, ReaderResult } from '..
 import { bytesOf } from '../binary.ts'
 import type { PanelRect } from '../board/board-placement.ts'
 import type { SyncedFields } from '../controller.ts'
-import type { CiterClientHost } from '../host-seams.ts'
+import { entryEnabled } from '../entries.ts'
+import type { CiterClientHost, TopicDraftRequest } from '../host-seams.ts'
 import type {} from '../remote.ts'
 import { carrierLost } from '../streams.ts'
 import type { ReaderEntry } from './index.tsx'
@@ -110,12 +112,9 @@ export function makeClient(ctx: Context, host: CiterClientHost, config: SyncedFi
       }
     } finally { signal.removeEventListener('abort', close); await stream.dispose() }
   }
-  /**
-   * `target`: true a new Topic named after the document, or a given Topic. `prompt` follows the quote and is never sent.
-   * @returns the Topic the draft went to.
-   */
-  async function draft(sourceId: string, validated: ReaderResult<'readerValidate'>, intent: 'ask' | 'quote',
-    target: true | { topicId: string }, signal: AbortSignal, location: string, prompt?: string) {
+  /** Find or create the passage's Topic and keep its evidence there; `target` true is a new Topic named after the document. */
+  async function prepare(sourceId: string, validated: ReaderResult<'readerValidate'>, intent: 'ask' | 'quote',
+    target: true | { topicId: string }, signal: AbortSignal, location: string): Promise<TopicDraftRequest> {
     const name = validated.title.split(/[\\/]/u).at(-1) || validated.title
     // The label is the quote's first line, in words a reader can follow.
     const label = `${name} · ${location}`.slice(0, 200)
@@ -123,11 +122,20 @@ export function makeClient(ctx: Context, host: CiterClientHost, config: SyncedFi
     const prepared = await value(service.prepare({ sourceId, target: target === true ? 'new' : target,
       document: { documentId, revision, title: validated.title }, evidence: { kind: 'document', selectionId: validated.selectionId, intent, label } }, signal))
     if (!prepared.draft) throw new Error('Missing document draft')
-    const { quote } = prepared.draft
-    const result = await host.draft({ sourceId, topicId: prepared.topicId, quote, prompt,
-      summary: { title: validated.title, label, body: validated.excerpt || location } })
+    return { sourceId, topicId: prepared.topicId, quote: prepared.draft.quote, summary: { title: validated.title, label, body: validated.excerpt || location } }
+  }
+  /** Put a passage into the composer of its Topic. `prompt` follows the quote and is never sent. */
+  async function draft(sourceId: string, validated: ReaderResult<'readerValidate'>, intent: 'ask' | 'quote',
+    target: true | { topicId: string }, signal: AbortSignal, location: string, prompt?: string) {
+    const request = await prepare(sourceId, validated, intent, target, signal, location)
+    const result = await host.draft({ ...request, prompt })
     if (!result.ok) throw new Error('Draft unavailable')
-    return prepared.topicId
+    return request.topicId
+  }
+  /** Whether 上黑板讲 is on in the settings. */
+  const teaching: ObservableSnapshot<boolean> = {
+    getSnapshot: () => entryEnabled(config.entries?.get(), 'teach'),
+    subscribe: listener => config.entries?.subscribe(listener) ?? (() => {}),
   }
   /** See `ReaderEntry.openBeside`. */
   function beside(entry: ReaderEntry, sourceId: string, topicId: string, meta: ReaderOpenMeta, anchor?: { left: number; width: number } | null, explicit?: boolean) {
@@ -164,6 +172,6 @@ export function makeClient(ctx: Context, host: CiterClientHost, config: SyncedFi
     entry.openDocument(sourceId, documentId, revision, row.anchor, name, { topicId,
       ...!open && { beside: anchor && anchor.width > 0 ? anchor : null } })
   }
-  return { call, paper, follow, draft, links, beside, float, citation }
+  return { call, paper, follow, prepare, draft, teach: host.teach, teaching, links, beside, float, citation }
 }
 export type ReaderClient = ReturnType<typeof makeClient>

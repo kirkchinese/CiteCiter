@@ -155,7 +155,8 @@ const attachFrameSchema = zod.z.discriminatedUnion("type", [zod.z.object({
 const presetIdSchema = zod.z.string().min(1).max(64).regex(/^[a-z][a-z0-9-]*$/u);
 const deliverInputSchema = zod.z.object({
 	topicId: require_ids.sessionIdSchema,
-	preset: presetIdSchema,
+	preset: presetIdSchema.optional(),
+	prompt: zod.z.string().min(1).max(2e3).optional(),
 	evidenceId: zod.z.string().min(1).max(200).optional(),
 	text: zod.z.string().min(1).max(2e4).optional()
 });

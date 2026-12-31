@@ -12,6 +12,7 @@
 | 在新标签页中打开 | Open in new tab |
 | 已归档 | Archived |
 | 问 Citer | Ask Citer |
+| 上黑板讲 | Teach me |
 | 在新 Topic 中提问 | Ask in new Topic |
 | 在 Citer 中讲解 | Explain in Citer |
 | 讲讲这次改动 | Explain these changes |

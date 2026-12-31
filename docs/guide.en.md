@@ -40,6 +40,7 @@ A new Topic keeps the source conversation's working folder at creation, even if 
 | Goal | Action |
 | --- | --- |
 | Continue a discussion | Select text in the main conversation and choose **Ask Citer**. It uses the most recent unarchived Topic or creates one. |
+| Have a passage explained on the Blackboard | Select text and choose **Teach me**. It [sends at once](#follow-a-blackboard-lecture-and-ask-about-a-step), to the same Topic as **Ask Citer**. |
 | Start a separate discussion | Open the menu beside **Ask Citer** and choose **Ask in new Topic**. |
 | Ask without a quote | Choose **New Topic** in the list or at the top of a Topic. |
 | Discuss a particular reply | Open its Topic, select text there and choose **Ask Citer**. |
@@ -49,7 +50,7 @@ Before the first reply in the main conversation, **What does this project do?** 
 
 Once there's a reply, a new Topic offers **Explain the latest answer**, **Teach it on the blackboard**, **Find potential problems**, **Quiz me** and **Find a document and walk me through it**. These starters only append to the draft, regardless of your selection action settings.
 
-To start fresh each time, choose **New Topic** under **Settings → Citer → Topics → Where to ask**. This affects **Ask Citer** and **Explain in Citer** in the main conversation.
+To start fresh each time, choose **New Topic** under **Settings → Citer → Topics → Where to ask**. This affects **Ask Citer**, **Teach me** and **Explain in Citer** in the main conversation.
 
 Long messages you send in a Topic show only their first lines. Choose **Expand** below the message to read all of it and **Collapse** to fold it again. A message you expanded stays open until the page reloads. DSH draws the main conversation and doesn't fold messages there.
 
@@ -100,7 +101,7 @@ The second shortcut neither quotes nor sends anything. It creates a Topic if nee
 
 ## Customize selection actions
 
-Open **Settings → Citer → Entry points**. Separate switches control the selection menu, replies, file changes, conversation header, session panel and file actions. All are on by default.
+Open **Settings → Citer → Entry points**. Separate switches control **Ask Citer**, **Teach me**, replies, file changes, conversation header, session panel and file actions. All are on by default.
 
 Expand **Selection actions**. Edit **Explain**, **Give an example** or **Check it**, or choose **Add action**. For example, name an action “Counterexample” and give it the prompt “Show the smallest example where this claim fails.”
 
@@ -180,6 +181,10 @@ If the reply contains only a path and no picture, ask the model to show the pict
 To show the model a picture or a file, drag it into the window. Drop it on the Topic's side to add it to that Topic, or anywhere else to add it to the main conversation. You can also click a message box and paste. If the model reads only text, DSH asks you to choose one that accepts images.
 
 ## Follow a Blackboard lecture and ask about a step
+
+When a passage makes no sense, select it and choose **Teach me**. **One click sends it at once and uses tokens.** Citer sends the selection with “Teach me this passage on the blackboard, then quiz me with one question.” to the Topic. The model prepares first, usually for one to three minutes, and a line above the composer says so; then the Blackboard opens by itself. With **How often to ask me questions** set to **Never**, the quiz is left out. The button is in the main conversation, in Topics and in the Reader.
+
+While the Topic is answering or its model is unavailable, nothing is sent. The request goes into the composer instead, for you to send.
 
 Ask in a Topic: “Draw two timelines on the Blackboard. Show each read and write in order.” Each stretch of narration and its drawing actions form a beat. Playback can start as the model produces beats.
 
@@ -331,7 +336,7 @@ Files the model opens go into the Library, with identical content stored once. O
 
 The Reader header has a button with the Topic's name. Choose it to go back to that conversation. Use the arrow beside it to pick another Topic of this source conversation or **New Topic**. In a narrow Reader, the button shows only an icon; hover over it to see the Topic's name.
 
-**Ask Citer**, **Quote**, **Ask about this** on a card, key points and code comparisons started from the Reader all go to that Topic.
+**Ask Citer**, **Teach me**, **Quote**, **Ask about this** on a card, key points and code comparisons started from the Reader all go to that Topic.
 
 A document opened from a Topic belongs to that Topic. When you open a document from the Library or a file preview, the button names the Topic most recently used to ask about, open or mark that document. If there is none, the button says **New Topic**, and the next question or run creates a Topic named after the document.
 
@@ -343,7 +348,7 @@ Select text in the Reader, or choose **Select area** and drag a rectangle on a P
 
 The draft goes to the Topic named in the Reader header. To change it, use **Send draft to** in the selection menu; it lists the same Topics as the header.
 
-**Quote** and **Ask Citer** both prepare a draft, and sending shares only your words and the selected content. After that the model may read other parts of the document to answer well.
+**Teach me** sends the selected text or area to that Topic at once for a Blackboard lecture. **Quote** and **Ask Citer** both prepare a draft, and sending shares only your words and the selected content. After that the model may read other parts of the document to answer well.
 
 Diagrams and scans need a model that accepts images. The area you select goes to the model as a picture with your question. Keep the Reader visible if the model needs another view of the page so it can be rendered.
 

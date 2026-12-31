@@ -63,7 +63,7 @@ export interface Config {
   readonly askTarget: Volatile<'recent' | 'new'>
   readonly boardPlacement: Volatile<'auto' | 'float'>
   readonly codeView: Volatile<'board' | 'editor'>
-  readonly entries: Volatile<{ selection: boolean; reply: boolean; header: boolean; panel: boolean; file: boolean; changes: boolean }>
+  readonly entries: Volatile<{ selection: boolean; teach?: boolean; reply: boolean; header: boolean; panel: boolean; file: boolean; changes: boolean }>
   /** How long a Topic stays resident after its last tab closed and no turn runs; 0 releases it at once (rule 26). */
   readonly residencyGraceMs: Volatile<number>
 }
@@ -102,7 +102,7 @@ export const Config = z.object({
   boardPlacement: z.union(['auto', 'float'] as const).default('auto').volatile().description('Where to open a board.'),
   codeView: z.union(['board', 'editor'] as const).default('board').volatile().description('Initial view of code lectures.'),
   entries: z.object({
-    selection: z.boolean().default(true), reply: z.boolean().default(true), header: z.boolean().default(true),
+    selection: z.boolean().default(true), teach: z.boolean().description('Unset follows selection.'), reply: z.boolean().default(true), header: z.boolean().default(true),
     panel: z.boolean().default(true), file: z.boolean().default(true), changes: z.boolean().default(true),
   }).default({ selection: true, reply: true, header: true, panel: true, file: true, changes: true }).volatile().description('Visible Citer entry points.'),
   residencyGraceMs: z.natural().default(60_000).volatile()

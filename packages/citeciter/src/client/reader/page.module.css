@@ -122,7 +122,8 @@
 .selectionBar { margin-top: 6px; gap: 8px; white-space: nowrap; }
 .selectionBar button.target { display: inline-flex; align-items: center; gap: 4px; max-width: 45%; min-width: 0; padding-inline: 8px; background: var(--dsw-alias-interactive-bg-hover); font-weight: 400; }
 .target > span { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.actions { margin-left: auto; }
+/* The Topic’s name gives way first, never a button. */
+.actions { flex: none; margin-left: auto; }
 .actions button { gap: 5px; font-weight: 400; }
 .note { margin-top: 8px; }
 .note input { flex: 1; }
@@ -130,7 +131,7 @@
 @container reader (max-width: 579px) {
   .selection { padding-inline: 10px; }
   .selectionBar { gap: 5px; }
-  .actions { flex: none; gap: 1px; }
+  .actions { gap: 1px; }
   .actions button { width: 28px; padding: 0; }
   .actions button > span { display: none; }
 }

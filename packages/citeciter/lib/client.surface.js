@@ -1,7 +1,8 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.surface.js", deps: ["./client.shared-teacher.js","./client.client-streams.js","./client.client-ui-buttons.module.css.js","./client.client-float-place.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.surface.js", deps: ["./client.shared-teacher.js","./client.client-streams.js","./client.client-entries.js","./client.client-ui-buttons.module.css.js","./client.client-float-place.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_addresses = require('./client.shared-teacher.js');
 const require_streams = require('./client.client-streams.js');
+const require_entries = require('./client.client-entries.js');
 const require_buttons = require('./client.client-ui-buttons.module.css.js');
 const require_float_place = require('./client.client-float-place.js');
 let react = require("react");
@@ -155,7 +156,7 @@ function makeClient(ctx, host, config) {
 			await stream.dispose();
 		}
 	}
-	async function draft(sourceId, validated, intent, target, signal, location, prompt) {
+	async function prepare(sourceId, validated, intent, target, signal, location) {
 		const label = `${validated.title.split(/[\\/]/u).at(-1) || validated.title} · ${location}`.slice(0, 200);
 		const { documentId, revision } = validated.anchor;
 		const prepared = await value(service.prepare({
@@ -174,20 +175,29 @@ function makeClient(ctx, host, config) {
 			}
 		}, signal));
 		if (!prepared.draft) throw new Error("Missing document draft");
-		const { quote } = prepared.draft;
-		if (!(await host.draft({
+		return {
 			sourceId,
 			topicId: prepared.topicId,
-			quote,
-			prompt,
+			quote: prepared.draft.quote,
 			summary: {
 				title: validated.title,
 				label,
 				body: validated.excerpt || location
 			}
-		})).ok) throw new Error("Draft unavailable");
-		return prepared.topicId;
+		};
 	}
+	async function draft(sourceId, validated, intent, target, signal, location, prompt) {
+		const request = await prepare(sourceId, validated, intent, target, signal, location);
+		if (!(await host.draft({
+			...request,
+			prompt
+		})).ok) throw new Error("Draft unavailable");
+		return request.topicId;
+	}
+	const teaching = {
+		getSnapshot: () => require_entries.entryEnabled(config.entries?.get(), "teach"),
+		subscribe: (listener) => config.entries?.subscribe(listener) ?? (() => {})
+	};
 	function beside(entry, sourceId, topicId, meta, anchor, explicit) {
 		const address = `dsh-resource://${require_addresses.RESOURCE_PROTOCOL}/doc/${meta.documentId}/${meta.revision}`;
 		const open = ctx.sidebarRight.openTabs.getSnapshot().some((tab) => tab.sessionId === sourceId && tab.contentId === address);
@@ -242,7 +252,10 @@ function makeClient(ctx, host, config) {
 		call,
 		paper,
 		follow,
+		prepare,
 		draft,
+		teach: host.teach,
+		teaching,
 		links,
 		beside,
 		float,
@@ -282,6 +295,8 @@ const en = {
 	zoomIn: "Zoom in",
 	zoomOut: "Zoom out",
 	ask: "Ask Citer",
+	teach: "Teach me",
+	teachTip: "Sends now for a board lecture",
 	quote: "Quote",
 	highlight: "Highlight",
 	note: "Note",
@@ -322,6 +337,7 @@ const en = {
 	unavailable: "Source unavailable",
 	unreachable: "the connection to DSH is down",
 	issue: "Could not insert a draft. Check the Topic before trying again.",
+	teachIssue: "Nothing was sent. Try again.",
 	close: "Close",
 	previewLost: "Citer no longer knows where the file of this tab is. Open the file again; if you asked about it or marked it, it is in the library.",
 	openLibrary: "Open library",
@@ -508,6 +524,8 @@ const zh = {
 	zoomIn: "放大",
 	zoomOut: "缩小",
 	ask: "问 Citer",
+	teach: "上黑板讲",
+	teachTip: "直接发送，用黑板讲",
 	quote: "引用",
 	highlight: "高亮",
 	note: "笔记",
@@ -548,6 +566,7 @@ const zh = {
 	unavailable: "原文不可用",
 	unreachable: "和 DSH 的连接断了",
 	issue: "草稿未能插入，请先核对 Topic 再重试。",
+	teachIssue: "没有发送，请重试。",
 	close: "关闭",
 	previewLost: "这个标签没有记下文件在哪里。请重新打开那个文件；提问或标记过的，在文库里能找到。",
 	openLibrary: "打开文库",
