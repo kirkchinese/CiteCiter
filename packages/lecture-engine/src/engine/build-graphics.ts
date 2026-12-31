@@ -10,7 +10,7 @@ import { angleDegrees, clipLine } from '../geometry/geo.ts'
 import type { SvgDoc } from '../geometry/svg-subset.ts'
 import { cssToToken, parseCssColor } from '../util/colors.ts'
 import { BASELINE, LINE_HEIGHT, advance, writeMs } from '../text/metrics.ts'
-import { typeset, offsetRuns } from '../text/typeset.ts'
+import { alignRuns, typeset, offsetRuns } from '../text/typeset.ts'
 import type { MathProvider } from '../math/provider.ts'
 import { center, unionAll } from '../util/rect.ts'
 import type { Built, Sizer } from './build-text.ts'
@@ -54,6 +54,25 @@ export function layoutLabel(text: string, size: number, color: InkColor, math: M
   const { width, height, runs } = typeset(text, { font: 'hand', size, maxWidth: Infinity, align: 'start', color, math })
   const at = (x: number, y: number, ms = 200): Ink[] => offsetRuns(runs, x, y).map(run => ({ t: 'glyphs', run, ms: ms / runs.length }))
   return { width, height, at }
+}
+
+/** Smallest size a label inside a shape shrinks to. */
+const LABEL_MIN = 18
+
+/**
+ * A label inside a box of `maxW`×`maxH`: one line at its size when it fits, else wrapped at the box's width, else
+ * smaller, down to {@link LABEL_MIN}. Lines are centred.
+ */
+export function fitLabel(text: string, size: number, color: InkColor, math: MathProvider, maxW: number, maxH: number) {
+  let s = size
+  let t = typeset(text, { font: 'hand', size: s, maxWidth: Math.max(s, maxW), align: 'center', color, math })
+  while ((t.width > maxW + 0.5 || t.height > maxH + 0.5) && s > LABEL_MIN) {
+    s = Math.max(LABEL_MIN, s - 2)
+    t = typeset(text, { font: 'hand', size: s, maxWidth: Math.max(s, maxW), align: 'center', color, math })
+  }
+  const runs = alignRuns(t.runs, t.width, 'center')
+  const at = (x: number, y: number, ms = 200): Ink[] => offsetRuns(runs, x, y).map(run => ({ t: 'glyphs', run, ms: ms / runs.length }))
+  return { width: t.width, height: t.height, at }
 }
 
 /** Place a w×h label next to an anchor rect in a direction, `gap` units away. */
@@ -245,7 +264,8 @@ export function clipToArea(segs: readonly Seg[], area: Rect, closed: boolean): {
 
 const AXIS_MARGIN = { left: 58, right: 30, top: 30, bottom: 46 }
 
-export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, labelSizePx: number, explicit: { readonly w?: number; readonly h?: number }, math: MathProvider): Sizer & { readonly frameFor: (box: Rect) => FrameMap } {
+/** @param fill - placed by cells or a region made of cells: the axes take their whole height too. */
+export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, labelSizePx: number, explicit: { readonly w?: number; readonly h?: number }, math: MathProvider, fill = false): Sizer & { readonly frameFor: (box: Rect) => FrameMap } {
   const [x0, x1] = spec.x.range[0] <= spec.x.range[1] ? spec.x.range : [spec.x.range[1], spec.x.range[0]]
   const [y0, y1] = spec.y.range[0] <= spec.y.range[1] ? spec.y.range : [spec.y.range[1], spec.y.range[0]]
   const hidden = spec.hidden === true
@@ -264,7 +284,7 @@ export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, lab
     frameFor,
     natural(maxW, maxH) {
       let w = explicit.w ?? maxW
-      let h = explicit.h ?? Math.min(Number.isFinite(maxH) ? maxH : w * 0.62, w * 0.75)
+      let h = explicit.h ?? (fill && Number.isFinite(maxH) ? maxH : Math.min(Number.isFinite(maxH) ? maxH : w * 0.62, w * 0.75))
       if (spec.equal === true) {
         const aw = w - m.left - m.right
         const ah = h - m.top - m.bottom
@@ -471,13 +491,14 @@ export function geoInks(value: GeoValue, map: FrameMap, style: GeoDrawStyle): { 
 
 // ---------------------------------------------------------------- SVG subset
 
-export function svgSizer(doc: SvgDoc, legacy: boolean, defaultColor: ColorToken, explicit: { readonly w?: number; readonly h?: number }): Sizer {
+/** @param fill - placed by cells or a region made of cells: as large as fits there, not capped at 1.6× its size. */
+export function svgSizer(doc: SvgDoc, legacy: boolean, defaultColor: ColorToken, explicit: { readonly w?: number; readonly h?: number }, fill = false): Sizer {
   const [vx, vy, vw, vh] = doc.viewBox
   return {
     natural(maxW, maxH) {
       if (explicit.w !== undefined && explicit.h !== undefined) return [explicit.w, explicit.h]
       const capH = Number.isFinite(maxH) ? maxH : 480
-      const k = Math.min((explicit.w ?? maxW) / vw, (explicit.h ?? capH) / vh, 1.6)
+      const k = Math.min((explicit.w ?? maxW) / vw, (explicit.h ?? capH) / vh, fill && Number.isFinite(maxH) ? Infinity : 1.6)
       return [Math.ceil(vw * k), Math.ceil(vh * k)]
     },
     build(w, h) {
@@ -540,12 +561,13 @@ export function svgSizer(doc: SvgDoc, legacy: boolean, defaultColor: ColorToken,
 
 // ---------------------------------------------------------------- images
 
-export function imageSizer(asset: string, width: number, height: number, fit: 'contain' | 'cover', explicit: { readonly w?: number; readonly h?: number }): Sizer {
+/** @param fill - placed by cells or a region made of cells: as large as fits there, not capped at 1.5× its size. */
+export function imageSizer(asset: string, width: number, height: number, fit: 'contain' | 'cover', explicit: { readonly w?: number; readonly h?: number }, fill = false): Sizer {
   return {
     natural(maxW, maxH) {
       if (explicit.w !== undefined && explicit.h !== undefined) return [explicit.w, explicit.h]
       const capH = Number.isFinite(maxH) ? maxH : 600
-      const k = Math.min((explicit.w ?? maxW) / width, (explicit.h ?? capH) / height, 1.5)
+      const k = Math.min((explicit.w ?? maxW) / width, (explicit.h ?? capH) / height, fill && Number.isFinite(maxH) ? Infinity : 1.5)
       return [Math.ceil(width * k), Math.ceil(height * k)]
     },
     build(w, h) {

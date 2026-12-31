@@ -13,7 +13,7 @@ import { BOARD_H, BOARD_W, MARGIN, panelOf, panelRect, regionRect, sceneRegions 
 import { type PlaceEnv, PlacementError, dirOf, place } from '../layout/place.ts'
 import { eraOf } from './era.ts'
 import { codeSizer, listSizer, mathSizer, substringRect, tableSizer, textSizer, type Built, type Sizer, type TextStyle } from './build-text.ts'
-import { axesSizer, besideRect, clipToArea, endTangent, fillInk, frameMatrix, frameScale, frameToBoard, geoInks, imageSizer, inkBounds, insetPolygon, layoutLabel, localize, markInks, placeholderBuilt, plotInks, samplePlot, shapePaths, strokeInk, svgSizer, trailOf, type MarkKind } from './build-graphics.ts'
+import { axesSizer, besideRect, clipToArea, endTangent, fillInk, fitLabel, frameMatrix, frameScale, frameToBoard, geoInks, imageSizer, inkBounds, insetPolygon, layoutLabel, localize, markInks, placeholderBuilt, plotInks, samplePlot, shapePaths, strokeInk, svgSizer, trailOf, type MarkKind } from './build-graphics.ts'
 import { fontSize, strokeWidth } from './style.ts'
 import { type GeoEnv, angleDegrees, geoDependencies, geoParams, solveGeo } from '../geometry/geo.ts'
 import { parseSvg } from '../geometry/svg-subset.ts'
@@ -470,8 +470,23 @@ function checkTex(d: Draft, tex: string, path: string): void {
   try { d.math.layout(tex, true) } catch (error) { throw new BeatError(path, error instanceof Error ? error.message : String(error)) }
 }
 
-function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle, path: string): { readonly sizer: Sizer; readonly natural: (b: Built) => number; readonly gap: number } {
+/**
+ * Whether an element fills its place: placed only by cells, or only `in` a region the scene made of cells, in a scene
+ * of an engine from 0.6 on. The big regions of the templates are no such place: filling half the board by accident
+ * would be worse than a natural size.
+ */
+function fillsPlace(d: Draft, el: ElementSpec): boolean {
+  if (!d.scene.era.fillCells) return false
+  if (el.pos !== undefined || el.below !== undefined || el.above !== undefined || el.rightOf !== undefined || el.leftOf !== undefined || el.near !== undefined) return false
+  if (el.cells !== undefined) return true
+  const region = el.in?.replace(/@\d$/u, '')
+  return region !== undefined && (d.scene.spec.regions ?? []).some(r => r.id === region)
+}
+
+function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle, path: string): { readonly sizer: Sizer; readonly natural: (b: Built) => number; readonly gap: number; readonly fills?: true } {
   const lineGap = Math.max(16, 0.5 * 1.35 * style.size)
+  const fills = fillsPlace(d, el)
+  const filled = fills ? { fills: true as const } : {}
   switch (kind) {
     case 'text': {
       if ((el.text ?? '').includes('$')) for (const m of (el.text ?? '').matchAll(/\$([^$]+)\$/gu)) checkTex(d, m[1]!, `${path}.text`)
@@ -490,17 +505,17 @@ function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle
     }
     case 'table': return { sizer: tableSizer(el.table!, el.header === true, style, d.math), natural: b => clampMs(b.revealMs, 300, 6000), gap: lineGap }
     case 'axes': {
-      const sizer = axesSizer(el.axes!, style.color, strokeWidth(el.stroke, 'thin'), 24, { ...(el.w === undefined ? {} : { w: el.w }), ...(el.h === undefined ? {} : { h: el.h }) }, d.math)
+      const sizer = axesSizer(el.axes!, style.color, strokeWidth(el.stroke, 'thin'), 24, { ...(el.w === undefined ? {} : { w: el.w }), ...(el.h === undefined ? {} : { h: el.h }) }, d.math, fills)
       const [x0, x1] = el.axes!.x.range
       const [y0, y1] = el.axes!.y.range
       if (x0 === x1 || y0 === y1) throw new BeatError(`${path}.axes`, 'axis ranges need two different numbers')
-      return { sizer, natural: () => el.axes!.hidden === true ? 0 : 900, gap: 24 }
+      return { sizer, natural: () => el.axes!.hidden === true ? 0 : 900, gap: 24, ...filled }
     }
     case 'svg': {
       let doc
       try { doc = parseSvg(el.svg!) } catch (error) { throw new BeatError(`${path}.svg`, error instanceof Error ? error.message : String(error)) }
       for (const w of doc.warnings) d.warnings.push(w)
-      return { sizer: svgSizer(doc, false, style.color, { ...(el.w === undefined ? {} : { w: el.w }), ...(el.h === undefined ? {} : { h: el.h }) }), natural: b => clampMs(b.revealMs * 0.6 + 150, 600, 5000), gap: 24 }
+      return { sizer: svgSizer(doc, false, style.color, { ...(el.w === undefined ? {} : { w: el.w }), ...(el.h === undefined ? {} : { h: el.h }) }, fills), natural: b => clampMs(b.revealMs * 0.6 + 150, 600, 5000), gap: 24, ...filled }
     }
     case 'image': {
       const ref = el.image!
@@ -512,7 +527,7 @@ function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle
         const h = el.h ?? 320
         return { sizer: { natural: () => [w, h], build: (bw, bh) => placeholderBuilt(`image ${name}`, bw, bh) }, natural: () => 300, gap: 24 }
       }
-      return { sizer: imageSizer(resolved.key, resolved.width, resolved.height, el.fit ?? 'contain', { ...(el.w === undefined ? {} : { w: el.w }), ...(el.h === undefined ? {} : { h: el.h }) }), natural: () => 300, gap: 24 }
+      return { sizer: imageSizer(resolved.key, resolved.width, resolved.height, el.fit ?? 'contain', { ...(el.w === undefined ? {} : { w: el.w }), ...(el.h === undefined ? {} : { h: el.h }) }, fills), natural: () => 300, gap: 24, ...filled }
     }
     case 'shape': {
       const shape = el.shape!
@@ -521,9 +536,22 @@ function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle
       const w = el.w ?? (el.r !== undefined ? el.r * 2 : shape === 'dot' ? 14 : shape === 'circle' ? 120 : 240)
       const h = el.h ?? (el.r !== undefined ? el.r * 2 : shape === 'dot' ? 14 : shape === 'circle' ? 120 : across ? 24 : 150)
       const sw = strokeWidth(el.stroke)
+      // Placed by cells, a shape with an area fills them, a circle is the largest one in them, a line runs across;
+      // w, h and r still win, and a dot stays a dot.
+      const area = shape === 'rect' || shape === 'ellipse' || shape === 'circle'
+      const fill = fills && el.r === undefined && (across ? el.w === undefined : area && (el.w === undefined || el.h === undefined))
+      const natural = (maxW: number, maxH: number): readonly [number, number] => {
+        const fw = Number.isFinite(maxW) ? maxW : w
+        const fh = Number.isFinite(maxH) ? maxH : h
+        if (!fill) return [w, h]
+        if (across) return [el.w ?? fw, h]
+        if (shape === 'circle') { const dia = Math.min(el.w ?? fw, el.h ?? fh); return [dia, dia] }
+        return [el.w ?? fw, el.h ?? fh]
+      }
+      const fitted = d.scene.era.fillCells
       return {
         sizer: {
-          natural: () => [w, h],
+          natural,
           build(bw, bh) {
             const { segs } = across ? { segs: polylineSegs([[sw / 2, bh / 2], [bw - sw / 2, bh / 2]]) } : shapePaths(shape, [], [sw / 2, sw / 2, bw - sw, bh - sw], el.r, undefined)
             const fill = el.fill !== undefined && el.fill !== 'none' ? el.fill : undefined
@@ -533,7 +561,9 @@ function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle
             if (shape === 'doubleArrow') inks.push(strokeInk(arrowheadSegs(sw / 2, bh / 2, Math.PI, head), sw, style.color))
             if (el.label !== undefined && shape !== 'dot') {
               const size = fontSize(el.size, 's')
-              const label = layoutLabel(el.label, size, style.color, d.math)
+              // Inside a shape with an area the label fits its box: wrapped, then smaller (an ellipse leaves less room).
+              const room = shape === 'circle' || shape === 'ellipse' ? 0.7 : 1
+              const label = fitted && area ? fitLabel(el.label, size, style.color, d.math, Math.max(size, bw * room - 2 * sw - 12), Math.max(size, bh * room - 2 * sw - 8)) : layoutLabel(el.label, size, style.color, d.math)
               inks.push(...label.at((bw - label.width) / 2, (bh - label.height) / 2, 300))
             }
             const len = inks.reduce((s, i) => s + (i.t === 'stroke' ? i.length : 0), 0)
@@ -542,6 +572,7 @@ function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle
         },
         natural: b => clampMs(0.6 * b.revealMs + 150, 250, 3000),
         gap: 24,
+        ...(fill ? { fills: true as const } : {}),
       }
     }
     default: throw new BeatError(path, `${kind} cannot be placed this way`)
@@ -795,7 +826,7 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
 
   const size = fontSize(el.size, kind === 'code' || kind === 'table' ? 's' : isTitleRegion(d, el) ? 'l' : 'm')
   const style: TextStyle = { font: el.font ?? (kind === 'code' ? 'mono' : 'hand'), size, color, align: el.align ?? 'start', ...legacyText(d) }
-  const { sizer, natural, gap } = sizerFor(d, el, kind, style, path)
+  const { sizer, natural, gap, fills } = sizerFor(d, el, kind, style, path)
   let spec = placementOf(el)
   // With a frame, pos and a bare near point are in the axes' units, and the element goes with the axes.
   let frame = frameOfElement(d, el, path, label, warnings)
@@ -828,8 +859,10 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
     }
     const measure = pinnedBox === undefined ? (w: number, h: number) => sizer.natural(w, h) : () => { sizer.natural(pinnedBox[2], pinnedBox[3]); return [pinnedBox[2], pinnedBox[3]] as const }
     try {
-      const elastic = kind === 'axes' || kind === 'image' || kind === 'svg'
-      const placed = place(env, { spec, natural: measure, gap, exclude, label, ...(near === undefined ? {} : { near }), ...(elastic ? { elastic } : {}) })
+      // Graphics, and shapes that fill their place, scale to any width; those that fill it stand in its middle.
+      const elastic = kind === 'axes' || kind === 'image' || kind === 'svg' || fills === true
+      const centred = fills === true && kind !== 'axes'
+      const placed = place(env, { spec, natural: measure, gap, exclude, label, ...(near === undefined ? {} : { near }), ...(elastic ? { elastic } : {}), ...(centred ? { center: true } : {}) })
       box = roundRect(placed.box)
       flow = placed.flow
       if (pinnedBox === undefined) warnings.push(...placed.warnings)

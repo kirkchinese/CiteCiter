@@ -20,6 +20,11 @@ export interface Era {
   readonly margin: number
   /** Before 0.5 bold advanced 3 % more than plain text instead of the width of its outline. */
   readonly legacyBold: boolean
+  /**
+   * From 0.6 a shape, picture or axes placed only by cells, or by a region the scene made of cells, fills them, and a
+   * shape's label fits inside it; before, shapes had a fixed size and labels one line.
+   */
+  readonly fillCells: boolean
 }
 
 const CURRENT = Number(/^0\.(\d+)\./u.exec(LECTURE_ENGINE_VERSION)?.[1] ?? 0)
@@ -28,5 +33,5 @@ const CURRENT = Number(/^0\.(\d+)\./u.exec(LECTURE_ENGINE_VERSION)?.[1] ?? 0)
 export function eraOf(engine: string | undefined): Era {
   const m = engine === undefined ? null : /@0\.(\d+)\./u.exec(engine)
   const minor = m === null ? CURRENT : Number(m[1])
-  return { engine: m === null ? ENGINE_ID : engine!, minor, frameByNumbers: minor < 4, margin: minor < 5 ? EDGE : MARGIN, legacyBold: minor < 5 }
+  return { engine: m === null ? ENGINE_ID : engine!, minor, frameByNumbers: minor < 4, margin: minor < 5 ? EDGE : MARGIN, legacyBold: minor < 5, fillCells: minor >= 6 }
 }

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 //#region ../lecture-engine/src/version.ts
 /** Engine identity pinned into tool-result meta. Bump the minor version when layout or timing output changes. */
-const LECTURE_ENGINE_VERSION = "0.5.0";
+const LECTURE_ENGINE_VERSION = "0.6.0";
 const ENGINE_ID = `lecture-engine@${LECTURE_ENGINE_VERSION}`;
 
 //#endregion
@@ -3566,6 +3566,45 @@ function layoutLabel(text, size, color, math) {
 		at
 	};
 }
+/** Smallest size a label inside a shape shrinks to. */
+const LABEL_MIN = 18;
+/**
+* A label inside a box of `maxW`×`maxH`: one line at its size when it fits, else wrapped at the box's width, else
+* smaller, down to {@link LABEL_MIN}. Lines are centred.
+*/
+function fitLabel(text, size, color, math, maxW, maxH) {
+	let s = size;
+	let t = typeset(text, {
+		font: "hand",
+		size: s,
+		maxWidth: Math.max(s, maxW),
+		align: "center",
+		color,
+		math
+	});
+	while ((t.width > maxW + .5 || t.height > maxH + .5) && s > LABEL_MIN) {
+		s = Math.max(LABEL_MIN, s - 2);
+		t = typeset(text, {
+			font: "hand",
+			size: s,
+			maxWidth: Math.max(s, maxW),
+			align: "center",
+			color,
+			math
+		});
+	}
+	const runs = alignRuns(t.runs, t.width, "center");
+	const at = (x, y, ms = 200) => offsetRuns(runs, x, y).map((run) => ({
+		t: "glyphs",
+		run,
+		ms: ms / runs.length
+	}));
+	return {
+		width: t.width,
+		height: t.height,
+		at
+	};
+}
 /** Place a w×h label next to an anchor rect in a direction, `gap` units away. */
 function besideRect(anchor, dir, w, h, gap) {
 	const [cx, cy] = center(anchor);
@@ -3861,7 +3900,8 @@ const AXIS_MARGIN = {
 	top: 30,
 	bottom: 46
 };
-function axesSizer(spec, color, stroke, labelSizePx, explicit, math) {
+/** @param fill - placed by cells or a region made of cells: the axes take their whole height too. */
+function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = false) {
 	const [x0, x1] = spec.x.range[0] <= spec.x.range[1] ? spec.x.range : [spec.x.range[1], spec.x.range[0]];
 	const [y0, y1] = spec.y.range[0] <= spec.y.range[1] ? spec.y.range : [spec.y.range[1], spec.y.range[0]];
 	const hidden = spec.hidden === true;
@@ -3896,7 +3936,7 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math) {
 		frameFor,
 		natural(maxW, maxH) {
 			let w = explicit.w ?? maxW;
-			let h = explicit.h ?? Math.min(Number.isFinite(maxH) ? maxH : w * .62, w * .75);
+			let h = explicit.h ?? (fill && Number.isFinite(maxH) ? maxH : Math.min(Number.isFinite(maxH) ? maxH : w * .62, w * .75));
 			if (spec.equal === true) {
 				const aw = w - m.left - m.right;
 				const ah = h - m.top - m.bottom;
@@ -4281,13 +4321,14 @@ function geoInks(value, map, style) {
 		}
 	}
 }
-function svgSizer(doc, legacy, defaultColor, explicit) {
+/** @param fill - placed by cells or a region made of cells: as large as fits there, not capped at 1.6× its size. */
+function svgSizer(doc, legacy, defaultColor, explicit, fill = false) {
 	const [vx, vy, vw, vh] = doc.viewBox;
 	return {
 		natural(maxW, maxH) {
 			if (explicit.w !== void 0 && explicit.h !== void 0) return [explicit.w, explicit.h];
 			const capH = Number.isFinite(maxH) ? maxH : 480;
-			const k = Math.min((explicit.w ?? maxW) / vw, (explicit.h ?? capH) / vh, 1.6);
+			const k = Math.min((explicit.w ?? maxW) / vw, (explicit.h ?? capH) / vh, fill && Number.isFinite(maxH) ? Infinity : 1.6);
 			return [Math.ceil(vw * k), Math.ceil(vh * k)];
 		},
 		build(w, h) {
@@ -4383,12 +4424,13 @@ function svgSizer(doc, legacy, defaultColor, explicit) {
 		}
 	};
 }
-function imageSizer(asset, width, height, fit, explicit) {
+/** @param fill - placed by cells or a region made of cells: as large as fits there, not capped at 1.5× its size. */
+function imageSizer(asset, width, height, fit, explicit, fill = false) {
 	return {
 		natural(maxW, maxH) {
 			if (explicit.w !== void 0 && explicit.h !== void 0) return [explicit.w, explicit.h];
 			const capH = Number.isFinite(maxH) ? maxH : 600;
-			const k = Math.min((explicit.w ?? maxW) / width, (explicit.h ?? capH) / height, 1.5);
+			const k = Math.min((explicit.w ?? maxW) / width, (explicit.h ?? capH) / height, fill && Number.isFinite(maxH) ? Infinity : 1.5);
 			return [Math.ceil(width * k), Math.ceil(height * k)];
 		},
 		build(w, h) {
@@ -4844,7 +4886,7 @@ function flowPlace(env, req, regionName, warnings) {
 		const maxH = Math.max(80, bottom(region) - top);
 		const [w, h] = req.natural(req.spec.w ?? region[2], maxH);
 		let y = top;
-		const x = alignX(req.spec.align, region[0], region[2], Math.min(w, region[2]));
+		const x = req.center === true ? region[0] + (region[2] - Math.min(w, region[2])) / 2 : alignX(req.spec.align, region[0], region[2], Math.min(w, region[2]));
 		for (let k = 0; k < 40; k += 1) {
 			const hit = collider([
 				x,
@@ -4988,8 +5030,8 @@ function place(env, req) {
 		}
 		const p = panelRect(cells.panel);
 		const fit = (v, lo, hi) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
-		const x = fit(alignX(s.align, room[0], room[2], Math.min(w, room[2])), Math.max(c[0], p[0] + 16), Math.min(right(c), right(p) - 16) - w);
-		const y = fit(room[1] + h > bottom(room) ? bottom(room) - h : room[1], Math.max(c[1], 16), Math.min(bottom(c), 900 - 16) - h);
+		const x = fit(req.center === true ? room[0] + (room[2] - w) / 2 : alignX(s.align, room[0], room[2], Math.min(w, room[2])), Math.max(c[0], p[0] + 16), Math.min(right(c), right(p) - 16) - w);
+		const y = fit(req.center === true ? room[1] + (room[3] - h) / 2 : room[1] + h > bottom(room) ? bottom(room) - h : room[1], Math.max(c[1], 16), Math.min(bottom(c), 900 - 16) - h);
 		if (h > cells.rect[3] + 1) warnings.push(`${req.label} is taller than cells ${s.cells}`);
 		return finish([
 			x,
@@ -5111,7 +5153,7 @@ function dirOf(dx, dy) {
 * reads it here, from the version in the scene's first pinned call, so an old lecture keeps its look through any number
 * of replays, and later calls in an old scene fit the beats already on its board.
 */
-const CURRENT = Number(/^0\.(\d+)\./u.exec("0.5.0")?.[1] ?? 0);
+const CURRENT = Number(/^0\.(\d+)\./u.exec("0.6.0")?.[1] ?? 0);
 /** The era of an engine id such as "lecture-engine@0.3.0"; anything unreadable is this engine. */
 function eraOf(engine) {
 	const m = engine === void 0 ? null : /@0\.(\d+)\./u.exec(engine);
@@ -5121,7 +5163,8 @@ function eraOf(engine) {
 		minor,
 		frameByNumbers: minor < 4,
 		margin: minor < 5 ? 16 : 40,
-		legacyBold: minor < 5
+		legacyBold: minor < 5,
+		fillCells: minor >= 6
 	};
 }
 
@@ -7262,8 +7305,22 @@ function checkTex(d, tex, path) {
 		throw new BeatError(path, error instanceof Error ? error.message : String(error));
 	}
 }
+/**
+* Whether an element fills its place: placed only by cells, or only `in` a region the scene made of cells, in a scene
+* of an engine from 0.6 on. The big regions of the templates are no such place: filling half the board by accident
+* would be worse than a natural size.
+*/
+function fillsPlace(d, el) {
+	if (!d.scene.era.fillCells) return false;
+	if (el.pos !== void 0 || el.below !== void 0 || el.above !== void 0 || el.rightOf !== void 0 || el.leftOf !== void 0 || el.near !== void 0) return false;
+	if (el.cells !== void 0) return true;
+	const region = el.in?.replace(/@\d$/u, "");
+	return region !== void 0 && (d.scene.spec.regions ?? []).some((r) => r.id === region);
+}
 function sizerFor(d, el, kind, style, path) {
 	const lineGap = Math.max(16, .675 * style.size);
+	const fills = fillsPlace(d, el);
+	const filled = fills ? { fills: true } : {};
 	switch (kind) {
 		case "text":
 			if ((el.text ?? "").includes("$")) for (const m of (el.text ?? "").matchAll(/\$([^$]+)\$/gu)) checkTex(d, m[1], `${path}.text`);
@@ -7304,14 +7361,15 @@ function sizerFor(d, el, kind, style, path) {
 			const sizer = axesSizer(el.axes, style.color, strokeWidth(el.stroke, "thin"), 24, {
 				...el.w === void 0 ? {} : { w: el.w },
 				...el.h === void 0 ? {} : { h: el.h }
-			}, d.math);
+			}, d.math, fills);
 			const [x0, x1] = el.axes.x.range;
 			const [y0, y1] = el.axes.y.range;
 			if (x0 === x1 || y0 === y1) throw new BeatError(`${path}.axes`, "axis ranges need two different numbers");
 			return {
 				sizer,
 				natural: () => el.axes.hidden === true ? 0 : 900,
-				gap: 24
+				gap: 24,
+				...filled
 			};
 		}
 		case "svg": {
@@ -7326,9 +7384,10 @@ function sizerFor(d, el, kind, style, path) {
 				sizer: svgSizer(doc, false, style.color, {
 					...el.w === void 0 ? {} : { w: el.w },
 					...el.h === void 0 ? {} : { h: el.h }
-				}),
+				}, fills),
 				natural: (b) => clampMs(b.revealMs * .6 + 150, 600, 5e3),
-				gap: 24
+				gap: 24,
+				...filled
 			};
 		}
 		case "image": {
@@ -7352,9 +7411,10 @@ function sizerFor(d, el, kind, style, path) {
 				sizer: imageSizer(resolved.key, resolved.width, resolved.height, el.fit ?? "contain", {
 					...el.w === void 0 ? {} : { w: el.w },
 					...el.h === void 0 ? {} : { h: el.h }
-				}),
+				}, fills),
 				natural: () => 300,
-				gap: 24
+				gap: 24,
+				...filled
 			};
 		}
 		case "shape": {
@@ -7363,9 +7423,23 @@ function sizerFor(d, el, kind, style, path) {
 			const w = el.w ?? (el.r !== void 0 ? el.r * 2 : shape === "dot" ? 14 : shape === "circle" ? 120 : 240);
 			const h = el.h ?? (el.r !== void 0 ? el.r * 2 : shape === "dot" ? 14 : shape === "circle" ? 120 : across ? 24 : 150);
 			const sw = strokeWidth(el.stroke);
+			const area = shape === "rect" || shape === "ellipse" || shape === "circle";
+			const fill = fills && el.r === void 0 && (across ? el.w === void 0 : area && (el.w === void 0 || el.h === void 0));
+			const natural = (maxW, maxH) => {
+				const fw = Number.isFinite(maxW) ? maxW : w;
+				const fh = Number.isFinite(maxH) ? maxH : h;
+				if (!fill) return [w, h];
+				if (across) return [el.w ?? fw, h];
+				if (shape === "circle") {
+					const dia = Math.min(el.w ?? fw, el.h ?? fh);
+					return [dia, dia];
+				}
+				return [el.w ?? fw, el.h ?? fh];
+			};
+			const fitted = d.scene.era.fillCells;
 			return {
 				sizer: {
-					natural: () => [w, h],
+					natural,
 					build(bw, bh) {
 						const { segs } = across ? { segs: polylineSegs([[sw / 2, bh / 2], [bw - sw / 2, bh / 2]]) } : shapePaths(shape, [], [
 							sw / 2,
@@ -7388,7 +7462,8 @@ function sizerFor(d, el, kind, style, path) {
 						if (shape === "doubleArrow") inks.push(strokeInk(arrowheadSegs(sw / 2, bh / 2, Math.PI, head), sw, style.color));
 						if (el.label !== void 0 && shape !== "dot") {
 							const size = fontSize(el.size, "s");
-							const label = layoutLabel(el.label, size, style.color, d.math);
+							const room = shape === "circle" || shape === "ellipse" ? .7 : 1;
+							const label = fitted && area ? fitLabel(el.label, size, style.color, d.math, Math.max(size, bw * room - 2 * sw - 12), Math.max(size, bh * room - 2 * sw - 8)) : layoutLabel(el.label, size, style.color, d.math);
 							inks.push(...label.at((bw - label.width) / 2, (bh - label.height) / 2, 300));
 						}
 						const len = inks.reduce((s, i) => s + (i.t === "stroke" ? i.length : 0), 0);
@@ -7401,7 +7476,8 @@ function sizerFor(d, el, kind, style, path) {
 					}
 				},
 				natural: (b) => clampMs(.6 * b.revealMs + 150, 250, 3e3),
-				gap: 24
+				gap: 24,
+				...fill ? { fills: true } : {}
 			};
 		}
 		default: throw new BeatError(path, `${kind} cannot be placed this way`);
@@ -7723,7 +7799,7 @@ function buildElement(d, el, op, path, reading) {
 	}
 	if (kind === "shape" && d.pinned === void 0 && (el.shape === "polygon" || el.shape === "polyline" || el.shape === "path")) throw new BeatError(path, el.shape === "path" ? "path needs \"d\"" : `shape "${el.shape}" needs points`);
 	const size = fontSize(el.size, kind === "code" || kind === "table" ? "s" : isTitleRegion(d, el) ? "l" : "m");
-	const { sizer, natural, gap } = sizerFor(d, el, kind, {
+	const { sizer, natural, gap, fills } = sizerFor(d, el, kind, {
 		font: el.font ?? (kind === "code" ? "mono" : "hand"),
 		size,
 		color,
@@ -7775,7 +7851,8 @@ function buildElement(d, el, op, path, reading) {
 			return [pinnedBox[2], pinnedBox[3]];
 		};
 		try {
-			const elastic = kind === "axes" || kind === "image" || kind === "svg";
+			const elastic = kind === "axes" || kind === "image" || kind === "svg" || fills === true;
+			const centred = fills === true && kind !== "axes";
 			const placed = place(env, {
 				spec,
 				natural: measure,
@@ -7783,7 +7860,8 @@ function buildElement(d, el, op, path, reading) {
 				exclude,
 				label,
 				...near === void 0 ? {} : { near },
-				...elastic ? { elastic } : {}
+				...elastic ? { elastic } : {},
+				...centred ? { center: true } : {}
 			});
 			box = roundRect(placed.box);
 			flow = placed.flow;

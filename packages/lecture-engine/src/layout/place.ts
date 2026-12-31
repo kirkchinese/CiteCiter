@@ -52,6 +52,8 @@ export interface PlaceRequest {
   readonly region?: string
   /** Graphics that scale to any width (axes, images, SVG): inside the board margin they simply get narrower. */
   readonly elastic?: boolean
+  /** Content that fills its cells or region where it can and stands in their middle where it cannot. */
+  readonly center?: boolean
 }
 
 export interface Placed {
@@ -135,7 +137,7 @@ function flowPlace(env: PlaceEnv, req: PlaceRequest, regionName: string, warning
     const maxH = Math.max(80, bottom(region) - top)
     const [w, h] = req.natural(req.spec.w ?? region[2], maxH)
     let y = top
-    const x = alignX(req.spec.align, region[0], region[2], Math.min(w, region[2]))
+    const x = req.center === true ? region[0] + (region[2] - Math.min(w, region[2])) / 2 : alignX(req.spec.align, region[0], region[2], Math.min(w, region[2]))
     for (let k = 0; k < 40; k += 1) {
       const hit = collider([x, y, w, h], obstacles)
       if (hit === null) break
@@ -223,8 +225,8 @@ export function place(env: PlaceEnv, req: PlaceRequest): Placed {
     // Within its cells and EDGE from the board's edge, as near the margin as it fits.
     const p = panelRect(cells.panel)
     const fit = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, Math.max(lo, hi)))
-    const x = fit(alignX(s.align, room[0], room[2], Math.min(w, room[2])), Math.max(c[0], p[0] + EDGE), Math.min(right(c), right(p) - EDGE) - w)
-    const y = fit(room[1] + h > bottom(room) ? bottom(room) - h : room[1], Math.max(c[1], EDGE), Math.min(bottom(c), BOARD_H - EDGE) - h)
+    const x = fit(req.center === true ? room[0] + (room[2] - w) / 2 : alignX(s.align, room[0], room[2], Math.min(w, room[2])), Math.max(c[0], p[0] + EDGE), Math.min(right(c), right(p) - EDGE) - w)
+    const y = fit(req.center === true ? room[1] + (room[3] - h) / 2 : room[1] + h > bottom(room) ? bottom(room) - h : room[1], Math.max(c[1], EDGE), Math.min(bottom(c), BOARD_H - EDGE) - h)
     if (h > cells.rect[3] + 1) warnings.push(`${req.label} is taller than cells ${s.cells}`)
     return finish([x, y, w, h], cells.panel)
   }
