@@ -3038,13 +3038,16 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 		return fill(binding, request, before);
 	};
 	const draft = (request) => land(request, doc === void 0 ? void 0 : placeOf(doc));
-	const prepare = async (input) => {
+	const prepare = async (input, say = notify) => {
 		try {
 			const reuse = input.target === "new" && input.evidence === void 0 ? require_drafts.reusableTopic(catalog.get(input.sourceId).getSnapshot().topics.topics.filter((row) => row.standalone === input.standalone), drafts.state.getSnapshot()) : void 0;
 			let blankCandidate;
 			if (reuse !== void 0) {
 				const binding = await bindTopic(input.sourceId, reuse);
-				if (binding === void 0) return void 0;
+				if (binding === void 0) {
+					say(t("notice.unavailable"));
+					return;
+				}
 				const marker = require_drafts.draftMarker(ctx.conversation.input.for(binding.ctx).state.getSnapshot());
 				const row = rowOf(input.sourceId, reuse);
 				if (marker !== null) observeDraft(input.sourceId, reuse, marker);
@@ -3055,9 +3058,9 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 				blankCandidate
 			} : input);
 			if (result.ok) return result.value;
-			notify(t("notice.prepareFailed", { message: require_streams.failureReason(t, result.error) }));
+			say(t("notice.prepareFailed", { message: require_streams.failureReason(t, result.error) }));
 		} catch (error) {
-			notify(t("notice.prepareFailed", { message: require_streams.failureReason(t, error) }));
+			say(t("notice.prepareFailed", { message: require_streams.failureReason(t, error) }));
 		}
 	};
 	const activating = /* @__PURE__ */ new Map();
@@ -3133,7 +3136,7 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 			ctx.conversation.input.for(binding.ctx).focus();
 		},
 		draft,
-		async compose({ sourceId, standalone, prompt, title, quote = "" }) {
+		async compose({ sourceId, standalone, prompt, title, quote = "" }, say = notify) {
 			let done;
 			await enqueue(sourceId, async () => {
 				const prepared = await prepare({
@@ -3141,7 +3144,7 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 					target: "new",
 					...title && { title },
 					...standalone && { standalone }
-				});
+				}, say);
 				if (prepared === void 0) return;
 				const outcome = await draft({
 					sourceId,
@@ -3150,7 +3153,7 @@ function createController(ctx, t, config, catalog, drafts = require_drafts.creat
 					prompt
 				});
 				if (outcome.ok) done = prepared.topicId;
-				else notify(t(outcome.reason === "refused" ? "notice.refused" : "notice.unavailable"));
+				else say(t(outcome.reason === "refused" ? "notice.refused" : "notice.unavailable"));
 			});
 			return done;
 		},

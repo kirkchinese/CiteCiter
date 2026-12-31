@@ -55,6 +55,12 @@ function catalog(w: Walk): Set<string> {
   return new Set(existsSync(dir) ? readdirSync(dir).filter(name => name.endsWith('.json')).map(name => name.slice(0, -5)) : [])
 }
 
+/** Conversations DSH has made so far (its files in the home; Citer's Topics live elsewhere). */
+function madeSessions(w: Walk): number {
+  const dir = join(w.home.home, 'sessions')
+  return existsSync(dir) ? readdirSync(dir, { recursive: true }).filter(name => /\.jsonl(\.zstd)?$/u.test(String(name))).length : 0
+}
+
 /** The id of the Topic that appeared since `before`. */
 async function newTopic(w: Walk, before: Set<string>): Promise<string> {
   return until('新 Topic 的记录', async () => [...catalog(w)].find(id => !before.has(id)))
@@ -80,13 +86,21 @@ async function hash(page: Page, selector: string): Promise<string> {
 
 export const STEPS: Step[] = [
   {
-    id: 'first', does: '第一次打开 Citer，问一句，选一种讲解方式', expect: '先问想怎么讲，选完说已记下', needs: [], gives: ['alone'],
+    id: 'first', does: 'DSH 刚打开、还没建好第一个会话就点 Citer，问一句，选一种讲解方式', expect: '问的那句发出去了；先问想怎么讲，选完说已记下', needs: [], gives: ['alone'],
     async run(w) {
       await w.user.openCiter()
       const before = catalog(w)
       const box = w.page.locator('[data-citeciter-home-ask] textarea').first()
       await box.fill('为什么天空是蓝的？')
+      const early = madeSessions(w) === 0
       await box.press('Enter')
+      // The question went out as his message, once, or the step fails with what the page said instead.
+      const sent = w.user.pageChat.locator('[data-chat-flow-kind=user]').filter({ hasText: '为什么天空是蓝的？' })
+      await until('发出去的那句话', () => sent.count()).catch(async (error: unknown) => {
+        const said = await w.page.locator('[data-citeciter-unsent], [role=status], [role=alert]').locator('visible=true').allInnerTexts()
+        throw new Seen(`问的那句没有发出去，页面说：${said.join('；').trim() || '什么都没说'}`, error instanceof Error ? error.message : undefined)
+      }).finally(() => { w.proxy.slow(0) })
+      if (!early) throw new Seen('DSH 已经建好第一个会话了，这一步没试到要试的情形')
       const card = w.page.getByText(/你希望 Citer 怎么讲？|How should Citer explain/u).first()
       await until('讲解方式的卡片', () => card.isVisible())
       w.facts.set('alone', await newTopic(w, before))
@@ -94,7 +108,8 @@ export const STEPS: Step[] = [
       const word = w.page.getByText(/讲解方式：均衡|Explanation style: Balanced/u).first()
       await until('“讲解方式：均衡”的说明', () => word.isVisible(), 5000)
       if (await card.isVisible()) throw new Seen('选完以后卡片还在')
-      return '问了怎么讲，选了“均衡”，页面说已记下'
+      if (await sent.count() !== 1) throw new Seen(`那句话发了 ${String(await sent.count())} 次`)
+      return 'DSH 还没有会话，问的那句也发出去了；问了怎么讲，选了“均衡”，页面说已记下'
     },
   },
   {

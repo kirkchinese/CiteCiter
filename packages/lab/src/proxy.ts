@@ -1,6 +1,6 @@
 /**
- * A TCP proxy between the page and its host, so a walk can cut every open socket the way a lost network does.
- * Playwright's `context.setOffline` leaves an open WebSocket alive, which is why this exists.
+ * A TCP proxy between the page and its host, so a walk can cut every open socket the way a lost network does, or make
+ * the host answer late. Playwright's `context.setOffline` leaves an open WebSocket alive, which is why this exists.
  */
 import net from 'node:net'
 
@@ -8,6 +8,8 @@ import net from 'node:net'
 export interface PageProxy {
   /** Close every open connection and refuse new ones for `ms`. */
   cut(ms: number): void
+  /** Deliver what the page sends on its WebSocket `ms` later, 0 to stop: every call takes that much longer, files do not. */
+  slow(ms: number): void
   close(): Promise<void>
 }
 
@@ -20,6 +22,7 @@ export interface PageProxy {
 export async function startProxy(listen: number, target: number): Promise<PageProxy> {
   const open = new Set<net.Socket>()
   let downUntil = 0
+  let late = 0
   const server = net.createServer((client) => {
     if (Date.now() < downUntil) {
       client.destroy()
@@ -32,7 +35,16 @@ export async function startProxy(listen: number, target: number): Promise<PagePr
       // A reset on either side ends the pair; the page reconnects by itself.
       socket.on('error', (_reset: Error) => { client.destroy(); upstream.destroy() })
     }
-    client.pipe(upstream)
+    let webSocket = false, due = 0
+    client.on('data', (data: Buffer) => {
+      webSocket ||= /^upgrade: websocket/imu.test(data.toString('latin1'))
+      // Never before what was sent earlier, also after `slow(0)`.
+      due = Math.max(due, webSocket ? Date.now() + late : 0)
+      const wait = due - Date.now()
+      if (wait > 0) setTimeout(() => { if (!upstream.destroyed) upstream.write(data) }, wait)
+      else upstream.write(data)
+    })
+    client.on('end', () => { upstream.end() })
     upstream.pipe(client)
   })
   await new Promise<void>((resolve, reject) => {
@@ -44,6 +56,7 @@ export async function startProxy(listen: number, target: number): Promise<PagePr
       downUntil = Date.now() + ms
       for (const socket of open) socket.destroy()
     },
+    slow(ms) { late = ms },
     close: () => new Promise<void>((resolve) => {
       for (const socket of open) socket.destroy()
       server.close(() => resolve())

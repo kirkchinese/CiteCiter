@@ -52,8 +52,8 @@ export interface CiterController {
   starter(topicId: string, prompt: string): void
   ask(request: AskRequest): Promise<void>
   draft(request: TopicDraftRequest): Promise<TopicDraftResult>
-  /** Put a prepared question into a new Topic of `sourceId` (an unused blank one is reused), one at a time per source. Never sends. Resolves the Topic once the composer holds it. */
-  compose(request: { readonly sourceId: string; readonly standalone?: true | undefined; readonly prompt: string; readonly title?: string | undefined; readonly quote?: string | undefined }): Promise<string | undefined>
+  /** Put a prepared question into a new Topic of `sourceId` (an unused blank one is reused), one at a time per source. Never sends. Resolves the Topic once the composer holds it; otherwise `say` gets the reason, by default as a notice. */
+  compose(request: { readonly sourceId: string; readonly standalone?: true | undefined; readonly prompt: string; readonly title?: string | undefined; readonly quote?: string | undefined }, say?: (text: string) => void): Promise<string | undefined>
   /** Open the source's active Topic, creating a blank one when none exists, and focus its composer. */
   openActive(sourceId: string, fresh: boolean): Promise<void>
   sendBack(topicId: string, text: string): Promise<void>
@@ -179,7 +179,7 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
 
   const draft: CiterController['draft'] = request => land(request, doc === undefined ? undefined : placeOf(doc))
 
-  const prepare = async (input: Parameters<Context['remote']['citeciter']['prepare']>[0]): Promise<PrepareResult | undefined> => {
+  const prepare = async (input: Parameters<Context['remote']['citeciter']['prepare']>[0], say: (text: string) => void = notify): Promise<PrepareResult | undefined> => {
     try {
       const reuse = input.target === 'new' && input.evidence === undefined
         ? reusableTopic(catalog.get(input.sourceId).getSnapshot().topics.topics.filter(row => row.standalone === input.standalone), drafts.state.getSnapshot()) : undefined
@@ -187,7 +187,10 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
       if (reuse !== undefined) {
         // Shared hints cannot authorize a write. Check the actual, retained native editor before using the row.
         const binding = await bindTopic(input.sourceId, reuse)
-        if (binding === undefined) return undefined
+        if (binding === undefined) {
+          say(t('notice.unavailable'))
+          return undefined
+        }
         const marker = draftMarker(ctx.conversation.input.for(binding.ctx).state.getSnapshot())
         const row = rowOf(input.sourceId, reuse)
         if (marker !== null) observeDraft(input.sourceId, reuse, marker)
@@ -195,9 +198,9 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
       }
       const result = await ctx.remote.citeciter.prepare(blankCandidate ? { ...input, blankCandidate } : input)
       if (result.ok) return result.value
-      notify(t('notice.prepareFailed', { message: failureReason(t, result.error) }))
+      say(t('notice.prepareFailed', { message: failureReason(t, result.error) }))
     } catch (error: unknown) {
-      notify(t('notice.prepareFailed', { message: failureReason(t, error) }))
+      say(t('notice.prepareFailed', { message: failureReason(t, error) }))
     }
     return undefined
   }
@@ -252,14 +255,14 @@ export function createController(ctx: Context, t: TranslateNS<'citeciter'>, conf
       ctx.conversation.input.for(binding.ctx).focus()
     },
     draft,
-    async compose({ sourceId, standalone, prompt, title, quote = '' }) {
+    async compose({ sourceId, standalone, prompt, title, quote = '' }, say = notify) {
       let done: string | undefined
       await enqueue(sourceId, async () => {
-        const prepared = await prepare({ sourceId, target: 'new', ...title && { title }, ...standalone && { standalone } })
+        const prepared = await prepare({ sourceId, target: 'new', ...title && { title }, ...standalone && { standalone } }, say)
         if (prepared === undefined) return
         const outcome = await draft({ sourceId, topicId: prepared.topicId, quote, prompt })
         if (outcome.ok) done = prepared.topicId
-        else notify(t(outcome.reason === 'refused' ? 'notice.refused' : 'notice.unavailable'))
+        else say(t(outcome.reason === 'refused' ? 'notice.refused' : 'notice.unavailable'))
       })
       return done
     },

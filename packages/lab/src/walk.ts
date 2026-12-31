@@ -27,6 +27,8 @@ export interface WalkOptions {
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
 const ORDER = ['first', 'ask', 'paper', 'marks', 'code', 'compare', 'board', 'quote', 'own-quote', 'sendback', 'files', 'branch', 'change', 'long', 'model', 'drop', 'restart', 'tidy', 'whole', 'idle']
 const STEP_MS = 120_000
+/** How much later the host hears the page during the first visit, so that DSH still makes its first session when Citer is opened. */
+const SLOW_MS = 700
 /** What a fact is, in the words of the report. */
 const FACTS: Record<string, string> = { alone: '在首页提问', doc: '打开文档', code: '让对话改文件', side: '在对话旁问 Citer', codeDoc: '代码对照' }
 
@@ -163,6 +165,7 @@ export async function walk(options: WalkOptions): Promise<number> {
     page.on('pageerror', (error) => { consoleLines.push(`[${at.step}] pageerror: ${hideToken(String(error)).slice(0, 400)}`) })
     const traffic = await TrafficRecorder.attach(context, page)
     const user = new User(page)
+    if (steps[0]?.id === 'first') proxy.slow(SLOW_MS)
     await page.goto(proxied(url), { waitUntil: 'domcontentloaded' })
     await user.ready()
     const w: Walk = {

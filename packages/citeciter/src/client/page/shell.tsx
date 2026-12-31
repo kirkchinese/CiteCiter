@@ -7,7 +7,6 @@ import { lazy, Suspense, useEffect, useSyncExternalStore, type ComponentType, ty
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { readerFormat } from '../../shared/reader.ts'
 import type { BoardEntry } from '../board/index.tsx'
 import type { CiterController } from '../controller.ts'
 import type { CiterClientHost } from '../host-seams.ts'
@@ -16,20 +15,21 @@ import type { TopicMenuTarget } from '../menus.tsx'
 import type { ProfileClient } from '../profile/index.tsx'
 import type { ReaderEntry } from '../reader/index.tsx'
 import type { WorkspaceFeed } from '../session-open.ts'
-import { carrierLost, failureReason } from '../streams.ts'
+import { carrierLost } from '../streams.ts'
 import type { TopicFeeds } from '../topic-feed.ts'
 import { BackIcon } from '../topic/icons.tsx'
 import type { TopicWords } from '../topic/locale.ts'
 import type { TopicTabInjected } from '../topic/topic-tab.tsx'
 import { Button } from '../ui/buttons.tsx'
-import type { PageConversation, PageServices, PageStream, PageView, PageViewModule, PageViewProps } from './contract.ts'
+import type { PageConversation, PageServices, PageStream, PageViewModule, PageViewProps } from './contract.ts'
 import type { Layout, PageProps, PageWant } from './index.ts'
 import { dictionaries } from './locale.ts'
+import { navigation } from './navigation.ts'
 import { conversationsOf } from './places.ts'
+import { createSeat, type SeatWorkspaces } from './seat.ts'
 import { createPageStore, wantedView, type PageStore } from './store.ts'
 import { topicView } from './topic.tsx'
 import css from './page.module.css'
-import { newId } from '../new-id.ts'
 
 /** What the composition root hands the shell. */
 export interface ShellDeps {
@@ -60,17 +60,6 @@ export type ShellParts = ShellDeps & { readonly store: PageStore }
 
 /** The page's words, then Citer's. */
 export type PageT = TranslateNS<'citeciterPage' | 'citeciter'>
-
-/** Every way to move inside the page; the same object for the page's lifetime. */
-export type PageNav = Pick<PageViewProps, 'navigate' | 'openTopic' | 'openDocument' | 'importDocument' | 'prepareDraft' | 'ask' | 'openConversation' | 'back'>
-
-/** Base64 of an upload chunk, in slices small enough for one argument list. */
-async function base64(blob: Blob): Promise<string> {
-  const data = new Uint8Array(await blob.arrayBuffer())
-  let binary = ''
-  for (let i = 0; i < data.length; i += 8192) binary += String.fromCharCode(...data.subarray(i, i + 8192))
-  return btoa(binary)
-}
 
 const NONE: readonly string[] = []
 
@@ -106,124 +95,6 @@ function services(deps: ShellParts): PageServices & { unused(): string | undefin
     topicMenu: (target: TopicMenuTarget, point) => { ctx.contextMenus.open({ kind: 'citeciterTopic', value: target }, point) },
     notify: (text, success) => { deps.controller.notify(text, success) },
   }
-}
-
-/**
- * Navigation inside the page. A Topic shown here is also the selection the controller pins, so a draft waits for the
- * same live Session the page renders.
- */
-export function navigation(deps: ShellParts, t: PageT, origin: () => string | undefined, seat: () => string | undefined): PageNav {
-  const { ctx, store, controller } = deps
-  const remote = ctx.remote.citeciter
-  const failed = (error: unknown): void => { controller.notify(t('notice.actionFailed', { message: failureReason(t, error) })) }
-  /** The conversation a new Topic goes beside: the one named, else the one he came from; without one the Topic stands alone in `seat`. */
-  const beside = (sourceId?: string): { readonly sourceId: string; readonly standalone?: true } | undefined => {
-    const named = sourceId ?? origin()
-    if (named) return { sourceId: named }
-    const id = seat()
-    if (id === undefined) controller.notify(t('page.noConversation'))
-    return id === undefined ? undefined : { sourceId: id, standalone: true }
-  }
-  const prepared = async (input: Parameters<typeof remote.prepare>[0]): Promise<string | undefined> => {
-    try {
-      const result = await remote.prepare(input)
-      if (result.ok) return result.value.topicId
-      failed(result.error)
-    } catch (error: unknown) { failed(error) }
-    return undefined
-  }
-  const show = (sourceId: string, topicId: string, extra?: Pick<Extract<PageView, { kind: 'topic' }>, 'stage' | 'document'>): void => {
-    store.go({ kind: 'topic', sourceId, topicId, ...extra })
-    controller.openTopic(sourceId, topicId)
-  }
-  /**
-   * Fill the composer of a new Topic through the controller, the side tab's path: it reuses an unused blank one and
-   * waits for the source's previous handoff. The page follows the Topic while it binds. If the draft never reaches the
-   * composer, the controller has said why and the page goes back to where the text still is, unless he moved on
-   * himself. The same request twice at once (a double click) is one request.
-   */
-  const pending = new Map<string, Promise<string | undefined>>()
-  const compose = (request: Parameters<CiterController['compose']>[0]): Promise<string | undefined> => {
-    const { sourceId } = request
-    const key = JSON.stringify([sourceId, request.standalone, request.prompt, request.quote])
-    const running = pending.get(key)
-    if (running !== undefined) return running
-    const { view: before } = store.getSnapshot()
-    const run = controller.compose(request).then((topicId) => {
-      const { view } = store.getSnapshot()
-      if (topicId === undefined && view !== before && view.kind === 'topic' && view.sourceId === sourceId) store.go(before)
-      return topicId
-    }).finally(() => { pending.delete(key) })
-    pending.set(key, run)
-    return run
-  }
-  const nav: PageNav = {
-    navigate: view => { store.go(view) },
-    openTopic: (sourceId, topicId, stage) => { show(sourceId, topicId, { stage }) },
-    async openDocument(sourceId, document, options) {
-      const place = options.topicId === undefined ? beside(sourceId) : { sourceId }
-      const topicId = options.topicId ?? (place && await prepared({ ...place, target: 'active', document: { ...document, title: options.title } }))
-      if (place === undefined || topicId === undefined) return
-      show(place.sourceId, topicId, { stage: 'document', document })
-      if (options.page !== undefined) store.ask({ sourceId: place.sourceId, topicId, stage: 'document', document, hint: { page: options.page } })
-    },
-    async importDocument(sourceId, file) {
-      const format = readerFormat(file.name)
-      if (!format) {
-        controller.notify(t('page.importFailed', { message: file.name }))
-        return false
-      }
-      let uploadId: string | undefined
-      try {
-        const call = async <V,>(result: Promise<{ ok: true; value: V } | { ok: false; error: unknown }>): Promise<V> => {
-          const settled = await result
-          if (!settled.ok) throw settled.error
-          return settled.value
-        }
-        let state = await call(remote.importBegin({ requestId: newId(), format, name: file.name, size: file.size }))
-        uploadId = state.uploadId
-        while (state.nextByte < file.size) {
-          const offset = state.nextByte
-          state = await call(remote.importPut({ uploadId, offset, base64: await base64(file.slice(offset, offset + state.maxChunk)) }))
-          if (state.nextByte <= offset || state.nextByte > file.size) throw new Error('Invalid upload acknowledgement')
-        }
-        const edition = await call(remote.importFinish({ uploadId }))
-        uploadId = undefined
-        await nav.openDocument(sourceId, { documentId: edition.documentId, revision: edition.revision }, { title: edition.title })
-        return true
-      } catch (error: unknown) {
-        if (uploadId !== undefined) await remote.importCancel({ uploadId }).catch((_disconnected: unknown) => undefined)
-        controller.notify(t('page.importFailed', { message: failureReason(t, error) }))
-        return false
-      }
-    },
-    async prepareDraft(request) {
-      const place = beside(request.sourceId)
-      if (place === undefined) return false
-      const title = request.title?.trim().slice(0, 200)
-      return (await compose({ ...place, title: title || undefined, prompt: request.prompt, quote: request.quote })) !== undefined
-    },
-    async ask(sourceId, text) {
-      const place = beside(sourceId)
-      const topicId = place && await compose({ ...place, prompt: text })
-      if (topicId === undefined) return false
-      // Without a model DSH would send to a provider without a key and answer with its error; the text waits in the composer.
-      if (deps.feeds.get(place!.sourceId).getSnapshot().topics.topics.find(topic => topic.topicId === topicId)?.modelSelectionRequired) {
-        controller.notify(t('page.chooseModel'))
-        return true
-      }
-      // The text is in the composer now; if DSH cannot submit it, it stays there for him to send.
-      const binding = ctx.sessions.binding(topicId as SessionId)
-      if (binding !== undefined) ctx.conversation.input.for(binding.ctx).submit()
-      return true
-    },
-    openConversation(sourceId) {
-      deps.layout.selectPanel(null)
-      ;(ctx.get('uiWorkspace') as { openSession(id: SessionId): void } | undefined)?.openSession(sourceId as SessionId)
-    },
-    back() { deps.layout.selectPanel(null) },
-  }
-  return nav
 }
 
 /** Whether the browser shows this document; a hidden page draws and streams nothing. */
@@ -274,7 +145,12 @@ export function shell(root: ShellDeps): ComponentType<PageProps> {
     const id = deps.origin()
     return id !== undefined && face.conversations.getSnapshot().some(c => c.id === id) ? id : undefined
   }
-  const nav = navigation(deps, t, listedOrigin, () => face.unused() ?? face.conversations.getSnapshot()[0]?.id)
+  const nav = navigation(deps, t, listedOrigin, createSeat({
+    find: () => face.unused() ?? face.conversations.getSnapshot()[0]?.id,
+    sessions: ctx.sessions.list,
+    workspaces: () => ctx.get('workspaces') as SeatWorkspaces | undefined,
+    navigation: () => ctx.get('uiWorkspace') as { connectWorkspace(id: string): Promise<string> } | undefined,
+  }))
   // Wants from the reader, a lecture card, a Topic menu or the controller, made while the page is on screen.
   let handled = 0
   const apply = (): void => {

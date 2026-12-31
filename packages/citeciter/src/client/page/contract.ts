@@ -127,9 +127,10 @@ export interface PageViewProps<N extends keyof LocaleNamespaceMap & string = 'ci
   prepareDraft(draft: PageDraft): Promise<boolean>
   /**
    * The home ask field: create a Topic of `sourceId` (or of none, {@link ALONE}), open it, and send `text` as his first message. This is an explicit
-   * user action (product rule 1); call it only from his send.
+   * user action (product rule 1); call it only from his send. Resolves why the text did not leave the field, or undefined
+   * once a Topic has it; the caller keeps the text and shows the reason.
    */
-  ask(sourceId: string, text: string): Promise<boolean>
+  ask(sourceId: string, text: string): Promise<string | undefined>
   /** Open a conversation in the main chat, leaving the page. */
   openConversation(sourceId: string): void
   /** 返回对话: the panel he came from, everything as he left it. */

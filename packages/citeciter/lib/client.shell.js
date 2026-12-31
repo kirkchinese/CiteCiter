@@ -35,7 +35,10 @@ const en = {
 	"page.loading": "Loading…",
 	"page.failed": "The page could not load: {message}",
 	"page.retry": "Try again",
-	"page.noConversation": "Start a session first; a Topic takes its folder and model.",
+	"page.noConversation": "Start a session on the left first; a Topic takes its folder and model.",
+	"page.stillLoading": "DSH did not answer in time. Try again in a few seconds.",
+	"page.noSession": "DSH could not start a session for it: {message}",
+	"page.notSent": "It is in the message box and not sent yet.",
 	"page.chooseModel": "Choose a model below the message box, then send.",
 	"page.importFailed": "This file cannot be read: {message}",
 	"page.chips": "Next steps with this document",
@@ -72,7 +75,10 @@ const zh = {
 	"page.loading": "正在加载…",
 	"page.failed": "页面没能加载：{message}",
 	"page.retry": "重试",
-	"page.noConversation": "先新建一个会话，Topic 要用它的文件夹和模型。",
+	"page.noConversation": "先在左边新建一个会话，Topic 要用它的文件夹和模型。",
+	"page.stillLoading": "DSH 还没准备好，过几秒再试一次。",
+	"page.noSession": "DSH 没能新建会话：{message}",
+	"page.notSent": "已填进输入框，还没发送。",
 	"page.chooseModel": "先在输入框下面选一个模型，再发送。",
 	"page.importFailed": "这个文件读不了：{message}",
 	"page.chips": "这篇文档接下来可以",
@@ -91,6 +97,247 @@ const dictionaries = {
 	en,
 	zh
 };
+
+async function base64(blob) {
+	const data = new Uint8Array(await blob.arrayBuffer());
+	let binary = "";
+	for (let i = 0; i < data.length; i += 8192) binary += String.fromCharCode(...data.subarray(i, i + 8192));
+	return btoa(binary);
+}
+function navigation(deps, t, origin, seat) {
+	const { ctx, store, controller } = deps;
+	const remote = ctx.remote.citeciter;
+	const failed = (error) => {
+		controller.notify(t("notice.actionFailed", { message: require_streams.failureReason(t, error) }));
+	};
+	const toast = (text) => {
+		controller.notify(text);
+	};
+	const beside = async (sourceId, say = toast) => {
+		const named = sourceId ?? origin();
+		if (named) return { sourceId: named };
+		try {
+			const found = await seat();
+			if ("id" in found) return {
+				sourceId: found.id,
+				standalone: true
+			};
+			say(t(found.missing === "loading" ? "page.stillLoading" : "page.noConversation"));
+		} catch (error) {
+			say(t("page.noSession", { message: require_streams.failureReason(t, error) }));
+		}
+	};
+	const prepared = async (input) => {
+		try {
+			const result = await remote.prepare(input);
+			if (result.ok) return result.value.topicId;
+			failed(result.error);
+		} catch (error) {
+			failed(error);
+		}
+	};
+	const show = (sourceId, topicId, extra) => {
+		store.go({
+			kind: "topic",
+			sourceId,
+			topicId,
+			...extra
+		});
+		controller.openTopic(sourceId, topicId);
+	};
+	const pending = /* @__PURE__ */ new Map();
+	const compose = (request, say) => {
+		const { sourceId } = request;
+		const key = JSON.stringify([
+			sourceId,
+			request.standalone,
+			request.prompt,
+			request.quote
+		]);
+		const running = pending.get(key);
+		if (running !== void 0) return running;
+		const { view: before } = store.getSnapshot();
+		const run = controller.compose(request, say).then((topicId) => {
+			const { view } = store.getSnapshot();
+			if (topicId === void 0 && view !== before && view.kind === "topic" && view.sourceId === sourceId) store.go(before);
+			return topicId;
+		}).finally(() => {
+			pending.delete(key);
+		});
+		pending.set(key, run);
+		return run;
+	};
+	const nav = {
+		navigate: (view) => {
+			store.go(view);
+		},
+		openTopic: (sourceId, topicId, stage) => {
+			show(sourceId, topicId, { stage });
+		},
+		async openDocument(sourceId, document, options) {
+			const place = options.topicId === void 0 ? await beside(sourceId) : { sourceId };
+			const topicId = options.topicId ?? (place && await prepared({
+				...place,
+				target: "active",
+				document: {
+					...document,
+					title: options.title
+				}
+			}));
+			if (place === void 0 || topicId === void 0) return;
+			show(place.sourceId, topicId, {
+				stage: "document",
+				document
+			});
+			if (options.page !== void 0) store.ask({
+				sourceId: place.sourceId,
+				topicId,
+				stage: "document",
+				document,
+				hint: { page: options.page }
+			});
+		},
+		async importDocument(sourceId, file) {
+			const format = require_reader.readerFormat(file.name);
+			if (!format) {
+				controller.notify(t("page.importFailed", { message: file.name }));
+				return false;
+			}
+			let uploadId;
+			try {
+				const call = async (result) => {
+					const settled = await result;
+					if (!settled.ok) throw settled.error;
+					return settled.value;
+				};
+				let state = await call(remote.importBegin({
+					requestId: require_new_id.newId(),
+					format,
+					name: file.name,
+					size: file.size
+				}));
+				uploadId = state.uploadId;
+				while (state.nextByte < file.size) {
+					const offset = state.nextByte;
+					state = await call(remote.importPut({
+						uploadId,
+						offset,
+						base64: await base64(file.slice(offset, offset + state.maxChunk))
+					}));
+					if (state.nextByte <= offset || state.nextByte > file.size) throw new Error("Invalid upload acknowledgement");
+				}
+				const edition = await call(remote.importFinish({ uploadId }));
+				uploadId = void 0;
+				await nav.openDocument(sourceId, {
+					documentId: edition.documentId,
+					revision: edition.revision
+				}, { title: edition.title });
+				return true;
+			} catch (error) {
+				if (uploadId !== void 0) await remote.importCancel({ uploadId }).catch((_disconnected) => void 0);
+				controller.notify(t("page.importFailed", { message: require_streams.failureReason(t, error) }));
+				return false;
+			}
+		},
+		async prepareDraft(request) {
+			const place = await beside(request.sourceId);
+			if (place === void 0) return false;
+			const title = request.title?.trim().slice(0, 200);
+			return await compose({
+				...place,
+				title: title || void 0,
+				prompt: request.prompt,
+				quote: request.quote
+			}) !== void 0;
+		},
+		async ask(sourceId, text) {
+			let why;
+			const say = (reason) => {
+				why = reason;
+			};
+			const place = await beside(sourceId, say);
+			const topicId = place && await compose({
+				...place,
+				prompt: text
+			}, say);
+			if (topicId === void 0) {
+				why ??= t("notice.unavailable");
+				if (store.getSnapshot().view.kind !== "home") toast(why);
+				return why;
+			}
+			if (deps.feeds.get(place.sourceId).getSnapshot().topics.topics.find((topic) => topic.topicId === topicId)?.modelSelectionRequired) {
+				toast(t("page.chooseModel"));
+				return;
+			}
+			const binding = ctx.sessions.binding(topicId);
+			if (binding === void 0) toast(t("page.notSent"));
+			else ctx.conversation.input.for(binding.ctx).submit();
+		},
+		openConversation(sourceId) {
+			deps.layout.selectPanel(null);
+			ctx.get("uiWorkspace")?.openSession(sourceId);
+		},
+		back() {
+			deps.layout.selectPanel(null);
+		}
+	};
+	return nav;
+}
+
+const WAIT_MS = 2e4;
+function loaded(deps, workspaces, signal) {
+	return new Promise((resolve, reject) => {
+		const stops = [];
+		const settle = (end) => () => {
+			signal.removeEventListener("abort", gaveUp);
+			for (const stop of stops.splice(0)) stop();
+			end();
+		};
+		const gaveUp = settle(() => {
+			reject(signal.reason);
+		});
+		const ready = settle(resolve);
+		const check = () => {
+			if (deps.sessions.getSnapshot().phase !== "pending" && workspaces.list.getSnapshot().phase !== "pending") ready();
+		};
+		signal.addEventListener("abort", gaveUp, { once: true });
+		stops.push(deps.sessions.subscribe(check), workspaces.list.subscribe(check));
+		check();
+	});
+}
+function within(work, signal) {
+	return new Promise((resolve, reject) => {
+		signal.addEventListener("abort", () => {
+			reject(signal.reason);
+		}, { once: true });
+		work.then(resolve, reject);
+	});
+}
+function createSeat(deps, waitMs = WAIT_MS) {
+	let running;
+	const make = async () => {
+		const workspaces = deps.workspaces(), navigation = deps.navigation();
+		if (workspaces === void 0 || navigation === void 0) return { missing: "folder" };
+		const signal = AbortSignal.timeout(waitMs);
+		try {
+			await loaded(deps, workspaces, signal);
+			const found = deps.find();
+			if (found !== void 0) return { id: found };
+			const target = [...workspaces.list.getSnapshot().items].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? await within(workspaces.initializeDefault(signal), signal);
+			return target === void 0 ? { missing: "folder" } : { id: await within(navigation.connectWorkspace(target.workspaceId), signal) };
+		} catch (error) {
+			if (signal.aborted) return { missing: "loading" };
+			throw error;
+		}
+	};
+	return () => {
+		const found = deps.find();
+		if (found !== void 0) return Promise.resolve({ id: found });
+		return running ??= make().finally(() => {
+			running = void 0;
+		});
+	};
+}
 
 const KEY = "citeciter.page";
 const HOME = { kind: "home" };
@@ -757,12 +1004,6 @@ function topicView(deps, nav, t) {
 	};
 }
 
-async function base64(blob) {
-	const data = new Uint8Array(await blob.arrayBuffer());
-	let binary = "";
-	for (let i = 0; i < data.length; i += 8192) binary += String.fromCharCode(...data.subarray(i, i + 8192));
-	return btoa(binary);
-}
 const NONE = [];
 function services(deps) {
 	const { ctx } = deps;
@@ -807,170 +1048,6 @@ function services(deps) {
 			deps.controller.notify(text, success);
 		}
 	};
-}
-function navigation(deps, t, origin, seat) {
-	const { ctx, store, controller } = deps;
-	const remote = ctx.remote.citeciter;
-	const failed = (error) => {
-		controller.notify(t("notice.actionFailed", { message: require_streams.failureReason(t, error) }));
-	};
-	const beside = (sourceId) => {
-		const named = sourceId ?? origin();
-		if (named) return { sourceId: named };
-		const id = seat();
-		if (id === void 0) controller.notify(t("page.noConversation"));
-		return id === void 0 ? void 0 : {
-			sourceId: id,
-			standalone: true
-		};
-	};
-	const prepared = async (input) => {
-		try {
-			const result = await remote.prepare(input);
-			if (result.ok) return result.value.topicId;
-			failed(result.error);
-		} catch (error) {
-			failed(error);
-		}
-	};
-	const show = (sourceId, topicId, extra) => {
-		store.go({
-			kind: "topic",
-			sourceId,
-			topicId,
-			...extra
-		});
-		controller.openTopic(sourceId, topicId);
-	};
-	const pending = /* @__PURE__ */ new Map();
-	const compose = (request) => {
-		const { sourceId } = request;
-		const key = JSON.stringify([
-			sourceId,
-			request.standalone,
-			request.prompt,
-			request.quote
-		]);
-		const running = pending.get(key);
-		if (running !== void 0) return running;
-		const { view: before } = store.getSnapshot();
-		const run = controller.compose(request).then((topicId) => {
-			const { view } = store.getSnapshot();
-			if (topicId === void 0 && view !== before && view.kind === "topic" && view.sourceId === sourceId) store.go(before);
-			return topicId;
-		}).finally(() => {
-			pending.delete(key);
-		});
-		pending.set(key, run);
-		return run;
-	};
-	const nav = {
-		navigate: (view) => {
-			store.go(view);
-		},
-		openTopic: (sourceId, topicId, stage) => {
-			show(sourceId, topicId, { stage });
-		},
-		async openDocument(sourceId, document, options) {
-			const place = options.topicId === void 0 ? beside(sourceId) : { sourceId };
-			const topicId = options.topicId ?? (place && await prepared({
-				...place,
-				target: "active",
-				document: {
-					...document,
-					title: options.title
-				}
-			}));
-			if (place === void 0 || topicId === void 0) return;
-			show(place.sourceId, topicId, {
-				stage: "document",
-				document
-			});
-			if (options.page !== void 0) store.ask({
-				sourceId: place.sourceId,
-				topicId,
-				stage: "document",
-				document,
-				hint: { page: options.page }
-			});
-		},
-		async importDocument(sourceId, file) {
-			const format = require_reader.readerFormat(file.name);
-			if (!format) {
-				controller.notify(t("page.importFailed", { message: file.name }));
-				return false;
-			}
-			let uploadId;
-			try {
-				const call = async (result) => {
-					const settled = await result;
-					if (!settled.ok) throw settled.error;
-					return settled.value;
-				};
-				let state = await call(remote.importBegin({
-					requestId: require_new_id.newId(),
-					format,
-					name: file.name,
-					size: file.size
-				}));
-				uploadId = state.uploadId;
-				while (state.nextByte < file.size) {
-					const offset = state.nextByte;
-					state = await call(remote.importPut({
-						uploadId,
-						offset,
-						base64: await base64(file.slice(offset, offset + state.maxChunk))
-					}));
-					if (state.nextByte <= offset || state.nextByte > file.size) throw new Error("Invalid upload acknowledgement");
-				}
-				const edition = await call(remote.importFinish({ uploadId }));
-				uploadId = void 0;
-				await nav.openDocument(sourceId, {
-					documentId: edition.documentId,
-					revision: edition.revision
-				}, { title: edition.title });
-				return true;
-			} catch (error) {
-				if (uploadId !== void 0) await remote.importCancel({ uploadId }).catch((_disconnected) => void 0);
-				controller.notify(t("page.importFailed", { message: require_streams.failureReason(t, error) }));
-				return false;
-			}
-		},
-		async prepareDraft(request) {
-			const place = beside(request.sourceId);
-			if (place === void 0) return false;
-			const title = request.title?.trim().slice(0, 200);
-			return await compose({
-				...place,
-				title: title || void 0,
-				prompt: request.prompt,
-				quote: request.quote
-			}) !== void 0;
-		},
-		async ask(sourceId, text) {
-			const place = beside(sourceId);
-			const topicId = place && await compose({
-				...place,
-				prompt: text
-			});
-			if (topicId === void 0) return false;
-			if (deps.feeds.get(place.sourceId).getSnapshot().topics.topics.find((topic) => topic.topicId === topicId)?.modelSelectionRequired) {
-				controller.notify(t("page.chooseModel"));
-				return true;
-			}
-			const binding = ctx.sessions.binding(topicId);
-			if (binding !== void 0) ctx.conversation.input.for(binding.ctx).submit();
-			return true;
-		},
-		openConversation(sourceId) {
-			deps.layout.selectPanel(null);
-			ctx.get("uiWorkspace")?.openSession(sourceId);
-		},
-		back() {
-			deps.layout.selectPanel(null);
-		}
-	};
-	return nav;
 }
 function useVisible() {
 	return (0, react.useSyncExternalStore)((listener) => {
@@ -1047,7 +1124,12 @@ function shell(root) {
 		const id = deps.origin();
 		return id !== void 0 && face.conversations.getSnapshot().some((c) => c.id === id) ? id : void 0;
 	};
-	const nav = navigation(deps, t, listedOrigin, () => face.unused() ?? face.conversations.getSnapshot()[0]?.id);
+	const nav = navigation(deps, t, listedOrigin, createSeat({
+		find: () => face.unused() ?? face.conversations.getSnapshot()[0]?.id,
+		sessions: ctx.sessions.list,
+		workspaces: () => ctx.get("workspaces"),
+		navigation: () => ctx.get("uiWorkspace")
+	}));
 	let handled = 0;
 	const apply = () => {
 		const want = deps.wants.getSnapshot();
@@ -1172,7 +1254,6 @@ function shell(root) {
 
 exports.Crumb = Crumb;
 exports.Header = Header;
-exports.navigation = navigation;
 exports.shell = shell;
 return module.exports; },
 meta: () => ({ stylesheets: {

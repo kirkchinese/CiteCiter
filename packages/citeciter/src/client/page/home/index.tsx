@@ -4,6 +4,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { TopicsFrame, TopicSummary } from '../../../shared/protocol.ts'
 import type { ReaderResult, ReaderRow } from '../../../shared/reader.ts'
+import { failureText } from '../../streams.ts'
 import { SearchIcon } from '../../topic/icons.tsx'
 import { BoardIcon, ChevronDownIcon, Glyph } from '../../ui/icons.tsx'
 import { ALONE, type PageConversation, type PageServices, type PageViewProps } from '../contract.ts'
@@ -61,12 +62,13 @@ function isFileDrag(event: DragEvent): boolean {
 
 /**
  * The question being asked and the conversation he picked for it, kept outside the field: asking shows the new Topic at
- * once, which unmounts the home, and both must come back if the draft never reached a composer. Cleared once it did.
+ * once, which unmounts the home, and both must come back if the draft never reached a composer, with the reason in
+ * `failure`. Cleared once it did.
  */
-const asking = createSnapshotStore<{ readonly text: string; readonly busy: boolean; readonly chosen?: string }>({ text: '', busy: false })
+const asking = createSnapshotStore<{ readonly text: string; readonly busy: boolean; readonly chosen?: string; readonly failure?: string }>({ text: '', busy: false })
 
 function Ask({ t, origin, ask, importDocument, conversations }: Props & { conversations: readonly PageConversation[] }) {
-  const { text, busy, chosen } = useSyncExternalStore(asking.subscribe, asking.getSnapshot)
+  const { text, busy, chosen, failure } = useSyncExternalStore(asking.subscribe, asking.getSnapshot)
   const [drop, setDrop] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
   const listed = (id: string | undefined): string | undefined => id !== undefined && conversations.some(c => c.id === id) ? id : undefined
@@ -76,11 +78,9 @@ function Ask({ t, origin, ask, importDocument, conversations }: Props & { conver
     const body = text.trim()
     if (asking.getSnapshot().busy || body === '') return
     asking.set({ text, busy: true, chosen: source })
-    let done = false
-    try { done = await ask(source, body) } finally {
-      const now = asking.getSnapshot()
-      asking.set(done && now.text === text ? { text: '', busy: false } : { ...now, busy: false })
-    }
+    const failure = await ask(source, body).catch((error: unknown) => failureText(error))
+    const now = asking.getSnapshot()
+    asking.set(failure !== undefined ? { ...now, busy: false, failure } : now.text === text ? { text: '', busy: false } : { ...now, busy: false })
   }
   const open = async (file: File | undefined): Promise<void> => {
     if (file !== undefined) await importDocument(source, file)
@@ -101,6 +101,7 @@ function Ask({ t, origin, ask, importDocument, conversations }: Props & { conver
     }}>
     <textarea value={text} rows={1} aria-label={t('home.askLabel')} placeholder={t('home.askPlaceholder')} maxLength={20_000}
       onChange={event => { asking.set({ ...asking.getSnapshot(), text: event.target.value }) }} onKeyDown={keys} />
+    {failure !== undefined && <p className={css.unsent} role="alert" data-citeciter-unsent="">{t('home.unsent', { reason: failure })}</p>}
     <div className={css.askBar}>
       <button type="button" className={css.chip} onClick={() => { picker.current?.click() }}><FileIcon />{t('home.openDocument')}</button>
       <input ref={picker} type="file" hidden accept=".pdf,.md,.markdown,.txt" onChange={event => {

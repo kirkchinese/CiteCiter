@@ -154,6 +154,7 @@ var home_module_css_default = {
 	"time": "_88Bota_time",
 	"title": "_88Bota_title",
 	"tokens": "_88Bota_tokens",
+	"unsent": "_88Bota_unsent",
 	"view": "_88Bota_view",
 	"wrap": "_88Bota_wrap"
 };
@@ -166,6 +167,7 @@ const homeEn = {
 	"home.askIn": "Ask in “{title}”",
 	"home.askTarget": "Conversation of the new Topic",
 	"home.send": "Send",
+	"home.unsent": "Not sent. {reason}",
 	"home.untitledConversation": "Untitled conversation",
 	"home.alone": "Beside no conversation",
 	"home.documents": "Documents",
@@ -210,6 +212,7 @@ const homeZh = {
 	"home.askIn": "在「{title}」里提问",
 	"home.askTarget": "新 Topic 属于哪个对话",
 	"home.send": "发送",
+	"home.unsent": "没有发送。{reason}",
 	"home.untitledConversation": "未命名对话",
 	"home.alone": "单独提问，不属于哪个对话",
 	"home.documents": "文档",
@@ -302,7 +305,7 @@ const asking = (0, _deepseek_ai_dsh_client_store.createSnapshotStore)({
 	busy: false
 });
 function Ask({ t, origin, ask, importDocument, conversations }) {
-	const { text, busy, chosen } = (0, react.useSyncExternalStore)(asking.subscribe, asking.getSnapshot);
+	const { text, busy, chosen, failure } = (0, react.useSyncExternalStore)(asking.subscribe, asking.getSnapshot);
 	const [drop, setDrop] = (0, react.useState)(false);
 	const picker = (0, react.useRef)(null);
 	const listed = (id) => id !== void 0 && conversations.some((c) => c.id === id) ? id : void 0;
@@ -316,19 +319,19 @@ function Ask({ t, origin, ask, importDocument, conversations }) {
 			busy: true,
 			chosen: source
 		});
-		let done = false;
-		try {
-			done = await ask(source, body);
-		} finally {
-			const now = asking.getSnapshot();
-			asking.set(done && now.text === text ? {
-				text: "",
-				busy: false
-			} : {
-				...now,
-				busy: false
-			});
-		}
+		const failure = await ask(source, body).catch((error) => require_streams.failureText(error));
+		const now = asking.getSnapshot();
+		asking.set(failure !== void 0 ? {
+			...now,
+			busy: false,
+			failure
+		} : now.text === text ? {
+			text: "",
+			busy: false
+		} : {
+			...now,
+			busy: false
+		});
 	};
 	const open = async (file) => {
 		if (file !== void 0) await importDocument(source, file);
@@ -356,78 +359,87 @@ function Ask({ t, origin, ask, importDocument, conversations }) {
 			setDrop(false);
 			open(event.dataTransfer.files[0]);
 		},
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", {
-			value: text,
-			rows: 1,
-			"aria-label": t("home.askLabel"),
-			placeholder: t("home.askPlaceholder"),
-			maxLength: 2e4,
-			onChange: (event) => {
-				asking.set({
-					...asking.getSnapshot(),
-					text: event.target.value
-				});
-			},
-			onKeyDown: keys
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: home_module_css_default.askBar,
-			children: [
-				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-					type: "button",
-					className: home_module_css_default.chip,
-					onClick: () => {
-						picker.current?.click();
-					},
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(FileIcon, {}), t("home.openDocument")]
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-					ref: picker,
-					type: "file",
-					hidden: true,
-					accept: ".pdf,.md,.markdown,.txt",
-					onChange: (event) => {
-						const file = event.target.files?.[0];
-						event.target.value = "";
-						open(file);
-					}
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { className: home_module_css_default.grow }),
-				conversations.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-					className: home_module_css_default.target,
-					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: current === void 0 ? t("home.alone") : t("home.askIn", { title: conversationTitle(current, t) }) }),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.ChevronDownIcon, {}),
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-							"aria-label": t("home.askTarget"),
-							value: source,
-							onChange: (event) => {
-								asking.set({
-									...asking.getSnapshot(),
-									chosen: event.target.value
-								});
-							},
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-								value: "",
-								children: t("home.alone")
-							}), conversations.map((c) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-								value: c.id,
-								children: conversationTitle(c, t)
-							}, c.id))]
-						})
-					]
-				}),
-				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-					type: "button",
-					className: home_module_css_default.send,
-					"aria-label": t("home.send"),
-					disabled: busy || text.trim() === "",
-					onClick: () => {
-						send();
-					},
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SendIcon, {})
-				})
-			]
-		})]
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("textarea", {
+				value: text,
+				rows: 1,
+				"aria-label": t("home.askLabel"),
+				placeholder: t("home.askPlaceholder"),
+				maxLength: 2e4,
+				onChange: (event) => {
+					asking.set({
+						...asking.getSnapshot(),
+						text: event.target.value
+					});
+				},
+				onKeyDown: keys
+			}),
+			failure !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				className: home_module_css_default.unsent,
+				role: "alert",
+				"data-citeciter-unsent": "",
+				children: t("home.unsent", { reason: failure })
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: home_module_css_default.askBar,
+				children: [
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+						type: "button",
+						className: home_module_css_default.chip,
+						onClick: () => {
+							picker.current?.click();
+						},
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(FileIcon, {}), t("home.openDocument")]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+						ref: picker,
+						type: "file",
+						hidden: true,
+						accept: ".pdf,.md,.markdown,.txt",
+						onChange: (event) => {
+							const file = event.target.files?.[0];
+							event.target.value = "";
+							open(file);
+						}
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { className: home_module_css_default.grow }),
+					conversations.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+						className: home_module_css_default.target,
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: current === void 0 ? t("home.alone") : t("home.askIn", { title: conversationTitle(current, t) }) }),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_icons.ChevronDownIcon, {}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+								"aria-label": t("home.askTarget"),
+								value: source,
+								onChange: (event) => {
+									asking.set({
+										...asking.getSnapshot(),
+										chosen: event.target.value
+									});
+								},
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+									value: "",
+									children: t("home.alone")
+								}), conversations.map((c) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+									value: c.id,
+									children: conversationTitle(c, t)
+								}, c.id))]
+							})
+						]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+						type: "button",
+						className: home_module_css_default.send,
+						"aria-label": t("home.send"),
+						disabled: busy || text.trim() === "",
+						onClick: () => {
+							send();
+						},
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SendIcon, {})
+					})
+				]
+			})
+		]
 	});
 }
 function readLine(row, now, locale, t) {
@@ -826,5 +838,5 @@ exports.dictionaries = dictionaries;
 exports.namespace = namespace;
 return module.exports; },
 meta: () => ({ stylesheets: {
-  "src/client/page/home/home.module.css": { text: (context) => `._88Bota_view,._88Bota_view *{box-sizing:border-box}._88Bota_view{height:100%;min-height:0;color:var(--dsw-alias-label-primary);font-size:14px;line-height:22px;overflow-y:auto;container-type:inline-size}._88Bota_wrap{max-width:1240px;margin:0 auto;padding:36px 32px 48px}._88Bota_ask{background:var(--dsw-alias-bg-layer-1);box-shadow:0 0 0 .5px var(--dsw-alias-border-l2), 0 6px 24px #0000000d;border-radius:20px;padding:17px 18px 12px}._88Bota_ask[data-drop]{box-shadow:0 0 0 1.5px var(--dsw-alias-state-business-primary), 0 6px 24px #0000000d}._88Bota_ask textarea{resize:none;width:100%;min-height:24px;max-height:240px;color:inherit;font:inherit;field-sizing:content;background:0 0;border:0;outline:0;margin:0 0 20px;padding:0;font-size:16px;line-height:24px;display:block}._88Bota_ask textarea::placeholder{color:var(--dsw-alias-label-tertiary)}._88Bota_askBar{color:var(--dsw-alias-label-secondary);align-items:center;gap:8px;font-size:13px;display:flex}._88Bota_chip{border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);height:32px;color:var(--dsw-alias-label-secondary);font:inherit;white-space:nowrap;cursor:pointer;border-radius:10px;align-items:center;gap:6px;padding:0 12px;font-size:13px;display:inline-flex}._88Bota_chip:hover{background:var(--dsw-alias-interactive-bg-hover)}._88Bota_grow{flex:1}._88Bota_target{min-width:0;height:32px;color:var(--dsw-alias-label-secondary);border-radius:8px;align-items:center;gap:4px;padding:0 6px;display:inline-flex;position:relative}._88Bota_target:hover{background:var(--dsw-alias-interactive-bg-hover)}._88Bota_target span{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}._88Bota_target select{opacity:0;cursor:pointer;width:100%;font:inherit;position:absolute;inset:0}._88Bota_target:has(select:focus-visible){outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}._88Bota_send{corner-shape:round;background:var(--dsw-alias-state-business-primary);width:32px;height:32px;color:var(--dsw-alias-label-on-color,#fff);cursor:pointer;border:0;border-radius:50%;flex:none;place-items:center;display:grid}._88Bota_send:disabled{opacity:.4;cursor:default}._88Bota_notice{color:var(--dsw-alias-label-secondary);margin:8px 2px 0;font-size:13px}._88Bota_heading{align-items:center;gap:10px;min-height:32px;margin:32px 0 12px;display:flex}._88Bota_heading h2{margin:0;font-size:16px;font-weight:600;line-height:24px}._88Bota_heading small{color:var(--dsw-alias-label-tertiary);font-size:13px}._88Bota_plain{height:32px;color:inherit;font:inherit;cursor:pointer;background:0 0;border:0;border-radius:10px;padding:0 12px;font-size:13px}._88Bota_plain:hover{background:var(--dsw-alias-interactive-bg-hover)}._88Bota_plain[aria-pressed=true]{background:var(--dsw-alias-interactive-bg-active)}._88Bota_search{border:.5px solid var(--dsw-alias-border-l2);width:260px;max-width:50%;height:32px;color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-bg-layer-1);border-radius:10px;align-items:center;gap:8px;padding:0 10px;display:flex}._88Bota_search:focus-within{border-color:var(--dsw-alias-state-business-primary)}._88Bota_search input{min-width:0;color:var(--dsw-alias-label-primary);font:inherit;background:0 0;border:0;outline:0;flex:1;font-size:13px}._88Bota_search input::placeholder{color:var(--dsw-alias-label-tertiary)}._88Bota_docs{grid-template-columns:repeat(auto-fill,minmax(212px,1fr));gap:16px;margin:0;padding:0;list-style:none;display:grid}._88Bota_doc{border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);width:100%;height:100%;color:inherit;font:inherit;text-align:start;cursor:pointer;border-radius:14px;padding:0;display:block;overflow:hidden}._88Bota_doc:hover{border-color:var(--dsw-alias-border-l3)}._88Bota_thumb{border-bottom:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-interactive-bg-hover);height:168px;color:var(--dsw-alias-label-tertiary);place-items:center;display:grid;overflow:hidden}._88Bota_thumb img{object-fit:cover;object-position:top;background:#fff;width:100%;height:100%}._88Bota_docTitle{-webkit-line-clamp:2;overflow-wrap:anywhere;-webkit-box-orient:vertical;min-height:40px;margin:10px 12px 2px;font-size:14px;font-weight:500;line-height:20px;display:-webkit-box;overflow:hidden}._88Bota_doc small{color:var(--dsw-alias-label-secondary);white-space:nowrap;text-overflow:ellipsis;margin:0 12px;font-size:12px;line-height:18px;display:block;overflow:hidden}._88Bota_doc small:last-child{margin-bottom:12px}._88Bota_empty{border:.5px dashed var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);border-radius:14px;margin:0;padding:18px 16px;font-size:13px}._88Bota_status{color:var(--dsw-alias-label-secondary);margin:0;font-size:13px}._88Bota_rows{border:.5px solid var(--dsw-alias-border-l2);border-radius:14px;margin:0;padding:0;list-style:none;overflow:hidden}._88Bota_rows li+li{border-top:.5px solid var(--dsw-alias-border-l2)}._88Bota_row{width:100%;min-height:46px;color:inherit;font:inherit;text-align:start;cursor:pointer;background:0 0;border:0;grid-template-columns:minmax(0,1.5fr) 210px minmax(0,1fr) 96px 84px;align-items:center;gap:16px;padding:0 16px;display:grid}._88Bota_row:hover{background:var(--dsw-alias-interactive-bg-hover)}._88Bota_row>*{text-overflow:ellipsis;white-space:nowrap;min-width:0;overflow:hidden}._88Bota_row small{color:var(--dsw-alias-label-secondary);font-size:13px}._88Bota_title{align-items:center;gap:8px;display:flex}._88Bota_title>span{text-overflow:ellipsis;overflow:hidden}._88Bota_dot{corner-shape:round;background:var(--dsw-alias-state-business-primary);border-radius:50%;flex:none;width:6px;height:6px}._88Bota_dot[data-attention]{background:var(--dsw-alias-state-warn-primary)}._88Bota_parts{color:var(--dsw-alias-label-secondary);gap:12px;font-size:13px;display:flex}._88Bota_parts span{align-items:center;gap:4px;display:inline-flex}._88Bota_parts svg{width:14px;height:14px}._88Bota_sentinel{height:1px}._88Bota_view :focus-visible:not(input,textarea,select){outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}@container (width<=900px){._88Bota_wrap{padding:24px 20px 40px}._88Bota_row{grid-template-columns:minmax(0,1fr) minmax(0,160px) 72px;gap:12px}._88Bota_row ._88Bota_parts{display:none}}@container (width<=560px){._88Bota_wrap{padding:16px 12px 32px}._88Bota_docs{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}._88Bota_thumb{height:120px}._88Bota_row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"_88Bota_title _88Bota_time""_88Bota_from _88Bota_time";row-gap:0;padding:8px 14px}._88Bota_row ._88Bota_title{grid-area:_88Bota_title}._88Bota_row ._88Bota_from{grid-area:_88Bota_from}._88Bota_row ._88Bota_tokens{display:none}._88Bota_row ._88Bota_time{grid-area:_88Bota_time}._88Bota_askBar{flex-wrap:wrap}._88Bota_search{flex:1;width:auto;max-width:none}}` },
+  "src/client/page/home/home.module.css": { text: (context) => `._88Bota_view,._88Bota_view *{box-sizing:border-box}._88Bota_view{height:100%;min-height:0;color:var(--dsw-alias-label-primary);font-size:14px;line-height:22px;overflow-y:auto;container-type:inline-size}._88Bota_wrap{max-width:1240px;margin:0 auto;padding:36px 32px 48px}._88Bota_ask{background:var(--dsw-alias-bg-layer-1);box-shadow:0 0 0 .5px var(--dsw-alias-border-l2), 0 6px 24px #0000000d;border-radius:20px;padding:17px 18px 12px}._88Bota_ask[data-drop]{box-shadow:0 0 0 1.5px var(--dsw-alias-state-business-primary), 0 6px 24px #0000000d}._88Bota_ask textarea{resize:none;width:100%;min-height:24px;max-height:240px;color:inherit;font:inherit;field-sizing:content;background:0 0;border:0;outline:0;margin:0 0 20px;padding:0;font-size:16px;line-height:24px;display:block}._88Bota_ask textarea::placeholder{color:var(--dsw-alias-label-tertiary)}._88Bota_unsent{color:var(--dsw-alias-state-error-primary);margin:-8px 0 12px;font-size:13px;line-height:20px}._88Bota_askBar{color:var(--dsw-alias-label-secondary);align-items:center;gap:8px;font-size:13px;display:flex}._88Bota_chip{border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);height:32px;color:var(--dsw-alias-label-secondary);font:inherit;white-space:nowrap;cursor:pointer;border-radius:10px;align-items:center;gap:6px;padding:0 12px;font-size:13px;display:inline-flex}._88Bota_chip:hover{background:var(--dsw-alias-interactive-bg-hover)}._88Bota_grow{flex:1}._88Bota_target{min-width:0;height:32px;color:var(--dsw-alias-label-secondary);border-radius:8px;align-items:center;gap:4px;padding:0 6px;display:inline-flex;position:relative}._88Bota_target:hover{background:var(--dsw-alias-interactive-bg-hover)}._88Bota_target span{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}._88Bota_target select{opacity:0;cursor:pointer;width:100%;font:inherit;position:absolute;inset:0}._88Bota_target:has(select:focus-visible){outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}._88Bota_send{corner-shape:round;background:var(--dsw-alias-state-business-primary);width:32px;height:32px;color:var(--dsw-alias-label-on-color,#fff);cursor:pointer;border:0;border-radius:50%;flex:none;place-items:center;display:grid}._88Bota_send:disabled{opacity:.4;cursor:default}._88Bota_notice{color:var(--dsw-alias-label-secondary);margin:8px 2px 0;font-size:13px}._88Bota_heading{align-items:center;gap:10px;min-height:32px;margin:32px 0 12px;display:flex}._88Bota_heading h2{margin:0;font-size:16px;font-weight:600;line-height:24px}._88Bota_heading small{color:var(--dsw-alias-label-tertiary);font-size:13px}._88Bota_plain{height:32px;color:inherit;font:inherit;cursor:pointer;background:0 0;border:0;border-radius:10px;padding:0 12px;font-size:13px}._88Bota_plain:hover{background:var(--dsw-alias-interactive-bg-hover)}._88Bota_plain[aria-pressed=true]{background:var(--dsw-alias-interactive-bg-active)}._88Bota_search{border:.5px solid var(--dsw-alias-border-l2);width:260px;max-width:50%;height:32px;color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-bg-layer-1);border-radius:10px;align-items:center;gap:8px;padding:0 10px;display:flex}._88Bota_search:focus-within{border-color:var(--dsw-alias-state-business-primary)}._88Bota_search input{min-width:0;color:var(--dsw-alias-label-primary);font:inherit;background:0 0;border:0;outline:0;flex:1;font-size:13px}._88Bota_search input::placeholder{color:var(--dsw-alias-label-tertiary)}._88Bota_docs{grid-template-columns:repeat(auto-fill,minmax(212px,1fr));gap:16px;margin:0;padding:0;list-style:none;display:grid}._88Bota_doc{border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);width:100%;height:100%;color:inherit;font:inherit;text-align:start;cursor:pointer;border-radius:14px;padding:0;display:block;overflow:hidden}._88Bota_doc:hover{border-color:var(--dsw-alias-border-l3)}._88Bota_thumb{border-bottom:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-interactive-bg-hover);height:168px;color:var(--dsw-alias-label-tertiary);place-items:center;display:grid;overflow:hidden}._88Bota_thumb img{object-fit:cover;object-position:top;background:#fff;width:100%;height:100%}._88Bota_docTitle{-webkit-line-clamp:2;overflow-wrap:anywhere;-webkit-box-orient:vertical;min-height:40px;margin:10px 12px 2px;font-size:14px;font-weight:500;line-height:20px;display:-webkit-box;overflow:hidden}._88Bota_doc small{color:var(--dsw-alias-label-secondary);white-space:nowrap;text-overflow:ellipsis;margin:0 12px;font-size:12px;line-height:18px;display:block;overflow:hidden}._88Bota_doc small:last-child{margin-bottom:12px}._88Bota_empty{border:.5px dashed var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);border-radius:14px;margin:0;padding:18px 16px;font-size:13px}._88Bota_status{color:var(--dsw-alias-label-secondary);margin:0;font-size:13px}._88Bota_rows{border:.5px solid var(--dsw-alias-border-l2);border-radius:14px;margin:0;padding:0;list-style:none;overflow:hidden}._88Bota_rows li+li{border-top:.5px solid var(--dsw-alias-border-l2)}._88Bota_row{width:100%;min-height:46px;color:inherit;font:inherit;text-align:start;cursor:pointer;background:0 0;border:0;grid-template-columns:minmax(0,1.5fr) 210px minmax(0,1fr) 96px 84px;align-items:center;gap:16px;padding:0 16px;display:grid}._88Bota_row:hover{background:var(--dsw-alias-interactive-bg-hover)}._88Bota_row>*{text-overflow:ellipsis;white-space:nowrap;min-width:0;overflow:hidden}._88Bota_row small{color:var(--dsw-alias-label-secondary);font-size:13px}._88Bota_title{align-items:center;gap:8px;display:flex}._88Bota_title>span{text-overflow:ellipsis;overflow:hidden}._88Bota_dot{corner-shape:round;background:var(--dsw-alias-state-business-primary);border-radius:50%;flex:none;width:6px;height:6px}._88Bota_dot[data-attention]{background:var(--dsw-alias-state-warn-primary)}._88Bota_parts{color:var(--dsw-alias-label-secondary);gap:12px;font-size:13px;display:flex}._88Bota_parts span{align-items:center;gap:4px;display:inline-flex}._88Bota_parts svg{width:14px;height:14px}._88Bota_sentinel{height:1px}._88Bota_view :focus-visible:not(input,textarea,select){outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}@container (width<=900px){._88Bota_wrap{padding:24px 20px 40px}._88Bota_row{grid-template-columns:minmax(0,1fr) minmax(0,160px) 72px;gap:12px}._88Bota_row ._88Bota_parts{display:none}}@container (width<=560px){._88Bota_wrap{padding:16px 12px 32px}._88Bota_docs{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}._88Bota_thumb{height:120px}._88Bota_row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"_88Bota_title _88Bota_time""_88Bota_from _88Bota_time";row-gap:0;padding:8px 14px}._88Bota_row ._88Bota_title{grid-area:_88Bota_title}._88Bota_row ._88Bota_from{grid-area:_88Bota_from}._88Bota_row ._88Bota_tokens{display:none}._88Bota_row ._88Bota_time{grid-area:_88Bota_time}._88Bota_askBar{flex-wrap:wrap}._88Bota_search{flex:1;width:auto;max-width:none}}` },
 } }) });
