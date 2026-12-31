@@ -4,6 +4,7 @@
  * workers and in Node; the text provider here is the dependency-free last resort.
  */
 import type { ColorToken } from '../protocol/types.ts'
+import { isWide } from '../text/metrics.ts'
 
 /** One drawable item of a formula, in em units. */
 export interface MathGlyph {
@@ -13,8 +14,11 @@ export interface MathGlyph {
   readonly box: readonly [number, number, number, number]
   /** Filled outline in em units (absolute within the formula). Absent for text items. */
   readonly d?: string
-  /** Text drawn with a system font when the math font lacks the character (e.g. CJK in \text{}). */
-  readonly text?: { readonly value: string; readonly x: number; readonly y: number; readonly size: number }
+  /**
+   * A character the math font lacks (e.g. CJK in \text{}), written as text in a board face: `x`, `y` is the left end
+   * of its baseline and `size` its font size; renderers center it in `box`.
+   */
+  readonly text?: { readonly value: string; readonly x: number; readonly y: number; readonly size: number; readonly font: 'hand' | 'print'; readonly bold?: true }
   /** `\part{name}{…}` that contains the item. */
   readonly part?: string
   /** `\color{…}` mapped to a palette token. */
@@ -53,7 +57,7 @@ export function plainMath(tex: string): string {
     .replace(/\^2/gu, '²').replace(/\^3/gu, '³')
 }
 
-/** Plain-text fallback: approximates TeX with Unicode and lays it out at 0.6 em per character. */
+/** Plain-text fallback: approximates TeX with Unicode and lays it out at 0.6 em per character, 1 em for wide ones. */
 export const textMathProvider: MathProvider = {
   id: 'text-fallback/1',
   layout(tex: string): MathLayout {
@@ -62,8 +66,10 @@ export const textMathProvider: MathProvider = {
     let x = 0
     for (const ch of text) {
       if (ch === ' ') { x += 0.3; continue }
-      glyphs.push({ ch, box: [x, -0.75, 0.6, 1], text: { value: ch, x, y: 0, size: 1 } })
-      x += 0.6
+      const wide = isWide(ch.codePointAt(0) ?? 0)
+      const w = wide ? 1 : 0.6
+      glyphs.push({ ch, box: [x, -0.75, w, 1], text: { value: ch, x, y: 0, size: 1, font: wide ? 'hand' : 'print' } })
+      x += w
     }
     return { width: x, ascent: 0.8, descent: 0.25, glyphs }
   },

@@ -488,9 +488,11 @@ function Formula({ tex }) {
 		},
 		fill: "currentColor",
 		children: layout.glyphs.map((g, i) => g.d ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("path", { d: g.d }, i) : g.text && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("text", {
-			x: g.text.x,
+			x: g.box[0] + g.box[2] / 2,
 			y: g.text.y,
 			fontSize: g.text.size,
+			textAnchor: "middle",
+			fontWeight: g.text.bold ? "bold" : void 0,
 			children: g.text.value
 		}, i))
 	});

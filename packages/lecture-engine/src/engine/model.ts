@@ -24,6 +24,11 @@ export interface Glyph {
   readonly color?: InkColor
   /** Part name (TeX \part, list item, table cell, code line). */
   readonly part?: string
+  /**
+   * A character the math font lacks, written as text inside a formula: its face, font size and baseline below the
+   * run's baseline, in run-local units. Renderers center it in `w` like any text glyph.
+   */
+  readonly text?: { readonly font: 'hand' | 'print'; readonly size: number; readonly dy: number; readonly bold?: true }
 }
 
 /** A line of glyphs drawn with one font at one size. Origin is the left end of the baseline, element-local. */

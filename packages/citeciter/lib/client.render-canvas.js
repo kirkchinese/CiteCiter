@@ -7,6 +7,26 @@ const FONT_FAMILIES = {
 	print: "Arial, Arimo, 'Liberation Sans', Helvetica, 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif",
 	mono: "Consolas, Menlo, 'DejaVu Sans Mono', 'Courier New', 'Microsoft YaHei', monospace"
 };
+function family(run) {
+	return run.font === "math" ? FONT_FAMILIES.print : FONT_FAMILIES[run.font];
+}
+function glyphText(run, g) {
+	const x = run.x + g.x + g.w / 2;
+	const t = g.text;
+	return t === void 0 ? {
+		x,
+		y: run.y,
+		family: family(run),
+		size: run.size,
+		bold: run.bold === true
+	} : {
+		x,
+		y: run.y + t.dy,
+		family: FONT_FAMILIES[t.font],
+		size: t.size,
+		bold: t.bold === true
+	};
+}
 const CHALK_STICK = "M-6 9Q0-1 6 9L7 60Q0 64-7 60Z";
 const CHALK_GRIP = "M-7 42L7 42L7 60Q0 64-7 60Z";
 
@@ -342,7 +362,8 @@ var CanvasRenderer = class {
 		ctx.globalAlpha *= op.alpha;
 		ctx.textAlign = "center";
 		ctx.textBaseline = "alphabetic";
-		ctx.font = fontFor(run, run.size);
+		const font = fontFor(run, run.size);
+		ctx.font = font;
 		const jitter = require_src.seeded(op.seed);
 		for (let i = 0; i < count; i += 1) {
 			const g = run.glyphs[i];
@@ -366,13 +387,17 @@ var CanvasRenderer = class {
 				ctx.fill(this.#path(g.d));
 				ctx.restore();
 			} else {
-				const cx = run.x + g.x + g.w / 2 + dx;
-				ctx.fillText(g.ch, cx, run.y + dy);
+				const at = glyphText(run, g);
+				if (g.text !== void 0) ctx.font = `${at.bold ? "bold " : ""}${at.size}px ${at.family}`;
+				const cx = at.x + dx;
+				const cy = at.y + dy;
+				ctx.fillText(g.ch, cx, cy);
 				if (run.bold === true) {
 					ctx.lineWidth = run.size * (/\p{Script=Han}/u.test(g.ch) ? .012 : .05);
 					ctx.strokeStyle = color;
-					ctx.strokeText(g.ch, cx, run.y + dy);
+					ctx.strokeText(g.ch, cx, cy);
 				}
+				if (g.text !== void 0) ctx.font = font;
 			}
 			if (clip) ctx.restore();
 		}

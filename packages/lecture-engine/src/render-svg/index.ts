@@ -3,7 +3,7 @@
  * deterministic SVG document for export, golden tests and headless rendering. Clean ink (no chalk grain).
  */
 import type { DisplayList, DrawOp, ElementOp } from '../engine/display.ts'
-import type { GlyphRun } from '../engine/model.ts'
+import type { Glyph, GlyphRun } from '../engine/model.ts'
 import { type Theme, CHALK_THEME, inkCss } from '../engine/style.ts'
 import { fmt } from '../util/path.ts'
 
@@ -29,6 +29,18 @@ function family(run: GlyphRun): string {
   return run.font === 'math' ? FONT_FAMILIES.print : FONT_FAMILIES[run.font]
 }
 
+/**
+ * Where and how a text glyph is written, shared by both renderers: centered in its cell, on the run's baseline in the
+ * run's font, or for text inside a formula on its own baseline in its own face and size.
+ */
+export function glyphText(run: GlyphRun, g: Glyph): { readonly x: number; readonly y: number; readonly family: string; readonly size: number; readonly bold: boolean } {
+  const x = run.x + g.x + g.w / 2
+  const t = g.text
+  return t === undefined
+    ? { x, y: run.y, family: family(run), size: run.size, bold: run.bold === true }
+    : { x, y: run.y + t.dy, family: FONT_FAMILIES[t.font], size: t.size, bold: t.bold === true }
+}
+
 function glyphsSvg(op: Extract<DrawOp, { op: 'glyphs' }>, theme: Theme, clipId: () => string, defs: string[]): string {
   const run = op.run
   const full = Math.floor(op.reveal + 1e-9)
@@ -42,7 +54,10 @@ function glyphsSvg(op: Extract<DrawOp, { op: 'glyphs' }>, theme: Theme, clipId: 
     if (g.d !== undefined) {
       pathGlyphs.push(`<path d="${g.d}" transform="translate(${fmt(run.x)} ${fmt(run.y)})" fill="${color(g.color)}"${clip === null ? '' : ` clip-path="url(#${clip})"`}/>`)
     } else if (g.ch.trim() !== '') {
-      if (clip === null) textGlyphs.push({ x: run.x + g.x + g.w / 2, ch: g.ch, color: color(g.color) })
+      if (g.text !== undefined) {
+        const at = glyphText(run, g)
+        parts.push(`<text x="${fmt(at.x)}" y="${fmt(at.y)}" font-family="${esc(at.family)}" font-size="${fmt(at.size)}"${at.bold ? ' font-weight="bold"' : ''} fill="${color(g.color)}"${clip === null ? '' : ` clip-path="url(#${clip})"`}>${esc(g.ch)}</text>`)
+      } else if (clip === null) textGlyphs.push({ x: run.x + g.x + g.w / 2, ch: g.ch, color: color(g.color) })
       else parts.push(`<text x="${fmt(run.x + g.x + g.w / 2)}" y="${fmt(run.y)}" fill="${color(g.color)}" clip-path="url(#${clip})">${esc(g.ch)}</text>`)
     }
   }

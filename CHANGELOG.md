@@ -7,6 +7,11 @@
 - Citer describes itself as a teacher on the plugin page and in the README: DeepSeek explains at the blackboard whatever you select.
 - The README names the authors of the whale girl on the icon and the licence of that picture, which the MIT license does not cover.
 
+### Fixed
+
+- Chinese, Japanese and Korean inside board formulas are written in the board's chalk hand at their true width and on their own baseline, also in scripts, fractions and table cells, instead of squeezed sans text with a gap before the closing bracket.
+- Question choices that letter themselves ("A. …", "B. …") show each letter once.
+
 ## 1.0.0-alpha.5 — 2027-01-01
 
 Targets DSH `>=0.3.0-rc.4 <0.5.0-0`.

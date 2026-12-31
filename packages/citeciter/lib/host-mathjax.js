@@ -1,4 +1,4 @@
-import { C as scale, S as pathToD, _ as apply, b as parseTransform, g as IDENTITY, h as cssToToken, m as advance, v as multiply, w as transformPath, x as pathBounds, y as parsePath } from "./host-src.js";
+import { C as scale, S as pathToD, _ as apply, b as parseTransform, g as IDENTITY, h as cssToToken, m as mathTextFace, v as multiply, w as transformPath, x as pathBounds, y as parsePath } from "./host-src.js";
 
 //#region node_modules/@mathjax/src/mjs/components/version.js
 const VERSION = "4.1.3";
@@ -38817,9 +38817,6 @@ var LiteBase = class extends AbstractDOMAdaptor {
 	}
 };
 var LiteAdaptor = class extends NodeMixin(LiteBase) {};
-function liteAdaptor(options = null) {
-	return new LiteAdaptor(null, options);
-}
 
 //#endregion
 //#region node_modules/@mathjax/src/mjs/util/LinkedList.js
@@ -41710,8 +41707,23 @@ const BoldsymbolConfiguration = Configuration.create("boldsymbol", {
 const MATHJAX_VERSION = "4.1.3";
 /** TeX commands that define macros, environments or colors; each formula must stand alone. */
 const MACRO_DEFINITION = /\\(?:(?:re)?newcommand|(?:re)?newenvironment|newdelimiter|def|let|DeclareMathOperator|definecolor)(?![A-Za-z])/u;
+/** The size MathJax gives text the math font lacks, in em of the math around it ("884px" → 0.884). */
+const fallbackSize = (fontSize) => Number(String(fontSize ?? "1000").replace("px", "")) / 1e3;
+/**
+* liteDOM measures text the math font lacks with fixed widths (1 em for CJK, 0.6 em for anything else). This adaptor
+* measures it in the faces the board writes it in, so the room MathJax leaves is exactly the width that is drawn.
+*/
+var BoardAdaptor = class extends LiteAdaptor {
+	nodeSize(node, em = 1, local = false) {
+		if (this.kind(node) !== "text") return super.nodeSize(node, em, local);
+		const size = fallbackSize(this.getAttribute(node, "font-size"));
+		let w = 0;
+		for (const ch of this.textContent(node)) w += mathTextFace(ch, size).w;
+		return [w, .8];
+	}
+};
 function createProvider() {
-	const adaptor = liteAdaptor();
+	const adaptor = new BoardAdaptor(null, {});
 	RegisterHTMLHandler(adaptor);
 	const tex = new TeX({
 		packages: [
@@ -41882,25 +41894,31 @@ function createProvider() {
 						return;
 					}
 					case "text": {
-						const value = adaptor.textContent(el);
-						const size = Number((attr(el, "font-size") ?? "1000").replace("px", "")) * em;
-						const [ox, oy] = apply(multiply(toEm, m), 0, 0);
+						const toFormula = multiply(toEm, m);
+						const local = Math.hypot(toFormula[0], toFormula[1]) / em;
+						const size = fallbackSize(attr(el, "font-size"));
+						const bold = attr(el, "font-weight") === "bold" ? { bold: true } : {};
+						const [ox, oy] = apply(toFormula, 0, 0);
 						let x = ox;
-						for (const ch of value) {
-							const w = advance(ch, "print") * size;
+						for (const ch of adaptor.textContent(el)) {
+							const face = mathTextFace(ch, size);
+							const s = face.size * local;
+							const w = face.w * local;
 							if (ch.trim() !== "") push({
 								ch,
 								box: [
 									x,
-									oy - .88 * size,
+									oy - .88 * s,
 									w,
-									size
+									s
 								],
 								text: {
 									value: ch,
 									x,
 									y: oy,
-									size
+									size: s,
+									font: face.font,
+									...bold
 								},
 								...extra
 							});

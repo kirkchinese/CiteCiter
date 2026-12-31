@@ -5,7 +5,7 @@
  */
 import type { Align, FontToken } from '../protocol/types.ts'
 import type { Glyph, GlyphRun, InkColor } from '../engine/model.ts'
-import type { MathLayout, MathProvider } from '../math/provider.ts'
+import type { MathGlyph, MathLayout, MathProvider } from '../math/provider.ts'
 import { BASELINE, LINE_HEIGHT, advance, charClass, writeMs } from './metrics.ts'
 import { fmt } from '../util/path.ts'
 
@@ -264,6 +264,7 @@ export function typeset(source: string, opts: TypesetOptions): TypesetResult {
             o: atom.o,
             ...(g.part === undefined ? {} : { part: g.part }),
             ...(g.color === undefined ? {} : { color: g.color }),
+            ...(g.text === undefined ? {} : { text: mathText(g.text, em) }),
           }
           return g.d === undefined ? base : { ...base, d: scalePath(g.d, em) }
         })
@@ -325,4 +326,9 @@ export function offsetRuns(runs: readonly GlyphRun[], dx: number, dy: number): G
 /** Scale a path of absolute M/L/C/Q/Z commands by a factor without reparsing curves. */
 export function scalePath(d: string, factor: number): string {
   return d.replace(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/gu, n => fmt(Number(n) * factor, 2))
+}
+
+/** A formula's text item as a glyph's text at a scale: face, font size and baseline offset for the renderers. */
+export function mathText(text: NonNullable<MathGlyph['text']>, factor: number): NonNullable<Glyph['text']> {
+  return { font: text.font, size: text.size * factor, dy: text.y * factor, ...(text.bold === true ? { bold: true as const } : {}) }
 }

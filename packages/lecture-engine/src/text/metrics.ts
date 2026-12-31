@@ -80,6 +80,23 @@ export function measure(text: string, font: FontToken): number {
   return w
 }
 
+/** How the board writes one character a math font lacks; sizes and widths in em of the math around it. */
+export interface MathTextFace {
+  readonly font: 'hand' | 'print'
+  readonly size: number
+  readonly w: number
+}
+
+/**
+ * The face of a character a math font lacks, given the size MathJax picks for such text (matched to the math font's
+ * x-height). Wide characters (CJK, kana, hangul, full-width forms) are written in the hand face at the full size of
+ * the math around them, like the board's prose; anything else keeps the print face at MathJax's size.
+ */
+export function mathTextFace(ch: string, fallbackSize: number): MathTextFace {
+  if (isWide(ch.codePointAt(0) ?? 0)) return { font: 'hand', size: 1, w: advance(ch, 'hand') }
+  return { font: 'print', size: fallbackSize, w: advance(ch, 'print') * fallbackSize }
+}
+
 /** Write-on time weight of one character in ms at normal speed (timing model v1). */
 export function writeMs(ch: string): number {
   const c = charClass(ch)

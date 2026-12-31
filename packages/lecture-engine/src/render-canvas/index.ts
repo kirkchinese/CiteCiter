@@ -7,7 +7,7 @@
 import type { DisplayList, DrawOp, ElementOp } from '../engine/display.ts'
 import type { GlyphRun } from '../engine/model.ts'
 import { type Theme, CHALK_THEME, inkCss } from '../engine/style.ts'
-import { CHALK_GRIP, CHALK_STICK, FONT_FAMILIES } from '../render-svg/index.ts'
+import { CHALK_GRIP, CHALK_STICK, FONT_FAMILIES, glyphText } from '../render-svg/index.ts'
 import { seeded } from '../util/hash.ts'
 import { HAND_FONT_WOFF_BASE64 } from './font-data.ts'
 
@@ -171,7 +171,8 @@ export class CanvasRenderer {
     ctx.globalAlpha *= op.alpha
     ctx.textAlign = 'center'
     ctx.textBaseline = 'alphabetic'
-    ctx.font = fontFor(run, run.size)
+    const font = fontFor(run, run.size)
+    ctx.font = font
     const jitter = seeded(op.seed)
     for (let i = 0; i < count; i += 1) {
       const g = run.glyphs[i]!
@@ -196,14 +197,19 @@ export class CanvasRenderer {
         ctx.fill(this.#path(g.d))
         ctx.restore()
       } else {
-        const cx = run.x + g.x + g.w / 2 + dx
-        ctx.fillText(g.ch, cx, run.y + dy)
+        const at = glyphText(run, g)
+        // Text inside a formula has its own face, size and baseline.
+        if (g.text !== undefined) ctx.font = `${at.bold ? 'bold ' : ''}${at.size}px ${at.family}`
+        const cx = at.x + dx
+        const cy = at.y + dy
+        ctx.fillText(g.ch, cx, cy)
         if (run.bold === true) {
           // Thick outlines close the counters of small CJK characters in a sidebar.
           ctx.lineWidth = run.size * (/\p{Script=Han}/u.test(g.ch) ? 0.012 : 0.05)
           ctx.strokeStyle = color
-          ctx.strokeText(g.ch, cx, run.y + dy)
+          ctx.strokeText(g.ch, cx, cy)
         }
+        if (g.text !== undefined) ctx.font = font
       }
       if (clip) ctx.restore()
     }

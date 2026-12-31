@@ -146,6 +146,43 @@ export const checkSchema = z.object({
   hint: z.string().min(1).max(LIMITS.hintChars).optional(),
 }).strict()
 
+/** Label series a model writes into choices itself; the card letters its choices already. */
+const LABELS = ['ABCDE', 'abcde', '12345', 'ＡＢＣＤＥ', '①②③④⑤'].map(series => [...series])
+const OPEN = '(（[【'
+const CLOSE = ')）]】'
+const AFTER = '.．、)）:：'
+
+/** The choice without its own leading `mark` ("A. ", "A、", "(A)", "1)", "①"), or null when it has none. */
+function unlabelled(choice: string, mark: string, circled: boolean): string | null {
+  let rest = choice.trimStart()
+  if (OPEN.includes(rest[0] ?? '') && rest.slice(1).trimStart().startsWith(mark)) {
+    rest = rest.slice(1).trimStart().slice(mark.length).trimStart()
+    if (!CLOSE.includes(rest[0] ?? '')) return null
+    rest = rest.slice(1)
+  } else if (rest.startsWith(mark)) {
+    rest = rest.slice(mark.length).trimStart()
+    // "1.5" is a number, not a label.
+    if (AFTER.includes(rest[0] ?? '') && !(rest[0] === '.' && /\d/u.test(rest[1] ?? ''))) rest = rest.slice(1)
+    else if (!circled) return null
+  } else return null
+  rest = rest.trim()
+  return rest === '' ? null : rest
+}
+
+/**
+ * Choices that letter or number themselves in order ("A. …", "B. …") lose those labels, so the card, the answer
+ * summary and the message to the model show each letter once. A choice that merely starts with a letter ("A 股")
+ * keeps it, because only a complete series in order counts.
+ */
+export function unlabelChoices(choices: readonly string[]): string[] {
+  for (const marks of LABELS) {
+    if (choices.length > marks.length) continue
+    const out = choices.map((choice, i) => unlabelled(choice, marks[i]!, marks[0] === '①'))
+    if (out.every((choice): choice is string => choice !== null)) return out
+  }
+  return [...choices]
+}
+
 export const beatSchema = z.object({
   id: id.optional(),
   say: z.string().max(LIMITS.sayChars).optional(),
@@ -392,6 +429,7 @@ export function parseBeat(value: unknown, prefix: string, replay = false, compil
     if (suggestion) return { issue: { path: formatPath(prefix, problem.path), message: `${problem.message}; did you mean ${suggestion}?` } }
   }
   const then = result.data?.then
+  if (typeof then === 'object' && then.check.choices !== undefined) then.check.choices = unlabelChoices(then.check.choices)
   if (typeof then === 'object' && then.check.answer !== undefined && then.check.answer >= (then.check.choices?.length ?? 0)) {
     if (!replay) return { issue: { path: `${prefix}.then.check.answer`, message: 'answer must be a zero-based index into choices' } }
     // Older pins accepted any index in 0..4. Strip only the invalid grade from the parsed copy, never the log.

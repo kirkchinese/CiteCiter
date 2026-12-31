@@ -109,7 +109,8 @@ function Formula({ tex }: { tex: string }) {
   const height = layout.ascent + layout.descent
   return <svg role="img" aria-label={label} viewBox={`0 ${-layout.ascent} ${layout.width} ${height}`}
     style={{ width: `${layout.width}em`, height: `${height}em`, verticalAlign: `${-layout.descent}em`, maxWidth: '100%' }} fill="currentColor">
-    {layout.glyphs.map((g, i) => g.d ? <path key={i} d={g.d} /> : g.text && <text key={i} x={g.text.x} y={g.text.y} fontSize={g.text.size}>{g.text.value}</text>)}
+    {layout.glyphs.map((g, i) => g.d ? <path key={i} d={g.d} /> : g.text && <text key={i} x={g.box[0] + g.box[2] / 2} y={g.text.y} fontSize={g.text.size}
+      textAnchor="middle" fontWeight={g.text.bold ? 'bold' : undefined}>{g.text.value}</text>)}
   </svg>
 }
 

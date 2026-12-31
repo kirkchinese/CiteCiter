@@ -6,7 +6,7 @@
 import { mathjax } from '@mathjax/src/js/mathjax.js'
 import { TeX } from '@mathjax/src/js/input/tex.js'
 import { SVG } from '@mathjax/src/js/output/svg.js'
-import { liteAdaptor } from '@mathjax/src/js/adaptors/liteAdaptor.js'
+import { LiteAdaptor } from '@mathjax/src/js/adaptors/liteAdaptor.js'
 import type { LiteElement } from '@mathjax/src/js/adaptors/lite/Element.js'
 import type { LiteText } from '@mathjax/src/js/adaptors/lite/Text.js'
 import { RegisterHTMLHandler } from '@mathjax/src/js/handlers/html.js'
@@ -22,7 +22,7 @@ import type { MathGlyph, MathLayout, MathProvider } from './provider.ts'
 import { type Mat, IDENTITY, apply, multiply, parsePath, parseTransform, pathBounds, pathToD, scale, transformPath } from '../util/path.ts'
 import { cssToToken } from '../util/colors.ts'
 import type { ColorToken } from '../protocol/types.ts'
-import { advance } from '../text/metrics.ts'
+import { mathTextFace } from '../text/metrics.ts'
 
 export const MATHJAX_VERSION = '4.1.3'
 
@@ -37,8 +37,25 @@ interface Walk {
   readonly color?: ColorToken
 }
 
+/** The size MathJax gives text the math font lacks, in em of the math around it ("884px" → 0.884). */
+const fallbackSize = (fontSize: unknown): number => Number(String(fontSize ?? '1000').replace('px', '')) / 1000
+
+/**
+ * liteDOM measures text the math font lacks with fixed widths (1 em for CJK, 0.6 em for anything else). This adaptor
+ * measures it in the faces the board writes it in, so the room MathJax leaves is exactly the width that is drawn.
+ */
+class BoardAdaptor extends LiteAdaptor {
+  override nodeSize(node: LiteElement, em = 1, local = false): [number, number] {
+    if (this.kind(node) !== 'text') return super.nodeSize(node, em, local)
+    const size = fallbackSize(this.getAttribute(node, 'font-size'))
+    let w = 0
+    for (const ch of this.textContent(node)) w += mathTextFace(ch, size).w
+    return [w, 0.8]
+  }
+}
+
 function createProvider(): MathProvider {
-  const adaptor = liteAdaptor()
+  const adaptor = new BoardAdaptor(null, {})
   RegisterHTMLHandler(adaptor)
   // No `newcommand` package: a definition would outlive its formula inside this shared converter and change how
   // later, unrelated formulas render, so layout would depend on history.
@@ -127,13 +144,18 @@ function createProvider(): MathProvider {
             return
           }
           case 'text': {
-            const value = adaptor.textContent(el)
-            const size = Number((attr(el, 'font-size') ?? '1000').replace('px', '')) * em
-            const [ox, oy] = apply(multiply(toEm, m), 0, 0)
+            const toFormula = multiply(toEm, m)
+            // Em of the math around the text: scripts and fractions scale it.
+            const local = Math.hypot(toFormula[0], toFormula[1]) / em
+            const size = fallbackSize(attr(el, 'font-size'))
+            const bold = attr(el, 'font-weight') === 'bold' ? { bold: true as const } : {}
+            const [ox, oy] = apply(toFormula, 0, 0)
             let x = ox
-            for (const ch of value) {
-              const w = advance(ch, 'print') * size
-              if (ch.trim() !== '') push({ ch, box: [x, oy - 0.88 * size, w, size], text: { value: ch, x, y: oy, size }, ...extra })
+            for (const ch of adaptor.textContent(el)) {
+              const face = mathTextFace(ch, size)
+              const s = face.size * local
+              const w = face.w * local
+              if (ch.trim() !== '') push({ ch, box: [x, oy - 0.88 * s, w, s], text: { value: ch, x, y: oy, size: s, font: face.font, ...bold }, ...extra })
               x += w
             }
             return

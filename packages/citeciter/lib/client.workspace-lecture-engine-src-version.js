@@ -2,7 +2,7 @@ window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.
 var module = { exports: {} }; var exports = module.exports;
 let zod = require("zod");
 
-const LECTURE_ENGINE_VERSION = "0.2.0";
+const LECTURE_ENGINE_VERSION = "0.3.0";
 const ENGINE_ID = `lecture-engine@${LECTURE_ENGINE_VERSION}`;
 
 const LIMITS = {
@@ -384,6 +384,38 @@ const checkSchema = zod.z.object({
 	explain: zod.z.string().min(1).max(LIMITS.explainChars).optional(),
 	hint: zod.z.string().min(1).max(LIMITS.hintChars).optional()
 }).strict();
+const LABELS = [
+	"ABCDE",
+	"abcde",
+	"12345",
+	"ＡＢＣＤＥ",
+	"①②③④⑤"
+].map((series) => [...series]);
+const OPEN = "(（[【";
+const CLOSE = ")）]】";
+const AFTER = ".．、)）:：";
+function unlabelled(choice, mark, circled) {
+	let rest = choice.trimStart();
+	if (OPEN.includes(rest[0] ?? "") && rest.slice(1).trimStart().startsWith(mark)) {
+		rest = rest.slice(1).trimStart().slice(mark.length).trimStart();
+		if (!CLOSE.includes(rest[0] ?? "")) return null;
+		rest = rest.slice(1);
+	} else if (rest.startsWith(mark)) {
+		rest = rest.slice(mark.length).trimStart();
+		if (AFTER.includes(rest[0] ?? "") && !(rest[0] === "." && /\d/u.test(rest[1] ?? ""))) rest = rest.slice(1);
+		else if (!circled) return null;
+	} else return null;
+	rest = rest.trim();
+	return rest === "" ? null : rest;
+}
+function unlabelChoices(choices) {
+	for (const marks of LABELS) {
+		if (choices.length > marks.length) continue;
+		const out = choices.map((choice, i) => unlabelled(choice, marks[i], marks[0] === "①"));
+		if (out.every((choice) => choice !== null)) return out;
+	}
+	return [...choices];
+}
 const beatSchema = zod.z.object({
 	id: id.optional(),
 	say: zod.z.string().max(LIMITS.sayChars).optional(),
@@ -683,6 +715,7 @@ function parseBeat(value, prefix, replay = false, compiled = replay) {
 		} };
 	}
 	const then = result.data?.then;
+	if (typeof then === "object" && then.check.choices !== void 0) then.check.choices = unlabelChoices(then.check.choices);
 	if (typeof then === "object" && then.check.answer !== void 0 && then.check.answer >= (then.check.choices?.length ?? 0)) {
 		if (!replay) return { issue: {
 			path: `${prefix}.then.check.answer`,
@@ -3114,7 +3147,8 @@ function typeset(source, opts) {
 						v: [g.box[1] * em, g.box[3] * em],
 						o: atom.o,
 						...g.part === void 0 ? {} : { part: g.part },
-						...g.color === void 0 ? {} : { color: g.color }
+						...g.color === void 0 ? {} : { color: g.color },
+						...g.text === void 0 ? {} : { text: mathText(g.text, em) }
 					};
 					return g.d === void 0 ? base : {
 						...base,
@@ -3211,6 +3245,14 @@ function offsetRuns(runs, dx, dy) {
 }
 function scalePath(d, factor) {
 	return d.replace(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/gu, (n) => fmt(Number(n) * factor, 2));
+}
+function mathText(text, factor) {
+	return {
+		font: text.font,
+		size: text.size * factor,
+		dy: text.y * factor,
+		...text.bold === true ? { bold: true } : {}
+	};
 }
 
 const DRAW_MS_PER_UNIT = .6;
@@ -4727,7 +4769,8 @@ function mathSizer(layout, tex, style) {
 				v: [g.box[1] * scale, g.box[3] * scale],
 				...g.d === void 0 ? {} : { d: scalePath(g.d, scale) },
 				...g.part === void 0 ? {} : { part: g.part },
-				...g.color === void 0 ? {} : { color: g.color }
+				...g.color === void 0 ? {} : { color: g.color },
+				...g.text === void 0 ? {} : { text: mathText(g.text, scale) }
 			}));
 			const run = {
 				font: "math",
@@ -5631,22 +5674,25 @@ const textMathProvider = {
 				x += .3;
 				continue;
 			}
+			const wide = isWide(ch.codePointAt(0) ?? 0);
+			const w = wide ? 1 : .6;
 			glyphs.push({
 				ch,
 				box: [
 					x,
 					-.75,
-					.6,
+					w,
 					1
 				],
 				text: {
 					value: ch,
 					x,
 					y: 0,
-					size: 1
+					size: 1,
+					font: wide ? "hand" : "print"
 				}
 			});
-			x += .6;
+			x += w;
 		}
 		return {
 			width: x,

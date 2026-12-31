@@ -2,7 +2,7 @@
 import type { Align, ColorToken, FontToken, Rect } from '../protocol/types.ts'
 import type { Glyph, GlyphRun, Ink, InkColor } from './model.ts'
 import type { MathLayout, MathProvider } from '../math/provider.ts'
-import { alignRuns, offsetRuns, scalePath, typeset } from '../text/typeset.ts'
+import { alignRuns, mathText, offsetRuns, scalePath, typeset } from '../text/typeset.ts'
 import { LINE_HEIGHT, BASELINE, advance, writeMs } from '../text/metrics.ts'
 import { pathToD, polylineSegs } from '../util/path.ts'
 import { LIMITS } from '../protocol/limits.ts'
@@ -129,6 +129,7 @@ export function mathSizer(layout: MathLayout, tex: string, style: TextStyle): Si
         ...(g.d === undefined ? {} : { d: scalePath(g.d, scale) }),
         ...(g.part === undefined ? {} : { part: g.part }),
         ...(g.color === undefined ? {} : { color: g.color }),
+        ...(g.text === undefined ? {} : { text: mathText(g.text, scale) }),
       }))
       const run: GlyphRun = { font: 'math', size: scale, x, y, glyphs, color: style.color }
       const parts: Record<string, Rect> = {}
