@@ -4,9 +4,11 @@
  * of replays, and later calls in an old scene fit the beats already on its board.
  */
 import { EDGE, MARGIN } from '../layout/grid.ts'
-import { LECTURE_ENGINE_VERSION } from '../version.ts'
+import { ENGINE_ID, LECTURE_ENGINE_VERSION } from '../version.ts'
 
 export interface Era {
+  /** The maker ("lecture-engine@0.3.0"); exports keep it with the scene. */
+  readonly engine: string
   /** Minor version of the maker ("lecture-engine@0.3.0" → 3). */
   readonly minor: number
   /**
@@ -26,5 +28,5 @@ const CURRENT = Number(/^0\.(\d+)\./u.exec(LECTURE_ENGINE_VERSION)?.[1] ?? 0)
 export function eraOf(engine: string | undefined): Era {
   const m = engine === undefined ? null : /@0\.(\d+)\./u.exec(engine)
   const minor = m === null ? CURRENT : Number(m[1])
-  return { minor, frameByNumbers: minor < 4, margin: minor < 5 ? EDGE : MARGIN, legacyBold: minor < 5 }
+  return { engine: m === null ? ENGINE_ID : engine!, minor, frameByNumbers: minor < 4, margin: minor < 5 ? EDGE : MARGIN, legacyBold: minor < 5 }
 }

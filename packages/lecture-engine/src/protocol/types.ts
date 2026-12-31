@@ -316,8 +316,8 @@ export interface LectureDocument {
     readonly spec: SceneSpec
     readonly beats: readonly BeatSpec[]
     readonly resolved: readonly ResolvedBeat[]
-    /** Engine that made each beat, when some were made by an older one: they are laid out as it did. */
-    readonly engines?: readonly string[]
+    /** Engine that made the scene, when it is an older one: the scene keeps its rules (see engine/era.ts). */
+    readonly engine?: string
   }[]
   readonly assets: Readonly<Record<string, { readonly mediaType: string; readonly width: number; readonly height: number }>>
 }

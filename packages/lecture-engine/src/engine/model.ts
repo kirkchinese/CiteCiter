@@ -178,8 +178,6 @@ export interface BeatModel {
   readonly chapter?: string
   /** Element keys created in this beat. */
   readonly created: readonly string[]
-  /** Engine that made the beat ("lecture-engine@0.3.0") when it is not this one; exports keep it. */
-  readonly engine?: string
 }
 
 export interface SceneModel {

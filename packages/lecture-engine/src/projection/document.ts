@@ -3,6 +3,8 @@ import type { LectureCallMeta, LectureDocument } from '../protocol/types.ts'
 import type { EngineOptions, LectureState } from '../engine/state.ts'
 import { EMPTY_LECTURE } from '../engine/state.ts'
 import { acceptCall } from '../engine/call.ts'
+import { startScene } from '../engine/accept.ts'
+import { parseScene } from '../protocol/schema.ts'
 import { ENGINE_ID } from '../version.ts'
 
 /** Export the non-legacy scenes of a lecture with their pinned resolution. */
@@ -15,27 +17,25 @@ export function toLectureDocument(state: LectureState, title: string): LectureDo
       spec: scene.spec,
       beats: scene.beats.map(b => b.spec),
       resolved: scene.beats.map(b => b.resolved),
-      ...(scene.beats.some(b => b.engine !== undefined) ? { engines: scene.beats.map(b => b.engine ?? ENGINE_ID) } : {}),
+      ...(scene.era.engine === ENGINE_ID ? {} : { engine: scene.era.engine }),
     })),
     assets: {},
   }
 }
 
-/** Rebuild lecture state from a document, replaying each scene with its pinned resolution and the engines that made it. */
+/** Rebuild lecture state from a document, replaying each scene with its pinned resolution and the rules of its maker. */
 export function fromLectureDocument(doc: LectureDocument, options: EngineOptions): LectureState {
   let state = EMPTY_LECTURE
   for (const scene of doc.scenes) {
-    const engineAt = (i: number) => scene.engines?.[i] ?? ENGINE_ID
-    let i = 0
-    while (i < scene.beats.length) {
-      // One replay per run of beats made by one engine, at most 24 beats.
-      let end = i + 1
-      while (end < scene.beats.length && end - i < 24 && engineAt(end) === engineAt(i)) end += 1
-      const beats = scene.beats.slice(i, end)
-      const resolved = scene.resolved.slice(i, end)
-      const meta: LectureCallMeta = { v: 1, engine: engineAt(i), timing: 1, scene: '', newScene: i === 0, accepted: resolved.length, beats: resolved }
-      state = acceptCall(state, i === 0 ? { scene: scene.spec, beats } : { beats }, options, meta).state
-      i = end
+    // The scene starts with its maker's rules, whoever made the beats that survived in it.
+    const parsed = parseScene(scene.spec, 'scene', true)
+    if ('issue' in parsed) continue
+    state = startScene(state, parsed.scene, scene.engine)
+    for (let i = 0; i < scene.beats.length; i += 24) {
+      const beats = scene.beats.slice(i, i + 24)
+      const resolved = scene.resolved.slice(i, i + 24)
+      const meta: LectureCallMeta = { v: 1, engine: scene.engine ?? ENGINE_ID, timing: 1, scene: '', newScene: false, accepted: resolved.length, beats: resolved }
+      state = acceptCall(state, { beats }, options, meta).state
     }
   }
   return state

@@ -55,7 +55,7 @@ export class LiveCall {
   constructor(base: LectureState, options: EngineOptions, pinned?: LectureCallMeta, compiled = pinned !== undefined) {
     this.#base = base
     this.#state = base
-    this.#options = pinned === undefined ? options : { ...options, pinnedBy: pinned.engine }
+    this.#options = options
     this.#pinned = pinned
     this.#compiled = compiled
   }

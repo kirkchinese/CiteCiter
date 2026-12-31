@@ -6,11 +6,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { acceptCall } from '../src/engine/call.ts'
+import { startScene } from '../src/engine/accept.ts'
 import { EMPTY_LECTURE, type LiveElement } from '../src/engine/state.ts'
 import { LectureProjection } from '../src/projection/fold.ts'
 import { frameScale, frameToBoard, inkBounds } from '../src/engine/build-graphics.ts'
 import { fromLectureDocument, toLectureDocument } from '../src/projection/document.ts'
-import type { LectureCallMeta, Rect } from '../src/protocol/types.ts'
+import type { LectureCallMeta, Rect, SceneSpec } from '../src/protocol/types.ts'
 import { beatFrames, options } from './helpers.ts'
 
 const OLD = 'lecture-engine@0.2.0'
@@ -20,13 +21,12 @@ const strip = (value: unknown): unknown => JSON.parse(JSON.stringify(value, (k, 
 
 /**
  * Replay a call the way an old Topic opens: its meta is what alpha.5 pinned, here the boxes of the same call without
- * `frame`, which those engines ignored for these elements, laid out by an engine of that era.
+ * `frame`, which those engines ignored for these elements, laid out in a scene of that era (its margin and regions).
  */
 function replayOld(args: { readonly scene: object; readonly beats: readonly object[] }) {
-  const era = acceptCall(EMPTY_LECTURE, strip(args), options, undefined)
-  // The old engine's own pins for the frame-less call: replaying them with its id gives that era's layout.
-  const first = acceptCall(EMPTY_LECTURE, strip(args), options, { ...era.meta, engine: OLD })
-  const meta: LectureCallMeta = JSON.parse(JSON.stringify({ ...first.meta, engine: OLD })) as LectureCallMeta
+  const first = acceptCall(startScene(EMPTY_LECTURE, args.scene as SceneSpec, OLD), { beats: strip(args.beats) }, options)
+  assert.equal(first.accepted, args.beats.length, `the old engine accepted it: ${first.rejection?.message}`)
+  const meta: LectureCallMeta = JSON.parse(JSON.stringify({ ...first.meta, engine: OLD, newScene: true })) as LectureCallMeta
   const old = first.state.scenes[0]!.live.get('a')
   const folded = new LectureProjection(options).apply({ callId: 'c', args, meta })
   return { meta, old, folded, a: folded.outcome.state.scenes[0]!.live.get('a'), live: folded.outcome.state.scenes[0]!.live }
@@ -102,7 +102,7 @@ test('the engine that made a call stays in its meta through any number of replay
     passes.push({ frames: beatFrames(folded.outcome.state), ms: folded.outcome.meta.beats.map(b => b.ms) })
     meta = JSON.parse(JSON.stringify(folded.outcome.meta)) as LectureCallMeta
     const doc = JSON.parse(JSON.stringify(toLectureDocument(folded.outcome.state, 'T'))) as ReturnType<typeof toLectureDocument>
-    assert.deepEqual(doc.scenes[0]!.engines, [OLD, OLD, OLD])
+    assert.equal(doc.scenes[0]!.engine, OLD)
     assert.deepEqual(beatFrames(fromLectureDocument(doc, options)), passes[pass]!.frames, `document after pass ${pass}`)
   }
   for (const later of passes.slice(1)) {
@@ -111,4 +111,34 @@ test('the engine that made a call stays in its meta through any number of replay
   }
   // The old scene keeps its geometry: the region has no margin, as its engine laid it out.
   assert.deepEqual(made.state.scenes[0]!.regions.get('ttl')!.rect, [8, 8, 784, 84])
+})
+
+test('an old element read anew keeps its old life: the erase of its axes or of a region takes what it took then', () => {
+  const own = { op: 'draw', id: 'f', axes: { x: { range: [0, 3] }, y: { range: [0, 6] } }, pos: [300, 300], w: 700, h: 400 }
+  for (const args of [
+    { scene: { title: 'Old', layout: 'full' }, beats: [{ do: [axes, { op: 'write', id: 't', text: 'v', frame: 'f', pos: [1, 1] }, { op: 'erase', targets: ['f'] }, { op: 'mark', target: 't', as: 'box' }] }, { say: 'last' }] },
+    { scene: { title: 'Old', layout: 'full', regions: [{ id: 'left', cells: 'A1:B2' }] }, beats: [{ do: [own, { op: 'write', id: 'a', text: 'A', frame: 'f', pos: [1, 1] }, { op: 'erase', targets: 'region:left' }, { op: 'write', id: 'a', text: 'B' }] }] },
+  ]) {
+    const { meta, folded } = replayOld(args)
+    assert.equal(folded.recomputed, false, JSON.stringify(args.beats[0]))
+    assert.equal(folded.outcome.accepted, meta.accepted, folded.outcome.rejection?.message)
+    assert.deepEqual(folded.outcome.meta.beats.map(b => b.ms), meta.beats.map(b => b.ms))
+  }
+})
+
+test('an old scene keeps its maker when a later call replaces its first beat, also through an export', () => {
+  const first = { scene: { title: 'Old', layout: 'full' }, beats: [{ do: [{ op: 'write', id: 'w', text: 'old' }] }] }
+  const made = acceptCall(EMPTY_LECTURE, first, options)
+  const oldMeta = JSON.parse(JSON.stringify({ ...made.meta, engine: OLD })) as LectureCallMeta
+  const host = new LectureProjection(options)
+  host.apply({ callId: 'a', args: first, meta: oldMeta })
+  const second = { replaceFrom: 'b1', beats: [{ do: [axes, { op: 'write', id: 'tbl', table: [['12345']], header: true, cells: 'K4:P8', size: 'l' }, { op: 'write', id: 'n', text: 'note', frame: 'f', pos: [400, 300] }] }] }
+  const live = acceptCall(host.state, second, options)
+  assert.equal(live.accepted, 1, live.rejection?.message)
+  host.apply({ callId: 'b', args: second, meta: JSON.parse(JSON.stringify(live.meta)) })
+  const doc = JSON.parse(JSON.stringify(toLectureDocument(host.state, 'T'))) as ReturnType<typeof toLectureDocument>
+  assert.equal(doc.scenes[0]!.engine, OLD)
+  const restored = fromLectureDocument(doc, options)
+  assert.equal(restored.scenes.length, 1)
+  assert.deepEqual(beatFrames(restored), beatFrames(host.state))
 })

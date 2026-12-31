@@ -10,7 +10,6 @@ import { parseBeat, parseScene } from '../protocol/schema.ts'
 import type { BeatModel, ElementKind, ElementModel, ElementRole, FrameMap, GeoValue, Ink, RebuildEnv, RevealMode, TrackBody, TrackSpec } from './model.ts'
 import type { EngineOptions, LectureState, LiveElement, SceneState } from './state.ts'
 import { BOARD_H, BOARD_W, MARGIN, panelOf, panelRect, regionRect, sceneRegions } from '../layout/grid.ts'
-import { ENGINE_ID } from '../version.ts'
 import { type PlaceEnv, PlacementError, dirOf, place } from '../layout/place.ts'
 import { eraOf } from './era.ts'
 import { codeSizer, listSizer, mathSizer, substringRect, tableSizer, textSizer, type Built, type Sizer, type TextStyle } from './build-text.ts'
@@ -237,7 +236,7 @@ class Draft {
   /** @param pin - the pinned box the replay kept in its resolution while the element took the box its geometry gives. */
   add(model: ElementModel, flow: string | undefined, pin?: Rect): LiveElement {
     if ([...this.live.values()].length >= LIMITS.liveElements) throw new BeatError('', `the board holds at most ${LIMITS.liveElements} elements; erase some first`)
-    const live: LiveElement = { id: model.id, key: model.key, box: model.box, model, ...(flow === undefined ? {} : { flow }) }
+    const live: LiveElement = { id: model.id, key: model.key, box: model.box, model, ...(flow === undefined ? {} : { flow }), ...(pin === undefined ? {} : { was: pin }) }
     this.live.set(model.id, live)
     this.elements.set(model.key, model)
     this.created.push(model.key)
@@ -585,6 +584,13 @@ function placeLabel(d: Draft, text: string, anchor: Rect, color: ColorToken, siz
   return { inks: at(chosen.box[0], chosen.box[1]), at, box: chosen.box, dir: chosen.dir }
 }
 
+/** A live element after a move or a change: wherever an old engine had placed it, it is now where both place it. */
+function withoutWas(el: LiveElement): LiveElement {
+  if (el.was === undefined) return el
+  const { was: _was, ...rest } = el
+  return rest
+}
+
 /** Text of a scene made before 0.5 keeps the narrower bold of its engine, so it fits its pinned boxes. */
 const legacyText = (d: Draft): { readonly legacyBold?: true } => d.scene.era.legacyBold ? { legacyBold: true } : {}
 
@@ -844,7 +850,8 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
   if (spec.near !== undefined) role = 'annotation'
   if (spec.near !== undefined && typeof spec.near === 'string') Object.assign(extra, { target: spec.near.split('#')[0]! })
   if (spec.near !== undefined && typeof spec.near === 'object' && spec.near.el !== undefined) Object.assign(extra, { target: spec.near.el })
-  if (frame !== undefined) Object.assign(extra, { frame: frame.el.id })
+  // An old scene's text and shapes given by a position were never part of their axes: they stay when the axes go.
+  if (frame !== undefined && !d.scene.era.frameByNumbers) Object.assign(extra, { frame: frame.el.id })
   if (kind === 'shape' && el.shape !== undefined) Object.assign(extra, { shape: el.shape })
   if (flow !== undefined) d.cursors.set(flow, Math.max(d.cursors.get(flow) ?? 0, bottom(box) + gap))
   const model = baseModel(id, key, kind, role, box, built, reveal, color, extra)
@@ -1096,10 +1103,12 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
   const box = pinnedBox !== undefined && agrees(pinnedBox, fresh) ? pinnedBox : fresh
   const local = localize(inks, box[0], box[1])
   const localParts = (source: Record<string, Rect>, origin: Rect) => Object.fromEntries(Object.entries(source).map(([k, r]) => [k, [r[0] - origin[0], r[1] - origin[1], r[2], r[3]] as Rect]))
-  const role: ElementRole = frame !== undefined ? 'member' : target !== undefined ? 'annotation' : 'content'
+  // In an old scene a shape given by a centre was drawn on its own, not as part of its axes, and lives on its own.
+  const member = frame !== undefined && !(d.scene.era.frameByNumbers && centredInFrame(el))
+  const role: ElementRole = member ? 'member' : target !== undefined ? 'annotation' : 'content'
   const model: ElementModel = {
     key, id, kind, role, box, panel: panelOf(box), inks: local, reveal, color, text, parts: localParts(parts, box),
-    ...(frame === undefined ? {} : { frame: frame.el.id }),
+    ...(member ? { frame: frame!.el.id } : {}),
     ...(target === undefined ? {} : { target }),
     ...(trail === undefined ? {} : { trail }),
     ...(geo === undefined ? {} : { geo }),
@@ -1418,7 +1427,7 @@ function runAction(d: Draft, action: ActionSpec, index: number, path: string): A
         const m = /^region:(.+)$/u.exec(targets)
         if (m === null) throw new BeatError(`${path}.targets`, 'erase takes a list, "all" or "region:<id>"')
         const r = resolveTarget(d, { region: m[1]! }, `${path}.targets`)
-        for (const el of d.live.values()) { const [cx, cy] = center(el.box); if (cx >= r.rect[0] && cx <= r.rect[0] + r.rect[2] && cy >= r.rect[1] && cy <= r.rect[1] + r.rect[3]) ids.add(el.id) }
+        for (const el of d.live.values()) { const [cx, cy] = center(el.was ?? el.box); if (cx >= r.rect[0] && cx <= r.rect[0] + r.rect[2] && cy >= r.rect[1] && cy <= r.rect[1] + r.rect[3]) ids.add(el.id) }
       } else {
         targets.forEach((t, i) => {
           const r = resolveTarget(d, t, `${path}.targets[${i}]`)
@@ -1466,7 +1475,7 @@ function runAction(d: Draft, action: ActionSpec, index: number, path: string): A
         const other = d.live.get(id)!
         const next: Rect = id === el.id ? to : [other.box[0] + dx, other.box[1] + dy, other.box[2], other.box[3]]
         tracks.push({ kind: 'move', key: other.key, from: other.box, to: next })
-        d.live.set(id, { ...other, box: next })
+        d.live.set(id, { ...withoutWas(other), box: next })
       }
       return { natural: 600, tracks }
     }
@@ -1493,7 +1502,7 @@ function runAction(d: Draft, action: ActionSpec, index: number, path: string): A
       const key = d.nextKey(el.id)
       const model: ElementModel = { ...el.model, key, box, panel: panelOf(box), inks: built.inks, parts: built.parts, text: built.text, ...(built.minSize === undefined ? {} : { minSize: built.minSize }) }
       d.elements.set(key, model)
-      d.live.set(el.id, { ...el, key, box, model })
+      d.live.set(el.id, { ...withoutWas(el), key, box, model })
       return { natural: 900, tracks: [{ kind: 'morph', key: el.key, next: key }] }
     }
     case 'camera': {
@@ -1539,7 +1548,7 @@ function runAction(d: Draft, action: ActionSpec, index: number, path: string): A
       const pinned = d.pinned?.moves?.[String(index)]
       const box: Rect = pinned ?? roundRect([end[0] - el.box[2] / 2, end[1] - el.box[3] / 2, el.box[2], el.box[3]])
       d.moves[String(index)] = box
-      d.live.set(el.id, { ...el, box })
+      d.live.set(el.id, { ...withoutWas(el), box })
       return { natural: 2000, tracks: [{ kind: 'trace', key: el.key, along: along.key }] }
     }
     case 'wait': {
@@ -1660,7 +1669,6 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
     then,
     ...(spec.chapter === undefined ? {} : { chapter: spec.chapter }),
     created: draft.created,
-    ...(options.pinnedBy === undefined || options.pinnedBy === ENGINE_ID ? {} : { engine: options.pinnedBy }),
   }
   const next: SceneState = {
     ...scene,

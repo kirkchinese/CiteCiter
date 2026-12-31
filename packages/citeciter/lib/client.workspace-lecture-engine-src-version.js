@@ -4868,6 +4868,7 @@ function eraOf(engine) {
 	const m = engine === void 0 ? null : /@0\.(\d+)\./u.exec(engine);
 	const minor = m === null ? CURRENT : Number(m[1]);
 	return {
+		engine: m === null ? ENGINE_ID : engine,
 		minor,
 		frameByNumbers: minor < 4,
 		margin: minor < 5 ? 16 : 40,
@@ -6619,7 +6620,8 @@ var Draft = class {
 			key: model.key,
 			box: model.box,
 			model,
-			...flow === void 0 ? {} : { flow }
+			...flow === void 0 ? {} : { flow },
+			...pin === void 0 ? {} : { was: pin }
 		};
 		this.live.set(model.id, live);
 		this.elements.set(model.key, model);
@@ -7183,6 +7185,11 @@ function placeLabel(d, text, anchor, color, size, exclude, prefer, fixed, ticks 
 		dir: chosen.dir
 	};
 }
+function withoutWas(el) {
+	if (el.was === void 0) return el;
+	const { was: _was, ...rest } = el;
+	return rest;
+}
 const legacyText = (d) => d.scene.era.legacyBold ? { legacyBold: true } : {};
 function unnamed(kind, text) {
 	const one = text.replace(/\s+/gu, " ").trim();
@@ -7476,7 +7483,7 @@ function buildElement(d, el, op, path, reading) {
 	if (spec.near !== void 0) role = "annotation";
 	if (spec.near !== void 0 && typeof spec.near === "string") Object.assign(extra, { target: spec.near.split("#")[0] });
 	if (spec.near !== void 0 && typeof spec.near === "object" && spec.near.el !== void 0) Object.assign(extra, { target: spec.near.el });
-	if (frame !== void 0) Object.assign(extra, { frame: frame.el.id });
+	if (frame !== void 0 && !d.scene.era.frameByNumbers) Object.assign(extra, { frame: frame.el.id });
 	if (kind === "shape" && el.shape !== void 0) Object.assign(extra, { shape: el.shape });
 	if (flow !== void 0) d.cursors.set(flow, Math.max(d.cursors.get(flow) ?? 0, bottom(box) + gap));
 	const model = baseModel(id, key, kind, role, box, built, reveal, color, extra);
@@ -7811,11 +7818,12 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 		r[2],
 		r[3]
 	]]));
+	const member = frame !== void 0 && !(d.scene.era.frameByNumbers && centredInFrame(el));
 	const model = {
 		key,
 		id,
 		kind,
-		role: frame !== void 0 ? "member" : target !== void 0 ? "annotation" : "content",
+		role: member ? "member" : target !== void 0 ? "annotation" : "content",
 		box,
 		panel: panelOf(box),
 		inks: local,
@@ -7823,7 +7831,7 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 		color,
 		text,
 		parts: localParts(parts, box),
-		...frame === void 0 ? {} : { frame: frame.el.id },
+		...member ? { frame: frame.el.id } : {},
 		...target === void 0 ? {} : { target },
 		...trail === void 0 ? {} : { trail },
 		...geo === void 0 ? {} : { geo },
@@ -8288,7 +8296,7 @@ function runAction(d, action, index, path) {
 				if (m === null) throw new BeatError(`${path}.targets`, "erase takes a list, \"all\" or \"region:<id>\"");
 				const r = resolveTarget(d, { region: m[1] }, `${path}.targets`);
 				for (const el of d.live.values()) {
-					const [cx, cy] = center(el.box);
+					const [cx, cy] = center(el.was ?? el.box);
 					if (cx >= r.rect[0] && cx <= r.rect[0] + r.rect[2] && cy >= r.rect[1] && cy <= r.rect[1] + r.rect[3]) ids.add(el.id);
 				}
 			} else targets.forEach((t, i) => {
@@ -8363,7 +8371,7 @@ function runAction(d, action, index, path) {
 					to: next
 				});
 				d.live.set(id, {
-					...other,
+					...withoutWas(other),
 					box: next
 				});
 			}
@@ -8417,7 +8425,7 @@ function runAction(d, action, index, path) {
 			};
 			d.elements.set(key, model);
 			d.live.set(el.id, {
-				...el,
+				...withoutWas(el),
 				key,
 				box,
 				model
@@ -8498,7 +8506,7 @@ function runAction(d, action, index, path) {
 			]);
 			d.moves[String(index)] = box;
 			d.live.set(el.id, {
-				...el,
+				...withoutWas(el),
 				box
 			});
 			return {
@@ -8667,8 +8675,7 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 		narration,
 		then,
 		...spec.chapter === void 0 ? {} : { chapter: spec.chapter },
-		created: draft.created,
-		...options.pinnedBy === void 0 || options.pinnedBy === ENGINE_ID ? {} : { engine: options.pinnedBy }
+		created: draft.created
 	};
 	const next = {
 		...scene,
@@ -8713,10 +8720,7 @@ var LiveCall = class {
 	constructor(base, options, pinned, compiled = pinned !== void 0) {
 		this.#base = base;
 		this.#state = base;
-		this.#options = pinned === void 0 ? options : {
-			...options,
-			pinnedBy: pinned.engine
-		};
+		this.#options = options;
 		this.#pinned = pinned;
 		this.#compiled = compiled;
 	}
