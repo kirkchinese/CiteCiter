@@ -6,7 +6,7 @@
 
 **Let DeepSeek teach you. Didn't get a sentence? Select it.**
 
-CiteCiter (called Citer in the interface) is a plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Select the sentence you didn't understand, choose **Ask Citer** and have DeepSeek explain it on the blackboard. It writes while it talks, you can interrupt at any moment, and afterwards it can ask you a question to see whether you got it. The sentence can come from an answer, from code the assistant just changed, from a paper or from a textbook.
+CiteCiter (called Citer in the interface) is a plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Select the sentence you didn't understand and choose **Teach me**: DeepSeek explains it on the blackboard, writing while it talks, and then asks you a question to see whether you got it. You can interrupt at any moment. If you have a question of your own, choose **Ask Citer** instead. The sentence can come from an answer, from code the assistant just changed, from a paper or from a textbook.
 
 The lesson happens in a conversation of its own in the right sidebar, which Citer calls a Topic, so it never disturbs the main conversation. The Topic knows where your quote came from; in a code lecture, Citer takes the lines from the change itself; when you read a paper, each page number in an answer takes you back to the source.
 
@@ -52,7 +52,7 @@ Select the sentence and choose **Ask Citer**. The right sidebar opens the Topic 
 
 A Topic stays out of the session list; otherwise it is an ordinary DSH conversation. It has the same tools, skills and project instructions as the main conversation, so it can read files and run commands, with the same permission.
 
-To see how it happens, say “Draw it on the Blackboard.”
+To see how it happens, select the sentence and choose **Teach me**; no typing needed.
 
 Once it is clear, choose **Send to main conversation**. The conclusion goes into the main composer as a quote, and you decide whether to send it.
 

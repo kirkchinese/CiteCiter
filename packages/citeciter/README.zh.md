@@ -6,7 +6,7 @@
 
 **让 DeepSeek 给你上网课，哪句没看懂就点哪句。**
 
-CiteCiter（界面里叫 Citer）是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的插件。选中没看懂的那句话，点「问 Citer」，请 DeepSeek 上黑板讲。它边写边讲，你随时可以打断，讲完还能让它考你一题。这句话可以是 AI 的回答、它刚改的代码，也可以是论文和课本里的一段。
+CiteCiter（界面里叫 Citer）是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的插件。选中没看懂的那句话，点「上黑板讲」，DeepSeek 就在黑板上边写边讲，讲完考你一题，你随时可以打断。有自己的问题要问，就点「问 Citer」。这句话可以是 AI 的回答、它刚改的代码，也可以是论文和课本里的一段。
 
 上课在右侧栏单独的一段对话里，Citer 叫它 Topic，不会打乱主对话。Topic 记得你引用的话出自哪里；讲代码时，代码行由 Citer 从改动里取出来；读论文时，回答里的页码点一下就回到原文。
 
@@ -52,7 +52,7 @@ dsh plugin --profile web add @kirkchinese/dsh-citeciter
 
 Topic 不出现在会话列表里，其余和普通 DSH 对话一样。工具、技能和项目指令都和主对话一样，它能读文件、跑命令，权限也沿用主对话。
 
-想看过程，就说「用黑板画出来」。
+想看过程，就选中那句话，点「上黑板讲」，不用打字。
 
 弄清楚以后，点「回传主对话」。结论作为引用放进主对话的输入框，发不发由你决定。
 
