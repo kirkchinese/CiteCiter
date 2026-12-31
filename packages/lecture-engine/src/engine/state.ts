@@ -3,6 +3,7 @@ import type { Id, ImageRef, Rect, SceneSpec, Vec2 } from '../protocol/types.ts'
 import type { BeatModel, ElementModel, GeoValue, SceneModel, TrackSpec } from './model.ts'
 import type { RegionDef } from '../layout/grid.ts'
 import type { MathProvider } from '../math/provider.ts'
+import type { Era } from './era.ts'
 
 export interface LiveElement {
   readonly id: Id
@@ -42,6 +43,8 @@ export interface SceneState {
   readonly initial: SceneModel['initial']
   readonly recomputed: boolean
   readonly legacy?: boolean
+  /** What the engine that made the scene did differently; the whole scene follows it. */
+  readonly era: Era
 }
 
 export interface LectureState {

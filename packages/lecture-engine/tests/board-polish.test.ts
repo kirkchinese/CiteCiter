@@ -192,3 +192,22 @@ test('frames, strikes, rules and backgrounds of a formula never hide what they f
     if (/boxed|fbox|enclose\{(circle|box|roundedbox)\}|bbox\[border/u.test(source)) assert.ok(glyphs.some((g, i) => i !== content && g.d !== undefined && g.box[0] < box[0] && g.box[1] < box[1] && g.box[0] + g.box[2] > box[0] + box[2]), `${source}: framed`)
   }
 })
+
+test('cells keep their margin only where the text stays as large and as long, and a dot is highlighted round', () => {
+  const { el, live } = made([
+    { op: 'write', el: { id: 'long', text: '**' + '学'.repeat(61) + '**', cells: 'A1:H1' } },
+    { op: 'write', el: { id: 'five', text: '学学学学学', size: 50, cells: 'A3' } },
+    { op: 'draw', el: { id: 'pt', shape: 'dot', pos: [800, 600] } },
+    { op: 'mark', id: 'hp', target: 'pt', as: 'highlight' },
+  ])
+  const lines = (e: LiveElement) => new Set(e.model.inks.flatMap(i => i.t === 'glyphs' ? [i.run.y] : [])).size
+  const sizes = (e: LiveElement) => new Set(e.model.inks.flatMap(i => i.t === 'glyphs' ? [i.run.size] : []))
+  // Inside the margin these would need a smaller size or another line than their cells give them.
+  assert.equal(lines(el('long')), 2)
+  assert.ok(el('long').box[1] + el('long').box[3] <= 92.5, String(el('long').box))
+  assert.equal(lines(el('five')), 2)
+  assert.deepEqual([...sizes(el('five'))], [28])
+  // A dot drawn by its position is highlighted by a disc around it, not a square.
+  const disc = live.get('hp')!.model.inks[0]!
+  assert.ok(disc.t === 'fill' && parsePath(disc.d).some(s => s[0] === 'C'), 'a round highlight')
+})

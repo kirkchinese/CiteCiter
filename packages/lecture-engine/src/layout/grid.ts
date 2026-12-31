@@ -29,12 +29,12 @@ export const panelRect = (panel: number): Rect => [BOARD_W * (panel - 1), 0, BOA
 export const panelOf = (r: Rect): number => Math.max(1, Math.floor((r[0] + r[2] / 2) / BOARD_W) + 1)
 
 /** The part of a rect on a panel that lies inside the board margin (unchanged where it keeps clear of it). */
-export function insideMargin(r: Rect, panel: number): Rect {
+export function insideMargin(r: Rect, panel: number, margin = MARGIN): Rect {
   const p0 = BOARD_W * (panel - 1)
-  const x0 = Math.max(r[0], p0 + MARGIN)
-  const y0 = Math.max(r[1], MARGIN)
-  const x1 = Math.min(r[0] + r[2], p0 + BOARD_W - MARGIN)
-  const y1 = Math.min(r[1] + r[3], BOARD_H - MARGIN)
+  const x0 = Math.max(r[0], p0 + margin)
+  const y0 = Math.max(r[1], margin)
+  const x1 = Math.min(r[0] + r[2], p0 + BOARD_W - margin)
+  const y1 = Math.min(r[1] + r[3], BOARD_H - margin)
   return x1 - x0 < 1 || y1 - y0 < 1 ? r : [x0, y0, x1 - x0, y1 - y0]
 }
 
@@ -77,15 +77,18 @@ export interface RegionDef {
   readonly rect: Rect
 }
 
-/** Regions of a scene: template regions plus custom `cells` regions (custom ids win). */
-export function sceneRegions(spec: SceneSpec): { readonly regions: ReadonlyMap<string, RegionDef>; readonly main: string } {
+/**
+ * Regions of a scene: template regions plus custom `cells` regions (custom ids win).
+ * @param margin - board margin custom regions keep (EDGE for scenes of engines before 0.5, which did not keep one).
+ */
+export function sceneRegions(spec: SceneSpec, margin = MARGIN): { readonly regions: ReadonlyMap<string, RegionDef>; readonly main: string } {
   const template = TEMPLATES[spec.layout ?? 'title-main']
   const regions = new Map<string, RegionDef>()
   for (const r of template) regions.set(r.id, r)
   for (const custom of spec.regions ?? []) {
     const parsed = parseCells(custom.cells)
     // Content flows inside the board margin, as in the templates.
-    if (parsed !== null) regions.set(custom.id, { id: custom.id, rect: insideMargin(parsed.rect, parsed.panel) })
+    if (parsed !== null) regions.set(custom.id, { id: custom.id, rect: margin > EDGE ? insideMargin(parsed.rect, parsed.panel, margin) : parsed.rect })
   }
   const main = regions.has('main') ? 'main' : (spec.regions?.[0]?.id ?? template.find(r => r.id !== 'title')?.id ?? template[0]!.id)
   return { regions, main }

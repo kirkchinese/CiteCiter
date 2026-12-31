@@ -16,6 +16,7 @@
 - Chinese, Japanese and Korean inside board formulas are written in the board's chalk hand at their true width and on their own baseline, also in scripts, fractions and table cells, instead of squeezed sans text with a gap before the closing bracket.
 - Question choices that letter themselves ("A. …", "B. …") show each letter once, while choices such as "1．5米" and "2．5米" keep their numbers and never come out alike.
 - Lines, arrows, circles, paths and text placed in a graph's axes are drawn at the axes' coordinates and cut off at their edges like curves, instead of as a speck in the board's corner; old lectures show them in place.
+- Lectures made by earlier versions keep their pictures, beats and timing in every view, after any number of reopenings: board coordinates written beside a graph stay where they were drawn, only coordinates of the graph that were drawn as a speck in the corner move into it, and their regions, margins and bold stay as they were.
 - A highlight on a formula covers its fractions, and a line or arrow placed only by grid cells is drawn across them.
 - Bold numbers and Latin words on the board are readable at the size of a docked board and on a phone, instead of melting into one blot.
 - A highlight on a shape, table, cell or picture covers the thing itself, inside its outline, instead of a band that sticks out at its sides.

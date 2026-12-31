@@ -12,7 +12,8 @@ import { placeholderBuilt, svgSizer } from '../engine/build-graphics.ts'
 import { parseSvg } from '../geometry/svg-subset.ts'
 import { parseCssColor } from '../util/colors.ts'
 import { CHALK_THEME } from '../engine/style.ts'
-import { sceneRegions } from '../layout/grid.ts'
+import { EDGE, sceneRegions } from '../layout/grid.ts'
+import { eraOf } from '../engine/era.ts'
 import { textMathProvider } from '../math/provider.ts'
 import { roundRect, unionAll, intersection } from '../util/rect.ts'
 
@@ -133,12 +134,12 @@ function buildLegacy(e: V4Element, options: EngineOptions, onPicture: boolean): 
 
 function emptyLegacyScene(lecture: LectureState): SceneState {
   const spec = { title: 'Board (earlier version)', layout: 'full' as const }
-  const { regions, main } = sceneRegions(spec)
+  const { regions, main } = sceneRegions(spec, EDGE)
   const camera: Rect = [0, 0, 1600, 900]
   return {
     id: `s${lecture.scenes.length + 1}`, index: lecture.scenes.length + 1, spec, regions, main, cursors: new Map(), live: new Map(), generations: new Map(),
     elements: new Map(), geo: new Map(), beats: [], tracks: [], prior: [], camera, params: {}, pointer: null, panels: 1, auto: 0, endMs: 0,
-    initial: { camera, params: {}, kept: [] }, recomputed: false, legacy: true,
+    initial: { camera, params: {}, kept: [] }, recomputed: false, legacy: true, era: eraOf('lecture-engine@0.0.0'),
   }
 }
 

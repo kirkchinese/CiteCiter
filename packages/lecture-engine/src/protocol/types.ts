@@ -312,6 +312,12 @@ export interface LectureDocument {
   readonly format: 'citer-lecture'
   readonly version: 1
   readonly title: string
-  readonly scenes: readonly { readonly spec: SceneSpec; readonly beats: readonly BeatSpec[]; readonly resolved: readonly ResolvedBeat[] }[]
+  readonly scenes: readonly {
+    readonly spec: SceneSpec
+    readonly beats: readonly BeatSpec[]
+    readonly resolved: readonly ResolvedBeat[]
+    /** Engine that made each beat, when some were made by an older one: they are laid out as it did. */
+    readonly engines?: readonly string[]
+  }[]
   readonly assets: Readonly<Record<string, { readonly mediaType: string; readonly width: number; readonly height: number }>>
 }

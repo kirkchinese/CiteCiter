@@ -75,7 +75,7 @@ export class LiveCall {
       const parsed = parseScene(scene, 'scene', this.#compiled)
       if ('issue' in parsed) return this.#reject({ beat: -1, path: parsed.issue.path, message: parsed.issue.message })
       if (this.#state.scenes.length >= LIMITS.scenes) return this.#reject({ beat: -1, path: 'scene', message: `a lecture has at most ${LIMITS.scenes} scenes` })
-      this.#state = startScene(this.#state, parsed.scene)
+      this.#state = startScene(this.#state, parsed.scene, this.#pinned?.engine)
       this.#newScene = true
       if (replaceFrom !== undefined) this.#warnings.push('replaceFrom ignored: a new scene starts clean')
       return null
@@ -83,7 +83,7 @@ export class LiveCall {
     const last = this.#state.scenes[this.#state.scenes.length - 1]
     // The board of the earlier Citer is read-only history: a call without a scene starts a new one after it.
     if (last === undefined || last.legacy === true) {
-      this.#state = startScene(this.#state, { title: 'Lecture' })
+      this.#state = startScene(this.#state, { title: 'Lecture' }, this.#pinned?.engine)
       this.#newScene = true
       this.#warnings.push('no scene given; started scene "Lecture"')
     }
@@ -163,7 +163,8 @@ export class LiveCall {
     const scene = state.scenes[state.scenes.length - 1]
     const meta: LectureCallMeta = {
       v: 1,
-      engine: ENGINE_ID,
+      // The engine that made the call, kept through every replay: rules for old lectures read it.
+      engine: this.#pinned?.engine ?? ENGINE_ID,
       timing: 1,
       scene: scene?.id ?? 's0',
       newScene,

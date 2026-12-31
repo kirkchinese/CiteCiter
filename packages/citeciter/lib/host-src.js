@@ -803,6 +803,8 @@ const BOARD_W = 1600;
 const BOARD_H = 900;
 const CELL = 100;
 const CELL_INSET = 8;
+/** Margin kept free at panel edges by clamping: nothing is placed closer to an edge. */
+const EDGE = 16;
 /**
 * The board's margin, as in the layout templates: writing in cells, in regions made of cells, beside other content
 * or near a target stays this far from the panel edges, so it does not sit on the board's frame. Cells give up their
@@ -941,12 +943,12 @@ const panelRect = (panel) => [
 ];
 const panelOf = (r) => Math.max(1, Math.floor((r[0] + r[2] / 2) / BOARD_W) + 1);
 /** The part of a rect on a panel that lies inside the board margin (unchanged where it keeps clear of it). */
-function insideMargin(r, panel) {
+function insideMargin(r, panel, margin = 40) {
 	const p0 = BOARD_W * (panel - 1);
-	const x0 = Math.max(r[0], p0 + 40);
-	const y0 = Math.max(r[1], 40);
-	const x1 = Math.min(r[0] + r[2], p0 + BOARD_W - 40);
-	const y1 = Math.min(r[1] + r[3], 860);
+	const x0 = Math.max(r[0], p0 + margin);
+	const y0 = Math.max(r[1], margin);
+	const x1 = Math.min(r[0] + r[2], p0 + BOARD_W - margin);
+	const y1 = Math.min(r[1] + r[3], 900 - margin);
 	return x1 - x0 < 1 || y1 - y0 < 1 ? r : [
 		x0,
 		y0,
@@ -990,8 +992,11 @@ function cellRange(r) {
 	const b = cellLabel(Math.max(r[0], r[0] + r[2] - .5), Math.max(r[1], r[1] + r[3] - .5));
 	return a === b ? a : `${a}-${b.replace(/@\d+$/u, "")}`;
 }
-/** Regions of a scene: template regions plus custom `cells` regions (custom ids win). */
-function sceneRegions(spec) {
+/**
+* Regions of a scene: template regions plus custom `cells` regions (custom ids win).
+* @param margin - board margin custom regions keep (EDGE for scenes of engines before 0.5, which did not keep one).
+*/
+function sceneRegions(spec, margin = 40) {
 	const template = TEMPLATES[spec.layout ?? "title-main"];
 	const regions = /* @__PURE__ */ new Map();
 	for (const r of template) regions.set(r.id, r);
@@ -999,7 +1004,7 @@ function sceneRegions(spec) {
 		const parsed = parseCells(custom.cells);
 		if (parsed !== null) regions.set(custom.id, {
 			id: custom.id,
-			rect: insideMargin(parsed.rect, parsed.panel)
+			rect: margin > 16 ? insideMargin(parsed.rect, parsed.panel, margin) : parsed.rect
 		});
 	}
 	return {
@@ -4942,8 +4947,19 @@ function place(env, req) {
 	if (s.cells !== void 0) {
 		const cells = parseCells(s.cells);
 		if (cells === null) throw new PlacementError(`cells "${s.cells}" are not like "B2:H4"`);
+		if (env.margin <= 16) {
+			const [w, h] = req.natural(s.w ?? cells.rect[2], s.h ?? cells.rect[3]);
+			const x = alignX(s.align, cells.rect[0], cells.rect[2], Math.min(w, cells.rect[2]));
+			if (h > cells.rect[3] + 1) warnings.push(`${req.label} is taller than cells ${s.cells}`);
+			return finish([
+				x,
+				cells.rect[1],
+				w,
+				h
+			], cells.panel);
+		}
 		const c = cells.rect;
-		const room = insideMargin(c, cells.panel);
+		const room = insideMargin(c, cells.panel, env.margin);
 		let [w, h] = req.elastic === true ? req.natural(s.w ?? room[2], s.h ?? room[3]) : req.natural(s.w ?? c[2], s.h ?? c[3]);
 		if (req.elastic !== true && s.w === void 0 && w > room[2] + .5) {
 			const unbounded = (maxW) => {
@@ -4954,9 +4970,20 @@ function place(env, req) {
 					throw error;
 				}
 			};
+			const bounded = (maxW) => {
+				try {
+					return req.natural(maxW, s.h ?? c[3]);
+				} catch (error) {
+					if (error instanceof Error) return null;
+					throw error;
+				}
+			};
 			const full = unbounded(c[2]);
 			const inside = unbounded(room[2]);
-			if (full !== null && inside !== null && Math.abs(inside[1] - full[1]) <= .5) [w, h] = req.natural(room[2], s.h ?? c[3]);
+			const fullFit = bounded(c[2]);
+			const insideFit = bounded(room[2]);
+			const same = (a, b) => a !== null && b !== null && Math.abs(a[1] - b[1]) <= .5;
+			if (same(full, inside) && same(fullFit, insideFit)) [w, h] = req.natural(room[2], s.h ?? c[3]);
 			else [w, h] = req.natural(c[2], s.h ?? c[3]);
 		}
 		const p = panelRect(cells.panel);
@@ -4974,7 +5001,7 @@ function place(env, req) {
 	if (s.pos !== void 0) {
 		const panel = Math.max(1, Math.floor(s.pos[0] / BOARD_W) + 1);
 		const p = panelRect(panel);
-		const [w, h] = req.natural(s.w ?? Math.max(120, p[0] + p[2] - 40 - s.pos[0]), s.h ?? 900);
+		const [w, h] = req.natural(s.w ?? Math.max(120, p[0] + p[2] - env.margin - s.pos[0]), s.h ?? 900);
 		return finish(anchored(s.pos, s.anchor ?? "topLeft", w, h), panel);
 	}
 	const relative = s.below !== void 0 ? "below" : s.above !== void 0 ? "above" : s.rightOf !== void 0 ? "rightOf" : s.leftOf !== void 0 ? "leftOf" : null;
@@ -4997,9 +5024,9 @@ function place(env, req) {
 				"c",
 				"d"
 			]].map((n) => env.regionRect(`${n}@${panel}`)).find((r) => r !== null && center(ref)[0] >= r.rect[0] && center(ref)[0] <= right(r.rect))?.rect ?? [
-				p[0] + 40,
+				p[0] + env.margin,
 				0,
-				p[2] - 2 * 40,
+				p[2] - 2 * env.margin,
 				900
 			];
 			const maxW = s.w ?? Math.max(120, right(span) - (s.align === "center" || s.align === "end" ? span[0] : ref[0]));
@@ -5011,7 +5038,7 @@ function place(env, req) {
 				h
 			], panel, relative === "below" ? "down" : "up");
 		}
-		const maxW = s.w ?? Math.max(120, relative === "rightOf" ? right(p) - 40 - right(ref) - gap : ref[0] - gap - p[0] - 40);
+		const maxW = s.w ?? Math.max(120, relative === "rightOf" ? right(p) - env.margin - right(ref) - gap : ref[0] - gap - p[0] - env.margin);
 		const [w, h] = req.natural(maxW, 900);
 		return finish([
 			relative === "rightOf" ? right(ref) + gap : ref[0] - gap - w,
@@ -5029,7 +5056,7 @@ function place(env, req) {
 		const obstacles = [...env.obstacles(req.exclude), ...env.annotations(req.exclude)];
 		let best = null;
 		for (const dir of dirs) {
-			const candidate = clampToPanel(besideRect(target, dir, w, h, gap), panel, 40).box;
+			const candidate = clampToPanel(besideRect(target, dir, w, h, gap), panel, env.margin).box;
 			let score = 0;
 			for (const o of obstacles) score += overlapRatio(candidate, o.box);
 			if (s.dir === void 0 && overlapRatio(candidate, target) > .35) score += 1;
@@ -5041,7 +5068,7 @@ function place(env, req) {
 			if (score <= .04) break;
 		}
 		if (best !== null && best.score > .04 && s.dir !== void 0) for (let extra = 12; extra <= 72; extra += 12) {
-			const candidate = clampToPanel(besideRect(target, s.dir, w, h, gap + extra), panel, 40).box;
+			const candidate = clampToPanel(besideRect(target, s.dir, w, h, gap + extra), panel, env.margin).box;
 			let score = 0;
 			for (const o of obstacles) score += overlapRatio(candidate, o.box);
 			if (score < best.score) best = {
@@ -5075,6 +5102,26 @@ function dirOf(dx, dy) {
 		"n",
 		"ne"
 	][(Math.round(a / 45) % 8 + 8) % 8];
+}
+
+//#endregion
+//#region ../lecture-engine/src/engine/era.ts
+/**
+* What the engine that made a scene did differently from this one. Every rule that changed the drawing of a lecture
+* reads it here, from the version in the scene's first pinned call, so an old lecture keeps its look through any number
+* of replays, and later calls in an old scene fit the beats already on its board.
+*/
+const CURRENT = Number(/^0\.(\d+)\./u.exec("0.5.0")?.[1] ?? 0);
+/** The era of an engine id such as "lecture-engine@0.3.0"; anything unreadable is this engine. */
+function eraOf(engine) {
+	const m = engine === void 0 ? null : /@0\.(\d+)\./u.exec(engine);
+	const minor = m === null ? CURRENT : Number(m[1]);
+	return {
+		minor,
+		frameByNumbers: minor < 4,
+		margin: minor < 5 ? 16 : 40,
+		legacyBold: minor < 5
+	};
 }
 
 //#endregion
@@ -6666,10 +6713,14 @@ const CONTAINERS = /* @__PURE__ */ new Set([
 function isThin(model) {
 	return model.kind === "shape" && /^(?:line|arrow|doubleArrow|polyline|brace)\b/u.test(model.text);
 }
-/** Start a new scene (clean board except `keep`). */
-function startScene(lecture, spec) {
+/**
+* Start a new scene (clean board except `keep`).
+* @param engine - engine that made the scene's first call when it is replayed; the scene keeps that engine's rules.
+*/
+function startScene(lecture, spec, engine) {
 	const previous = lecture.scenes[lecture.scenes.length - 1];
-	const { regions, main } = sceneRegions(spec);
+	const era = eraOf(engine);
+	const { regions, main } = sceneRegions(spec, era.margin);
 	const live = /* @__PURE__ */ new Map();
 	const elements = /* @__PURE__ */ new Map();
 	const generations = /* @__PURE__ */ new Map();
@@ -6721,7 +6772,8 @@ function startScene(lecture, spec) {
 			params,
 			kept
 		},
-		recomputed: false
+		recomputed: false,
+		era
 	};
 	return { scenes: [...lecture.scenes, scene] };
 }
@@ -6798,6 +6850,7 @@ var Draft = class {
 		return {
 			regionRect: (name) => regionRect(scene.regions, name),
 			main: scene.main,
+			margin: scene.era.margin,
 			cursor: (key) => this.cursors.get(key),
 			obstacles: (exclude) => [...this.live.values()].filter((el) => !exclude.has(el.id) && (el.model.role === "content" || el.model.role === "frame") && el.model.kind !== "group" && !(el.model.frame !== void 0 && exclude.has(el.model.frame))).map((el) => ({
 				id: el.id,
@@ -7419,13 +7472,8 @@ function placeLabel(d, text, anchor, color, size, exclude, prefer, fixed, ticks 
 		dir: chosen.dir
 	};
 }
-/** Whether the call being replayed was pinned by an engine older than 0.`minor` (see EngineOptions.pinnedBy). */
-function pinnedBefore(d, minor) {
-	const m = d.options.pinnedBy === void 0 ? null : /@0\.(\d+)\./u.exec(d.options.pinnedBy);
-	return m !== null && Number(m[1]) < minor;
-}
-/** Text of a call pinned before 0.5 keeps the narrower bold of its engine, so it fits its pinned box. */
-const legacyText = (d) => pinnedBefore(d, 5) ? { legacyBold: true } : {};
+/** Text of a scene made before 0.5 keeps the narrower bold of its engine, so it fits its pinned boxes. */
+const legacyText = (d) => d.scene.era.legacyBold ? { legacyBold: true } : {};
 /**
 * Name of an element written without an id, for warnings: its kind and the start of its text, plus how to fix it.
 * @param kind - element kind.
@@ -7440,9 +7488,63 @@ function unnamed(kind, text) {
 function centredInFrame(el) {
 	return el.frame !== void 0 && el.pos !== void 0 && el.points === void 0 && el.from === void 0 && el.to === void 0 && el.d === void 0 && (el.shape === "circle" || el.shape === "ellipse" || el.shape === "dot");
 }
-/** Whether a shape is drawn from its own coordinates (points, connectors, path data or a centre in an axes). */
-function drawnFromPoints(el) {
+/**
+* Whether a shape is drawn from its own coordinates (points, connectors, path data or a centre in an axes).
+* @param reading - how a call pinned before 0.4 reads its frame ({@link legacyReading}): its engine drew a shape
+* with only `to`, or with a centre in board units, at its place instead.
+*/
+function drawnFromPoints(el, reading) {
+	if (reading !== void 0) return el.points !== void 0 || el.from !== void 0 || el.d !== void 0 || reading === "axes" && centredInFrame(el);
 	return el.points !== void 0 || el.from !== void 0 || el.to !== void 0 || el.d !== void 0 || centredInFrame(el);
+}
+/** The 8×8 board rect earlier engines made of a bare `[x, y]`, as a point again; any other target as it is. */
+function asPoint(ref) {
+	if (ref === void 0 || typeof ref !== "object" || ref.el !== void 0) return void 0;
+	if (ref.xy !== void 0) return ref.xy;
+	if (ref.rect !== void 0) return [ref.rect[0] + ref.rect[2] / 2, ref.rect[1] + ref.rect[3] / 2];
+}
+/**
+* Decide {@link LegacyReading} from the numbers. Coordinates within the axes' ranges, give or take one range width,
+* that would be a speck in the board's corner as board units (all below 40), and a radius within one range width
+* that would be under 4 board units, are axes units: the model meant the graph, as in the vanished ε band. Anything
+* else, an element mixing both, or ranges so large that both readings are possible, keeps the old picture.
+*/
+function legacyReading(d, el) {
+	const frame = el.frame === void 0 ? void 0 : d.live.get(el.frame);
+	if (frame === void 0 || frame.model.kind !== "axes" || frame.model.frameMap === void 0) return "board";
+	const coords = [];
+	const add = (p) => {
+		if (p !== void 0) coords.push(p);
+	};
+	if (el.shape !== void 0) {
+		if (el.from !== void 0 || el.to !== void 0) {
+			add(asPoint(el.from));
+			add(asPoint(el.to));
+		} else if (el.d !== void 0) try {
+			for (const s of parsePath(el.d)) for (let i = 1; i + 1 < s.length; i += 2) coords.push([s[i], s[i + 1]]);
+		} catch (error) {
+			if (!(error instanceof Error)) throw error;
+		}
+		else if (el.points === void 0) add(el.pos);
+	} else {
+		add(el.pos);
+		if (typeof el.near === "object") add(asPoint(el.near));
+	}
+	const r = el.shape === "circle" ? el.r : void 0;
+	if (coords.length === 0 && r === void 0) return "axes";
+	const map = currentFrame(frame);
+	const [x0, x1] = [Math.min(map.x0, map.x1), Math.max(map.x0, map.x1)];
+	const [y0, y1] = [Math.min(map.y0, map.y1), Math.max(map.y0, map.y1)];
+	const [sx, sy] = [x1 - x0, y1 - y0];
+	const inAxes = coords.every(([x, y]) => x >= x0 - sx && x <= x1 + sx && y >= y0 - sy && y <= y1 + sy) && (r === void 0 || r <= Math.max(sx, sy));
+	const onBoard = coords.some(([x, y]) => x >= 40 || y >= 40) || r !== void 0 && r >= 4;
+	return inAxes && !onBoard ? "axes" : "board";
+}
+/** The element without `frame`, as engines before 0.4 placed text and shapes given by a position. */
+function withoutFrame(el) {
+	const copy = { ...el };
+	delete copy.frame;
+	return copy;
 }
 /** The axes an element names with `frame`. A stored lecture whose older engine ignored a wrong one keeps playing. */
 function frameOfElement(d, el, path, label, warnings) {
@@ -7479,9 +7581,9 @@ const SHAPE_ONLY = [
 * something it asked for is on the board when it is not.
 * @returns warnings naming the element by `label`.
 */
-function ignoredKeys(el, kind, label) {
+function ignoredKeys(el, kind, label, reading) {
 	const out = [];
-	const fixed = kind === "plot" || kind === "geo" || kind === "shape" && drawnFromPoints(el);
+	const fixed = kind === "plot" || kind === "geo" || kind === "shape" && drawnFromPoints(el, reading);
 	if (fixed) {
 		const sized = kind === "shape" && (el.shape === "circle" || el.shape === "ellipse");
 		const keys = [
@@ -7509,7 +7611,39 @@ function agrees(a, b) {
 	const [bx, by] = center(b);
 	return Math.abs(ax - bx) <= tolerance && Math.abs(ay - by) <= tolerance && Math.abs(a[2] - b[2]) <= tolerance && Math.abs(a[3] - b[3]) <= tolerance;
 }
+/**
+* Create an element. A call made before 0.4 reads its frame as {@link legacyReading} decides; if the new reading still
+* fails where its engine accepted the element, the element is made as that engine made it, so no beat is lost.
+*/
 function createElement(d, el, op, path) {
+	if (!d.scene.era.frameByNumbers) return buildElement(d, el, op, path, void 0);
+	const reading = el.frame === void 0 ? "board" : legacyReading(d, el);
+	const fixedShape = el.shape !== void 0 && (el.points !== void 0 || el.from !== void 0 || el.d !== void 0);
+	const frameLive = el.frame !== void 0 && d.live.get(el.frame)?.model.kind === "axes";
+	const point = (ref) => {
+		const p = typeof ref === "object" && ref.rect !== void 0 && ref.rect[2] === 8 && ref.rect[3] === 8 ? asPoint(ref) : void 0;
+		return p === void 0 ? ref : { xy: p };
+	};
+	const spec = el.frame !== void 0 && reading === "board" && (!fixedShape || !frameLive) ? withoutFrame(el) : reading === "axes" && (el.from !== void 0 || el.to !== void 0) ? {
+		...el,
+		...el.from === void 0 ? {} : { from: point(el.from) },
+		...el.to === void 0 ? {} : { to: point(el.to) }
+	} : el;
+	const auto = d.auto;
+	const generation = el.id === void 0 ? void 0 : d.generations.get(el.id);
+	try {
+		return buildElement(d, spec, op, path, reading);
+	} catch (error) {
+		if (!(error instanceof BeatError) || reading === "board" || el.frame === void 0) throw error;
+		d.auto = auto;
+		if (el.id !== void 0) {
+			if (generation === void 0) d.generations.delete(el.id);
+			else d.generations.set(el.id, generation);
+		}
+		return buildElement(d, fixedShape && frameLive ? el : withoutFrame(el), op, path, "board");
+	}
+}
+function buildElement(d, el, op, path, reading) {
 	if (el.id !== void 0 && d.live.has(el.id)) throw new BeatError(`${path}.id`, `"${el.id}" is already on the board; erase it first or choose another id`);
 	const kind = kindOf(el, path);
 	const id = el.id ?? d.autoId(kind[0]);
@@ -7571,9 +7705,9 @@ function createElement(d, el, op, path) {
 			warnings
 		};
 	}
-	warnings.push(...ignoredKeys(el, kind, label));
-	if (kind === "plot" || kind === "geo" || kind === "shape" && drawnFromPoints(el)) {
-		const fixed = createFixed(d, el, kind, id, key, color, reveal, sw, fillColor, path, pinnedBox);
+	warnings.push(...ignoredKeys(el, kind, label, reading));
+	if (kind === "plot" || kind === "geo" || kind === "shape" && drawnFromPoints(el, reading)) {
+		const fixed = createFixed(d, el, kind, id, key, color, reveal, sw, fillColor, path, pinnedBox, reading);
 		return {
 			...fixed,
 			warnings: [...warnings, ...fixed.warnings]
@@ -7676,7 +7810,8 @@ function createElement(d, el, op, path) {
 		...repin && pinnedBox !== void 0 ? { pin: pinnedBox } : {}
 	};
 }
-function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinnedBox) {
+/** @param reading - `board` draws a scene's old shape as its engine did: connectors, path data and radius on the board, uncut. */
+function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinnedBox, reading) {
 	const warnings = [];
 	const frame = el.frame === void 0 ? void 0 : d.frameOf(el.frame, `${path}.frame`);
 	if ((kind === "plot" || kind === "geo") && frame === void 0) throw new BeatError(`${path}.frame`, `${kind} needs "frame": the id of an axes element`);
@@ -7885,7 +8020,7 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 				if (shape === "ellipse" && points.length > 2) throw new BeatError(`${path}.points`, "ellipse takes one center point or two opposite corner points; use separate shapes for more");
 				if (shape === "path" && points.length > 0) throw new BeatError(`${path}.points`, "path uses d, not points; use polyline to connect a list of points");
 			}
-			const [sx, sy] = map === void 0 ? [1, 1] : frameScale(map);
+			const [sx, sy] = axes === void 0 ? [1, 1] : frameScale(axes);
 			const c = points[0];
 			try {
 				if (shape === "path" && axes !== void 0) return transformPath(parsePath(el.d ?? "M0 0"), frameMatrix(axes));
@@ -7908,10 +8043,11 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 				throw new BeatError(`${path}.d`, error instanceof Error ? error.message : String(error));
 			}
 		};
-		let { points, segs } = geometry(true);
+		const old = reading === "board";
+		let { points, segs } = geometry(!old);
 		let area;
 		let clipped = false;
-		if (map !== void 0 && frame !== void 0) {
+		if (map !== void 0 && frame !== void 0 && !old) {
 			const closed = shape === "polygon" || shape === "rect" || shape === "circle" || shape === "ellipse" || shape === "path" && /z/iu.test(el.d ?? "");
 			const cut = shape === "dot" || shape === "brace" ? null : clipToArea(segs, map.area, closed);
 			const b = pathBounds(segs);
@@ -8138,7 +8274,7 @@ function highlightCover(target, color) {
 		el.box[0],
 		el.box[1]
 	];
-	if (model.dot === true || model.geo?.type === "point") {
+	if (model.dot === true || model.shape === "dot" || model.geo?.type === "point") {
 		const dots = model.inks.filter((i) => i.t === "fill");
 		const b = inkBounds(dots);
 		if (b === null || dots.length !== 1 || dots[0].t !== "fill" || dots[0].d.split("M").length > 2) return null;
@@ -8881,7 +9017,8 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 		narration,
 		then,
 		...spec.chapter === void 0 ? {} : { chapter: spec.chapter },
-		created: draft.created
+		created: draft.created,
+		...options.pinnedBy === void 0 || options.pinnedBy === ENGINE_ID ? {} : { engine: options.pinnedBy }
 	};
 	const next = {
 		...scene,
@@ -8964,14 +9101,14 @@ var LiveCall = class {
 				path: "scene",
 				message: `a lecture has at most ${LIMITS.scenes} scenes`
 			});
-			this.#state = startScene(this.#state, parsed.scene);
+			this.#state = startScene(this.#state, parsed.scene, this.#pinned?.engine);
 			this.#newScene = true;
 			if (replaceFrom !== void 0) this.#warnings.push("replaceFrom ignored: a new scene starts clean");
 			return null;
 		}
 		const last = this.#state.scenes[this.#state.scenes.length - 1];
 		if (last === void 0 || last.legacy === true) {
-			this.#state = startScene(this.#state, { title: "Lecture" });
+			this.#state = startScene(this.#state, { title: "Lecture" }, this.#pinned?.engine);
 			this.#newScene = true;
 			this.#warnings.push("no scene given; started scene \"Lecture\"");
 		}
@@ -9087,7 +9224,7 @@ var LiveCall = class {
 		const scene = state.scenes[state.scenes.length - 1];
 		const meta = {
 			v: 1,
-			engine: ENGINE_ID,
+			engine: this.#pinned?.engine ?? ENGINE_ID,
 			timing: 1,
 			scene: scene?.id ?? "s0",
 			newScene,
@@ -11144,7 +11281,7 @@ function emptyLegacyScene(lecture) {
 		title: "Board (earlier version)",
 		layout: "full"
 	};
-	const { regions, main } = sceneRegions(spec);
+	const { regions, main } = sceneRegions(spec, 16);
 	const camera = [
 		0,
 		0,
@@ -11177,7 +11314,8 @@ function emptyLegacyScene(lecture) {
 			kept: []
 		},
 		recomputed: false,
-		legacy: true
+		legacy: true,
+		era: eraOf("lecture-engine@0.0.0")
 	};
 }
 /** Append one successful v4 batch to the lecture as a beat of the trailing legacy scene. */

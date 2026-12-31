@@ -9,8 +9,10 @@ import { ID_PATTERN, LIMITS } from '../protocol/limits.ts'
 import { parseBeat, parseScene } from '../protocol/schema.ts'
 import type { BeatModel, ElementKind, ElementModel, ElementRole, FrameMap, GeoValue, Ink, RebuildEnv, RevealMode, TrackBody, TrackSpec } from './model.ts'
 import type { EngineOptions, LectureState, LiveElement, SceneState } from './state.ts'
-import { BOARD_H, BOARD_W, panelOf, panelRect, regionRect, sceneRegions } from '../layout/grid.ts'
+import { BOARD_H, BOARD_W, MARGIN, panelOf, panelRect, regionRect, sceneRegions } from '../layout/grid.ts'
+import { ENGINE_ID } from '../version.ts'
 import { type PlaceEnv, PlacementError, dirOf, place } from '../layout/place.ts'
+import { eraOf } from './era.ts'
 import { codeSizer, listSizer, mathSizer, substringRect, tableSizer, textSizer, type Built, type Sizer, type TextStyle } from './build-text.ts'
 import { axesSizer, besideRect, clipToArea, endTangent, fillInk, frameMatrix, frameScale, frameToBoard, geoInks, imageSizer, inkBounds, insetPolygon, layoutLabel, localize, markInks, placeholderBuilt, plotInks, samplePlot, shapePaths, strokeInk, svgSizer, trailOf, type MarkKind } from './build-graphics.ts'
 import { fontSize, strokeWidth } from './style.ts'
@@ -53,10 +55,14 @@ export function isThin(model: { readonly kind: string; readonly text: string }):
 
 // ---------------------------------------------------------------- scenes
 
-/** Start a new scene (clean board except `keep`). */
-export function startScene(lecture: LectureState, spec: SceneSpec): LectureState {
+/**
+ * Start a new scene (clean board except `keep`).
+ * @param engine - engine that made the scene's first call when it is replayed; the scene keeps that engine's rules.
+ */
+export function startScene(lecture: LectureState, spec: SceneSpec, engine?: string): LectureState {
   const previous = lecture.scenes[lecture.scenes.length - 1]
-  const { regions, main } = sceneRegions(spec)
+  const era = eraOf(engine)
+  const { regions, main } = sceneRegions(spec, era.margin)
   const live = new Map<Id, LiveElement>()
   const elements = new Map<string, ElementModel>()
   const generations = new Map<Id, number>()
@@ -96,6 +102,7 @@ export function startScene(lecture: LectureState, spec: SceneSpec): LectureState
     endMs: 0,
     initial: { camera: FULL_CAMERA, params, kept },
     recomputed: false,
+    era,
   }
   return { scenes: [...lecture.scenes, scene] }
 }
@@ -184,6 +191,7 @@ class Draft {
     return {
       regionRect: name => regionRect(scene.regions, name),
       main: scene.main,
+      margin: scene.era.margin,
       cursor: key => this.cursors.get(key),
       obstacles: exclude => [...this.live.values()].filter(el => !exclude.has(el.id) && (el.model.role === 'content' || el.model.role === 'frame') && el.model.kind !== 'group' && !(el.model.frame !== undefined && exclude.has(el.model.frame))).map(el => ({
         id: el.id,
@@ -577,14 +585,8 @@ function placeLabel(d: Draft, text: string, anchor: Rect, color: ColorToken, siz
   return { inks: at(chosen.box[0], chosen.box[1]), at, box: chosen.box, dir: chosen.dir }
 }
 
-/** Whether the call being replayed was pinned by an engine older than 0.`minor` (see EngineOptions.pinnedBy). */
-function pinnedBefore(d: Draft, minor: number): boolean {
-  const m = d.options.pinnedBy === undefined ? null : /@0\.(\d+)\./u.exec(d.options.pinnedBy)
-  return m !== null && Number(m[1]) < minor
-}
-
-/** Text of a call pinned before 0.5 keeps the narrower bold of its engine, so it fits its pinned box. */
-const legacyText = (d: Draft): { readonly legacyBold?: true } => pinnedBefore(d, 5) ? { legacyBold: true } : {}
+/** Text of a scene made before 0.5 keeps the narrower bold of its engine, so it fits its pinned boxes. */
+const legacyText = (d: Draft): { readonly legacyBold?: true } => d.scene.era.legacyBold ? { legacyBold: true } : {}
 
 /**
  * Name of an element written without an id, for warnings: its kind and the start of its text, plus how to fix it.
@@ -603,9 +605,67 @@ function centredInFrame(el: ElementSpec): boolean {
     && (el.shape === 'circle' || el.shape === 'ellipse' || el.shape === 'dot')
 }
 
-/** Whether a shape is drawn from its own coordinates (points, connectors, path data or a centre in an axes). */
-function drawnFromPoints(el: ElementSpec): boolean {
+/**
+ * Whether a shape is drawn from its own coordinates (points, connectors, path data or a centre in an axes).
+ * @param reading - how a call pinned before 0.4 reads its frame ({@link legacyReading}): its engine drew a shape
+ * with only `to`, or with a centre in board units, at its place instead.
+ */
+function drawnFromPoints(el: ElementSpec, reading?: LegacyReading): boolean {
+  if (reading !== undefined) return el.points !== undefined || el.from !== undefined || el.d !== undefined || (reading === 'axes' && centredInFrame(el))
   return el.points !== undefined || el.from !== undefined || el.to !== undefined || el.d !== undefined || centredInFrame(el)
+}
+
+/**
+ * How a call made by an engine before 0.4 reads an element's `frame`, which those engines ignored for connector
+ * points, path data, a radius and a position: `axes` when they are axes units after all, `board` when they keep the
+ * picture that engine drew. Points were always axes units.
+ */
+type LegacyReading = 'axes' | 'board'
+
+/** The 8×8 board rect earlier engines made of a bare `[x, y]`, as a point again; any other target as it is. */
+function asPoint(ref: TargetRef | undefined): Vec2 | undefined {
+  if (ref === undefined || typeof ref !== 'object' || ref.el !== undefined) return undefined
+  if (ref.xy !== undefined) return ref.xy
+  if (ref.rect !== undefined) return [ref.rect[0] + ref.rect[2] / 2, ref.rect[1] + ref.rect[3] / 2]
+  return undefined
+}
+
+/**
+ * Decide {@link LegacyReading} from the numbers. Coordinates within the axes' ranges, give or take one range width,
+ * that would be a speck in the board's corner as board units (all below 40), and a radius within one range width
+ * that would be under 4 board units, are axes units: the model meant the graph, as in the vanished ε band. Anything
+ * else, an element mixing both, or ranges so large that both readings are possible, keeps the old picture.
+ */
+function legacyReading(d: Draft, el: ElementSpec): LegacyReading {
+  const frame = el.frame === undefined ? undefined : d.live.get(el.frame)
+  if (frame === undefined || frame.model.kind !== 'axes' || frame.model.frameMap === undefined) return 'board'
+  const coords: Vec2[] = []
+  const add = (p: Vec2 | undefined) => { if (p !== undefined) coords.push(p) }
+  if (el.shape !== undefined) {
+    if (el.from !== undefined || el.to !== undefined) { add(asPoint(el.from)); add(asPoint(el.to)) }
+    else if (el.d !== undefined) {
+      try { for (const s of parsePath(el.d)) for (let i = 1; i + 1 < s.length; i += 2) coords.push([s[i] as number, s[i + 1] as number]) } catch (error) { if (!(error instanceof Error)) throw error /* unreadable path data: its error comes later */ }
+    } else if (el.points === undefined) add(el.pos)
+  } else {
+    add(el.pos)
+    if (typeof el.near === 'object') add(asPoint(el.near))
+  }
+  const r = el.shape === 'circle' ? el.r : undefined
+  if (coords.length === 0 && r === undefined) return 'axes'
+  const map = currentFrame(frame)
+  const [x0, x1] = [Math.min(map.x0, map.x1), Math.max(map.x0, map.x1)]
+  const [y0, y1] = [Math.min(map.y0, map.y1), Math.max(map.y0, map.y1)]
+  const [sx, sy] = [x1 - x0, y1 - y0]
+  const inAxes = coords.every(([x, y]) => x >= x0 - sx && x <= x1 + sx && y >= y0 - sy && y <= y1 + sy) && (r === undefined || r <= Math.max(sx, sy))
+  const onBoard = coords.some(([x, y]) => x >= MARGIN || y >= MARGIN) || (r !== undefined && r >= 4)
+  return inAxes && !onBoard ? 'axes' : 'board'
+}
+
+/** The element without `frame`, as engines before 0.4 placed text and shapes given by a position. */
+function withoutFrame(el: ElementSpec): ElementSpec {
+  const copy: { -readonly [K in keyof ElementSpec]?: ElementSpec[K] } = { ...el }
+  delete copy.frame
+  return copy as ElementSpec
 }
 
 /** The axes an element names with `frame`. A stored lecture whose older engine ignored a wrong one keeps playing. */
@@ -628,9 +688,9 @@ const SHAPE_ONLY = ['points', 'd', 'r', 'from', 'to'] as const
  * something it asked for is on the board when it is not.
  * @returns warnings naming the element by `label`.
  */
-function ignoredKeys(el: ElementSpec, kind: ElementKind, label: string): string[] {
+function ignoredKeys(el: ElementSpec, kind: ElementKind, label: string, reading?: LegacyReading): string[] {
   const out: string[] = []
-  const fixed = kind === 'plot' || kind === 'geo' || (kind === 'shape' && drawnFromPoints(el))
+  const fixed = kind === 'plot' || kind === 'geo' || (kind === 'shape' && drawnFromPoints(el, reading))
   if (fixed) {
     const sized = kind === 'shape' && (el.shape === 'circle' || el.shape === 'ellipse')
     const keys = [...PLACEMENT_ONLY, ...(centredInFrame(el) ? [] : ['pos'] as const), ...(sized ? [] : ['w', 'h'] as const)].filter(k => el[k] !== undefined)
@@ -658,7 +718,37 @@ function agrees(a: Rect, b: Rect): boolean {
   return Math.abs(ax - bx) <= tolerance && Math.abs(ay - by) <= tolerance && Math.abs(a[2] - b[2]) <= tolerance && Math.abs(a[3] - b[3]) <= tolerance
 }
 
+/**
+ * Create an element. A call made before 0.4 reads its frame as {@link legacyReading} decides; if the new reading still
+ * fails where its engine accepted the element, the element is made as that engine made it, so no beat is lost.
+ */
 function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', path: string): Created {
+  if (!d.scene.era.frameByNumbers) return buildElement(d, el, op, path, undefined)
+  const reading = el.frame === undefined ? 'board' : legacyReading(d, el)
+  const fixedShape = el.shape !== undefined && (el.points !== undefined || el.from !== undefined || el.d !== undefined)
+  const frameLive = el.frame !== undefined && d.live.get(el.frame)?.model.kind === 'axes'
+  // Those engines ignored the frame of text and of shapes given by a position, and of any element whose frame is gone.
+  // Read in the axes, the 8×8 board rect they made of a bare [x, y] is that point again.
+  const point = (ref: TargetRef | undefined): TargetRef | undefined => {
+    const p = typeof ref === 'object' && ref.rect !== undefined && ref.rect[2] === 8 && ref.rect[3] === 8 ? asPoint(ref) : undefined
+    return p === undefined ? ref : { xy: p }
+  }
+  const spec = el.frame !== undefined && reading === 'board' && (!fixedShape || !frameLive) ? withoutFrame(el)
+    : reading === 'axes' && (el.from !== undefined || el.to !== undefined) ? { ...el, ...(el.from === undefined ? {} : { from: point(el.from)! }), ...(el.to === undefined ? {} : { to: point(el.to)! }) }
+    : el
+  const auto = d.auto
+  const generation = el.id === undefined ? undefined : d.generations.get(el.id)
+  try {
+    return buildElement(d, spec, op, path, reading)
+  } catch (error) {
+    if (!(error instanceof BeatError) || reading === 'board' || el.frame === undefined) throw error
+    d.auto = auto
+    if (el.id !== undefined) { if (generation === undefined) d.generations.delete(el.id); else d.generations.set(el.id, generation) }
+    return buildElement(d, fixedShape && frameLive ? el : withoutFrame(el), op, path, 'board')
+  }
+}
+
+function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', path: string, reading: LegacyReading | undefined): Created {
   if (el.id !== undefined && d.live.has(el.id)) throw new BeatError(`${path}.id`, `"${el.id}" is already on the board; erase it first or choose another id`)
   const kind = kindOf(el, path)
   const id = el.id ?? d.autoId(kind[0]!)
@@ -688,9 +778,9 @@ function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show',
   }
 
   // Frame-bound or point-defined geometry: the geometry decides the box.
-  warnings.push(...ignoredKeys(el, kind, label))
-  if (kind === 'plot' || kind === 'geo' || (kind === 'shape' && drawnFromPoints(el))) {
-    const fixed = createFixed(d, el, kind, id, key, color, reveal, sw, fillColor, path, pinnedBox)
+  warnings.push(...ignoredKeys(el, kind, label, reading))
+  if (kind === 'plot' || kind === 'geo' || (kind === 'shape' && drawnFromPoints(el, reading))) {
+    const fixed = createFixed(d, el, kind, id, key, color, reveal, sw, fillColor, path, pinnedBox, reading)
     return { ...fixed, warnings: [...warnings, ...fixed.warnings] }
   }
   if (kind === 'shape' && d.pinned === undefined && (el.shape === 'polygon' || el.shape === 'polyline' || el.shape === 'path')) {
@@ -762,7 +852,8 @@ function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show',
   return { model, ...(flow === undefined ? {} : { flow }), natural: ms, warnings, ...(repin && pinnedBox !== undefined ? { pin: pinnedBox } : {}) }
 }
 
-function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: string, color: ColorToken, reveal: RevealMode, sw: number, fill: ColorToken | 'none', path: string, pinnedBox: Rect | undefined): Created {
+/** @param reading - `board` draws a scene's old shape as its engine did: connectors, path data and radius on the board, uncut. */
+function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: string, color: ColorToken, reveal: RevealMode, sw: number, fill: ColorToken | 'none', path: string, pinnedBox: Rect | undefined, reading?: LegacyReading): Created {
   const warnings: string[] = []
   const frame = el.frame === undefined ? undefined : d.frameOf(el.frame, `${path}.frame`)
   if ((kind === 'plot' || kind === 'geo') && frame === undefined) throw new BeatError(`${path}.frame`, `${kind} needs "frame": the id of an axes element`)
@@ -904,7 +995,8 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
         if (shape === 'ellipse' && points.length > 2) throw new BeatError(`${path}.points`, 'ellipse takes one center point or two opposite corner points; use separate shapes for more')
         if (shape === 'path' && points.length > 0) throw new BeatError(`${path}.points`, 'path uses d, not points; use polyline to connect a list of points')
       }
-      const [sx, sy] = map === undefined ? [1, 1] : frameScale(map)
+      // A radius in board units where everything else is.
+      const [sx, sy] = axes === undefined ? [1, 1] : frameScale(axes)
       const c = points[0]
       try {
         if (shape === 'path' && axes !== undefined) return transformPath(parsePath(el.d ?? 'M0 0'), frameMatrix(axes))
@@ -927,10 +1019,11 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
         return shapePaths(shape, points, null, el.r, el.d).segs
       } catch (error) { throw new BeatError(`${path}.d`, error instanceof Error ? error.message : String(error)) }
     }
-    let { points, segs } = geometry(true)
+    const old = reading === 'board'
+    let { points, segs } = geometry(!old)
     let area: Seg[] | undefined
     let clipped = false
-    if (map !== undefined && frame !== undefined) {
+    if (map !== undefined && frame !== undefined && !old) {
       // Cut at the axes like a plot; a dot or a brace beside the axes is a marker, not part of the graph.
       const closed = shape === 'polygon' || shape === 'rect' || shape === 'circle' || shape === 'ellipse' || (shape === 'path' && /z/iu.test(el.d ?? ''))
       const cut = shape === 'dot' || shape === 'brace' ? null : clipToArea(segs, map.area, closed)
@@ -1092,7 +1185,7 @@ function highlightCover(target: Resolved, color: ColorToken): Ink[] | null {
   const sx = model.box[2] === 0 ? 1 : el.box[2] / model.box[2]
   const sy = model.box[3] === 0 ? 1 : el.box[3] / model.box[3]
   const toBoard: Mat = [sx, 0, 0, sy, el.box[0], el.box[1]]
-  if (model.dot === true || model.geo?.type === 'point') {
+  if (model.dot === true || model.shape === 'dot' || model.geo?.type === 'point') {
     const dots = model.inks.filter(i => i.t === 'fill')
     const b = inkBounds(dots)
     if (b === null || dots.length !== 1 || dots[0]!.t !== 'fill' || dots[0]!.d.split('M').length > 2) return null
@@ -1567,6 +1660,7 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
     then,
     ...(spec.chapter === undefined ? {} : { chapter: spec.chapter }),
     created: draft.created,
+    ...(options.pinnedBy === undefined || options.pinnedBy === ENGINE_ID ? {} : { engine: options.pinnedBy }),
   }
   const next: SceneState = {
     ...scene,

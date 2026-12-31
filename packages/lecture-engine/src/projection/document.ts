@@ -11,20 +11,31 @@ export function toLectureDocument(state: LectureState, title: string): LectureDo
     format: 'citer-lecture',
     version: 1,
     title,
-    scenes: state.scenes.filter(s => s.legacy !== true).map(scene => ({ spec: scene.spec, beats: scene.beats.map(b => b.spec), resolved: scene.beats.map(b => b.resolved) })),
+    scenes: state.scenes.filter(s => s.legacy !== true).map(scene => ({
+      spec: scene.spec,
+      beats: scene.beats.map(b => b.spec),
+      resolved: scene.beats.map(b => b.resolved),
+      ...(scene.beats.some(b => b.engine !== undefined) ? { engines: scene.beats.map(b => b.engine ?? ENGINE_ID) } : {}),
+    })),
     assets: {},
   }
 }
 
-/** Rebuild lecture state from a document, replaying each scene with its pinned resolution. */
+/** Rebuild lecture state from a document, replaying each scene with its pinned resolution and the engines that made it. */
 export function fromLectureDocument(doc: LectureDocument, options: EngineOptions): LectureState {
   let state = EMPTY_LECTURE
   for (const scene of doc.scenes) {
-    for (let i = 0; i < scene.beats.length; i += 24) {
-      const beats = scene.beats.slice(i, i + 24)
-      const resolved = scene.resolved.slice(i, i + 24)
-      const meta: LectureCallMeta = { v: 1, engine: ENGINE_ID, timing: 1, scene: '', newScene: i === 0, accepted: resolved.length, beats: resolved }
+    const engineAt = (i: number) => scene.engines?.[i] ?? ENGINE_ID
+    let i = 0
+    while (i < scene.beats.length) {
+      // One replay per run of beats made by one engine, at most 24 beats.
+      let end = i + 1
+      while (end < scene.beats.length && end - i < 24 && engineAt(end) === engineAt(i)) end += 1
+      const beats = scene.beats.slice(i, end)
+      const resolved = scene.resolved.slice(i, end)
+      const meta: LectureCallMeta = { v: 1, engine: engineAt(i), timing: 1, scene: '', newScene: i === 0, accepted: resolved.length, beats: resolved }
       state = acceptCall(state, i === 0 ? { scene: scene.spec, beats } : { beats }, options, meta).state
+      i = end
     }
   }
   return state
