@@ -9,6 +9,7 @@
 - The blackboard tool tells the model that its description and schema are the whole board format, so it no longer searches files and the web for it before a lecture.
 - New lectures keep their writing 40 units from the board's edges, as the layout templates do, instead of writing on the board's frame; old lectures keep their places.
 - A box, ellipse, circle, line, picture or graph placed by grid cells fills those cells, so doors, cards and diagrams are as large as the model laid them out and what it writes into their middle lies inside them; sizes it gives still win, a shape's label wraps or shrinks to stay inside it, and old lectures keep their sizes.
+- Citer writes the scene's title at the top of boards with a title layout, from the first moment of the scene and at no cost in time, instead of leaving the band the model expects it to fill empty; the model's own title in its first beat takes its place, and old lectures show no title they did not have.
 
 ### Fixed
 

@@ -2,7 +2,7 @@ window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.
 var module = { exports: {} }; var exports = module.exports;
 let zod = require("zod");
 
-const LECTURE_ENGINE_VERSION = "0.6.0";
+const LECTURE_ENGINE_VERSION = "0.7.0";
 const ENGINE_ID = `lecture-engine@${LECTURE_ENGINE_VERSION}`;
 
 const LIMITS = {
@@ -4897,7 +4897,7 @@ function dirOf(dx, dy) {
 	][(Math.round(a / 45) % 8 + 8) % 8];
 }
 
-const CURRENT = Number(/^0\.(\d+)\./u.exec("0.6.0")?.[1] ?? 0);
+const CURRENT = Number(/^0\.(\d+)\./u.exec("0.7.0")?.[1] ?? 0);
 function eraOf(engine) {
 	const m = engine === void 0 ? null : /@0\.(\d+)\./u.exec(engine);
 	const minor = m === null ? CURRENT : Number(m[1]);
@@ -4907,7 +4907,8 @@ function eraOf(engine) {
 		frameByNumbers: minor < 4,
 		margin: minor < 5 ? 16 : 40,
 		legacyBold: minor < 5,
-		fillCells: minor >= 6
+		fillCells: minor >= 6,
+		writesTitle: minor >= 7
 	};
 }
 
@@ -6479,7 +6480,108 @@ const CONTAINERS = /* @__PURE__ */ new Set([
 function isThin(model) {
 	return model.kind === "shape" && /^(?:line|arrow|doubleArrow|polyline|brace)\b/u.test(model.text);
 }
-function startScene(lecture, spec, engine) {
+const TITLE_ID = "title";
+const TITLE_LAYOUTS = /* @__PURE__ */ new Set([
+	"title-main",
+	"title-2col",
+	"title-main-side"
+]);
+function sceneTitle(spec, regions, math) {
+	if (spec.code !== void 0 || !TITLE_LAYOUTS.has(spec.layout ?? "title-main")) return null;
+	const region = regions.get("title")?.rect;
+	if (region === void 0) return null;
+	const text = spec.title.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/gu, " ").replace(/\s+/gu, " ").trim();
+	if (text === "") return null;
+	const lay = (size, maxWidth) => {
+		for (const provider of [math, textMathProvider]) try {
+			return typeset(text, {
+				font: "hand",
+				size,
+				maxWidth,
+				align: "center",
+				color: "chalk",
+				math: provider
+			});
+		} catch (error) {
+			if (!(error instanceof Error)) throw error;
+		}
+		return null;
+	};
+	let size = FONT_SIZES.l;
+	let laid = lay(size, Infinity);
+	while (laid !== null && laid.width > region[2] && size > FONT_SIZES.m) laid = lay(size = Math.max(FONT_SIZES.m, size - 2), Infinity);
+	if (laid !== null && laid.width > region[2]) {
+		laid = lay(size, region[2]);
+		while (laid !== null && laid.lines > 2 && size > LIMITS.minFontSize) laid = lay(size = Math.max(LIMITS.minFontSize, size - 2), region[2]);
+	}
+	if (laid === null) return null;
+	const w = Math.ceil(Math.min(region[2], laid.width) + 1);
+	const h = Math.ceil(laid.height);
+	const box = [
+		Math.round(region[0] + (region[2] - w) / 2),
+		Math.round(region[1] + Math.max(0, (region[3] - h) / 2)),
+		w,
+		h
+	];
+	const runs = alignRuns(laid.runs, w, "center");
+	return {
+		key: `${TITLE_ID}:0`,
+		id: TITLE_ID,
+		kind: "text",
+		role: "content",
+		box,
+		panel: 1,
+		reveal: "write",
+		color: "chalk",
+		text: laid.plain,
+		parts: {},
+		inks: runs.map((run) => ({
+			t: "glyphs",
+			run,
+			ms: 0
+		})),
+		minSize: size,
+		kept: true,
+		byCiter: true
+	};
+}
+function claimsTitle(scene, actions) {
+	if (scene.live.get("title")?.model.byCiter !== true) return false;
+	const strip = scene.regions.get("title")?.rect;
+	return actions.some((action) => {
+		if (action.op !== "write" && action.op !== "draw" && action.op !== "show") return false;
+		const el = action.el;
+		if (el === void 0) return false;
+		if (el.id === "title" || el.in?.replace(/@1$/u, "") === "title") return true;
+		if (strip === void 0) return false;
+		const cells = el.cells === void 0 ? null : parseCells(el.cells);
+		if (cells !== null && cells.panel === 1) {
+			const top = Math.max(cells.rect[1], strip[1]);
+			if (Math.min(cells.rect[1] + cells.rect[3], strip[1] + strip[3]) - top >= 20 && cells.rect[0] < strip[0] + strip[2] && cells.rect[0] + cells.rect[2] > strip[0]) return true;
+		}
+		return el.pos !== void 0 && el.frame === void 0 && el.pos[0] >= strip[0] - 10 && el.pos[0] <= strip[0] + strip[2] && el.pos[1] >= strip[1] - 10 && el.pos[1] < strip[1] + strip[3];
+	});
+}
+function withoutTitle(scene) {
+	const title = scene.live.get(TITLE_ID);
+	const live = new Map(scene.live);
+	live.delete(TITLE_ID);
+	const elements = new Map(scene.elements);
+	elements.delete(title.key);
+	const generations = new Map(scene.generations);
+	generations.delete(TITLE_ID);
+	return {
+		...scene,
+		live,
+		elements,
+		generations,
+		initial: {
+			...scene.initial,
+			kept: scene.initial.kept.filter((k) => k !== title.key)
+		}
+	};
+}
+function startScene(lecture, spec, engine, math) {
 	const previous = lecture.scenes[lecture.scenes.length - 1];
 	const era = eraOf(engine);
 	const { regions, main } = sceneRegions(spec, era.margin);
@@ -6500,13 +6602,26 @@ function startScene(lecture, spec, engine) {
 			id,
 			key: el.key,
 			box: el.box,
-			model
+			model,
+			...el.was !== void 0 && era.frameByNumbers && previous.era.frameByNumbers ? { was: el.was } : {}
 		});
 		elements.set(el.key, model);
 		generations.set(id, previous.generations.get(id) ?? 0);
 		const value = previous.geo.get(id);
 		if (value !== void 0) geo.set(id, value);
 		kept.push(el.key);
+	}
+	const title = era.writesTitle && !live.has("title") ? sceneTitle(spec, regions, math ?? textMathProvider) : null;
+	if (title !== null) {
+		live.set(TITLE_ID, {
+			id: TITLE_ID,
+			key: title.key,
+			box: title.box,
+			model: title
+		});
+		elements.set(title.key, title);
+		generations.set(TITLE_ID, 0);
+		kept.push(title.key);
 	}
 	const params = { ...spec.params ?? {} };
 	const scene = {
@@ -6649,7 +6764,7 @@ var Draft = class {
 	}
 	#made = /* @__PURE__ */ new Map();
 	add(model, flow, pin) {
-		if ([...this.live.values()].length >= LIMITS.liveElements) throw new BeatError("", `the board holds at most ${LIMITS.liveElements} elements; erase some first`);
+		if ([...this.live.values()].filter((el) => el.model.byCiter !== true).length >= LIMITS.liveElements) throw new BeatError("", `the board holds at most ${LIMITS.liveElements} elements; erase some first`);
 		const live = {
 			id: model.id,
 			key: model.key,
@@ -7393,7 +7508,7 @@ function createElement(d, el, op, path) {
 	}
 }
 function buildElement(d, el, op, path, reading) {
-	if (el.id !== void 0 && d.live.has(el.id)) throw new BeatError(`${path}.id`, `"${el.id}" is already on the board; erase it first or choose another id`);
+	if (el.id !== void 0 && d.live.has(el.id)) throw new BeatError(`${path}.id`, d.live.get(el.id).model.byCiter === true ? `"${el.id}" is the scene's title, which Citer wrote; erase it first or choose another id` : `"${el.id}" is already on the board; erase it first or choose another id`);
 	const kind = kindOf(el, path);
 	const id = el.id ?? d.autoId(kind[0]);
 	const key = d.nextKey(id);
@@ -8596,8 +8711,8 @@ function mathSizeOf(el) {
 	return run?.t === "glyphs" ? run.run.size : fontSize(void 0, "m");
 }
 function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== void 0) {
-	const scene = lecture.scenes[lecture.scenes.length - 1];
-	if (scene === void 0) return {
+	const current = lecture.scenes[lecture.scenes.length - 1];
+	if (current === void 0) return {
 		ok: false,
 		path,
 		message: "no scene yet: start one with \"scene\": {\"title\": …}"
@@ -8609,6 +8724,7 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 		message: parsed.issue.message
 	};
 	const spec = parsed.beat;
+	const scene = current.beats.length === 0 && claimsTitle(current, spec.do ?? []) ? withoutTitle(current) : current;
 	const index = scene.beats.length;
 	const id = spec.id ?? `b${index + 1}`;
 	if (!ID_PATTERN.test(id)) return {
@@ -8751,7 +8867,7 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 		geo: draft.geo,
 		beats: [...scene.beats, beat],
 		tracks: [...scene.tracks, ...tracks],
-		prior: [...scene.prior, scene],
+		prior: [...scene.prior, current],
 		camera: draft.camera,
 		params: draft.params,
 		pointer: draft.pointer,
@@ -8813,14 +8929,14 @@ var LiveCall = class {
 				path: "scene",
 				message: `a lecture has at most ${LIMITS.scenes} scenes`
 			});
-			this.#state = startScene(this.#state, parsed.scene, this.#pinned?.engine);
+			this.#state = startScene(this.#state, parsed.scene, this.#pinned?.engine, this.#options.math);
 			this.#newScene = true;
 			if (replaceFrom !== void 0) this.#warnings.push("replaceFrom ignored: a new scene starts clean");
 			return null;
 		}
 		const last = this.#state.scenes[this.#state.scenes.length - 1];
 		if (last === void 0 || last.legacy === true) {
-			this.#state = startScene(this.#state, { title: "Lecture" }, this.#pinned?.engine);
+			this.#state = startScene(this.#state, { title: "Lecture" }, this.#pinned?.engine, this.#options.math);
 			this.#newScene = true;
 			this.#warnings.push("no scene given; started scene \"Lecture\"");
 		}

@@ -9,12 +9,12 @@ import { ID_PATTERN, LIMITS } from '../protocol/limits.ts'
 import { parseBeat, parseScene } from '../protocol/schema.ts'
 import type { BeatModel, ElementKind, ElementModel, ElementRole, FrameMap, GeoValue, Ink, RebuildEnv, RevealMode, TrackBody, TrackSpec } from './model.ts'
 import type { EngineOptions, LectureState, LiveElement, SceneState } from './state.ts'
-import { BOARD_H, BOARD_W, MARGIN, panelOf, panelRect, regionRect, sceneRegions } from '../layout/grid.ts'
+import { BOARD_H, BOARD_W, MARGIN, type RegionDef, panelOf, panelRect, parseCells, regionRect, sceneRegions } from '../layout/grid.ts'
 import { type PlaceEnv, PlacementError, dirOf, place } from '../layout/place.ts'
 import { eraOf } from './era.ts'
 import { codeSizer, listSizer, mathSizer, substringRect, tableSizer, textSizer, type Built, type Sizer, type TextStyle } from './build-text.ts'
 import { axesSizer, besideRect, clipToArea, endTangent, fillInk, fitLabel, frameMatrix, frameScale, frameToBoard, geoInks, imageSizer, inkBounds, insetPolygon, layoutLabel, localize, markInks, placeholderBuilt, plotInks, samplePlot, shapePaths, strokeInk, svgSizer, trailOf, type MarkKind } from './build-graphics.ts'
-import { fontSize, strokeWidth } from './style.ts'
+import { FONT_SIZES, fontSize, strokeWidth } from './style.ts'
 import { type GeoEnv, angleDegrees, geoDependencies, geoParams, solveGeo } from '../geometry/geo.ts'
 import { parseSvg } from '../geometry/svg-subset.ts'
 import { compileExpression } from '../util/expr.ts'
@@ -22,7 +22,8 @@ import { arrowheadSegs, ellipseSegs, flatten, fmt, parsePath, pathBounds, polyli
 import { borderPoint, bottom, center, expand, roundRect, unionAll } from '../util/rect.ts'
 import { narrationTiming, parseNarration, resolveThen } from '../timing/narration.ts'
 import { type ScheduleItem, clampMs, cueKey, scheduleBeat } from '../timing/schedule.ts'
-import { textMathProvider } from '../math/provider.ts'
+import { type MathProvider, textMathProvider } from '../math/provider.ts'
+import { alignRuns, typeset } from '../text/typeset.ts'
 import { OVERLAP_LIMIT } from '../layout/place.ts'
 import { overlapRatio } from '../util/rect.ts'
 import { layoutSheet } from './sheet.ts'
@@ -54,11 +55,85 @@ export function isThin(model: { readonly kind: string; readonly text: string }):
 
 // ---------------------------------------------------------------- scenes
 
+/** Id of the title Citer writes: the model marks, points at, focuses, erases and keeps it like its own writing. */
+export const TITLE_ID = 'title'
+const TITLE_LAYOUTS: ReadonlySet<string> = new Set(['title-main', 'title-2col', 'title-main-side'])
+
+/**
+ * The scene's title, written by Citer in the `title` region of the title-* layouts. The model names every scene and
+ * picks these layouts for a title it then rarely writes, so boards opened on an empty band. Chalk and centred like a
+ * heading, one line from the large size down to body size, then wrapped, at most two lines; visible from the scene's
+ * first moment at no cost in time. Code lectures draw their own heading.
+ */
+function sceneTitle(spec: SceneSpec, regions: ReadonlyMap<string, RegionDef>, math: MathProvider): ElementModel | null {
+  if (spec.code !== undefined || !TITLE_LAYOUTS.has(spec.layout ?? 'title-main')) return null
+  const region = regions.get('title')?.rect
+  if (region === undefined) return null
+  const text = spec.title.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/gu, ' ').replace(/\s+/gu, ' ').trim()
+  if (text === '') return null
+  const lay = (size: number, maxWidth: number) => {
+    for (const provider of [math, textMathProvider]) {
+      try { return typeset(text, { font: 'hand', size, maxWidth, align: 'center', color: 'chalk', math: provider }) } catch (error) { if (!(error instanceof Error)) throw error /* TeX the title cannot hold: write it as text */ }
+    }
+    return null
+  }
+  let size = FONT_SIZES.l
+  let laid = lay(size, Infinity)
+  while (laid !== null && laid.width > region[2] && size > FONT_SIZES.m) laid = lay(size = Math.max(FONT_SIZES.m, size - 2), Infinity)
+  if (laid !== null && laid.width > region[2]) {
+    laid = lay(size, region[2])
+    while (laid !== null && laid.lines > 2 && size > LIMITS.minFontSize) laid = lay(size = Math.max(LIMITS.minFontSize, size - 2), region[2])
+  }
+  if (laid === null) return null
+  const w = Math.ceil(Math.min(region[2], laid.width) + 1)
+  const h = Math.ceil(laid.height)
+  const box: Rect = [Math.round(region[0] + (region[2] - w) / 2), Math.round(region[1] + Math.max(0, (region[3] - h) / 2)), w, h]
+  const runs = alignRuns(laid.runs, w, 'center')
+  return {
+    key: `${TITLE_ID}:0`, id: TITLE_ID, kind: 'text', role: 'content', box, panel: 1, reveal: 'write', color: 'chalk', text: laid.plain, parts: {},
+    inks: runs.map(run => ({ t: 'glyphs', run, ms: 0 })), minSize: size, kept: true, byCiter: true,
+  }
+}
+
+/** Whether a scene's first beat writes its own title or puts something over the title strip, by cells or a position. */
+function claimsTitle(scene: SceneState, actions: readonly ActionSpec[]): boolean {
+  const title = scene.live.get(TITLE_ID)
+  if (title?.model.byCiter !== true) return false
+  const strip = scene.regions.get('title')?.rect
+  return actions.some(action => {
+    if (action.op !== 'write' && action.op !== 'draw' && action.op !== 'show') return false
+    const el = action.el
+    if (el === undefined) return false
+    if (el.id === TITLE_ID || el.in?.replace(/@1$/u, '') === 'title') return true
+    if (strip === undefined) return false
+    const cells = el.cells === undefined ? null : parseCells(el.cells)
+    if (cells !== null && cells.panel === 1) {
+      const top = Math.max(cells.rect[1], strip[1])
+      const bottom = Math.min(cells.rect[1] + cells.rect[3], strip[1] + strip[3])
+      if (bottom - top >= 20 && cells.rect[0] < strip[0] + strip[2] && cells.rect[0] + cells.rect[2] > strip[0]) return true
+    }
+    return el.pos !== undefined && el.frame === undefined && el.pos[0] >= strip[0] - 10 && el.pos[0] <= strip[0] + strip[2] && el.pos[1] >= strip[1] - 10 && el.pos[1] < strip[1] + strip[3]
+  })
+}
+
+/** The scene as it would have begun without Citer's title. */
+function withoutTitle(scene: SceneState): SceneState {
+  const title = scene.live.get(TITLE_ID)!
+  const live = new Map(scene.live)
+  live.delete(TITLE_ID)
+  const elements = new Map(scene.elements)
+  elements.delete(title.key)
+  const generations = new Map(scene.generations)
+  generations.delete(TITLE_ID)
+  return { ...scene, live, elements, generations, initial: { ...scene.initial, kept: scene.initial.kept.filter(k => k !== title.key) } }
+}
+
 /**
  * Start a new scene (clean board except `keep`).
  * @param engine - engine that made the scene's first call when it is replayed; the scene keeps that engine's rules.
+ * @param math - typesets `$…$` in the title Citer writes.
  */
-export function startScene(lecture: LectureState, spec: SceneSpec, engine?: string): LectureState {
+export function startScene(lecture: LectureState, spec: SceneSpec, engine?: string, math?: MathProvider): LectureState {
   const previous = lecture.scenes[lecture.scenes.length - 1]
   const era = eraOf(engine)
   const { regions, main } = sceneRegions(spec, era.margin)
@@ -71,12 +146,20 @@ export function startScene(lecture: LectureState, spec: SceneSpec, engine?: stri
     const el = previous?.live.get(id)
     if (el === undefined) continue
     const model: ElementModel = { ...el.model, box: el.box, kept: true }
-    live.set(id, { id, key: el.key, box: el.box, model })
+    // An old element keeps where its engine had put it into the next old scene, so that scene's erases find it too.
+    live.set(id, { id, key: el.key, box: el.box, model, ...(el.was !== undefined && era.frameByNumbers && previous!.era.frameByNumbers ? { was: el.was } : {}) })
     elements.set(el.key, model)
     generations.set(id, previous!.generations.get(id) ?? 0)
     const value = previous!.geo.get(id)
     if (value !== undefined) geo.set(id, value)
     kept.push(el.key)
+  }
+  const title = era.writesTitle && !live.has(TITLE_ID) ? sceneTitle(spec, regions, math ?? textMathProvider) : null
+  if (title !== null) {
+    live.set(TITLE_ID, { id: TITLE_ID, key: title.key, box: title.box, model: title })
+    elements.set(title.key, title)
+    generations.set(TITLE_ID, 0)
+    kept.push(title.key)
   }
   const params = { ...(spec.params ?? {}) }
   const scene: SceneState = {
@@ -235,7 +318,8 @@ class Draft {
 
   /** @param pin - the pinned box the replay kept in its resolution while the element took the box its geometry gives. */
   add(model: ElementModel, flow: string | undefined, pin?: Rect): LiveElement {
-    if ([...this.live.values()].length >= LIMITS.liveElements) throw new BeatError('', `the board holds at most ${LIMITS.liveElements} elements; erase some first`)
+    // The title Citer writes takes none of the model's places.
+    if ([...this.live.values()].filter(el => el.model.byCiter !== true).length >= LIMITS.liveElements) throw new BeatError('', `the board holds at most ${LIMITS.liveElements} elements; erase some first`)
     const live: LiveElement = { id: model.id, key: model.key, box: model.box, model, ...(flow === undefined ? {} : { flow }), ...(pin === undefined ? {} : { was: pin }) }
     this.live.set(model.id, live)
     this.elements.set(model.key, model)
@@ -786,7 +870,7 @@ function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show',
 }
 
 function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', path: string, reading: LegacyReading | undefined): Created {
-  if (el.id !== undefined && d.live.has(el.id)) throw new BeatError(`${path}.id`, `"${el.id}" is already on the board; erase it first or choose another id`)
+  if (el.id !== undefined && d.live.has(el.id)) throw new BeatError(`${path}.id`, d.live.get(el.id)!.model.byCiter === true ? `"${el.id}" is the scene's title, which Citer wrote; erase it first or choose another id` : `"${el.id}" is already on the board; erase it first or choose another id`)
   const kind = kindOf(el, path)
   const id = el.id ?? d.autoId(kind[0]!)
   const key = d.nextKey(id)
@@ -1624,11 +1708,13 @@ export type BeatOutcome = BeatAccepted | BeatRejected
  * @param pinned - resolution from the tool-result meta to replay instead of recomputing layout and timing.
  */
 export function acceptBeat(lecture: LectureState, raw: unknown, path: string, options: EngineOptions, pinned?: ResolvedBeat, compiled = pinned !== undefined): BeatOutcome {
-  const scene = lecture.scenes[lecture.scenes.length - 1]
-  if (scene === undefined) return { ok: false, path, message: 'no scene yet: start one with "scene": {"title": …}' }
+  const current = lecture.scenes[lecture.scenes.length - 1]
+  if (current === undefined) return { ok: false, path, message: 'no scene yet: start one with "scene": {"title": …}' }
   const parsed = parseBeat(raw, path, pinned !== undefined, compiled)
   if ('issue' in parsed) return { ok: false, path: parsed.issue.path, message: parsed.issue.message }
   const spec = parsed.beat
+  // A first beat that writes its own title, or puts something over the title strip, takes the place of Citer's.
+  const scene = current.beats.length === 0 && claimsTitle(current, spec.do ?? []) ? withoutTitle(current) : current
   const index = scene.beats.length
   const id = spec.id ?? `b${index + 1}`
   if (!ID_PATTERN.test(id)) return { ok: false, path: `${path}.id`, message: 'beat ids are a letter followed by letters, digits, "_" or "-"' }
@@ -1712,7 +1798,8 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
     geo: draft.geo,
     beats: [...scene.beats, beat],
     tracks: [...scene.tracks, ...tracks],
-    prior: [...scene.prior, scene],
+    // Redoing the first beat starts from the scene as it began, Citer's title included.
+    prior: [...scene.prior, current],
     camera: draft.camera,
     params: draft.params,
     pointer: draft.pointer,

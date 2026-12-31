@@ -76,7 +76,7 @@ var RenderHost = class {
 		let state = this.state;
 		if (beat.callId !== this.#liveCall) {
 			this.#liveCall = beat.callId;
-			if (beat.scene !== void 0 || state.scenes.length === 0 || state.scenes.at(-1)?.legacy === true) state = require_src.startScene(state, beat.scene ?? { title: "Lecture" });
+			if (beat.scene !== void 0 || state.scenes.length === 0 || state.scenes.at(-1)?.legacy === true) state = require_src.startScene(state, beat.scene ?? { title: "Lecture" }, void 0, this.#options.math);
 			else if (beat.replaceFrom !== void 0) state = require_src.truncateScene(state, beat.replaceFrom) ?? state;
 		}
 		const outcome = require_src.acceptBeat(state, beat.spec, "beats[live]", this.#options, beat.resolved);

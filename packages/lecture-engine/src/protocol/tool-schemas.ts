@@ -87,7 +87,7 @@ export function boardLectureParameters(options: SchemaOptions = {}): DshParamete
       type: 'object', additionalProperties: open,
       description: 'Start a new scene on a clean board; omit to continue. Before beats.',
       properties: {
-        title: { type: 'string', required: true, description: 'Named in the outline, not drawn.' },
+        title: { type: 'string', required: true, description: 'Citer writes it at the top in title-* layouts; do not write it again.' },
         layout: { type: 'string', enum: ['full', 'title-main', 'title-2col', 'title-main-side', 'grid-2x2'], description: 'Regions: main; title, main; title, left, right; title, main, side; a-d.' },
         regions: { type: 'json', description: 'Extra regions [{id, cells}].' },
         keep: { type: 'array', items: str, description: 'Ids kept from the previous scene.' },

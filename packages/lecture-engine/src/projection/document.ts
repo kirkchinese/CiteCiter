@@ -30,7 +30,7 @@ export function fromLectureDocument(doc: LectureDocument, options: EngineOptions
     // The scene starts with its maker's rules, whoever made the beats that survived in it.
     const parsed = parseScene(scene.spec, 'scene', true)
     if ('issue' in parsed) continue
-    state = startScene(state, parsed.scene, scene.engine)
+    state = startScene(state, parsed.scene, scene.engine, options.math)
     for (let i = 0; i < scene.beats.length; i += 24) {
       const beats = scene.beats.slice(i, i + 24)
       const resolved = scene.resolved.slice(i, i + 24)

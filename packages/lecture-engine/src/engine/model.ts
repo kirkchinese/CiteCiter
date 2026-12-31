@@ -119,6 +119,8 @@ export interface ElementModel {
   readonly geo?: GeoValue
   /** Kept from a previous scene (visible from the start, never revealed). */
   readonly kept?: boolean
+  /** Written by Citer, not the model: the scene's title (see sceneTitle in accept.ts). */
+  readonly byCiter?: true
 }
 
 /** Solved together: local ink, its current board-space bounds and the evidence derived from it. */

@@ -18,7 +18,8 @@ test('accepts a prefix and names the first rejected beat with its path', () => {
   assert.equal(outcome.accepted, 1)
   assert.equal(outcome.rejection?.beat, 1)
   assert.equal(outcome.rejection?.path, 'beats[1].do[0].target')
-  assert.match(outcome.rejection?.message ?? '', /"nope" is not on the board \(visible: a\)/u)
+  // Citer wrote the scene's title, which the model can point at like its own writing.
+  assert.match(outcome.rejection?.message ?? '', /"nope" is not on the board \(visible: title, a\)/u)
   const text = renderCallResult(outcome)
   assert.match(text, /accepted b1 of 3/u)
   assert.match(text, /b2 rejected: do\[0\]\.target/u)
@@ -41,9 +42,10 @@ test('the result names every visible element and every warning, and a refusal li
     ({ op: 'write', el: { id: `z${b * 10 + i}`, text: `第${b * 10 + i}条` } })) }))
   const outcome = acceptCall(EMPTY_LECTURE, { scene, beats: [...beats, { say: '指', do: [{ op: 'mark', target: '没有', as: 'circle' }] }] }, options)
   const text = renderCallResult(outcome)
-  assert.match(text, /Visible at end: z0, z1, .*, z49 \(50\)/u)
+  // The title Citer writes does not take one of the model's 50 places.
+  assert.match(text, /Visible at end: title, z0, z1, .*, z49 \(51\)/u)
   assert.doesNotMatch(text, /more/u)
-  assert.match(outcome.rejection?.message ?? '', /visible: z0, .*z49\)/u)
+  assert.match(outcome.rejection?.message ?? '', /visible: title, z0, .*z49\)/u)
 })
 
 test('checks cues, content keys, duplicate ids, TeX and geometry', () => {

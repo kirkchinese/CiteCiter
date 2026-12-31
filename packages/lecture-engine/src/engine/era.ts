@@ -25,6 +25,8 @@ export interface Era {
    * shape's label fits inside it; before, shapes had a fixed size and labels one line.
    */
   readonly fillCells: boolean
+  /** From 0.7 Citer writes the scene's title in the `title` region of the title-* layouts (see sceneTitle in accept.ts). */
+  readonly writesTitle: boolean
 }
 
 const CURRENT = Number(/^0\.(\d+)\./u.exec(LECTURE_ENGINE_VERSION)?.[1] ?? 0)
@@ -33,5 +35,5 @@ const CURRENT = Number(/^0\.(\d+)\./u.exec(LECTURE_ENGINE_VERSION)?.[1] ?? 0)
 export function eraOf(engine: string | undefined): Era {
   const m = engine === undefined ? null : /@0\.(\d+)\./u.exec(engine)
   const minor = m === null ? CURRENT : Number(m[1])
-  return { engine: m === null ? ENGINE_ID : engine!, minor, frameByNumbers: minor < 4, margin: minor < 5 ? EDGE : MARGIN, legacyBold: minor < 5, fillCells: minor >= 6 }
+  return { engine: m === null ? ENGINE_ID : engine!, minor, frameByNumbers: minor < 4, margin: minor < 5 ? EDGE : MARGIN, legacyBold: minor < 5, fillCells: minor >= 6, writesTitle: minor >= 7 }
 }

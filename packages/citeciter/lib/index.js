@@ -865,7 +865,7 @@ function boardLectureParameters(options = {}) {
 				title: {
 					type: "string",
 					required: true,
-					description: "Named in the outline, not drawn."
+					description: "Citer writes it at the top in title-* layouts; do not write it again."
 				},
 				layout: {
 					type: "string",
