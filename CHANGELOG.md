@@ -6,6 +6,7 @@
 
 - Citer describes itself as a teacher on the plugin page and in the README: DeepSeek explains at the blackboard whatever you select.
 - The README names the authors of the whale girl on the icon and the licence of that picture, which the MIT license does not cover.
+- The blackboard tool tells the model that its description and schema are the whole board format, so it no longer searches files and the web for it before a lecture.
 
 ### Fixed
 
