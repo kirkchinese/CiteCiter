@@ -23,6 +23,7 @@ import { PaperSets, type RunGrant } from '../src/host/paper/sets.ts'
 import { TopicPapers, type ClickRecord } from '../src/host/paper/turn.ts'
 import { paperSetSchema, type PaperFrame, type PaperRunEntry } from '../src/shared/paper.ts'
 import { readerOpenMetaSchema } from '../src/shared/reader.ts'
+import { until } from './until.ts'
 
 const signal = new AbortController().signal
 const sourceId = 'session-source', topicId = 'session-topic'
@@ -162,6 +163,9 @@ test('citer_open finds by words, opens outside the working folder and below DSH\
       const meta = readerOpenMetaSchema.parse(opened.meta)
       assert.equal(meta.doc, opened.body.doc); assert(meta.link)
       assert.equal(documents.length, 1)
+      // As with the document open in a reader. Without one the index worker ends after every call, and each start takes seconds here.
+      const { documentId, revision } = documents[0] as { documentId: string; revision: string }
+      const closeReader = (await views.library.open(documentId, revision)).acquire()
       // Reading the whole opened document; a citation in the answer resolves.
       const read = await run('citer_read', { doc: opened.body.doc })
       assert.equal(read.body.items[0].text.startsWith('# Survey'), true)
@@ -191,6 +195,7 @@ test('citer_open finds by words, opens outside the working folder and below DSH\
       assert.equal(both.body.error, 'INVALID_ARGUMENT')
       // No budget: more reads in one turn than the old limit of six all answer.
       for (let i = 0; i < 8; i++) assert.equal((await run('citer_read', { doc: opened.body.doc }, false)).body.error, undefined)
+      closeReader()
       await views.close()
     } finally {
       if (previousHome === undefined) delete process.env.DSH_HOME
@@ -277,7 +282,8 @@ test('a run the model starts itself: opened document, the guide once, marks pers
       // A turn may also compare the same document: that is a second run, never a refusal.
       assert.equal((await c.call('paper_code', { page: 3, pairs: [] })).body.error, 'INVALID_ARGUMENT')
       assert.equal(c.runs.length, 1, 'an invalid call leaves no empty run behind')
-      await c.sets.settle(); await new Promise(resolve => setTimeout(resolve, 20)); await c.sets.settle()
+      // Followers hear of the marks after the file has them.
+      await until(() => c.frames.some(f => f.type === 'notes' && f.id === run.id)); await c.sets.settle()
       const file = join(root, topicId, 'paper', `${run.id}.json`)
       const saved = paperSetSchema.parse(JSON.parse(await readFile(file, 'utf8')))
       assert.equal(saved.state, 'writing'); assert.deepEqual(saved.done, [2]); assert.equal(saved.notes.length, 1)
@@ -291,9 +297,7 @@ test('a run the model starts itself: opened document, the guide once, marks pers
       await rm(file)
       c.runs.length = 0
       c.papers.fold.restored(topicId, logged)
-      for (let i = 0; i < 5 && !(await readFile(file, 'utf8').then(text => JSON.parse(text).state === 'stopped', () => false)); i++) {
-        await new Promise(resolve => setTimeout(resolve, 20)); await c.sets.settle()
-      }
+      await until(async () => c.runs.length === 1 && JSON.parse(await readFile(file, 'utf8')).state === 'stopped')
       const restored = paperSetSchema.parse(JSON.parse(await readFile(file, 'utf8')))
       assert.equal(restored.state, 'stopped'); assert.deepEqual(restored.done, [2]); assert.equal(c.runs.length, 1)
       assert.equal(c.papers.live({ topicId, id: run.id }), false); assert.deepEqual(c.cancels, [])
@@ -307,7 +311,7 @@ test('a run the model starts itself: opened document, the guide once, marks pers
       c.runs.push({ id: run.id, kind: 'notes', documentId: edition.documentId, revision: edition.revision, pages: [2, 2], createdAt: 0 })
       c.papers.fold.released(topicId)
       c.papers.fold.restored(topicId, logged)
-      await new Promise(resolve => setTimeout(resolve, 30)); await c.sets.settle()
+      await until(() => c.runs.length === 0); await c.sets.settle()
       assert.equal(c.runs.length, 0); await assert.rejects(stat(file))
     }
     c.stopFollow.abort(); await c.pump
@@ -364,10 +368,11 @@ test('a click run: the notice follows its own message with the whole record, no 
     c.papers.expect(topicId, late, second)
     c.fold(event('turn/end', { reason: { kind: 'aborted' } }))
     assert.equal(c.papers.live({ topicId, id: other }), false)
-    await new Promise(resolve => setTimeout(resolve, 30)); await c.sets.settle()
-    const stale = paperSetSchema.parse(JSON.parse(await readFile(join(root, topicId, 'paper', `${other}.json`), 'utf8')))
+    const saved = async (run: string) => paperSetSchema.parse(JSON.parse(await readFile(join(root, topicId, 'paper', `${run}.json`), 'utf8')))
+    await until(async () => (await saved(other)).state === 'stopped' && (await saved(id)).state === 'stopped')
+    const stale = await saved(other)
     assert.equal(stale.state, 'stopped')
-    const limited = paperSetSchema.parse(JSON.parse(await readFile(join(root, topicId, 'paper', `${id}.json`), 'utf8')))
+    const limited = await saved(id)
     assert.equal(limited.state, 'stopped'); assert.equal(limited.reason, undefined); assert.equal(limited.tokens, 700_010)
     // 停止 before the notice is in drops the queued message too, so it never runs without its notice.
     const third = randomUUID()
@@ -376,7 +381,7 @@ test('a click run: the notice follows its own message with the whole record, no 
     assert.deepEqual(c.dropped, ['user']); assert.equal(c.papers.live({ topicId, id: third }), false)
     // Removing a run leaves the Topic and tells followers.
     await c.sets.removeRun({ topicId, id })
-    await new Promise(resolve => setTimeout(resolve, 10))
+    await until(() => c.frames.some(f => f.type === 'remove' && f.id === id))
     assert(c.frames.some(f => f.type === 'remove' && f.id === id))
     c.stopFollow.abort(); await c.pump
   })
@@ -398,8 +403,9 @@ test('a comparison as Flash writes it is accepted; refusals name the field, any 
       c.fold(start)
       c.fold(event('user/message', { id: randomUUID(), role: 'user', content: [], source: { kind: 'citeciter-paper', requestId: click.requestId, run: click, form: 'notice' } }))
       return async () => {
-        await new Promise(resolve => setTimeout(resolve, 30)); await c.sets.settle()
-        return paperSetSchema.parse(JSON.parse(await readFile(join(root, topicId, 'paper', `${id}.json`), 'utf8')))
+        const saved = async () => paperSetSchema.parse(JSON.parse(await readFile(join(root, topicId, 'paper', `${id}.json`), 'utf8')))
+        await until(async () => (await saved()).state !== 'writing')
+        return saved()
       }
     }
     const end = () => c.fold(event('turn/end', { reason: { kind: 'completed' } }))

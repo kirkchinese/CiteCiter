@@ -12,6 +12,7 @@ import { rowTitle, TopicRuntime } from '../src/host/topics.ts'
 import type { Config } from '../src/host/settings.ts'
 import { topicTitle } from '../src/client/topic/title.ts'
 import { userEvent } from './source-events.ts'
+import { until } from './until.ts'
 
 const signal = new AbortController().signal
 
@@ -118,9 +119,6 @@ function titleEvent(seq: number, title: string, kind: 'fallback' | 'provider' | 
   return { type: 'session/title', seq, time: seq, data: { title, messageSeqs: [], source: kind === 'provider' ? { kind, provider: 'llm' } : { kind } } } as unknown as SessionEvent
 }
 
-/** Let background record writes settle. */
-const settle = () => new Promise(resolve => setTimeout(resolve, 20))
-
 test('one title per Topic: the first message names it at once, the host fallback never wins, a written title and a rename do', async t => {
   const { runtime, emit, renamed } = await fake(t)
   const { topicId } = await runtime.prepare({ sourceId: 'session-source', target: 'new' }, undefined, signal)
@@ -128,19 +126,25 @@ test('one title per Topic: the first message names it at once, the host fallback
   t.after(lease.release)
   assert.equal(runtime.topic(topicId)?.title, '')
   emit(topicId, userEvent(1, 'session-86524729-b3af-469f-b800-b34668db2a11 帮我看看这个会话为什么失败'))
-  await settle()
+  await until(() => runtime.topic(topicId)?.title)
   assert.equal(runtime.topic(topicId)?.title, '帮我看看这个会话为什么失败')
+  // A message marks the Topic as used. Once that shows, a title taken from an event before it would show too.
+  const used = async (seq: number, text: string) => {
+    const before = runtime.topic(topicId)!.updatedAt
+    emit(topicId, userEvent(seq, text))
+    await until(() => runtime.topic(topicId)!.updatedAt > before)
+    assert(runtime.topic(topicId)!.updatedAt > before)
+  }
   emit(topicId, titleEvent(2, 'session-86524729-b3af-469f-b800-b34668db', 'fallback'))
-  emit(topicId, userEvent(3, 'second message changes nothing'))
-  await settle()
+  await used(3, 'second message changes nothing')
   assert.equal(runtime.topic(topicId)?.title, '帮我看看这个会话为什么失败')
   emit(topicId, titleEvent(4, '会话失败排查', 'provider'))
-  await settle()
+  await until(() => runtime.topic(topicId)?.titleSource === 'provider')
   assert.deepEqual([runtime.topic(topicId)?.title, runtime.topic(topicId)?.titleSource], ['会话失败排查', 'provider'])
   await runtime.rename({ topicId, title: 'My name' })
   assert.deepEqual(renamed.at(-1), [topicId, 'My name'])
   emit(topicId, titleEvent(5, 'A later written title', 'provider'))
-  await settle()
+  await used(6, 'third message changes nothing')
   assert.deepEqual([runtime.topic(topicId)?.title, runtime.topic(topicId)?.titleSource], ['My name', 'user'])
   const stored = (await new TopicStore(runtime.root).load()).records.find(record => record.topicId === topicId)
   assert.deepEqual(stored?.title, { text: 'My name', source: 'user' })
@@ -152,7 +156,7 @@ test('a quoted excerpt outranks the first message', async t => {
   const lease = await runtime.acquire(topicId, signal)
   t.after(lease.release)
   emit(topicId, userEvent(1, '> Queues serve the oldest job first\n\n为什么'))
-  await settle()
+  await until(() => runtime.topic(topicId)?.title)
   assert.equal(runtime.topic(topicId)?.title, 'Queues serve the oldest job first')
 })
 
@@ -173,7 +177,8 @@ test('opening an older Topic mends an empty title from its first message or adop
   await runtime.ready()
   assert.deepEqual([blank, written, idTitle].map(id => runtime.topic(id)?.title), ['', '', 'session-86524729-b3af-469f-b800-b34668db'])
   for (const id of [blank, written, idTitle]) (await runtime.acquire(id, signal)).release()
-  await settle()
+  // A row may show the title before its file has it; closing waits for the writes.
+  await runtime.close()
   assert.deepEqual([blank, written, idTitle].map(id => runtime.topic(id)?.title), ['我有点懒得看了，可以请你帮我总结一下吗', '论文总结', '为什么启动很慢'])
   const stored = new Map((await store.load()).records.map(record => [record.topicId, record.title]))
   assert.deepEqual(stored.get(written), { text: '论文总结', source: 'provider' })
