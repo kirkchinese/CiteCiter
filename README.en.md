@@ -42,7 +42,7 @@ To stop using it, remove it on the DSH Plugins page. Citer's data stays in `$DSH
 
 Open a new Topic and ask, for example: “What is ε-δ really about? Draw it for me, then test me.” If you have the textbook as a PDF, open it with Citer, select the passage and ask from there.
 
-DeepSeek explains while the Blackboard writes. Pause when you lose track, or drag back to see it again. **Ask about this moment** puts the current step into the composer for you to add your question. The test question appears on the board itself: pick an answer and it tells you why.
+After you send the question, DeepSeek prepares the lesson, usually for one to three minutes. Then it explains while the Blackboard writes. Pause when you lose track, or drag back to see it again. **Ask about this moment** puts the current step into the composer for you to add your question. The test question appears on the board itself: pick an answer and it tells you why.
 
 **Class mode** fills the screen. To hear the lesson, click the speaker in the playback bar; voice is billed per character on top.
 
@@ -91,7 +91,7 @@ The model runs when you act: sending a message, choosing **Explain these changes
 
 Your model provider bills it like any conversation, and repeated parts mostly hit the provider's cache. Some runs we measured:
 
-- A Blackboard lecture like the one above with DeepSeek Flash: about 80,000 tokens, nearly all from the cache.
+- A lesson with DeepSeek Flash, from your question through one to three boards to a test question: mostly 200,000 to 400,000 tokens, more than 90 % of the input from the cache. At DeepSeek's [API prices of January 2027](https://api-docs.deepseek.com/quick_start/pricing), a lesson costs about 2 US cents off-peak and 4 cents at peak hours.
 - A lecture on a change of 4 files, 49 lines added and 1 deleted, with DeepSeek-V4.1-Flash: about 250,000 tokens, 90 % from the cache, with the material ready after 36 seconds.
 - Key points on 4 pages of a paper with DeepSeek-V4-Pro: about 186,000 tokens in 3 minutes 18 seconds. While it runs, the Reader shows the tokens used next to **Stop**.
 
