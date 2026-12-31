@@ -64,8 +64,9 @@ The walk does not judge what a real model writes, how lectures and marks read, v
 
 1. Set `version` in [the plugin manifest](packages/citeciter/package.json) only. Check that `pnpm test:compat` passes.
 2. Run `pnpm sync:git-entry` to regenerate the root installation metadata. Refresh the lockfile with `pnpm install` if dependencies changed.
-3. Update the [Chinese](README.md) and [English](README.en.md) pages together. Confirm the install tag matches the intended npm channel. Run `pnpm sync:readme` after every version or README change.
+3. Update the [Chinese](README.md) and [English](README.en.md) pages together. Run `pnpm sync:readme` after every version or README change.
 4. Check the package READMEs: English becomes `README.md` on npm and Chinese becomes `README.zh.md`. The [generator](packages/citeciter/scripts/sync-readme.mjs) points repository links and images at `v<version>`.
 5. Keep prerelease notes under [Unreleased](CHANGELOG.md#unreleased). For a stable release, move those notes under the version and date, then start a new Unreleased section.
 6. Run the checks above. Verify the packed plugin in the lab and retain the verified tarball outside Git. Keep credentials, session data and lab artifacts private.
-7. With owner approval, merge to `main`, push the release commit and tag `v<version>`. Publish the verified tarball with `npm publish <tarball> --registry=https://registry.npmjs.org --tag <tag>`. Attach that tarball to the GitHub release.
+7. With owner approval, merge to `main`, push the release commit and tag `v<version>`. Publish the verified tarball with `npm publish <tarball> --registry=https://registry.npmjs.org --tag latest`. Attach that tarball to the GitHub release.
+8. Announce a release at least one day after publishing it. pnpm, with which DSH installs plugins, passes over versions younger than a day, so until then people still get the version before.

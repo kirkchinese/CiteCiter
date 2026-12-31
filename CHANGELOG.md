@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.0-alpha.5 — 2027-01-01
+
 Targets DSH `>=0.3.0-rc.4 <0.5.0-0`.
 
 ### Changed

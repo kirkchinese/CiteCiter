@@ -16,15 +16,17 @@ CiteCiter（界面里叫 Citer）是 [DeepSeek Harness](https://github.com/deeps
 
 ## 安装
 
-需要 DSH 0.3.0-rc.4 及以上、0.5 以前的版本，以及一个能用的模型。请尽量用最新版 DSH，Citer 只在最新版上维护。Citer 1.0 还是预发布版，所以安装时要带 `@next`。
+需要 DSH 0.3.0-rc.4 及以上、0.5 以前的版本，以及一个能用的模型。请尽量用最新版 DSH，Citer 只在最新版上维护。
 
-**桌面版**：在 DSH 插件页安装 `@kirkchinese/dsh-citeciter@next`。
+**桌面版**：在 DSH 插件页安装 `@kirkchinese/dsh-citeciter`。
 
 **Web 版**：下面的命令只装进 Web 配置，桌面版里看不到。
 
 ```sh
-dsh plugin --profile web add @kirkchinese/dsh-citeciter@next
+dsh plugin --profile web add @kirkchinese/dsh-citeciter
 ```
+
+新版发布后的头一天，这样装到的还是上一版。想马上用新版，就在名字后面加上 `@` 和版本号。
 
 按 DSH 的提示重启（Web 版再刷新一下页面）。装好后有两个入口：左侧导航的「Citer」打开大界面，对话页右侧栏的「Citer」在对话旁边开 Topic。
 

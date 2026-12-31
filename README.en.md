@@ -16,15 +16,17 @@ These follow-ups stay out of the main conversation. The Topic knows where in the
 
 ## Install
 
-You need DSH 0.3.0-rc.4 or later, before 0.5, and a working model. Use the newest DSH if you can: Citer is maintained for that version only. Citer 1.0 is still a prerelease, so install it with `@next`.
+You need DSH 0.3.0-rc.4 or later, before 0.5, and a working model. Use the newest DSH if you can: Citer is maintained for that version only.
 
-**Desktop:** install `@kirkchinese/dsh-citeciter@next` from the DSH Plugins page.
+**Desktop:** install `@kirkchinese/dsh-citeciter` from the DSH Plugins page.
 
 **Web:** this command installs Citer into the Web profile only; Desktop does not see it.
 
 ```sh
-dsh plugin --profile web add @kirkchinese/dsh-citeciter@next
+dsh plugin --profile web add @kirkchinese/dsh-citeciter
 ```
+
+For the first day after a release, this still installs the version before it. To get the new one at once, add `@` and its version number to the name.
 
 Restart when DSH asks you to (on Web, also refresh the page). Citer then has two entrances: **Citer** in the left navigation opens the large page, and **Citer** in a conversation's right sidebar opens Topics beside it.
 
