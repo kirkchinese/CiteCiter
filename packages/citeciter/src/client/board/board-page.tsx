@@ -396,6 +396,8 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
   const blank = snapshot.state === 'paused' && view.status === 'ready' && !view.empty && !code ? timeline.sceneStart.lastIndexOf(snapshot.t) : -1
   const atStart = blank >= 0 && !timeline.scenes[blank]?.legacy
   const startTitle = sceneTitle(timeline.scenes[blank]?.title) ?? props.topicTitle ?? names[Math.max(0, blank)]
+  // A board that already shows the title, or what the scene kept, needs no second one on its cover.
+  const showsTitle = timeline.scenes[blank]?.drawnAtStart !== true
   const status = statusLine(view, snapshot, t)
   // Beside the words, so the board keeps its size when the state comes and goes. The words of an answered question are over.
   const state = !code && status?.tone === 'info' ? status.text : null
@@ -418,7 +420,7 @@ function Board(props: BoardPageProps & { readonly session: BoardSession }) {
           {atStart && <button type="button" className={css.start} aria-label={`${t('play')} · ${startTitle}`}
             onClick={() => { board.current?.focus({ preventScroll: true }); session.play() }}>
             <span className={css.startIcon}><Glyph d={PLAY} /></span>
-            <span className={css.startTitle}>{startTitle}</span>
+            {showsTitle && <span className={css.startTitle}>{startTitle}</span>}
             <span className={css.startTime}>{clock(snapshot.duration - snapshot.t)}</span>
           </button>}
         </div>

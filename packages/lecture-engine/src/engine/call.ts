@@ -33,6 +33,8 @@ export interface CallOutcome {
   /** Content on the board at the end of the scene that was written without an id, so it cannot be referred to. */
   readonly unnamed: number
   readonly warnings: readonly string[]
+  /** Plain facts that ask for no correction, such as writing that went on on another panel. */
+  readonly notes?: readonly string[]
   readonly rejection?: Rejection
   readonly meta: LectureCallMeta
 }
@@ -49,6 +51,7 @@ export class LiveCall {
   #replaceFrom: Id | undefined
   #accepted: ResolvedBeat[] = []
   #warnings: string[] = []
+  #notes: string[] = []
   #rejection: Rejection | undefined
   #total = 0
 
@@ -123,6 +126,7 @@ export class LiveCall {
     this.#state = outcome.state
     this.#accepted.push(outcome.resolved)
     this.#warnings.push(...outcome.warnings)
+    this.#notes.push(...(outcome.notes ?? []))
     return outcome
   }
 
@@ -184,6 +188,7 @@ export class LiveCall {
       visible: scene === undefined ? [] : [...scene.live.keys()].filter(id => !id.startsWith('_')),
       unnamed: scene === undefined ? 0 : [...scene.live.values()].filter(el => el.id.startsWith('_') && el.model.role === 'content').length,
       warnings: this.#warnings,
+      ...(this.#notes.length > 0 ? { notes: this.#notes } : {}),
       ...(this.#rejection === undefined ? {} : { rejection: this.#rejection }),
       meta,
     }
@@ -224,6 +229,31 @@ export function acceptCall(state: LectureState, args: unknown, options: EngineOp
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`
 
 /**
+ * Warnings that say the same of several elements, said once: "b3 segS, segL: size sets only …". A warning of the form
+ * "<beat> <element>: <message>" joins the first one with its message; any other stays as it is.
+ */
+function grouped(warnings: readonly string[]): string[] {
+  const out: string[] = []
+  const groups = new Map<string, { readonly at: number; readonly subjects: (readonly [string, string])[] }>()
+  for (const warning of warnings) {
+    const m = /^(\S+) ([^:]+): (.+)$/su.exec(warning)
+    if (m === null) { out.push(warning); continue }
+    const [, beat, subject, message] = m as unknown as readonly [string, string, string, string]
+    const group = groups.get(message)
+    if (group === undefined) {
+      groups.set(message, { at: out.length, subjects: [[beat, subject]] })
+      out.push(warning)
+      continue
+    }
+    group.subjects.push([beat, subject])
+    const oneBeat = group.subjects.every(([b]) => b === group.subjects[0]![0])
+    const who = oneBeat ? `${beat} ${group.subjects.map(([, s]) => s).join(', ')}` : group.subjects.map(([b, s]) => `${b} ${s}`).join(', ')
+    out[group.at] = `${who}: ${message}`
+  }
+  return out
+}
+
+/**
  * Model-visible result text (compact; meta stays out of the model's view). A rejection says how to go on, because the
  * next call depends on it: accepted beats stay, so the rest continues without a header; a call that kept nothing is
  * sent again whole, header included.
@@ -249,7 +279,8 @@ export function renderCallResult(outcome: CallOutcome, header = 'scene'): string
   const unnamed = outcome.unnamed === 0 ? '' : `; ${outcome.unnamed} more without an id, which cannot be targeted`
   // Every name and warning: a name left out could not be targeted next, a warning left out could not be fixed.
   lines.push(`Visible at end: ${visible.length === 0 ? 'nothing named' : visible.join(', ')} (${visible.length})${unnamed}.`)
-  if (outcome.warnings.length > 0) lines.push(`Warnings: ${outcome.warnings.join('; ')}.`)
+  if (outcome.notes !== undefined && outcome.notes.length > 0) lines.push(`Notes: ${outcome.notes.join('; ')}.`)
+  if (outcome.warnings.length > 0) lines.push(`Warnings: ${grouped(outcome.warnings).join('; ')}.`)
   return lines.join('\n')
 }
 

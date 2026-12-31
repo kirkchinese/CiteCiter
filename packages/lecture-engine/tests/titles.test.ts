@@ -74,6 +74,54 @@ test('a first beat that writes its own title takes the place of Citer\'s; later 
   assert.equal(used.accepted, 1, used.rejection?.message)
 })
 
+test('a title stands inside its strip both ways or is not written', () => {
+  // One formula too wide for the strip at any size Citer writes: shrunk until it fits, or no title at all.
+  const formula = call({ title: `$${'x+'.repeat(49)}x$` }).state.scenes[0]!
+  const strip = formula.regions.get('title')!.rect
+  const wide = formula.live.get('title')
+  if (wide !== undefined) {
+    assert.ok(wide.box[0] >= strip[0] && wide.box[0] + wide.box[2] <= strip[0] + strip[2] + 1, `${wide.box} in ${strip}`)
+    for (const ink of wide.model.inks) if (ink.t === 'glyphs') assert.ok(ink.run.x + ink.run.glyphs.at(-1)!.x + ink.run.glyphs.at(-1)!.w <= wide.box[2] + 1)
+  }
+  // A strip of one cell would need ten lines: none, and the model's writing below starts where it would have.
+  const tiny = call({ title: '你给任意小的邻域，我来给出一个范围', regions: [{ id: 'title', cells: 'A1' }] })
+  assert.equal(tiny.state.scenes[0]!.live.has('title'), false)
+  // Two lines at most, each inside the strip's height.
+  const two = call({ title: '非常非常长的标题'.repeat(8) }).state.scenes[0]!
+  const box = two.live.get('title')!.box
+  assert.ok(box[1] >= strip[1] && box[1] + box[3] <= strip[1] + strip[3] + 1, `${box} in ${strip}`)
+})
+
+test('the first beat may act on Citer\'s title before writing its own', () => {
+  const erased = call({ title: 'T' }, [{ do: [{ op: 'erase', targets: ['title'] }, { op: 'write', id: 'title', text: '我的标题', in: 'title' }] }])
+  assert.equal(erased.accepted, 1, erased.rejection?.message)
+  assert.equal(erased.state.scenes[0]!.live.get('title')!.model.text, '我的标题')
+  const marked = call({ title: 'T' }, [{ do: [{ op: 'mark', target: 'title', as: 'underline' }, { op: 'write', id: 'mine', text: '我的标题', in: 'title' }] }])
+  assert.equal(marked.accepted, 1, marked.rejection?.message)
+})
+
+test('writing of the first beat whose ink lands on the title takes its place, however it was placed', () => {
+  const title = '我为什么会一本正经地胡说八道'
+  for (const own of [
+    { op: 'write', id: 'h', text: '我的标题', pos: [780, 17] },
+    { op: 'write', id: 'h', text: '我的标题', pos: [780, 125], anchor: 'bottom' },
+    // The scene's own name written anywhere is its heading (quick/runs/low/self).
+    { op: 'write', id: 'h', text: title, size: 'l', in: 'main', cells: 'B2:J3' },
+  ]) {
+    const outcome = call({ title, layout: 'title-main' }, [{ say: '先给结论。', do: [own] }])
+    assert.equal(outcome.accepted, 1, outcome.rejection?.message)
+    const scene = outcome.state.scenes[0]!
+    assert.equal(scene.live.has('title'), false, JSON.stringify(own))
+    assert.ok(!outcome.warnings.some(w => /overlaps title/u.test(w)), outcome.warnings.join('; '))
+    const timed = timeScene(sceneModel(scene))
+    assert.ok(!displayList(timed, frameAt(timed, 0)).elements.some(e => e.key === 'title:0'), 'never shown')
+  }
+  // Writing just below the strip, in the second row of cells, does not touch the title's ink: both stay, without a word.
+  const below = call({ title, layout: 'title-main' }, [{ do: [{ op: 'write', id: 'first', text: '先给结论：我不是故意骗你', size: 'l', cells: 'B2:J3' }, { op: 'draw', id: 'card', shape: 'rect', cells: 'K2:O3' }] }])
+  assert.equal(below.state.scenes[0]!.live.get('title')?.model.byCiter, true)
+  assert.ok(!below.warnings.some(w => /overlaps title/u.test(w)), below.warnings.join('; '))
+})
+
 test('lectures of earlier engines show no title that was not there', () => {
   const fresh = call({ title: 'T' })
   const meta = JSON.parse(JSON.stringify({ ...fresh.meta, engine: 'lecture-engine@0.6.0' })) as LectureCallMeta

@@ -69,8 +69,10 @@ export interface Placed {
   /** Flow region key ("main@1") when placed by flow. */
   readonly flow?: string
   readonly warnings: readonly string[]
-  /** Set when an overflowing region continued on another panel. */
+  /** Set when an overflowing region or chain continued on another panel. */
   readonly pannedTo?: number
+  /** Plain facts that ask for no correction (a chain that went on on another panel). */
+  readonly notes?: readonly string[]
 }
 
 const regionKey = (base: string, panel: number) => `${base}@${panel}`
@@ -177,9 +179,11 @@ const COLUMN_MIN = BOARD_W / 3
 
 /**
  * A `below` element whose chain has reached the bottom: where a teacher would go on. Pushed down past what it would
- * cover it still fits, so it stays; otherwise it starts a second column right of the writing in its column, at the
- * top of its region, if it fits there at its width or wrapped to a third of the board; otherwise the next panel, at
- * the chain's x (the camera pans). Never onto writing: if nothing fits, it says what it covers and how to make room.
+ * cover it still fits, so it stays; otherwise a second column right of the writing in its column, at the top of its
+ * region, if it fits there at its width or wrapped to a third of the board; otherwise the following panels, each at
+ * the chain's x below what stands there and then in that panel's second column (the camera pans). A second column
+ * needs no word to the model and a new panel only a plain note. Never onto writing: if nothing fits, it says what it
+ * covers and how to make room.
  * @returns null when the element fits below its reference as it is.
  */
 function continueBelow(env: PlaceEnv, req: PlaceRequest, box: Rect, panel: number, region: Rect, refId: Id): Placed | null {
@@ -197,24 +201,33 @@ function continueBelow(env: PlaceEnv, req: PlaceRequest, box: Rect, panel: numbe
   }
   const here = pushDown(box)
   if (bottom(here.box) <= limit + 0.5) return null
-  const p = panelRect(panel)
   const top = Math.max(region[1], env.margin)
-  // Writing in this column: everything that shares its horizontal span.
-  let edge = box[0] + box[2]
-  // Writing above the column's top (a title across the board) is not part of it.
-  for (const o of obstacles) if (o.thin !== true && o.box[0] < box[0] + box[2] && o.box[0] + o.box[2] > box[0] && o.box[1] < limit && o.box[1] + o.box[3] > top) edge = Math.max(edge, o.box[0] + o.box[2])
-  const x2 = Math.max(edge + 60, p[0] + BOARD_W / 2 <= edge + 60 ? edge + 60 : p[0] + BOARD_W / 2 > edge ? p[0] + BOARD_W / 2 : edge + 60)
-  const room = p[0] + p[2] - env.margin - x2
-  if (room >= Math.min(COLUMN_MIN, box[2])) {
-    const [w, h] = req.natural(Math.min(room, Math.max(box[2], COLUMN_MIN)), BOARD_H)
-    if (w <= room + 0.5) {
-      const there = pushDown([x2, top, w, h])
-      if (bottom(there.box) <= limit + 0.5) return { box: there.box, panel, warnings: [`${req.label} goes on in a second column: the first is full`] }
-    }
+  /** The second column of panel `p` for a chain standing at x … x + width there, or null when it has no room. */
+  const column = (p: number, x: number, width: number): Rect | null => {
+    const pr = panelRect(p)
+    // Writing in this column: everything that shares its horizontal span; writing above the column's top (a title
+    // across the board) is not part of it.
+    let edge = x + width
+    for (const o of obstacles) if (o.thin !== true && o.box[0] < x + width && o.box[0] + o.box[2] > x && o.box[1] < limit && o.box[1] + o.box[3] > top) edge = Math.max(edge, o.box[0] + o.box[2])
+    const x2 = Math.max(edge + 60, pr[0] + BOARD_W / 2 <= edge + 60 ? edge + 60 : pr[0] + BOARD_W / 2 > edge ? pr[0] + BOARD_W / 2 : edge + 60)
+    const room = pr[0] + pr[2] - env.margin - x2
+    if (room < Math.min(COLUMN_MIN, width)) return null
+    const [w, h] = req.natural(Math.min(room, Math.max(width, COLUMN_MIN)), BOARD_H)
+    if (w > room + 0.5) return null
+    const there = pushDown([x2, top, w, h])
+    return bottom(there.box) <= limit + 0.5 ? there.box : null
   }
-  // The same chain on the next panel; the measurement for it is the last one, so the build uses its width.
-  const [w, h] = req.natural(box[2], BOARD_H)
-  if (panel < 8) return { box: [box[0] + BOARD_W, top, w, h], panel: panel + 1, pannedTo: panel + 1, warnings: [`${req.label} goes on on panel ${panel + 1}: this one is full (camera pans)`] }
+  const second = column(panel, box[0], box[2])
+  if (second !== null) return { box: second, panel, warnings: [] }
+  // The same chain on a following panel; the last measurement is the one of the box returned, so the build uses its width.
+  for (let next = panel + 1; next <= 8; next += 1) {
+    const x = box[0] + (next - panel) * BOARD_W
+    const [w, h] = req.natural(box[2], BOARD_H)
+    const down = pushDown([x, top, w, h])
+    const there = bottom(down.box) <= limit + 0.5 ? down.box : column(next, x, box[2])
+    if (there !== null) return { box: there, panel: next, pannedTo: next, warnings: [], notes: [`${req.label} is now on panel ${next}`] }
+  }
+  req.natural(box[2], BOARD_H)
   const clamped = clampToPanel(here.box, panel).box
   const covered = collider(clamped, obstacles)
   return { box: clamped, panel, warnings: [`${req.label} does not fit below ${refId}${covered === null ? '' : ` and covers ${covered.label ?? covered.id}`}; erase something, use another region or start a new scene`] }

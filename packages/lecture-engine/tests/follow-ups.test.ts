@@ -70,7 +70,8 @@ test('a brace under a box keeps clear of what stands below it, and a chain that 
     assert.equal(overlap, 0, `l${i} and l${j} do not overlap`)
   }
   assert.ok(boxes.some(b => b[0] >= 800 && b[0] < 1600), 'a second column in the right half')
-  assert.ok(chain.outcome.warnings.some(w => /goes on in a second column: the first is full/u.test(w)), chain.outcome.warnings.join('; '))
+  // Going on in a second column is what a teacher does: nothing for the model to hear.
+  assert.ok(!chain.outcome.warnings.some(w => /column|panel/u.test(w)) && chain.outcome.notes === undefined, chain.outcome.warnings.join('; '))
 })
 
 test('a label that cannot fit its shape says so; a shape filling a small region of cells stays in it', () => {

@@ -135,6 +135,8 @@ export class LecturePlayer {
   #round = -1
   #passedHold = -1
   #timeline: Timeline | null = null
+  /** Per scene, whether the render host draws something at its first moment (FromHost "scenes"). */
+  #drawnAtStart: readonly boolean[] = []
   readonly #overrides = new Map<string, BeatTiming>()
   /** Narration text each override was measured on. */
   readonly #overrideText = new Map<string, string>()
@@ -171,6 +173,9 @@ export class LecturePlayer {
   attach(channel: RendererChannel): void {
     this.#unlisten?.()
     this.#channel = channel
+    // A new render host reports from nothing: it says only what is drawn.
+    this.#drawnAtStart = []
+    this.#timeline = null
     this.#unlisten = channel.listen(m => this.#onHost(m))
     this.#sendLecture()
     this.#sendClock()
@@ -183,6 +188,11 @@ export class LecturePlayer {
       this.#emit()
     }
     if (message.type === 'stats') { this.#pendingStats.get(message.id)?.(message.stats); this.#pendingStats.delete(message.id) }
+    if (message.type === 'scenes') {
+      this.#drawnAtStart = message.drawnAtStart
+      this.#timeline = null
+      this.#emit()
+    }
   }
 
   /** Acknowledge a renderer error without restarting playback. */
@@ -328,7 +338,7 @@ export class LecturePlayer {
 
   timeline(): Timeline {
     if (this.#timeline !== null) return this.#timeline
-    const scenes = this.#feed.scenes
+    const scenes = this.#feed.scenes.map((scene, s) => this.#drawnAtStart[s] === true ? { ...scene, drawnAtStart: true } : scene)
     const sceneStart: number[] = []
     const beats: Timeline['beats'][number][] = []
     const rounds: Timeline['rounds'][number][] = []

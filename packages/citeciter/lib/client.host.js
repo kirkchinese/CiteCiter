@@ -70,7 +70,19 @@ var RenderHost = class {
 	#invalidate() {
 		this.#timed = null;
 		this.#lastDrawn = -1;
+		this.#publishScenes();
 		this.#safeDraw();
+	}
+	#drawnAtStart = "";
+	#publishScenes() {
+		const drawn = this.state.scenes.map((scene) => scene.era.writesTitle && scene.initial.kept.length > 0);
+		const key = drawn.flatMap((d, i) => d ? [i] : []).join(",");
+		if (key === this.#drawnAtStart) return;
+		this.#drawnAtStart = key;
+		this.#env.post({
+			type: "scenes",
+			drawnAtStart: drawn
+		});
 	}
 	#applyLive(beat) {
 		let state = this.state;

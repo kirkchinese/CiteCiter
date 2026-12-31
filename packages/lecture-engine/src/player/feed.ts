@@ -24,6 +24,8 @@ export interface FeedScene {
   readonly spec: SceneSpec
   readonly beats: readonly FeedBeat[]
   readonly legacy?: boolean
+  /** The render host draws something at the scene's first moment (Citer's title or kept writing); see FromHost "scenes". */
+  readonly drawnAtStart?: boolean
 }
 
 /** A committed call as the player receives it. */

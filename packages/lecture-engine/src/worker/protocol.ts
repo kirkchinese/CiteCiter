@@ -51,5 +51,10 @@ export type FromHost =
   | { readonly type: 'formula'; readonly id: number; readonly layout: MathLayout | null }
   | { readonly type: 'stats'; readonly id: number; readonly stats: HostStats }
   | { readonly type: 'error'; readonly message: string }
+  /**
+   * Per scene, whether the board shows anything at its first moment: Citer's title or writing kept from the scene
+   * before. Sent when it changes; scenes made before engine 0.7 are never drawn at their start.
+   */
+  | { readonly type: 'scenes'; readonly drawnAtStart: readonly boolean[] }
   /** The renderer needs an image asset the main thread can resolve. */
   | { readonly type: 'need-asset'; readonly key: string }

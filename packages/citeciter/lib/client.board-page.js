@@ -920,6 +920,7 @@ function Board(props) {
 	const blank = snapshot.state === "paused" && view.status === "ready" && !view.empty && !code ? timeline.sceneStart.lastIndexOf(snapshot.t) : -1;
 	const atStart = blank >= 0 && !timeline.scenes[blank]?.legacy;
 	const startTitle = require_board_model.sceneTitle(timeline.scenes[blank]?.title) ?? props.topicTitle ?? names[Math.max(0, blank)];
+	const showsTitle = timeline.scenes[blank]?.drawnAtStart !== true;
 	const status = statusLine(view, snapshot, t);
 	const state = !code && status?.tone === "info" ? status.text : null;
 	const caption = !editor && settings.boardCaptions && !(showFeedback && snapshot.beat?.index === feedback.beat);
@@ -1004,7 +1005,7 @@ function Board(props) {
 											className: board_page_module_css_default.startIcon,
 											children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Glyph, { d: PLAY })
 										}),
-										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+										showsTitle && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 											className: board_page_module_css_default.startTitle,
 											children: startTitle
 										}),

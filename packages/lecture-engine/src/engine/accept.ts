@@ -7,7 +7,7 @@
 import type { ActionSpec, ColorToken, Dir8, ElementSpec, Id, PlacementSpec, Rect, ResolvedBeat, SceneSpec, TargetRef, Vec2 } from '../protocol/types.ts'
 import { ID_PATTERN, LIMITS } from '../protocol/limits.ts'
 import { parseBeat, parseScene } from '../protocol/schema.ts'
-import type { BeatModel, ElementKind, ElementModel, ElementRole, FrameMap, GeoValue, Ink, RebuildEnv, RevealMode, TrackBody, TrackSpec } from './model.ts'
+import type { BeatModel, ElementKind, ElementModel, ElementRole, FrameMap, GeoValue, GlyphRun, Ink, RebuildEnv, RevealMode, TrackBody, TrackSpec } from './model.ts'
 import type { EngineOptions, LectureState, LiveElement, SceneState } from './state.ts'
 import { BOARD_H, BOARD_W, MARGIN, type RegionDef, insideMargin, panelOf, panelRect, parseCells, regionRect, sceneRegions } from '../layout/grid.ts'
 import { type PlaceEnv, PlacementError, dirOf, place } from '../layout/place.ts'
@@ -23,7 +23,7 @@ import { borderPoint, bottom, center, expand, roundRect, unionAll } from '../uti
 import { narrationTiming, parseNarration, resolveThen } from '../timing/narration.ts'
 import { type ScheduleItem, clampMs, cueKey, scheduleBeat } from '../timing/schedule.ts'
 import { type MathProvider, textMathProvider } from '../math/provider.ts'
-import { alignRuns, typeset } from '../text/typeset.ts'
+import { type TypesetResult, alignRuns, typeset } from '../text/typeset.ts'
 import { OVERLAP_LIMIT } from '../layout/place.ts'
 import { overlapRatio } from '../util/rect.ts'
 import { layoutSheet } from './sheet.ts'
@@ -59,17 +59,58 @@ export function isThin(model: { readonly kind: string; readonly text: string }):
 export const TITLE_ID = 'title'
 const TITLE_LAYOUTS: ReadonlySet<string> = new Set(['title-main', 'title-2col', 'title-main-side'])
 
+/** A title as Citer compares and writes it: one line of text, bold markers off for the comparison only. */
+const titleLine = (s: string) => s.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/gu, ' ').replace(/\s+/gu, ' ').trim()
+const sameTitle = (a: string, b: string) => titleLine(a.replace(/\*\*/gu, '')) === titleLine(b.replace(/\*\*/gu, ''))
+
+/**
+ * Vertical extent of the ink of laid-out runs, [top, height] in their coordinates: text glyphs from 0.9 em above their
+ * baseline to 0.2 em below it, where the handwriting's strokes are, not its 1.35 em line box; formula glyphs by their
+ * outline box. Content written into the second row of cells starts just below a title centred in its strip.
+ */
+function inkBand(runs: readonly GlyphRun[]): readonly [number, number] {
+  let top = Infinity
+  let bottom = -Infinity
+  for (const run of runs) {
+    for (const g of run.glyphs) {
+      const size = g.text?.size ?? run.size
+      const base = run.y + (g.text?.dy ?? 0)
+      const [t, b] = g.v !== undefined ? [run.y + g.v[0], run.y + g.v[0] + g.v[1]] : [base - 0.9 * size, base + 0.2 * size]
+      top = Math.min(top, t)
+      bottom = Math.max(bottom, b)
+    }
+  }
+  return top === Infinity ? [0, 0] : [top, bottom - top]
+}
+
+/** Where an element's ink stands on the board: glyphs by their ink band (see inkBand), strokes, fills and pictures by their bounds. */
+function inkRect(model: ElementModel): Rect | null {
+  const rects: Rect[] = []
+  for (const ink of model.inks) {
+    if (ink.t !== 'glyphs' || ink.run.glyphs.length === 0) continue
+    const { run } = ink
+    const first = run.glyphs[0]!
+    const last = run.glyphs[run.glyphs.length - 1]!
+    const [top, h] = inkBand([run])
+    rects.push([model.box[0] + run.x + first.x, model.box[1] + top, last.x + last.w - first.x, h])
+  }
+  const rest = inkBounds(model.inks.filter(ink => ink.t !== 'glyphs'))
+  if (rest !== null) rects.push([model.box[0] + rest[0], model.box[1] + rest[1], rest[2], rest[3]])
+  return unionAll(rects)
+}
+
 /**
  * The scene's title, written by Citer in the `title` region of the title-* layouts. The model names every scene and
  * picks these layouts for a title it then rarely writes, so boards opened on an empty band. Chalk and centred like a
- * heading, one line from the large size down to body size, then wrapped, at most two lines; visible from the scene's
- * first moment at no cost in time. Code lectures draw their own heading.
+ * heading, one line from the large size down to body size, then wrapped, at most two lines, always inside its strip;
+ * a title that does not fit even so is not written, since cut or piled up it would read worse than none. Visible from
+ * the scene's first moment at no cost in time. Code lectures draw their own heading.
  */
 function sceneTitle(spec: SceneSpec, regions: ReadonlyMap<string, RegionDef>, math: MathProvider): ElementModel | null {
   if (spec.code !== undefined || !TITLE_LAYOUTS.has(spec.layout ?? 'title-main')) return null
   const region = regions.get('title')?.rect
   if (region === undefined) return null
-  const text = spec.title.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/gu, ' ').replace(/\s+/gu, ' ').trim()
+  const text = titleLine(spec.title)
   if (text === '') return null
   const lay = (size: number, maxWidth: number) => {
     for (const provider of [math, textMathProvider]) {
@@ -77,35 +118,56 @@ function sceneTitle(spec: SceneSpec, regions: ReadonlyMap<string, RegionDef>, ma
     }
     return null
   }
+  const fits = (laid: TypesetResult) => laid.width <= region[2] + 0.5 && inkBand(laid.runs)[1] <= region[3] + 0.5
   // Larger than a line of body text in size l, so it reads as the heading.
   let size = 60
   let laid = lay(size, Infinity)
-  while (laid !== null && laid.width > region[2] && size > FONT_SIZES.m) laid = lay(size = Math.max(FONT_SIZES.m, size - 2), Infinity)
-  if (laid !== null && laid.width > region[2]) {
+  while (laid !== null && !fits(laid) && size > FONT_SIZES.m) laid = lay(size = Math.max(FONT_SIZES.m, size - 2), Infinity)
+  if (laid !== null && !fits(laid)) {
     laid = lay(size, region[2])
-    while (laid !== null && laid.lines > 2 && size > LIMITS.minFontSize) laid = lay(size = Math.max(LIMITS.minFontSize, size - 2), region[2])
+    while (laid !== null && (laid.lines > 2 || !fits(laid)) && size > LIMITS.minFontSize) laid = lay(size = Math.max(LIMITS.minFontSize, size - 2), region[2])
   }
-  if (laid === null) return null
-  const w = Math.ceil(Math.min(region[2], laid.width) + 1)
-  const h = Math.ceil(laid.height)
-  const box: Rect = [Math.round(region[0] + (region[2] - w) / 2), Math.round(region[1] + Math.max(0, (region[3] - h) / 2)), w, h]
-  const runs = alignRuns(laid.runs, w, 'center')
+  if (laid === null || laid.lines > 2 || !fits(laid)) return null
+  const w = Math.ceil(laid.width + 1)
+  // The box is the ink's band, so what stands just below the strip is not taken to overlap the title's line box.
+  const [top, h] = inkBand(laid.runs)
+  const box: Rect = [Math.round(region[0] + (region[2] - w) / 2), Math.round(region[1] + (region[3] - h) / 2), w, Math.ceil(h)]
+  const runs = alignRuns(laid.runs, w, 'center').map(run => ({ ...run, y: run.y - top }))
   return {
     key: `${TITLE_ID}:0`, id: TITLE_ID, kind: 'text', role: 'content', box, panel: 1, reveal: 'write', color: 'chalk', text: laid.plain, parts: {},
     inks: runs.map(run => ({ t: 'glyphs', run, ms: 0 })), minSize: size, kept: true, byCiter: true,
   }
 }
 
-/** Whether a scene's first beat writes its own title or puts something over the title strip, by cells or a position. */
+/**
+ * Keys of an action, or of the element it makes, whose values name another element (`"id"`, `"id#part"` or
+ * `{ el: "id" }`).
+ */
+const REFERENCE_KEYS: ReadonlySet<string> = new Set(['target', 'targets', 'from', 'to', 'near', 'below', 'above', 'rightOf', 'leftOf', 'group', 'el'])
+
+/** Whether an action names element `id` as what it acts on or is placed by. */
+function names(value: unknown, id: Id, key = ''): boolean {
+  if (typeof value === 'string') return REFERENCE_KEYS.has(key) && value.split('#')[0] === id
+  if (Array.isArray(value)) return value.some(v => names(v, id, key))
+  if (value === null || typeof value !== 'object') return false
+  return Object.entries(value).some(([k, v]) => names(v, id, k))
+}
+
+/**
+ * Whether a scene's first beat writes its own title (in the title strip, by the id title, or the scene's title as text
+ * anywhere) or puts something over the strip, by cells or a position. Actions up to that one that act on Citer's
+ * title, such as erasing or marking it, find it instead: it then goes the usual way.
+ */
 function claimsTitle(scene: SceneState, actions: readonly ActionSpec[]): boolean {
   const title = scene.live.get(TITLE_ID)
   if (title?.model.byCiter !== true) return false
   const strip = scene.regions.get('title')?.rect
-  return actions.some(action => {
+  const at = actions.findIndex(action => {
     if (action.op !== 'write' && action.op !== 'draw' && action.op !== 'show') return false
     const el = action.el
     if (el === undefined) return false
     if (el.id === TITLE_ID || el.in?.replace(/@1$/u, '') === 'title') return true
+    if (el.text !== undefined && sameTitle(el.text, scene.spec.title)) return true
     if (strip === undefined) return false
     const cells = el.cells === undefined ? null : parseCells(el.cells)
     if (cells !== null && cells.panel === 1) {
@@ -115,6 +177,7 @@ function claimsTitle(scene: SceneState, actions: readonly ActionSpec[]): boolean
     }
     return el.pos !== undefined && el.frame === undefined && el.pos[0] >= strip[0] - 10 && el.pos[0] <= strip[0] + strip[2] && el.pos[1] >= strip[1] - 10 && el.pos[1] < strip[1] + strip[3]
   })
+  return at >= 0 && !actions.slice(0, at + 1).some(action => names(action, TITLE_ID))
 }
 
 /** The scene as it would have begun without Citer's title. */
@@ -162,6 +225,9 @@ export function startScene(lecture: LectureState, spec: SceneSpec, engine?: stri
     generations.set(TITLE_ID, 0)
     kept.push(title.key)
   }
+  // Kept writing that stands only on another panel is where the scene opens, or nobody would see it.
+  const panels = new Set([...live.values()].filter(el => el.model.byCiter !== true).map(el => panelOf(el.box)))
+  const camera = era.fillCells && panels.size === 1 && !panels.has(1) ? panelRect([...panels][0]!) : FULL_CAMERA
   const params = { ...(spec.params ?? {}) }
   const scene: SceneState = {
     id: `s${lecture.scenes.length + 1}`,
@@ -177,13 +243,13 @@ export function startScene(lecture: LectureState, spec: SceneSpec, engine?: stri
     beats: [],
     tracks: [],
     prior: [],
-    camera: FULL_CAMERA,
+    camera,
     params,
     pointer: null,
-    panels: 1,
+    panels: era.fillCells ? Math.max(1, ...panels) : 1,
     auto: 0,
     endMs: 0,
-    initial: { camera: FULL_CAMERA, params, kept },
+    initial: { camera, params, kept },
     recomputed: false,
     era,
   }
@@ -219,6 +285,8 @@ class Draft {
   panels: number
   auto: number
   readonly warnings: string[] = []
+  /** Plain facts for the model that ask for no correction, such as writing that went on on another panel. */
+  readonly notes: string[] = []
   readonly created: string[] = []
   readonly boxes: Record<Id, Rect> = {}
   readonly moves: Record<string, Rect> = {}
@@ -228,6 +296,10 @@ class Draft {
   readonly beat: number
   /** Cells of the boxes this beat draws, so text written into them before the box is its label too. */
   boxCells: readonly Rect[] = []
+  /** An action of this first beat so far acted on Citer's title, which must then stay. */
+  titleNamed = false
+  /** Key of Citer's title when writing of this first beat landed on its ink and it gave way. */
+  titleGone: string | null = null
 
   constructor(scene: SceneState, options: EngineOptions, beat: number, pinned: ResolvedBeat | undefined) {
     this.scene = scene
@@ -248,6 +320,24 @@ class Draft {
 
   get math() { return this.options.math ?? textMathProvider }
   get cameraPanel(): number { return panelOf(this.camera) }
+
+  /**
+   * Writing of the first beat whose ink lands on the ink of Citer's title is the model's own heading, however it was
+   * placed: the title gives way as if it had never been written, and no overlap is reported.
+   * @returns the warnings to keep.
+   */
+  givesWay(model: ElementModel, warnings: readonly string[]): readonly string[] {
+    const title = this.live.get(TITLE_ID)
+    if (this.beat !== 0 || this.titleNamed || title?.model.byCiter !== true || model.byCiter === true) return warnings
+    const a = inkRect(model)
+    const b = inkRect(title.model)
+    if (a === null || b === null || overlapRatio(a, b) <= OVERLAP_LIMIT) return warnings
+    this.live.delete(TITLE_ID)
+    this.elements.delete(title.key)
+    this.generations.delete(TITLE_ID)
+    this.titleGone = title.key
+    return warnings.filter(w => !w.endsWith(` overlaps ${TITLE_ID}`))
+  }
 
   visibleIds(): string {
     const ids = [...this.live.keys()].filter(id => !id.startsWith('_'))
@@ -551,6 +641,8 @@ interface Created {
   readonly pin?: Rect
   /** Placed on another panel than the camera shows, as a full region or chain goes on: the camera pans there. */
   readonly pans?: true
+  /** Plain facts for the model about where it went (see Draft.notes). */
+  readonly notes?: readonly string[]
 }
 
 function checkTex(d: Draft, tex: string, path: string): void {
@@ -933,6 +1025,7 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
   let box: Rect
   let flow: string | undefined
   let pans = false
+  const notes: string[] = []
   const env = d.env()
   // An older engine placed a framed pos in board units; replay keeps the pinned size at the point the axes give.
   const repin = pinnedBox !== undefined && frame !== undefined && spec.pos !== undefined
@@ -941,6 +1034,11 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
     sizer.natural(box[2], box[3])
     const isFlow = spec.cells === undefined && spec.pos === undefined && spec.below === undefined && spec.above === undefined && spec.rightOf === undefined && spec.leftOf === undefined && spec.near === undefined
     if (isFlow) flow = `${(spec.in ?? d.scene.main).replace(/@\d$/u, '')}@${panelOf(box)}`
+    // A below chain the engine went on with on a following panel (see continueBelow): the camera pans there again.
+    if (spec.below !== undefined && env.columns === true) {
+      const ref = env.liveBox(spec.below)
+      if (ref !== undefined && panelOf(ref) !== panelOf(box)) pans = true
+    }
   } else {
     let near: { rect: Rect; preferred?: Dir8 } | undefined
     const exclude = new Set<Id>([id])
@@ -962,7 +1060,7 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
       box = roundRect(placed.box)
       flow = placed.flow
       if (placed.pannedTo !== undefined && flow === undefined) pans = true
-      if (pinnedBox === undefined) warnings.push(...placed.warnings)
+      if (pinnedBox === undefined) { warnings.push(...placed.warnings); notes.push(...(placed.notes ?? [])) }
     } catch (error) {
       if (error instanceof PlacementError) throw new BeatError(path, error.message)
       throw error
@@ -987,7 +1085,7 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
   if (flow !== undefined) d.cursors.set(flow, Math.max(d.cursors.get(flow) ?? 0, bottom(box) + gap))
   const model = baseModel(id, key, kind, role, box, built, reveal, color, extra)
   const ms = op === 'show' ? 300 : natural(built)
-  return { model, ...(flow === undefined ? {} : { flow }), natural: ms, warnings, ...(repin && pinnedBox !== undefined ? { pin: pinnedBox } : {}), ...(pans ? { pans: true as const } : {}) }
+  return { model, ...(flow === undefined ? {} : { flow }), natural: ms, warnings, ...(repin && pinnedBox !== undefined ? { pin: pinnedBox } : {}), ...(pans ? { pans: true as const } : {}), ...(notes.length > 0 ? { notes } : {}) }
 }
 
 /** @param reading - `board` draws a scene's old shape as its engine did: connectors, path data and radius on the board, uncut. */
@@ -1573,7 +1671,8 @@ function runAction(d: Draft, action: ActionSpec, index: number, path: string): A
     case 'write': case 'draw': case 'show': {
       if (action.el === undefined) throw new BeatError(path, `${action.op} needs "el"`)
       const created = action.el.group !== undefined && action.op !== 'show' ? createElement(d, action.el, 'show', `${path}.el`) : createElement(d, action.el, action.op, `${path}.el`)
-      d.warnings.push(...created.warnings)
+      d.warnings.push(...d.givesWay(created.model, created.warnings))
+      d.notes.push(...(created.notes ?? []))
       const previousPanel = d.cameraPanel
       d.add(created.model, created.flow, created.pin)
       const tracks: (TrackBody & { rel?: readonly [number, number | null] })[] = []
@@ -1772,6 +1871,8 @@ export interface BeatAccepted {
   readonly resolved: ResolvedBeat
   readonly beat: BeatModel
   readonly warnings: readonly string[]
+  /** Plain facts that ask for no correction, such as writing that went on on another panel. */
+  readonly notes?: readonly string[]
 }
 
 export interface BeatRejected {
@@ -1830,6 +1931,8 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
   for (let i = 0; i < actions.length; i += 1) {
     const action = actions[i]!
     const actionPath = `${path}.do[${i}]`
+    // An action of the first beat that acts on Citer's title keeps it there for the rest of the beat.
+    if (index === 0 && names(action, TITLE_ID)) draft.titleNamed = true
     try {
       const result = runAction(draft, action, i, actionPath)
       for (const body of result.tracks) tracks.push({ ...body, beat: index, action: i } as TrackSpec)
@@ -1889,6 +1992,8 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
     tracks: [...scene.tracks, ...tracks],
     // Redoing the first beat starts from the scene as it began, Citer's title included.
     prior: [...scene.prior, current],
+    // Citer's title gave way to the first beat's own heading: the scene opens without it.
+    ...(draft.titleGone === null ? {} : { initial: { ...scene.initial, kept: scene.initial.kept.filter(k => k !== draft.titleGone) } }),
     camera: draft.camera,
     params: draft.params,
     pointer: draft.pointer,
@@ -1897,7 +2002,8 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
     endMs: scene.endMs + schedule.ms,
     recomputed: scene.recomputed,
   }
-  return { ok: true, state: { scenes: [...lecture.scenes.slice(0, -1), next] }, resolved, beat, warnings }
+  const notes = draft.notes.map(n => `${id} ${n}`)
+  return { ok: true, state: { scenes: [...lecture.scenes.slice(0, -1), next] }, resolved, beat, warnings, ...(notes.length > 0 ? { notes } : {}) }
 }
 
 export { parseScene }

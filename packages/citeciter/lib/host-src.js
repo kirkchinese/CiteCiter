@@ -4948,9 +4948,11 @@ var PlacementError = class extends Error {};
 const COLUMN_MIN = BOARD_W / 3;
 /**
 * A `below` element whose chain has reached the bottom: where a teacher would go on. Pushed down past what it would
-* cover it still fits, so it stays; otherwise it starts a second column right of the writing in its column, at the
-* top of its region, if it fits there at its width or wrapped to a third of the board; otherwise the next panel, at
-* the chain's x (the camera pans). Never onto writing: if nothing fits, it says what it covers and how to make room.
+* cover it still fits, so it stays; otherwise a second column right of the writing in its column, at the top of its
+* region, if it fits there at its width or wrapped to a third of the board; otherwise the following panels, each at
+* the chain's x below what stands there and then in that panel's second column (the camera pans). A second column
+* needs no word to the model and a new panel only a plain note. Never onto writing: if nothing fits, it says what it
+* covers and how to make room.
 * @returns null when the element fits below its reference as it is.
 */
 function continueBelow(env, req, box, panel, region, refId) {
@@ -4979,40 +4981,50 @@ function continueBelow(env, req, box, panel, region, refId) {
 	};
 	const here = pushDown(box);
 	if (bottom(here.box) <= limit + .5) return null;
-	const p = panelRect(panel);
 	const top = Math.max(region[1], env.margin);
-	let edge = box[0] + box[2];
-	for (const o of obstacles) if (o.thin !== true && o.box[0] < box[0] + box[2] && o.box[0] + o.box[2] > box[0] && o.box[1] < limit && o.box[1] + o.box[3] > top) edge = Math.max(edge, o.box[0] + o.box[2]);
-	const x2 = Math.max(edge + 60, p[0] + 1600 / 2 <= edge + 60 ? edge + 60 : p[0] + 1600 / 2 > edge ? p[0] + BOARD_W / 2 : edge + 60);
-	const room = p[0] + p[2] - env.margin - x2;
-	if (room >= Math.min(COLUMN_MIN, box[2])) {
-		const [w, h] = req.natural(Math.min(room, Math.max(box[2], COLUMN_MIN)), 900);
-		if (w <= room + .5) {
-			const there = pushDown([
-				x2,
-				top,
-				w,
-				h
-			]);
-			if (bottom(there.box) <= limit + .5) return {
-				box: there.box,
-				panel,
-				warnings: [`${req.label} goes on in a second column: the first is full`]
-			};
-		}
-	}
-	const [w, h] = req.natural(box[2], 900);
-	if (panel < 8) return {
-		box: [
-			box[0] + BOARD_W,
+	/** The second column of panel `p` for a chain standing at x … x + width there, or null when it has no room. */
+	const column = (p, x, width) => {
+		const pr = panelRect(p);
+		let edge = x + width;
+		for (const o of obstacles) if (o.thin !== true && o.box[0] < x + width && o.box[0] + o.box[2] > x && o.box[1] < limit && o.box[1] + o.box[3] > top) edge = Math.max(edge, o.box[0] + o.box[2]);
+		const x2 = Math.max(edge + 60, pr[0] + 1600 / 2 <= edge + 60 ? edge + 60 : pr[0] + 1600 / 2 > edge ? pr[0] + BOARD_W / 2 : edge + 60);
+		const room = pr[0] + pr[2] - env.margin - x2;
+		if (room < Math.min(COLUMN_MIN, width)) return null;
+		const [w, h] = req.natural(Math.min(room, Math.max(width, COLUMN_MIN)), 900);
+		if (w > room + .5) return null;
+		const there = pushDown([
+			x2,
 			top,
 			w,
 			h
-		],
-		panel: panel + 1,
-		pannedTo: panel + 1,
-		warnings: [`${req.label} goes on on panel ${panel + 1}: this one is full (camera pans)`]
+		]);
+		return bottom(there.box) <= limit + .5 ? there.box : null;
 	};
+	const second = column(panel, box[0], box[2]);
+	if (second !== null) return {
+		box: second,
+		panel,
+		warnings: []
+	};
+	for (let next = panel + 1; next <= 8; next += 1) {
+		const x = box[0] + (next - panel) * BOARD_W;
+		const [w, h] = req.natural(box[2], 900);
+		const down = pushDown([
+			x,
+			top,
+			w,
+			h
+		]);
+		const there = bottom(down.box) <= limit + .5 ? down.box : column(next, x, box[2]);
+		if (there !== null) return {
+			box: there,
+			panel: next,
+			pannedTo: next,
+			warnings: [],
+			notes: [`${req.label} is now on panel ${next}`]
+		};
+	}
+	req.natural(box[2], 900);
 	const clamped = clampToPanel(here.box, panel).box;
 	const covered = collider(clamped, obstacles);
 	return {
@@ -6871,17 +6883,63 @@ const TITLE_LAYOUTS = /* @__PURE__ */ new Set([
 	"title-2col",
 	"title-main-side"
 ]);
+/** A title as Citer compares and writes it: one line of text, bold markers off for the comparison only. */
+const titleLine = (s) => s.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/gu, " ").replace(/\s+/gu, " ").trim();
+const sameTitle = (a, b) => titleLine(a.replace(/\*\*/gu, "")) === titleLine(b.replace(/\*\*/gu, ""));
+/**
+* Vertical extent of the ink of laid-out runs, [top, height] in their coordinates: text glyphs from 0.9 em above their
+* baseline to 0.2 em below it, where the handwriting's strokes are, not its 1.35 em line box; formula glyphs by their
+* outline box. Content written into the second row of cells starts just below a title centred in its strip.
+*/
+function inkBand(runs) {
+	let top = Infinity;
+	let bottom = -Infinity;
+	for (const run of runs) for (const g of run.glyphs) {
+		const size = g.text?.size ?? run.size;
+		const base = run.y + (g.text?.dy ?? 0);
+		const [t, b] = g.v !== void 0 ? [run.y + g.v[0], run.y + g.v[0] + g.v[1]] : [base - .9 * size, base + .2 * size];
+		top = Math.min(top, t);
+		bottom = Math.max(bottom, b);
+	}
+	return top === Infinity ? [0, 0] : [top, bottom - top];
+}
+/** Where an element's ink stands on the board: glyphs by their ink band (see inkBand), strokes, fills and pictures by their bounds. */
+function inkRect(model) {
+	const rects = [];
+	for (const ink of model.inks) {
+		if (ink.t !== "glyphs" || ink.run.glyphs.length === 0) continue;
+		const { run } = ink;
+		const first = run.glyphs[0];
+		const last = run.glyphs[run.glyphs.length - 1];
+		const [top, h] = inkBand([run]);
+		rects.push([
+			model.box[0] + run.x + first.x,
+			model.box[1] + top,
+			last.x + last.w - first.x,
+			h
+		]);
+	}
+	const rest = inkBounds(model.inks.filter((ink) => ink.t !== "glyphs"));
+	if (rest !== null) rects.push([
+		model.box[0] + rest[0],
+		model.box[1] + rest[1],
+		rest[2],
+		rest[3]
+	]);
+	return unionAll(rects);
+}
 /**
 * The scene's title, written by Citer in the `title` region of the title-* layouts. The model names every scene and
 * picks these layouts for a title it then rarely writes, so boards opened on an empty band. Chalk and centred like a
-* heading, one line from the large size down to body size, then wrapped, at most two lines; visible from the scene's
-* first moment at no cost in time. Code lectures draw their own heading.
+* heading, one line from the large size down to body size, then wrapped, at most two lines, always inside its strip;
+* a title that does not fit even so is not written, since cut or piled up it would read worse than none. Visible from
+* the scene's first moment at no cost in time. Code lectures draw their own heading.
 */
 function sceneTitle(spec, regions, math) {
 	if (spec.code !== void 0 || !TITLE_LAYOUTS.has(spec.layout ?? "title-main")) return null;
 	const region = regions.get("title")?.rect;
 	if (region === void 0) return null;
-	const text = spec.title.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/gu, " ").replace(/\s+/gu, " ").trim();
+	const text = titleLine(spec.title);
 	if (text === "") return null;
 	const lay = (size, maxWidth) => {
 		for (const provider of [math, textMathProvider]) try {
@@ -6898,23 +6956,27 @@ function sceneTitle(spec, regions, math) {
 		}
 		return null;
 	};
+	const fits = (laid) => laid.width <= region[2] + .5 && inkBand(laid.runs)[1] <= region[3] + .5;
 	let size = 60;
 	let laid = lay(size, Infinity);
-	while (laid !== null && laid.width > region[2] && size > FONT_SIZES.m) laid = lay(size = Math.max(FONT_SIZES.m, size - 2), Infinity);
-	if (laid !== null && laid.width > region[2]) {
+	while (laid !== null && !fits(laid) && size > FONT_SIZES.m) laid = lay(size = Math.max(FONT_SIZES.m, size - 2), Infinity);
+	if (laid !== null && !fits(laid)) {
 		laid = lay(size, region[2]);
-		while (laid !== null && laid.lines > 2 && size > LIMITS.minFontSize) laid = lay(size = Math.max(LIMITS.minFontSize, size - 2), region[2]);
+		while (laid !== null && (laid.lines > 2 || !fits(laid)) && size > LIMITS.minFontSize) laid = lay(size = Math.max(LIMITS.minFontSize, size - 2), region[2]);
 	}
-	if (laid === null) return null;
-	const w = Math.ceil(Math.min(region[2], laid.width) + 1);
-	const h = Math.ceil(laid.height);
+	if (laid === null || laid.lines > 2 || !fits(laid)) return null;
+	const w = Math.ceil(laid.width + 1);
+	const [top, h] = inkBand(laid.runs);
 	const box = [
 		Math.round(region[0] + (region[2] - w) / 2),
-		Math.round(region[1] + Math.max(0, (region[3] - h) / 2)),
+		Math.round(region[1] + (region[3] - h) / 2),
 		w,
-		h
+		Math.ceil(h)
 	];
-	const runs = alignRuns(laid.runs, w, "center");
+	const runs = alignRuns(laid.runs, w, "center").map((run) => ({
+		...run,
+		y: run.y - top
+	}));
 	return {
 		key: `${TITLE_ID}:0`,
 		id: TITLE_ID,
@@ -6936,15 +6998,44 @@ function sceneTitle(spec, regions, math) {
 		byCiter: true
 	};
 }
-/** Whether a scene's first beat writes its own title or puts something over the title strip, by cells or a position. */
+/**
+* Keys of an action, or of the element it makes, whose values name another element (`"id"`, `"id#part"` or
+* `{ el: "id" }`).
+*/
+const REFERENCE_KEYS = /* @__PURE__ */ new Set([
+	"target",
+	"targets",
+	"from",
+	"to",
+	"near",
+	"below",
+	"above",
+	"rightOf",
+	"leftOf",
+	"group",
+	"el"
+]);
+/** Whether an action names element `id` as what it acts on or is placed by. */
+function names(value, id, key = "") {
+	if (typeof value === "string") return REFERENCE_KEYS.has(key) && value.split("#")[0] === id;
+	if (Array.isArray(value)) return value.some((v) => names(v, id, key));
+	if (value === null || typeof value !== "object") return false;
+	return Object.entries(value).some(([k, v]) => names(v, id, k));
+}
+/**
+* Whether a scene's first beat writes its own title (in the title strip, by the id title, or the scene's title as text
+* anywhere) or puts something over the strip, by cells or a position. Actions up to that one that act on Citer's
+* title, such as erasing or marking it, find it instead: it then goes the usual way.
+*/
 function claimsTitle(scene, actions) {
 	if (scene.live.get("title")?.model.byCiter !== true) return false;
 	const strip = scene.regions.get("title")?.rect;
-	return actions.some((action) => {
+	const at = actions.findIndex((action) => {
 		if (action.op !== "write" && action.op !== "draw" && action.op !== "show") return false;
 		const el = action.el;
 		if (el === void 0) return false;
 		if (el.id === "title" || el.in?.replace(/@1$/u, "") === "title") return true;
+		if (el.text !== void 0 && sameTitle(el.text, scene.spec.title)) return true;
 		if (strip === void 0) return false;
 		const cells = el.cells === void 0 ? null : parseCells(el.cells);
 		if (cells !== null && cells.panel === 1) {
@@ -6953,6 +7044,7 @@ function claimsTitle(scene, actions) {
 		}
 		return el.pos !== void 0 && el.frame === void 0 && el.pos[0] >= strip[0] - 10 && el.pos[0] <= strip[0] + strip[2] && el.pos[1] >= strip[1] - 10 && el.pos[1] < strip[1] + strip[3];
 	});
+	return at >= 0 && !actions.slice(0, at + 1).some((action) => names(action, "title"));
 }
 /** The scene as it would have begun without Citer's title. */
 function withoutTitle(scene) {
@@ -7021,6 +7113,8 @@ function startScene(lecture, spec, engine, math) {
 		generations.set(TITLE_ID, 0);
 		kept.push(title.key);
 	}
+	const panels = new Set([...live.values()].filter((el) => el.model.byCiter !== true).map((el) => panelOf(el.box)));
+	const camera = era.fillCells && panels.size === 1 && !panels.has(1) ? panelRect([...panels][0]) : FULL_CAMERA;
 	const params = { ...spec.params ?? {} };
 	const scene = {
 		id: `s${lecture.scenes.length + 1}`,
@@ -7036,14 +7130,14 @@ function startScene(lecture, spec, engine, math) {
 		beats: [],
 		tracks: [],
 		prior: [],
-		camera: FULL_CAMERA,
+		camera,
 		params,
 		pointer: null,
-		panels: 1,
+		panels: era.fillCells ? Math.max(1, ...panels) : 1,
 		auto: 0,
 		endMs: 0,
 		initial: {
-			camera: FULL_CAMERA,
+			camera,
 			params,
 			kept
 		},
@@ -7073,6 +7167,8 @@ var Draft = class {
 	panels;
 	auto;
 	warnings = [];
+	/** Plain facts for the model that ask for no correction, such as writing that went on on another panel. */
+	notes = [];
 	created = [];
 	boxes = {};
 	moves = {};
@@ -7082,6 +7178,10 @@ var Draft = class {
 	beat;
 	/** Cells of the boxes this beat draws, so text written into them before the box is its label too. */
 	boxCells = [];
+	/** An action of this first beat so far acted on Citer's title, which must then stay. */
+	titleNamed = false;
+	/** Key of Citer's title when writing of this first beat landed on its ink and it gave way. */
+	titleGone = null;
 	constructor(scene, options, beat, pinned) {
 		this.scene = scene;
 		this.options = options;
@@ -7103,6 +7203,23 @@ var Draft = class {
 	}
 	get cameraPanel() {
 		return panelOf(this.camera);
+	}
+	/**
+	* Writing of the first beat whose ink lands on the ink of Citer's title is the model's own heading, however it was
+	* placed: the title gives way as if it had never been written, and no overlap is reported.
+	* @returns the warnings to keep.
+	*/
+	givesWay(model, warnings) {
+		const title = this.live.get(TITLE_ID);
+		if (this.beat !== 0 || this.titleNamed || title?.model.byCiter !== true || model.byCiter === true) return warnings;
+		const a = inkRect(model);
+		const b = inkRect(title.model);
+		if (a === null || b === null || overlapRatio(a, b) <= .04) return warnings;
+		this.live.delete(TITLE_ID);
+		this.elements.delete(title.key);
+		this.generations.delete(TITLE_ID);
+		this.titleGone = title.key;
+		return warnings.filter((w) => !w.endsWith(` overlaps ${TITLE_ID}`));
 	}
 	visibleIds() {
 		const ids = [...this.live.keys()].filter((id) => !id.startsWith("_"));
@@ -8067,12 +8184,17 @@ function buildElement(d, el, op, path, reading) {
 	let box;
 	let flow;
 	let pans = false;
+	const notes = [];
 	const env = d.env();
 	const repin = pinnedBox !== void 0 && frame !== void 0 && spec.pos !== void 0;
 	if (pinnedBox !== void 0 && !repin) {
 		box = pinnedBox;
 		sizer.natural(box[2], box[3]);
 		if (spec.cells === void 0 && spec.pos === void 0 && spec.below === void 0 && spec.above === void 0 && spec.rightOf === void 0 && spec.leftOf === void 0 && spec.near === void 0) flow = `${(spec.in ?? d.scene.main).replace(/@\d$/u, "")}@${panelOf(box)}`;
+		if (spec.below !== void 0 && env.columns === true) {
+			const ref = env.liveBox(spec.below);
+			if (ref !== void 0 && panelOf(ref) !== panelOf(box)) pans = true;
+		}
 	} else {
 		let near;
 		const exclude = /* @__PURE__ */ new Set([id]);
@@ -8116,7 +8238,10 @@ function buildElement(d, el, op, path, reading) {
 			box = roundRect(placed.box);
 			flow = placed.flow;
 			if (placed.pannedTo !== void 0 && flow === void 0) pans = true;
-			if (pinnedBox === void 0) warnings.push(...placed.warnings);
+			if (pinnedBox === void 0) {
+				warnings.push(...placed.warnings);
+				notes.push(...placed.notes ?? []);
+			}
 		} catch (error) {
 			if (error instanceof PlacementError) throw new BeatError(path, error.message);
 			throw error;
@@ -8149,7 +8274,8 @@ function buildElement(d, el, op, path, reading) {
 		natural: ms,
 		warnings,
 		...repin && pinnedBox !== void 0 ? { pin: pinnedBox } : {},
-		...pans ? { pans: true } : {}
+		...pans ? { pans: true } : {},
+		...notes.length > 0 ? { notes } : {}
 	};
 }
 /** @param reading - `board` draws a scene's old shape as its engine did: connectors, path data and radius on the board, uncut. */
@@ -8957,7 +9083,8 @@ function runAction(d, action, index, path) {
 		case "show": {
 			if (action.el === void 0) throw new BeatError(path, `${action.op} needs "el"`);
 			const created = action.el.group !== void 0 && action.op !== "show" ? createElement(d, action.el, "show", `${path}.el`) : createElement(d, action.el, action.op, `${path}.el`);
-			d.warnings.push(...created.warnings);
+			d.warnings.push(...d.givesWay(created.model, created.warnings));
+			d.notes.push(...created.notes ?? []);
 			const previousPanel = d.cameraPanel;
 			d.add(created.model, created.flow, created.pin);
 			const tracks = [];
@@ -9372,6 +9499,7 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 	for (let i = 0; i < actions.length; i += 1) {
 		const action = actions[i];
 		const actionPath = `${path}.do[${i}]`;
+		if (index === 0 && names(action, "title")) draft.titleNamed = true;
 		try {
 			const result = runAction(draft, action, i, actionPath);
 			for (const body of result.tracks) tracks.push({
@@ -9463,6 +9591,10 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 		beats: [...scene.beats, beat],
 		tracks: [...scene.tracks, ...tracks],
 		prior: [...scene.prior, current],
+		...draft.titleGone === null ? {} : { initial: {
+			...scene.initial,
+			kept: scene.initial.kept.filter((k) => k !== draft.titleGone)
+		} },
 		camera: draft.camera,
 		params: draft.params,
 		pointer: draft.pointer,
@@ -9471,12 +9603,14 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 		endMs: scene.endMs + schedule.ms,
 		recomputed: scene.recomputed
 	};
+	const notes = draft.notes.map((n) => `${id} ${n}`);
 	return {
 		ok: true,
 		state: { scenes: [...lecture.scenes.slice(0, -1), next] },
 		resolved,
 		beat,
-		warnings
+		warnings,
+		...notes.length > 0 ? { notes } : {}
 	};
 }
 
@@ -9494,6 +9628,7 @@ var LiveCall = class {
 	#replaceFrom;
 	#accepted = [];
 	#warnings = [];
+	#notes = [];
 	#rejection;
 	#total = 0;
 	constructor(base, options, pinned, compiled = pinned !== void 0) {
@@ -9596,6 +9731,7 @@ var LiveCall = class {
 		this.#state = outcome.state;
 		this.#accepted.push(outcome.resolved);
 		this.#warnings.push(...outcome.warnings);
+		this.#notes.push(...outcome.notes ?? []);
 		return outcome;
 	}
 	#reject(rejection) {
@@ -9674,6 +9810,7 @@ var LiveCall = class {
 			visible: scene === void 0 ? [] : [...scene.live.keys()].filter((id) => !id.startsWith("_")),
 			unnamed: scene === void 0 ? 0 : [...scene.live.values()].filter((el) => el.id.startsWith("_") && el.model.role === "content").length,
 			warnings: this.#warnings,
+			...this.#notes.length > 0 ? { notes: this.#notes } : {},
 			...this.#rejection === void 0 ? {} : { rejection: this.#rejection },
 			meta
 		};
@@ -9702,6 +9839,35 @@ function acceptCall(state, args, options, pinned) {
 }
 const seconds = (ms) => `${(ms / 1e3).toFixed(1)} s`;
 /**
+* Warnings that say the same of several elements, said once: "b3 segS, segL: size sets only …". A warning of the form
+* "<beat> <element>: <message>" joins the first one with its message; any other stays as it is.
+*/
+function grouped(warnings) {
+	const out = [];
+	const groups = /* @__PURE__ */ new Map();
+	for (const warning of warnings) {
+		const m = /^(\S+) ([^:]+): (.+)$/su.exec(warning);
+		if (m === null) {
+			out.push(warning);
+			continue;
+		}
+		const [, beat, subject, message] = m;
+		const group = groups.get(message);
+		if (group === void 0) {
+			groups.set(message, {
+				at: out.length,
+				subjects: [[beat, subject]]
+			});
+			out.push(warning);
+			continue;
+		}
+		group.subjects.push([beat, subject]);
+		const who = group.subjects.every(([b]) => b === group.subjects[0][0]) ? `${beat} ${group.subjects.map(([, s]) => s).join(", ")}` : group.subjects.map(([b, s]) => `${b} ${s}`).join(", ");
+		out[group.at] = `${who}: ${message}`;
+	}
+	return out;
+}
+/**
 * Model-visible result text (compact; meta stays out of the model's view). A rejection says how to go on, because the
 * next call depends on it: accepted beats stay, so the rest continues without a header; a call that kept nothing is
 * sent again whole, header included.
@@ -9725,7 +9891,8 @@ function renderCallResult(outcome, header = "scene") {
 	const visible = outcome.visible;
 	const unnamed = outcome.unnamed === 0 ? "" : `; ${outcome.unnamed} more without an id, which cannot be targeted`;
 	lines.push(`Visible at end: ${visible.length === 0 ? "nothing named" : visible.join(", ")} (${visible.length})${unnamed}.`);
-	if (outcome.warnings.length > 0) lines.push(`Warnings: ${outcome.warnings.join("; ")}.`);
+	if (outcome.notes !== void 0 && outcome.notes.length > 0) lines.push(`Notes: ${outcome.notes.join("; ")}.`);
+	if (outcome.warnings.length > 0) lines.push(`Warnings: ${grouped(outcome.warnings).join("; ")}.`);
 	return lines.join("\n");
 }
 
