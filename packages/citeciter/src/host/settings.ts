@@ -30,6 +30,8 @@ export interface Config {
   readonly root: string
   /** Model of new Topics as `<provider>/<model>`; empty follows the source composer's model (product rule 9). */
   readonly topicModel: Volatile<string>
+  /** Reasoning effort of new Topics; `inherit` keeps the one their model comes with (product rule 9). */
+  readonly topicEffort: Volatile<'inherit' | 'low' | 'high'>
   /** Permission of new Topics: the source's (product rule 8), or read-only. */
   readonly topicPermission: Volatile<'read-only' | 'inherit'>
   /** Ask menu presets; unset until the user edits them (the browser shows its localized defaults meanwhile). */
@@ -80,6 +82,8 @@ export const Config = z.object({
   root: z.string().default(dshHomePath('citeciter', 'v1'))
     .description('Citer data root; Topic logs live in its topics folder.'),
   topicModel: z.string().default('').volatile().description('Model of new Topics as provider/model; empty follows the source.'),
+  topicEffort: z.union(['inherit', 'low', 'high'] as const).default('inherit').volatile()
+    .description('Reasoning effort of new Topics where their model offers it; inherit follows the main conversation.'),
   topicPermission: z.union(['read-only', 'inherit'] as const).default('inherit').volatile()
     .description('Permission of new Topics: inherit takes it from the source conversation.'),
   presets: z.array(preset).volatile().description('Ask menu presets.'),

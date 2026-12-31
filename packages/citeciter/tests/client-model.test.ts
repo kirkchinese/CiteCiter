@@ -4,7 +4,7 @@ import {
   askRoute, isTopicSession, readPreset, readPresets, replyText,
   attributedQuote, messageAt, topicStatus,
 } from '../src/client/model.ts'
-import { DEFAULT_SETTINGS, nextPresetId, readSettings } from '../src/client/settings/values.ts'
+import { DEFAULT_SETTINGS, effortChoices, nextPresetId, readSettings } from '../src/client/settings/values.ts'
 import { elapsedTime, matchingTopics, relativeAge, totalTokens } from '../src/client/topic/presentation.ts'
 import type { TopicSummary } from '../src/shared/protocol.ts'
 
@@ -23,6 +23,24 @@ test('readSettings takes each valid field and defaults the rest', () => {
   assert.equal(settings.teacherMarkers, true)
   assert.equal(settings.residencyGraceMs, 1500)
   assert.equal(settings.presets, undefined)
+  assert.equal(settings.topicEffort, 'inherit')
+  assert.equal(readSettings({ topicEffort: 'low' }).topicEffort, 'low')
+  assert.equal(readSettings({ topicEffort: 'off' }).topicEffort, 'inherit', 'off is not a choice')
+})
+
+test('the effort setting offers the levels new Topics can have', () => {
+  const catalog = {
+    default: { provider: 'deepseek', model: 'plain' },
+    groups: [
+      { id: 'deepseek', models: [{ id: 'flash', reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'low', name: 'Low' }, { id: 'high', name: 'High' }, { id: 'max', name: 'Max' }] } }, { id: 'plain' }] },
+      { id: 'other', models: [{ id: 'a/b', reasoning: { efforts: [{ id: 'minimal' }, { id: 'high' }] } }] },
+    ],
+  }
+  assert.deepEqual(effortChoices(catalog, ''), [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], 'any model’s while new Topics follow a conversation, whatever DSH’s default model offers')
+  assert.deepEqual(effortChoices(catalog, 'deepseek/plain'), [], 'a model without effort levels')
+  assert.deepEqual(effortChoices(catalog, 'other/a/b'), [{ id: 'high', name: 'high' }], 'another provider’s ids, matched exactly; a level without a name shows its id')
+  assert.deepEqual(effortChoices(catalog, 'gone/model'), [])
+  assert.deepEqual(effortChoices(null, ''), [])
 })
 
 test('readPresets drops invalid rows and repeated ids', () => {

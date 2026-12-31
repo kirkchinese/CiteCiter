@@ -362,7 +362,7 @@ test('one click sends once across concurrency and restore, rejects stale picker 
     sessionProjections: { getProjections: () => ({ values: {} }) },
     sessionTitle: { get() {}, rename: (_session: unknown, title: string) => { pinned.push(title) } },
   } as unknown as Context
-  const config = { root, topicPermission: { get: () => 'read-only' }, topicModel: { get: () => '' }, residencyGraceMs: { get: () => 1000 } } as Config
+  const config = { root, topicPermission: { get: () => 'read-only' }, topicEffort: { get: () => 'inherit' }, topicModel: { get: () => '' }, residencyGraceMs: { get: () => 1000 } } as Config
   const runtime = new TopicRuntime(ctx, config)
   t.after(() => runtime.close())
   const board = new BoardHost({ ctx, topicHost: runtime, voiceEnabled: () => false })
@@ -428,7 +428,7 @@ test('pin the local cwd or turn root at creation, not the next source checkout',
   process.env.DSH_HOME = join(root, 'isolated')
   t.after(() => { if (prior === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prior })
   const config = { root: join(root, 'isolated', 'citer'), topicPermission: { get: () => 'read-only' },
-    topicModel: { get: () => 'provider/model' }, residencyGraceMs: { get: () => 1000 } } as Config
+    topicEffort: { get: () => 'inherit' }, topicModel: { get: () => 'provider/model' }, residencyGraceMs: { get: () => 1000 } } as Config
   const model = { provider: 'provider', model: 'model' }
   const source = { header: { cwd: initial }, seq: log.length, readEvents: log.read, requestHeader: () => ({ config: model }) }
   let current = initial, mode = 'local'

@@ -5,7 +5,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import type { CiterPreset, PresetDelivery } from '../model.ts'
 import { validNotesFolder } from '../../shared/notes.ts'
-import { BOARD_SPEEDS, modelGroups, nextPresetId, readSettings, retentionMs } from './values.ts'
+import { BOARD_SPEEDS, effortChoices, modelGroups, nextPresetId, readSettings, retentionMs, type TopicEffort } from './values.ts'
 import { ENTRY_KEYS } from '../entries.ts'
 import { Button, IconButton, Segmented, Switch, TextArea, TextInput } from '../ui/controls.tsx'
 import { PlusIcon } from '../ui/icons.tsx'
@@ -24,16 +24,23 @@ type T = SettingsPageProps['t']
 
 const PANES = ['teaching', 'topics', 'board', 'entries', 'profile', 'more'] as const
 
-function ModelPicker({ value, t, catalog, disabled, select }: Pick<SettingsPageProps, 'catalog' | 't'> & {
-  value: string; disabled: boolean; select(value: string): void
-}) {
-  const [models, setModels] = useState<ReturnType<typeof modelGroups> | null>()
+/** The model catalog while the Topic pane shows: `undefined` while loading, `null` when it failed. */
+function useCatalog(catalog: SettingsPageProps['catalog'], shown: boolean): { readonly value: unknown; reload(): void } {
+  const [value, setValue] = useState<unknown>()
   const [retry, load] = useState(0)
   useEffect(() => {
+    if (!shown) return
     let active = true
-    void catalog().then(result => { if (active) setModels(modelGroups(result)) }, () => { if (active) setModels(null) })
+    void catalog().then(result => { if (active) setValue(result ?? null) }, () => { if (active) setValue(null) })
     return () => { active = false }
-  }, [catalog, retry])
+  }, [catalog, retry, shown])
+  return { value, reload: () => { load(n => n + 1) } }
+}
+
+function ModelPicker({ value, t, catalog, disabled, select }: Pick<SettingsPageProps, 't'> & {
+  value: string; catalog: ReturnType<typeof useCatalog>; disabled: boolean; select(value: string): void
+}) {
+  const models = catalog.value === undefined ? undefined : catalog.value === null ? null : modelGroups(catalog.value)
   const missing = !!value && !models?.some(group => group.options.some(option => option.value === value))
   return <Row label={t('settings.model')} hint={t(models === null ? 'settings.noCatalog' : missing && models ? 'settings.missingModel' : 'settings.modelHint')}>
     <select className={css.picker} aria-label={t('settings.model')} disabled={disabled || models === undefined} value={value}
@@ -44,7 +51,26 @@ function ModelPicker({ value, t, catalog, disabled, select }: Pick<SettingsPageP
         {group.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </optgroup>)}
     </select>
-    {models === null && <Button size="sm" onClick={() => load(n => n + 1)}>{t('settings.retry')}</Button>}
+    {models === null && <Button size="sm" onClick={catalog.reload}>{t('settings.retry')}</Button>}
+  </Row>
+}
+
+/**
+ * Effort of new Topics: the levels they can have, named as the composer names them. A stored level always shows and can
+ * be cleared, and the hint says when it does nothing.
+ */
+function EffortPicker({ value, model, t, catalog, disabled, select }: Pick<SettingsPageProps, 't'> & {
+  value: TopicEffort; model: string; catalog: ReturnType<typeof useCatalog>; disabled: boolean; select(value: TopicEffort): void
+}) {
+  const offered = catalog.value ? effortChoices(catalog.value, model) : []
+  const missing = value !== 'inherit' && !offered.some(effort => effort.id === value)
+  const levels = !missing ? offered : value === 'low' ? [{ id: value, name: 'Low' }, ...offered] : [...offered, { id: value, name: 'High' }]
+  const hint = catalog.value && missing ? t('settings.effortMissing') : catalog.value && !offered.length ? t('settings.effortNone')
+    : t('settings.effortHint') + (model ? '' : t('settings.effortFollows'))
+  return <Row label={t('settings.effort')} hint={hint}>
+    <Segmented<TopicEffort> label={t('settings.effort')} disabled={disabled || !levels.length} value={value}
+      options={[{ value: 'inherit', label: t(model ? 'settings.effortModel' : 'settings.effortInherit') }, ...levels.map(effort => ({ value: effort.id, label: effort.name }))]}
+      onChange={mode => { select(mode) }} />
   </Row>
 }
 
@@ -156,6 +182,7 @@ export default function SettingsPage({ useSettings, write, writeEntry, editPrese
   const [error, setError] = useState<string | undefined>(undefined)
   const hintIds = { readOnly: useId(), voice: useId(), teacher: useId(), followUps: useId(), changes: useId(), teach: useId() }
   const notesHintId = useId()
+  const models = useCatalog(catalog, pane === 'topics')
   if (status === 'loading') return <p className={css.status}>{t('settings.loading')}</p>
   if (status === 'unavailable') return <p className={css.status}>{t('settings.unavailable')}</p>
   const settings = readSettings(value)
@@ -186,7 +213,7 @@ export default function SettingsPage({ useSettings, write, writeEntry, editPrese
         </Row>
       </div>} />}
       {pane === 'topics' && <Group>
-        <ModelPicker value={settings.topicModel} t={t} catalog={catalog} disabled={disabled} select={value => set('topicModel', value)} />
+        <ModelPicker value={settings.topicModel} t={t} catalog={models} disabled={disabled} select={value => set('topicModel', value)} />
         <Row label={t('settings.askTarget')} hint={t('settings.targetHint')}>
           <Segmented label={t('settings.askTarget')} disabled={disabled} value={settings.askTarget}
             options={(['recent', 'new'] as const).map(mode => ({ value: mode, label: t(`settings.${mode}`) }))}
@@ -197,6 +224,8 @@ export default function SettingsPage({ useSettings, write, writeEntry, editPrese
             checked={settings.topicPermission === 'read-only'}
             onChange={(on) => { set('topicPermission', on ? 'read-only' : 'inherit') }} />
         </Row>
+        <EffortPicker value={settings.topicEffort} model={settings.topicModel} t={t} catalog={models} disabled={disabled}
+          select={effort => set('topicEffort', effort)} />
         <Row label={t('settings.followUps')} hint={t('settings.followUpsHint')} id={hintIds.followUps}>
           <Switch label={t('settings.followUps')} describedBy={hintIds.followUps} disabled={disabled}
             checked={settings.followUps} onChange={on => { set('followUps', on) }} />

@@ -491,6 +491,28 @@ export class TopicRuntime implements TopicHost {
     return parseTopicModel(this.#config.topicModel.get()) ?? source ?? this.#hostModel()
   }
 
+  /** The model a new Topic records: the effort setting replaces the inherited effort only where the model offers it. */
+  async #newTopicModel(source: TopicModel | undefined, signal: AbortSignal): Promise<TopicModel | undefined> {
+    const model = this.#modelFor(source)
+    const effort = this.#config.topicEffort.get()
+    if (model === undefined || effort === 'inherit') return model
+    return (await this.#efforts(model, signal)).includes(effort) ? { ...model, reasoningEffort: effort } : model
+  }
+
+  /** Effort ids the model's adapter offers; none when this DSH cannot say. */
+  async #efforts(model: TopicModel, signal: AbortSignal): Promise<readonly string[]> {
+    const llm = this.#ctx.llm as unknown as { resolveModelInfo?: (provider: string, model: string, signal?: AbortSignal) => Promise<{ reasoning?: { efforts?: readonly { id?: unknown }[] } }> }
+    if (typeof llm.resolveModelInfo !== 'function') return []
+    try {
+      const info = await llm.resolveModelInfo(model.provider, model.model, signal)
+      return (info.reasoning?.efforts ?? []).flatMap(effort => typeof effort.id === 'string' ? [effort.id] : [])
+    } catch (error: unknown) {
+      signal.throwIfAborted()
+      this.#ctx.logger.warn('the reasoning efforts of %s/%s are unknown: %s', model.provider, model.model, error)
+      return []
+    }
+  }
+
   /** Dedupe concurrent requests before any I/O. A deterministic opaque id also makes the deletion receipt effective. */
   explainChanges(input: ExplainInput, signal: AbortSignal): Promise<ExplainResult> {
     const hash = identity(`citer:code:${input.sourceId}:${input.requestId}`)
@@ -609,7 +631,7 @@ export class TopicRuntime implements TopicHost {
     } else if (input.target === 'active') topicId = this.rows.active(input.sourceId)
     else if (input.blankCandidate && input.evidence === undefined && input.title === undefined) {
       const source = await this.#source(input.sourceId, signal)
-      const model = this.#modelFor(source.model)
+      const model = await this.#newTopicModel(source.model, signal)
       const candidate = this.#records.get(input.blankCandidate)
       const agent = this.resident(input.blankCandidate)
       if (candidate && agent && agent.status !== 'running' && !this.#deleting.has(candidate.topicId)
@@ -877,7 +899,7 @@ export class TopicRuntime implements TopicHost {
   /** Create the Topic's record; its first lease creates the log and starts the agent. */
   async #create(topicId: string, sourceId: string, title: string, signal: AbortSignal, facts: Pick<TopicRecord, 'code' | 'document' | 'standalone'> = {}, cwd?: string): Promise<void> {
     const source = await this.#source(sourceId, signal)
-    const model = this.#modelFor(source.model)
+    const model = await this.#newTopicModel(source.model, signal)
     const available = model !== undefined && await this.#modelAvailable(model)
     signal.throwIfAborted()
     const now = Date.now()

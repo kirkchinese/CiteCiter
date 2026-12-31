@@ -127,7 +127,7 @@ async function fake(t: TestContext, root?: string, shared?: Pick<Fake, 'hostTitl
       },
     },
   } as unknown as Context
-  const config = { root: dir, topicPermission: { get: () => 'read-only' }, topicModel: { get: () => '' }, residencyGraceMs: { get: () => 0 } } as Config
+  const config = { root: dir, topicPermission: { get: () => 'read-only' }, topicEffort: { get: () => 'inherit' }, topicModel: { get: () => '' }, residencyGraceMs: { get: () => 0 } } as Config
   const runtime = new TopicRuntime(ctx, config)
   t.after(() => runtime.close())
   const emit = (topicId: string, event: SessionEvent) => { listener(sessions.get(topicId) ?? { id: topicId }, event) }

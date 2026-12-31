@@ -45,7 +45,7 @@ async function host(t: TestContext) {
         return { agent, async dispose() { disposed.push(agent.session.id); await data.close() } }
       } },
   } as unknown as Context
-  const config = { root, presets: { get: () => [{ id: 'explain', label: 'Explain', prompt: 'Explain.', delivery: 'draft' as const }] }, topicPermission: { get: () => 'read-only' }, topicModel: { get: () => '' }, residencyGraceMs: { get: () => 0 } } as unknown as Config
+  const config = { root, presets: { get: () => [{ id: 'explain', label: 'Explain', prompt: 'Explain.', delivery: 'draft' as const }] }, topicPermission: { get: () => 'read-only' }, topicEffort: { get: () => 'inherit' }, topicModel: { get: () => '' }, residencyGraceMs: { get: () => 0 } } as unknown as Config
   const runtime = new TopicRuntime(ctx, config)
   t.after(() => runtime.close())
   const { topicId } = await runtime.prepare({ sourceId: SOURCE, target: 'new' }, undefined, signal)

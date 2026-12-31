@@ -4,8 +4,10 @@ const require_model = require('./client.client-follow-ups.js');
 const require_entries = require('./client.client-entries.js');
 const require_notes = require('./client.shared-notes.js');
 
+const TOPIC_EFFORTS = ["low", "high"];
 const DEFAULT_SETTINGS = Object.freeze({
 	topicModel: "",
+	topicEffort: "inherit",
 	topicPermission: "inherit",
 	followUps: false,
 	questions: "focus",
@@ -49,6 +51,17 @@ function modelGroups(value) {
 		}] : [];
 	});
 }
+function effortChoices(value, topicModel) {
+	const catalog = value;
+	const efforts = (Array.isArray(catalog?.groups) ? catalog.groups : []).flatMap((group) => (Array.isArray(group?.models) ? group.models : []).filter((row) => !topicModel || `${String(group.id)}/${String(row?.id)}` === topicModel).flatMap((row) => Array.isArray(row?.reasoning?.efforts) ? row.reasoning.efforts : []));
+	return TOPIC_EFFORTS.flatMap((id) => {
+		const effort = efforts.find((row) => row?.id === id);
+		return effort ? [{
+			id,
+			name: typeof effort.name === "string" && effort.name.trim() ? effort.name : id
+		}] : [];
+	});
+}
 function field(source, key, accept, fallback) {
 	const value = source[key];
 	return accept(value) ? value : fallback;
@@ -63,6 +76,7 @@ function readSettings(value) {
 	const grace = field(source, "residencyGraceMs", isFiniteNumber, DEFAULT_SETTINGS.residencyGraceMs);
 	return {
 		topicModel: field(source, "topicModel", isString, DEFAULT_SETTINGS.topicModel).trim(),
+		topicEffort: source.topicEffort === "low" || source.topicEffort === "high" ? source.topicEffort : "inherit",
 		topicPermission: source.topicPermission === "read-only" ? "read-only" : "inherit",
 		followUps: source.followUps === true,
 		questions: source.questions === "often" || source.questions === "few" || source.questions === "none" ? source.questions : "focus",
@@ -94,6 +108,12 @@ function nextPresetId(presets) {
 	return `action-${String(index)}`;
 }
 
+Object.defineProperty(exports, 'effortChoices', {
+  enumerable: true,
+  get: function () {
+    return effortChoices;
+  }
+});
 Object.defineProperty(exports, 'modelGroups', {
   enumerable: true,
   get: function () {

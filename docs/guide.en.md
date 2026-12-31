@@ -116,11 +116,13 @@ Choose **Settings → Citer → Topics → Default model** to pick a model for n
 
 **Model recommendation (December 2026):** For lectures and papers, try DeepSeek Flash as Citer's default model. In our comparison, Flash gave clearer explanations and answered faster than DeepSeek V4 Pro. For the same PDF page, Flash received the page image, while V4 Pro received only text.
 
+To make board lectures start a little sooner, choose **Low** in **Settings → Citer → Topics → Reasoning effort of new Topics**. In the same 6 lessons with DeepSeek Flash, Low thought about a third less than High before the first beat. Most lessons needed 40–50 % less, but one needed more. Boards at Low are sometimes plainer. The default is **Same as conversation**, or **Model's default** with a default model chosen. The setting affects only Topics created from now on, never the main conversation, and each Topic's composer can change it. The efforts have the same names as in the composer. If a conversation's model does not offer the chosen effort, its new Topics follow the conversation. For a chosen default model, only the efforts it really has are listed; when it has neither Low nor High, the setting cannot be chosen.
+
 If you see **Choose a model**, open the Topic and select an available model in the composer. Citer doesn't silently replace an unavailable model.
 
 A Topic is an ordinary DSH conversation plus Citer. It uses the preset of its source conversation, with the same tools, skills, `AGENTS.md` and `CLAUDE.md`. You can ask it to run the tests, read `git log`, start subagents, work toward a goal, or “ask me three questions tomorrow at eight”. Only the permissions you give in DSH decide what it may do. Citer adds no limits of its own.
 
-A new Topic takes the permission of its source conversation: where the main conversation may change files, so may the Topic. Change that in the composer. To let new Topics only read and look things up, enable **Settings → Citer → Topic → Start new Topics read-only**.
+A new Topic takes the permission of its source conversation: where the main conversation may change files, so may the Topic. Change that in the composer. To let new Topics only read and look things up, enable **Settings → Citer → Topics → Start new Topics read-only**.
 
 Because it carries the same context as an ordinary conversation, the first request of a Topic is slightly larger than one there. After that, most of it comes from the cache.
 

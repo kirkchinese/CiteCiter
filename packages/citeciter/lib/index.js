@@ -31450,6 +31450,11 @@ const preset = z$1.object({
 const Config = z$1.object({
 	root: z$1.string().default(dshHomePath("citeciter", "v1")).description("Citer data root; Topic logs live in its topics folder."),
 	topicModel: z$1.string().default("").volatile().description("Model of new Topics as provider/model; empty follows the source."),
+	topicEffort: z$1.union([
+		"inherit",
+		"low",
+		"high"
+	]).default("inherit").volatile().description("Reasoning effort of new Topics where their model offers it; inherit follows the main conversation."),
 	topicPermission: z$1.union(["read-only", "inherit"]).default("inherit").volatile().description("Permission of new Topics: inherit takes it from the source conversation."),
 	presets: z$1.array(preset).volatile().description("Ask menu presets."),
 	boardAutoOpen: z$1.boolean().default(true).volatile().description("Open the board when a lecture starts."),
@@ -32758,6 +32763,28 @@ var TopicRuntime = class {
 	#modelFor(source) {
 		return parseTopicModel(this.#config.topicModel.get()) ?? source ?? this.#hostModel();
 	}
+	/** The model a new Topic records: the effort setting replaces the inherited effort only where the model offers it. */
+	async #newTopicModel(source, signal) {
+		const model = this.#modelFor(source);
+		const effort = this.#config.topicEffort.get();
+		if (model === void 0 || effort === "inherit") return model;
+		return (await this.#efforts(model, signal)).includes(effort) ? {
+			...model,
+			reasoningEffort: effort
+		} : model;
+	}
+	/** Effort ids the model's adapter offers; none when this DSH cannot say. */
+	async #efforts(model, signal) {
+		const llm = this.#ctx.llm;
+		if (typeof llm.resolveModelInfo !== "function") return [];
+		try {
+			return ((await llm.resolveModelInfo(model.provider, model.model, signal)).reasoning?.efforts ?? []).flatMap((effort) => typeof effort.id === "string" ? [effort.id] : []);
+		} catch (error) {
+			signal.throwIfAborted();
+			this.#ctx.logger.warn("the reasoning efforts of %s/%s are unknown: %s", model.provider, model.model, error);
+			return [];
+		}
+	}
 	/** Dedupe concurrent requests before any I/O. A deterministic opaque id also makes the deletion receipt effective. */
 	explainChanges(input, signal) {
 		const hash = identity(`citer:code:${input.sourceId}:${input.requestId}`);
@@ -32925,7 +32952,7 @@ var TopicRuntime = class {
 		} else if (input.target === "active") topicId = this.rows.active(input.sourceId);
 		else if (input.blankCandidate && input.evidence === void 0 && input.title === void 0) {
 			const source = await this.#source(input.sourceId, signal);
-			const model = this.#modelFor(source.model);
+			const model = await this.#newTopicModel(source.model, signal);
 			const candidate = this.#records.get(input.blankCandidate);
 			const agent = this.resident(input.blankCandidate);
 			if (candidate && agent && agent.status !== "running" && !this.#deleting.has(candidate.topicId) && candidate.sourceId === input.sourceId && candidate.sourceCwd === source.cwd && candidate.archivedAt === null && !candidate.code && !candidate.migratedFrom && !candidate.document && !candidate.lecture && !candidate.quote && candidate.turns === 0 && candidate.standalone === input.standalone && candidate.title.source === "excerpt" && !candidate.title.text.trim() && !this.rows.get(candidate.topicId)?.attention && sameTopicDefaults(model, source.permission.sandbox, agent.model.current(), this.#sandboxMode(agent.session)) && (source.permission.preset === void 0 || source.permission.preset === this.#optional("permissionPresets")?.current(agent.session))) topicId = candidate.topicId;
@@ -33228,7 +33255,7 @@ var TopicRuntime = class {
 	/** Create the Topic's record; its first lease creates the log and starts the agent. */
 	async #create(topicId, sourceId, title, signal, facts = {}, cwd) {
 		const source = await this.#source(sourceId, signal);
-		const model = this.#modelFor(source.model);
+		const model = await this.#newTopicModel(source.model, signal);
 		const available = model !== void 0 && await this.#modelAvailable(model);
 		signal.throwIfAborted();
 		const now = Date.now();

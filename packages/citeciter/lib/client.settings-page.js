@@ -61,6 +61,13 @@ const en = {
 	"settings.modelHint": "Applies to new Topics only.",
 	"settings.readOnly": "Start new Topics read-only",
 	"settings.readOnlyHint": "Off: a new Topic takes the permission of its conversation. Each Topic’s composer can change it.",
+	"settings.effort": "Reasoning effort of new Topics",
+	"settings.effortHint": "Low thinks less before a lecture, so most lectures start a little sooner, though not every one; its boards are sometimes plainer. Only Topics created from now on, never the main conversation. Each Topic’s composer can change it.",
+	"settings.effortFollows": " If a conversation’s model does not offer the chosen effort, its new Topics follow the conversation.",
+	"settings.effortNone": "The model of new Topics offers no Low or High effort.",
+	"settings.effortMissing": "The model of new Topics does not offer this effort, so the choice does nothing.",
+	"settings.effortInherit": "Same as conversation",
+	"settings.effortModel": "Model’s default",
 	"settings.followUpsHint": "Starting with your next message, Citer can suggest questions. Clicking one fills the draft without sending it.",
 	"settings.workspaceChangesHint": "When you send a message, include the files changed since the last turn or their diffs. The model provider receives this information.",
 	"settings.presets": "Selection actions",
@@ -143,6 +150,13 @@ const zh = {
 	"settings.modelHint": "仅影响之后新建的 Topic。",
 	"settings.readOnly": "新 Topic 默认只读",
 	"settings.readOnlyHint": "关闭时，新 Topic 沿用来源对话的权限。每个 Topic 都可以在输入框里再改。",
+	"settings.effort": "新 Topic 的推理等级",
+	"settings.effortHint": "选 Low，开讲前想得少一些，多数时候开讲快一点，但不是每次都快；板书有时更简单。只影响以后新建的 Topic，不影响主对话。每个 Topic 都可以在输入框里再改。",
+	"settings.effortFollows": "对话用的模型没有这一级时，新 Topic 跟随主对话。",
+	"settings.effortNone": "新 Topic 的模型没有 Low 或 High 这两个推理等级。",
+	"settings.effortMissing": "新 Topic 的模型没有这个推理等级，所以这个选择不起作用。",
+	"settings.effortInherit": "跟随主对话",
+	"settings.effortModel": "模型默认",
 	"settings.followUpsHint": "从下一条消息起，Citer 可以在回答末尾建议追问。点击问题只填入草稿，不发送。",
 	"settings.workspaceChangesHint": "发送消息时，将自上一轮以来变动的文件清单或逐行改动发给模型服务商。",
 	"settings.presets": "选区动作",
@@ -190,20 +204,34 @@ const PANES = [
 	"profile",
 	"more"
 ];
-function ModelPicker({ value, t, catalog, disabled, select }) {
-	const [models, setModels] = (0, react.useState)();
+function useCatalog(catalog, shown) {
+	const [value, setValue] = (0, react.useState)();
 	const [retry, load] = (0, react.useState)(0);
 	(0, react.useEffect)(() => {
+		if (!shown) return;
 		let active = true;
 		catalog().then((result) => {
-			if (active) setModels(require_values.modelGroups(result));
+			if (active) setValue(result ?? null);
 		}, () => {
-			if (active) setModels(null);
+			if (active) setValue(null);
 		});
 		return () => {
 			active = false;
 		};
-	}, [catalog, retry]);
+	}, [
+		catalog,
+		retry,
+		shown
+	]);
+	return {
+		value,
+		reload: () => {
+			load((n) => n + 1);
+		}
+	};
+}
+function ModelPicker({ value, t, catalog, disabled, select }) {
+	const models = catalog.value === void 0 ? void 0 : catalog.value === null ? null : require_values.modelGroups(catalog.value);
 	const missing = !!value && !models?.some((group) => group.options.some((option) => option.value === value));
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Row, {
 		label: t("settings.model"),
@@ -234,9 +262,40 @@ function ModelPicker({ value, t, catalog, disabled, select }) {
 			]
 		}), models === null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_buttons.Button, {
 			size: "sm",
-			onClick: () => load((n) => n + 1),
+			onClick: catalog.reload,
 			children: t("settings.retry")
 		})]
+	});
+}
+function EffortPicker({ value, model, t, catalog, disabled, select }) {
+	const offered = catalog.value ? require_values.effortChoices(catalog.value, model) : [];
+	const missing = value !== "inherit" && !offered.some((effort) => effort.id === value);
+	const levels = !missing ? offered : value === "low" ? [{
+		id: value,
+		name: "Low"
+	}, ...offered] : [...offered, {
+		id: value,
+		name: "High"
+	}];
+	const hint = catalog.value && missing ? t("settings.effortMissing") : catalog.value && !offered.length ? t("settings.effortNone") : t("settings.effortHint") + (model ? "" : t("settings.effortFollows"));
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+		label: t("settings.effort"),
+		hint,
+		children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(require_controls.Segmented, {
+			label: t("settings.effort"),
+			disabled: disabled || !levels.length,
+			value,
+			options: [{
+				value: "inherit",
+				label: t(model ? "settings.effortModel" : "settings.effortInherit")
+			}, ...levels.map((effort) => ({
+				value: effort.id,
+				label: effort.name
+			}))],
+			onChange: (mode) => {
+				select(mode);
+			}
+		})
 	});
 }
 function Row({ label, hint, children, id }) {
@@ -403,6 +462,7 @@ function SettingsPage({ useSettings, write, writeEntry, editPresets, defaultPres
 		teach: (0, react.useId)()
 	};
 	const notesHintId = (0, react.useId)();
+	const models = useCatalog(catalog, pane === "topics");
 	if (status === "loading") return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 		className: require_settings_module_css.settings_module_css_default.status,
 		children: t("settings.loading")
@@ -495,7 +555,7 @@ function SettingsPage({ useSettings, write, writeEntry, editPresets, defaultPres
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ModelPicker, {
 					value: settings.topicModel,
 					t,
-					catalog,
+					catalog: models,
 					disabled,
 					select: (value) => set("topicModel", value)
 				}),
@@ -528,6 +588,14 @@ function SettingsPage({ useSettings, write, writeEntry, editPresets, defaultPres
 							set("topicPermission", on ? "read-only" : "inherit");
 						}
 					})
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(EffortPicker, {
+					value: settings.topicEffort,
+					model: settings.topicModel,
+					t,
+					catalog: models,
+					disabled,
+					select: (effort) => set("topicEffort", effort)
 				}),
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
 					label: t("settings.followUps"),

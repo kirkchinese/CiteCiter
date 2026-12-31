@@ -2,10 +2,16 @@ import { readPresets, type CiterPreset } from '../model.ts'
 import { readEntries, type EntryFlags } from '../entries.ts'
 import { validNotesFolder } from '../../shared/notes.ts'
 
+/** Choices of the Topic effort setting besides `inherit`, as DSH effort ids. */
+export const TOPIC_EFFORTS = ['low', 'high'] as const
+export type TopicEffort = 'inherit' | typeof TOPIC_EFFORTS[number]
+
 /** Citer's Host settings as the settings page edits them. Field names are the Host Config fields. */
 export interface CiterSettings {
   /** Model of new Topics; empty means the model selected in the source composer. */
   readonly topicModel: string
+  /** Reasoning effort of new Topics; `inherit` keeps the one their model comes with. */
+  readonly topicEffort: TopicEffort
   readonly topicPermission: 'read-only' | 'inherit'
   readonly followUps: boolean
   readonly questions: 'focus' | 'often' | 'few' | 'none'
@@ -34,6 +40,7 @@ export interface CiterSettings {
 /** Values in force when the Host stores nothing. */
 export const DEFAULT_SETTINGS: CiterSettings = Object.freeze({
   topicModel: '',
+  topicEffort: 'inherit',
   topicPermission: 'inherit',
   followUps: false,
   questions: 'focus',
@@ -78,6 +85,25 @@ export function modelGroups(value: unknown): { name: string; options: { value: s
   })
 }
 
+/**
+ * Effort choices new Topics can have: what the chosen Topic model offers. While new Topics follow their conversation,
+ * whose model this page cannot know, it is what any model of the catalog offers.
+ * @param value - the model catalog.
+ * @param topicModel - the `topicModel` setting, `<provider>/<model>` or empty.
+ * @returns the choices out of {@link TOPIC_EFFORTS}, in that order, each with the name the composer shows for it.
+ */
+export function effortChoices(value: unknown, topicModel: string): { readonly id: typeof TOPIC_EFFORTS[number]; readonly name: string }[] {
+  const catalog = value as { groups?: unknown } | null
+  const groups = Array.isArray(catalog?.groups) ? catalog.groups as { id?: unknown; models?: unknown }[] : []
+  const efforts = groups.flatMap(group => (Array.isArray(group?.models) ? group.models as { id?: unknown; reasoning?: { efforts?: unknown } }[] : [])
+    .filter(row => !topicModel || `${String(group.id)}/${String(row?.id)}` === topicModel)
+    .flatMap(row => Array.isArray(row?.reasoning?.efforts) ? row.reasoning.efforts as { id?: unknown; name?: unknown }[] : []))
+  return TOPIC_EFFORTS.flatMap(id => {
+    const effort = efforts.find(row => row?.id === id)
+    return effort ? [{ id, name: typeof effort.name === 'string' && effort.name.trim() ? effort.name : id }] : []
+  })
+}
+
 function field<T>(source: Record<string, unknown>, key: string, accept: (value: unknown) => value is T, fallback: T): T {
   const value = source[key]
   return accept(value) ? value : fallback
@@ -99,6 +125,7 @@ export function readSettings(value: unknown): CiterSettings {
   const grace = field(source, 'residencyGraceMs', isFiniteNumber, DEFAULT_SETTINGS.residencyGraceMs)
   return {
     topicModel: field(source, 'topicModel', isString, DEFAULT_SETTINGS.topicModel).trim(),
+    topicEffort: source.topicEffort === 'low' || source.topicEffort === 'high' ? source.topicEffort : 'inherit',
     topicPermission: source.topicPermission === 'read-only' ? 'read-only' : 'inherit',
     followUps: source.followUps === true,
     questions: source.questions === 'often' || source.questions === 'few' || source.questions === 'none' ? source.questions : 'focus',

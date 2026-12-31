@@ -5,6 +5,7 @@
 ### Added
 
 - Added Teach me next to Ask Citer, for text selected in a conversation, a Topic or the Reader and for an area framed there. One click sends the selection and starts a Blackboard lecture that ends with a question; until it begins, a line above the composer says how long that usually takes. Settings → Citer → Entry points hides it, and it starts hidden where Ask Citer was hidden.
+- **Settings → Citer → Topics → Reasoning effort of new Topics** can start new Topics at Low or High effort instead of the main conversation's. Low thinks less before a board lecture, so most lectures start a little sooner, with boards that are sometimes plainer. If a conversation's model does not offer the chosen effort, its new Topics follow the conversation. The main conversation never changes.
 
 ### Changed
 

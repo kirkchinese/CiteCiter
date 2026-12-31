@@ -1,4 +1,4 @@
-/** Product rules 7 and 8: what a new Topic takes over from a conversation, and a Topic that stands beside none. */
+/** Product rules 7 to 9: what a new Topic takes over from a conversation, and a Topic that stands beside none. */
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -12,9 +12,9 @@ const PRESETS: Record<string, { sandbox: string }> = {
   'read-only': { sandbox: 'read-only' }, 'workspace-write': { sandbox: 'workspace-write' }, full: { sandbox: 'danger-full-access' },
 }
 
-test('a new Topic takes the permission and the model of its conversation, also of a closed one', async () => {
+test('a new Topic takes the permission, the model and the effort of its conversation, also of a closed one', async () => {
   const root = await mkdtemp(join(tmpdir(), 'citer-permission-'))
-  let setting = 'inherit', open = true, preset = 'full', mounted = true
+  let setting = 'inherit', effort = 'inherit', open = true, preset = 'full', mounted = true
   const recorded: string[] = [], warnings: string[] = []
   const listeners = new Map<string, (...args: never[]) => unknown>(), headers = new Map<string, unknown>()
   const source = { header: { cwd: root }, seq: 0, readEvents: () => ({ events: [] }), requestHeader: () => undefined }
@@ -29,7 +29,8 @@ test('a new Topic takes the permission and the model of its conversation, also o
   const ctx = {
     on(name: string, listener: (...args: never[]) => unknown) { listeners.set(name, listener) }, get,
     logger: { info() {}, warn: (...args: unknown[]) => warnings.push(args.join(' ')) },
-    sessions: { get: (id: string) => id === 'main' && open ? source : undefined }, llm: { isModelInCatalog: () => true },
+    sessions: { get: (id: string) => id === 'main' && open ? source : undefined }, llm: { isModelInCatalog: () => true,
+      resolveModelInfo: async (provider: string) => provider === 'chosen' ? { reasoning: { efforts: [{ id: 'off' }, { id: 'low' }, { id: 'high' }] } } : {} },
     agentDefaultModel: { currentSelection: () => ({ provider: 'default', model: 'default' }) },
     sessionQuery: { observeSession: async () => ({ header: source.header, [Symbol.dispose]() {},
       projections: { values: { permissions: { currentValue: preset }, modelSelection: { lastUsed: null, next: { provider: 'chosen', model: 'there' } } } } }) },
@@ -47,7 +48,7 @@ test('a new Topic takes the permission and the model of its conversation, also o
         return { agent, dispose: () => data.close() }
       } },
   }
-  const config = { root, topicPermission: { get: () => setting }, topicModel: { get: () => '' }, residencyGraceMs: { get: () => 0 } } as unknown as Config
+  const config = { root, topicPermission: { get: () => setting }, topicEffort: { get: () => effort }, topicModel: { get: () => '' }, residencyGraceMs: { get: () => 0 } } as unknown as Config
   const runtime = new TopicRuntime(ctx as unknown as Context, config)
   const signal = AbortSignal.timeout(20_000)
   const run = async (topicId: string): Promise<string[]> => {
@@ -82,6 +83,13 @@ test('a new Topic takes the permission and the model of its conversation, also o
     const reading = await make({ standalone: true, document })
     assert.equal(await make({ standalone: true, target: 'active', document }), reading)
     assert.notEqual(await make({ target: 'active', document }), reading, 'the conversation gets a Topic of its own for the document')
+
+    setting = 'inherit'; open = false; effort = 'low'
+    await start()
+    assert.deepEqual(models.at(-1), { provider: 'chosen', model: 'there', reasoningEffort: 'low' }, 'the effort setting, where the model offers it')
+    open = true
+    await start()
+    assert.deepEqual(models.at(-1), { provider: 'default', model: 'default' }, 'a model without that effort keeps its own')
     assert.deepEqual(warnings, [])
   } finally {
     await runtime.close()
