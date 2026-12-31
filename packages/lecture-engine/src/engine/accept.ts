@@ -106,7 +106,7 @@ function inkRect(model: ElementModel): Rect | null {
  * a title that does not fit even so is not written, since cut or piled up it would read worse than none. Visible from
  * the scene's first moment at no cost in time. Code lectures draw their own heading.
  */
-function sceneTitle(spec: SceneSpec, regions: ReadonlyMap<string, RegionDef>, math: MathProvider): ElementModel | null {
+function sceneTitle(spec: SceneSpec, regions: ReadonlyMap<string, RegionDef>, math: MathProvider, strict: boolean): ElementModel | null {
   if (spec.code !== undefined || !TITLE_LAYOUTS.has(spec.layout ?? 'title-main')) return null
   const region = regions.get('title')?.rect
   if (region === undefined) return null
@@ -114,7 +114,7 @@ function sceneTitle(spec: SceneSpec, regions: ReadonlyMap<string, RegionDef>, ma
   if (text === '') return null
   const lay = (size: number, maxWidth: number) => {
     for (const provider of [math, textMathProvider]) {
-      try { return typeset(text, { font: 'hand', size, maxWidth, align: 'center', color: 'chalk', math: provider }) } catch (error) { if (!(error instanceof Error)) throw error /* TeX the title cannot hold: write it as text */ }
+      try { return typeset(text, { font: 'hand', size, maxWidth, align: 'center', color: 'chalk', math: provider, ...(strict ? { strict } : {}) }) } catch (error) { if (!(error instanceof Error)) throw error /* TeX the title cannot hold: write it as text */ }
     }
     return null
   }
@@ -218,7 +218,7 @@ export function startScene(lecture: LectureState, spec: SceneSpec, engine?: stri
     if (value !== undefined) geo.set(id, value)
     kept.push(el.key)
   }
-  const title = era.writesTitle && !live.has(TITLE_ID) ? sceneTitle(spec, regions, math ?? textMathProvider) : null
+  const title = era.writesTitle && !live.has(TITLE_ID) ? sceneTitle(spec, regions, math ?? textMathProvider, era.typography) : null
   if (title !== null) {
     live.set(TITLE_ID, { id: TITLE_ID, key: title.key, box: title.box, model: title })
     elements.set(title.key, title)
@@ -675,9 +675,11 @@ function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle
       return { sizer: textSizer(el.text!, style, d.math, el.w), natural: b => clampMs(b.revealMs, 300, 6000), gap: lineGap }
     }
     case 'math': {
-      checkTex(d, el.math!, `${path}.math`)
-      const layout = d.math.layout(el.math!, true)
-      return { sizer: mathSizer(layout, el.math!, style), natural: b => clampMs(b.revealMs, 300, 6000), gap: lineGap }
+      // A formula is TeX already; the delimiters a model writes around it as in prose would be drawn.
+      const tex = d.scene.era.typography ? bareTex(el.math!) : el.math!
+      checkTex(d, tex, `${path}.math`)
+      const layout = d.math.layout(tex, true)
+      return { sizer: mathSizer(layout, tex, style), natural: b => clampMs(b.revealMs, 300, 6000), gap: lineGap }
     }
     case 'list': return { sizer: listSizer(el.list!, el.ordered === true, style, d.math), natural: b => clampMs(b.revealMs, 300, 6000), gap: lineGap }
     case 'code': {
@@ -745,7 +747,7 @@ function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle
               const size = fontSize(el.size, 's')
               // Inside a shape with an area the label fits its box: wrapped, then smaller (an ellipse leaves less room).
               const room = shape === 'circle' || shape === 'ellipse' ? 0.7 : 1
-              const label = fitted && area ? fitLabel(el.label, size, style.color, d.math, Math.max(size, bw * room - 2 * sw - 12), Math.max(size, bh * room - 2 * sw - 8)) : { ...layoutLabel(el.label, size, style.color, d.math), fits: true }
+              const label = fitted && area ? fitLabel(el.label, size, style.color, d.math, Math.max(size, bw * room - 2 * sw - 12), Math.max(size, bh * room - 2 * sw - 8), d.scene.era.typography) : { ...layoutLabel(el.label, size, style.color, d.math, d.scene.era.typography), fits: true }
               inks.push(...label.at((bw - label.width) / 2, (bh - label.height) / 2, 300))
               if (!label.fits) {
                 const len = inks.reduce((s, i) => s + (i.t === 'stroke' ? i.length : 0), 0)
@@ -781,7 +783,7 @@ function baseModel(id: Id, key: string, kind: ElementKind, role: ElementRole, bo
 
 /** Label glyph ink beside a board anchor, choosing a clear direction. */
 function placeLabel(d: Draft, text: string, anchor: Rect, color: ColorToken, size: number, exclude: ReadonlySet<Id>, prefer: Dir8 | undefined, fixed: Dir8 | undefined, ticks: readonly Rect[] = []) {
-  const { width: w, height: h, at } = layoutLabel(text, size, color, d.math)
+  const { width: w, height: h, at } = layoutLabel(text, size, color, d.math, d.scene.era.typography)
   const first = fixed ?? prefer
   const order: Dir8[] = fixed !== undefined && ticks.length === 0 ? [fixed] : [...(first === undefined ? [] : [first]), 'ne', 'e', 'se', 's', 'sw', 'w', 'nw', 'n']
   const env = d.env()
@@ -809,7 +811,20 @@ function withoutWas(el: LiveElement): LiveElement {
 }
 
 /** Text of a scene made before 0.5 keeps the narrower bold of its engine, so it fits its pinned boxes. */
-const legacyText = (d: Draft): { readonly legacyBold?: true } => d.scene.era.legacyBold ? { legacyBold: true } : {}
+const legacyText = (d: Draft): { readonly legacyBold?: true; readonly strict?: true } => ({ ...(d.scene.era.legacyBold ? { legacyBold: true } : {}), ...(d.scene.era.typography ? { strict: true } : {}) })
+
+/** `$…$`, `$$…$$`, `\(…\)` or `\[…\]` around the whole of a formula, taken off once; anything else stays as written. */
+export function bareTex(tex: string): string {
+  const t = tex.trim()
+  for (const [open, close] of [['$$', '$$'], ['\\[', '\\]'], ['\\(', '\\)'], ['$', '$']] as const) {
+    if (t.length <= open.length + close.length || !t.startsWith(open) || !t.endsWith(close)) continue
+    const inner = t.slice(open.length, t.length - close.length)
+    // `$a$ = $b$` is two formulas of prose, not one in delimiters.
+    if ((open === '$' || open === '$$') && inner.replace(/\\\$/gu, '').includes('$')) return tex
+    return inner.trim()
+  }
+  return tex
+}
 
 /**
  * Name of an element written without an id, for warnings: its kind and the start of its text, plus how to fix it.
@@ -1035,7 +1050,8 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
     const isFlow = spec.cells === undefined && spec.pos === undefined && spec.below === undefined && spec.above === undefined && spec.rightOf === undefined && spec.leftOf === undefined && spec.near === undefined
     if (isFlow) flow = `${(spec.in ?? d.scene.main).replace(/@\d$/u, '')}@${panelOf(box)}`
     // A below chain the engine went on with on a following panel (see continueBelow): the camera pans there again.
-    if (spec.below !== undefined && env.columns === true) {
+    // Cells and a position decide the place before below does, and never pan.
+    if (spec.below !== undefined && spec.cells === undefined && spec.pos === undefined && env.columns === true) {
       const ref = env.liveBox(spec.below)
       if (ref !== undefined && panelOf(ref) !== panelOf(box)) pans = true
     }
@@ -1188,7 +1204,7 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
         const extraInks = [...out.inks]
         if (label !== undefined) {
           const measured = el.label === undefined && value.type === 'angle'
-            ? layoutLabel(`${fmt(angleDegrees(value), 0)}°`, labelSizePx, color, d.math) : undefined
+            ? layoutLabel(`${fmt(angleDegrees(value), 0)}°`, labelSizePx, color, d.math, d.scene.era.typography) : undefined
           const b = besideRect(out.anchor, label.dir, measured?.width ?? label.box[2], measured?.height ?? label.box[3], 8)
           extraInks.push(...(measured ?? label).at(b[0], b[1]))
         }
@@ -1325,7 +1341,7 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
         const placed = placeLabel(d, el.label, anchor, color, labelSizePx, exclude, undefined, el.dir)
         inks.push(...placed.inks)
       } else {
-        const label = layoutLabel(el.label, labelSizePx, color, d.math)
+        const label = layoutLabel(el.label, labelSizePx, color, d.math, d.scene.era.typography)
         const [cx, cy] = center(anchor)
         inks.push(...label.at(cx - label.width / 2, cy - label.height / 2, 300))
       }

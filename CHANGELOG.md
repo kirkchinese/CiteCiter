@@ -16,6 +16,9 @@
 - Writing placed in the cells of a box stands in the box's middle as its label, an arrow between things that stand close keeps pointing the right way, a brace under a box keeps clear of what is written below it, and lines written one below the other that reach the bottom go on in a second column or on the next panel, where the camera follows them in the live picture, replays and exports alike, instead of piling up on the last row.
 - A new scene that keeps only writing from another panel opens on that panel, so the student sees what was kept.
 - The blackboard tool's result names a chain that went on on another panel as a plain note, outside the warnings, and says a warning that concerns several elements once, so the model does not spend a round correcting what is fine.
+- A formula the model wrote with its own `$…$`, `$$…$$`, `\(…\)` or `\[…\]` around it is drawn without them.
+- Lines on the board no longer start with closing punctuation such as 「；」 after a number or a Latin word, nor end with an opening bracket such as 「（」, also where bold and plain text meet.
+- Arrows, relations and other symbols the handwriting lacks take the width they are drawn with, so `x→1` no longer looks struck through.
 
 ### Fixed
 

@@ -29,6 +29,19 @@ function decode(table: readonly number[]): Map<number, number> {
 const HAND = decode(HAND_ADVANCES)
 const PRINT = decode(PRINT_ADVANCES)
 
+/**
+ * Advances in em of symbols the handwriting face lacks, as Edge on Windows draws them: the browser takes them from a
+ * system font of the hand stack (KaiTi for the Greek capitals, otherwise the system's symbol fallback), so another
+ * machine may draw them wider still. Measured with `.work/tex/symbols/measure.mjs`; only symbols whose ink overflowed
+ * the 0.6 em cell by more than 0.04 em are listed, at the advance the font gives them (✓ at its ink plus room). Greek
+ * letters, √, ∫, ∂ and the like fit their cell and keep it. Scenes from engine 0.8 on (see Era.typography).
+ */
+export const SYMBOL_ADVANCES: ReadonlyMap<string, number> = new Map([
+  ['→', 1], ['←', 1], ['↔', 1], ['⇒', 1], ['⇐', 1], ['⇔', 1], ['⟺', 1.18],
+  ['≈', 1], ['≠', 1], ['≤', 1], ['≥', 1], ['∉', 1], ['∀', 1], ['∞', 1], ['∴', 1], ['∵', 1], ['∠', 1], ['⊥', 1], ['∥', 1],
+  ['✓', 0.77], ['★', 1], ['⚠', 1], ['○', 1], ['△', 1], ['①', 1], ['②', 1], ['③', 1], ['℃', 1], ['‰', 1],
+])
+
 export const FONT_VERTICAL = {
   hand: { ascent: HAND_ASCENT / 1000, descent: HAND_DESCENT / 1000 },
   print: { ascent: PRINT_ASCENT / 1000, descent: PRINT_DESCENT / 1000 },
@@ -61,8 +74,11 @@ export function charClass(ch: string): CharClass {
   return 'other'
 }
 
-/** Advance width in em of one character in a font. */
-export function advance(ch: string, font: FontToken): number {
+/**
+ * Advance width in em of one character in a font.
+ * @param symbols - take the measured advances of symbols the face lacks (SYMBOL_ADVANCES), as scenes from engine 0.8 do.
+ */
+export function advance(ch: string, font: FontToken, symbols = false): number {
   const cp = ch.codePointAt(0) ?? 0
   if (isWide(cp)) return 1
   if (font === 'mono') return MONO_ADVANCE
@@ -70,6 +86,7 @@ export function advance(ch: string, font: FontToken): number {
   const value = table.get(cp)
   if (value !== undefined) return value
   if (cp === 0x09) return 4 * (table.get(0x20) ?? 0.25)
+  if (symbols && font === 'hand') return SYMBOL_ADVANCES.get(ch) ?? FALLBACK_ADVANCE
   return FALLBACK_ADVANCE
 }
 
@@ -83,9 +100,9 @@ export const BOLD_OUTLINE = 0.04
 /** Outline in em of a bold wide (CJK) character, which also takes the bold face and 3 % more advance. */
 export const BOLD_WIDE_OUTLINE = 0.012
 
-/** Advance width in em of one character of bold text (see {@link BOLD_OUTLINE}). */
-export function boldAdvance(ch: string, font: FontToken): number {
-  const plain = advance(ch, font)
+/** Advance width in em of one character of bold text (see {@link BOLD_OUTLINE}). @param symbols - see {@link advance}. */
+export function boldAdvance(ch: string, font: FontToken, symbols = false): number {
+  const plain = advance(ch, font, symbols)
   if (font === 'mono') return plain
   const cls = charClass(ch)
   return cls === 'cjk' || cls === 'space' ? plain * 1.03 : plain + BOLD_OUTLINE

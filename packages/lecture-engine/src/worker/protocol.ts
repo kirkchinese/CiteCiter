@@ -52,8 +52,8 @@ export type FromHost =
   | { readonly type: 'stats'; readonly id: number; readonly stats: HostStats }
   | { readonly type: 'error'; readonly message: string }
   /**
-   * Per scene, whether the board shows anything at its first moment: Citer's title or writing kept from the scene
-   * before. Sent when it changes; scenes made before engine 0.7 are never drawn at their start.
+   * Per scene, whether the board shows any ink at its first moment: Citer's title, writing kept from the scene before,
+   * or a first beat written at once. Sent when it changes; scenes made before engine 0.7 are always reported empty.
    */
   | { readonly type: 'scenes'; readonly drawnAtStart: readonly boolean[] }
   /** The renderer needs an image asset the main thread can resolve. */

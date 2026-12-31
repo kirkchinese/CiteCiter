@@ -31,9 +31,11 @@ export interface TextStyle {
   readonly align: Align
   /** Bold advances of engines before 0.5, for calls they pinned (see TypesetOptions.legacyBold). */
   readonly legacyBold?: boolean
+  /** Line breaks and symbol widths of scenes from engine 0.8 (see TypesetOptions.strict). */
+  readonly strict?: boolean
 }
 
-const legacy = (style: TextStyle): { readonly legacyBold?: true } => style.legacyBold === true ? { legacyBold: true } : {}
+const legacy = (style: TextStyle): { readonly legacyBold?: true; readonly strict?: true } => ({ ...(style.legacyBold === true ? { legacyBold: true } : {}), ...(style.strict === true ? { strict: true } : {}) })
 
 function glyphInks(runs: readonly GlyphRun[]): Ink[] {
   return runs.map(run => ({ t: 'glyphs', run, ms: run.glyphs.reduce((s, g) => s + (run.font === 'math' ? 90 : writeMs(g.ch)), 0) }))

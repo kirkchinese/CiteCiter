@@ -27,6 +27,12 @@ export interface Era {
   readonly fillCells: boolean
   /** From 0.7 Citer writes the scene's title in the `title` region of the title-* layouts (see sceneTitle in accept.ts). */
   readonly writesTitle: boolean
+  /**
+   * From 0.8 lines never break after opening or before closing punctuation, also beside Latin words, numbers and
+   * text of another weight; symbols take the width they are drawn with (see SYMBOL_ADVANCES); and a formula's own
+   * `$…$` around it are dropped.
+   */
+  readonly typography: boolean
 }
 
 const CURRENT = Number(/^0\.(\d+)\./u.exec(LECTURE_ENGINE_VERSION)?.[1] ?? 0)
@@ -35,5 +41,5 @@ const CURRENT = Number(/^0\.(\d+)\./u.exec(LECTURE_ENGINE_VERSION)?.[1] ?? 0)
 export function eraOf(engine: string | undefined): Era {
   const m = engine === undefined ? null : /@0\.(\d+)\./u.exec(engine)
   const minor = m === null ? CURRENT : Number(m[1])
-  return { engine: m === null ? ENGINE_ID : engine!, minor, frameByNumbers: minor < 4, margin: minor < 5 ? EDGE : MARGIN, legacyBold: minor < 5, fillCells: minor >= 6, writesTitle: minor >= 7 }
+  return { engine: m === null ? ENGINE_ID : engine!, minor, frameByNumbers: minor < 4, margin: minor < 5 ? EDGE : MARGIN, legacyBold: minor < 5, fillCells: minor >= 6, writesTitle: minor >= 7, typography: minor >= 8 }
 }

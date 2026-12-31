@@ -116,6 +116,27 @@ test('writing placed on another panel by its cells does not move the camera, the
   const { state } = everyView([{ scene: { title: 'T', layout: 'full' }, beats: [{ do: [{ op: 'write', id: 'far', text: '第二板', cells: 'B2@2' }] }] }])
   assert.ok(state.scenes[0]!.live.get('far')!.box[0] > 1600)
   assert.equal(endCamera(state)[0], 0)
+  // Cells or a position decide before below does, in every view.
+  for (const place of [{ cells: 'C3@2' }, { pos: [2000, 100] }]) {
+    const both = everyView([{ scene: { title: 'T', layout: 'full' }, beats: [
+      { do: [{ op: 'write', id: 'a', text: 'A', pos: [1440, 800] }] },
+      { do: [{ op: 'write', id: 'b', text: 'B', below: 'a', ...place }] },
+    ] }])
+    assert.equal(endCamera(both.state)[0], 0, JSON.stringify(place))
+  }
+})
+
+test('a chain going on on the next panel stays inside its margins', () => {
+  for (const [first, align] of [[{ cells: 'P9' }, 'center'], [{ cells: 'P9' }, undefined], [{ pos: [1550, 800] }, undefined]] as const) {
+    const { state, outcomes } = everyView([{ scene: { title: 'T', layout: 'full' }, beats: [
+      { do: [{ op: 'write', id: 'a', text: 'A', ...first }] },
+      { do: [{ op: 'write', id: 'b', text: '一二三四五六七八九十', below: 'a', ...(align === undefined ? {} : { align }) }] },
+    ] }])
+    const b = state.scenes[0]!.live.get('b')!.box
+    assert.ok(b[0] >= 1640 - 0.5 && b[0] + b[2] <= 3160 + 0.5, `${JSON.stringify(first)} ${align}: ${b}`)
+    assert.equal(endCamera(state)[0], 1600)
+    assert.match(renderCallResult(outcomes[0]!), /b is now on panel 2/u)
+  }
 })
 
 test('a new scene opens where the writing it keeps stands, unless some of it is on the first panel', () => {
@@ -162,6 +183,21 @@ test('the render host says which scenes are drawn at their start, and the player
   assert.equal(player.timeline().scenes[0]!.drawnAtStart, true)
   assert.equal(player.timeline().scenes[1]!.drawnAtStart, undefined)
   player.dispose()
+})
+
+test('a scene counts as drawn at its start by the ink there, not by what it keeps or lacks', () => {
+  const report = (calls: readonly object[]) => {
+    const posted: FromHost[] = []
+    let state = EMPTY_LECTURE
+    const records = calls.map((args, k) => { const o = acceptCall(state, args, options); state = o.state; return { callId: `c${k}`, args, meta: JSON.parse(JSON.stringify(o.meta)) } })
+    new RenderHost({ ...options, now: () => 0, post: message => { posted.push(message) }, requestFrame: () => 0, cancelFrame: () => {} }).handle({ type: 'calls', calls: records } as never)
+    return posted.filter(m => m.type === 'scenes').at(-1)?.drawnAtStart ?? []
+  }
+  // A first beat written at once shows at the first moment.
+  assert.deepEqual(report([{ scene: { title: 'T', layout: 'full' }, beats: [{ do: [{ op: 'write', id: 'w', text: '马上', speed: 'instant' }] }] }]), [true])
+  // A kept axes without lines shows nothing.
+  const axes = { scene: { title: 'T', layout: 'full' }, beats: [{ do: [{ op: 'draw', el: { id: 'ax', axes: { x: { range: [0, 4] }, y: { range: [0, 4] }, hidden: true } } }] }] }
+  assert.deepEqual(report([axes, { scene: { title: 'U', layout: 'full', keep: ['ax'] }, beats: [{ say: '继续。' }] }]), [])
 })
 
 test('the same warning about several elements is said once', () => {

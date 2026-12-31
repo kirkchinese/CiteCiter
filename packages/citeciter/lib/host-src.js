@@ -2,7 +2,7 @@ import { z } from "zod";
 
 //#region ../lecture-engine/src/version.ts
 /** Engine identity pinned into tool-result meta. Bump the minor version when layout or timing output changes. */
-const LECTURE_ENGINE_VERSION = "0.7.0";
+const LECTURE_ENGINE_VERSION = "0.8.0";
 const ENGINE_ID = `lecture-engine@${LECTURE_ENGINE_VERSION}`;
 
 //#endregion
@@ -2989,6 +2989,44 @@ function decode(table) {
 }
 const HAND = decode(HAND_ADVANCES);
 const PRINT = decode(PRINT_ADVANCES);
+/**
+* Advances in em of symbols the handwriting face lacks, as Edge on Windows draws them: the browser takes them from a
+* system font of the hand stack (KaiTi for the Greek capitals, otherwise the system's symbol fallback), so another
+* machine may draw them wider still. Measured with `.work/tex/symbols/measure.mjs`; only symbols whose ink overflowed
+* the 0.6 em cell by more than 0.04 em are listed, at the advance the font gives them (✓ at its ink plus room). Greek
+* letters, √, ∫, ∂ and the like fit their cell and keep it. Scenes from engine 0.8 on (see Era.typography).
+*/
+const SYMBOL_ADVANCES = /* @__PURE__ */ new Map([
+	["→", 1],
+	["←", 1],
+	["↔", 1],
+	["⇒", 1],
+	["⇐", 1],
+	["⇔", 1],
+	["⟺", 1.18],
+	["≈", 1],
+	["≠", 1],
+	["≤", 1],
+	["≥", 1],
+	["∉", 1],
+	["∀", 1],
+	["∞", 1],
+	["∴", 1],
+	["∵", 1],
+	["∠", 1],
+	["⊥", 1],
+	["∥", 1],
+	["✓", .77],
+	["★", 1],
+	["⚠", 1],
+	["○", 1],
+	["△", 1],
+	["①", 1],
+	["②", 1],
+	["③", 1],
+	["℃", 1],
+	["‰", 1]
+]);
 const FONT_VERTICAL = {
 	hand: {
 		ascent: HAND_ASCENT / 1e3,
@@ -3014,8 +3052,11 @@ function charClass(ch) {
 	if (cp < 592 || cp >= 7680 && cp <= 7935 || cp >= 8192 && cp <= 8303) return "latin";
 	return "other";
 }
-/** Advance width in em of one character in a font. */
-function advance(ch, font) {
+/**
+* Advance width in em of one character in a font.
+* @param symbols - take the measured advances of symbols the face lacks (SYMBOL_ADVANCES), as scenes from engine 0.8 do.
+*/
+function advance(ch, font, symbols = false) {
 	const cp = ch.codePointAt(0) ?? 0;
 	if (isWide(cp)) return 1;
 	if (font === "mono") return MONO_ADVANCE;
@@ -3023,6 +3064,7 @@ function advance(ch, font) {
 	const value = table.get(cp);
 	if (value !== void 0) return value;
 	if (cp === 9) return 4 * (table.get(32) ?? .25);
+	if (symbols && font === "hand") return SYMBOL_ADVANCES.get(ch) ?? .6;
 	return FALLBACK_ADVANCE;
 }
 /**
@@ -3032,9 +3074,9 @@ function advance(ch, font) {
 * bold keeps the spacing of plain text.
 */
 const BOLD_OUTLINE = .04;
-/** Advance width in em of one character of bold text (see {@link BOLD_OUTLINE}). */
-function boldAdvance(ch, font) {
-	const plain = advance(ch, font);
+/** Advance width in em of one character of bold text (see {@link BOLD_OUTLINE}). @param symbols - see {@link advance}. */
+function boldAdvance(ch, font, symbols = false) {
+	const plain = advance(ch, font, symbols);
 	if (font === "mono") return plain;
 	const cls = charClass(ch);
 	return cls === "cjk" || cls === "space" ? plain * 1.03 : plain + BOLD_OUTLINE;
@@ -3182,6 +3224,7 @@ function atomsOf(segments, opts) {
 			continue;
 		}
 		const bold = seg.bold || opts.bold === true;
+		const strict = opts.strict === true;
 		let word = [];
 		let offset = seg.o;
 		const flushWord = () => {
@@ -3196,7 +3239,8 @@ function atomsOf(segments, opts) {
 		};
 		for (const ch of seg.s) {
 			const cls = charClass(ch);
-			const w = (!bold ? advance(ch, opts.font) : opts.legacyBold === true ? advance(ch, opts.font) * (opts.font === "mono" ? 1 : 1.03) : boldAdvance(ch, opts.font)) * em;
+			const w = (!bold ? advance(ch, opts.font, strict) : opts.legacyBold === true ? advance(ch, opts.font) * (opts.font === "mono" ? 1 : 1.03) : boldAdvance(ch, opts.font, strict)) * em;
+			const joins = atoms.length > 0 && atoms[atoms.length - 1].kind === "chars" && (!strict || atoms[atoms.length - 1].bold === bold);
 			if (cls === "space") {
 				flushWord();
 				atoms.push({
@@ -3206,7 +3250,7 @@ function atomsOf(segments, opts) {
 					o: offset
 				});
 			} else if (cls === "cjk") {
-				if (NO_START.has(ch) && word.length === 0 && atoms.length > 0 && atoms[atoms.length - 1].kind === "chars") {
+				if (NO_START.has(ch) && word.length === 0 && joins) {
 					const prev = atoms.pop();
 					atoms.push({
 						...prev,
@@ -3226,7 +3270,7 @@ function atomsOf(segments, opts) {
 					}];
 					if (!NO_END.has(ch)) flushWord();
 				}
-			} else if (NO_START.has(ch) && word.length === 0 && atoms.length > 0 && atoms[atoms.length - 1].kind === "chars") {
+			} else if (NO_START.has(ch) && word.length === 0 && joins) {
 				const prev = atoms.pop();
 				atoms.push({
 					...prev,
@@ -3276,10 +3320,15 @@ function splitAtom(atom, maxWidth) {
 	});
 	return out;
 }
-/** Whether a line may not break between `a` and `b`: a formula and the punctuation touching it stay together. */
-function glued(a, b) {
+/**
+* Whether a line may not break between `a` and `b`: a formula and the punctuation touching it stay together; with
+* `strict` (see TypesetOptions) also any closing punctuation and what stands before it, and any opening punctuation
+* and what follows, so 「；」 never starts a line after a number nor 「（」 ends one.
+*/
+function glued(a, b, strict) {
 	if (a.kind === "math" && b.kind === "chars") return NO_START.has(b.chars[0].ch);
 	if (a.kind === "chars" && b.kind === "math") return NO_END.has(a.chars.at(-1).ch);
+	if (strict && a.kind === "chars" && b.kind === "chars") return NO_START.has(b.chars[0].ch) || NO_END.has(a.chars.at(-1).ch);
 	return false;
 }
 /** Lay out rich text. @throws for invalid inline TeX (the message starts with "TeX:"). */
@@ -3298,7 +3347,7 @@ function typeset(source, opts) {
 		const atoms = atomsOf(segments, opts).flatMap((a) => a.width > opts.maxWidth ? splitAtom(a, opts.maxWidth) : [a]);
 		const groups = [];
 		atoms.forEach((atom, i) => {
-			if (i > 0 && glued(atoms[i - 1], atom)) groups.at(-1).push(atom);
+			if (i > 0 && glued(atoms[i - 1], atom, opts.strict === true)) groups.at(-1).push(atom);
 			else groups.push([atom]);
 		});
 		for (let g = groups.length - 1; g >= 0; g--) if (groups[g].length > 1 && groups[g].reduce((sum, atom) => sum + atom.width, 0) > opts.maxWidth + .01) groups.splice(g, 1, ...groups[g].map((atom) => [atom]));
@@ -3546,14 +3595,16 @@ function labelSize(text, size) {
 	return [w, LINE_HEIGHT * size];
 }
 /** Measure once with the same inline TeX layout as board text. Reuse the runs when a parameter moves the label. */
-function layoutLabel(text, size, color, math) {
+/** @param strict - line breaks and symbol widths of scenes from engine 0.8 (see TypesetOptions.strict). */
+function layoutLabel(text, size, color, math, strict = false) {
 	const { width, height, runs } = typeset(text, {
 		font: "hand",
 		size,
 		maxWidth: Infinity,
 		align: "start",
 		color,
-		math
+		math,
+		...strict ? { strict } : {}
 	});
 	const at = (x, y, ms = 200) => offsetRuns(runs, x, y).map((run) => ({
 		t: "glyphs",
@@ -3572,15 +3623,17 @@ const LABEL_MIN = 18;
 * A label inside a box of `maxW`×`maxH`: one line at its size when it fits, else wrapped at the box's width, else
 * smaller, down to {@link LABEL_MIN}. Lines are centred.
 */
-function fitLabel(text, size, color, math, maxW, maxH) {
+function fitLabel(text, size, color, math, maxW, maxH, strict = false) {
 	let s = size;
+	const rules = strict ? { strict } : {};
 	let t = typeset(text, {
 		font: "hand",
 		size: s,
 		maxWidth: Math.max(s, maxW),
 		align: "center",
 		color,
-		math
+		math,
+		...rules
 	});
 	while ((t.width > maxW + .5 || t.height > maxH + .5) && s > LABEL_MIN) {
 		s = Math.max(LABEL_MIN, s - 2);
@@ -3590,7 +3643,8 @@ function fitLabel(text, size, color, math, maxW, maxH) {
 			maxWidth: Math.max(s, maxW),
 			align: "center",
 			color,
-			math
+			math,
+			...rules
 		});
 	}
 	const runs = alignRuns(t.runs, t.width, "center");
@@ -5007,15 +5061,18 @@ function continueBelow(env, req, box, panel, region, refId) {
 		warnings: []
 	};
 	for (let next = panel + 1; next <= 8; next += 1) {
-		const x = box[0] + (next - panel) * BOARD_W;
-		const [w, h] = req.natural(box[2], 900);
+		const pr = panelRect(next);
+		const left = pr[0] + env.margin;
+		const inner = pr[2] - 2 * env.margin;
+		const [w, h] = req.natural(Math.min(box[2], inner), 900);
+		const x = Math.max(left, Math.min(box[0] + (next - panel) * BOARD_W, left + inner - w));
 		const down = pushDown([
 			x,
 			top,
 			w,
 			h
 		]);
-		const there = bottom(down.box) <= limit + .5 ? down.box : column(next, x, box[2]);
+		const there = bottom(down.box) <= limit + .5 ? down.box : column(next, x, w);
 		if (there !== null) return {
 			box: there,
 			panel: next,
@@ -5271,7 +5328,7 @@ function dirOf(dx, dy) {
 * reads it here, from the version in the scene's first pinned call, so an old lecture keeps its look through any number
 * of replays, and later calls in an old scene fit the beats already on its board.
 */
-const CURRENT = Number(/^0\.(\d+)\./u.exec("0.7.0")?.[1] ?? 0);
+const CURRENT = Number(/^0\.(\d+)\./u.exec("0.8.0")?.[1] ?? 0);
 /** The era of an engine id such as "lecture-engine@0.3.0"; anything unreadable is this engine. */
 function eraOf(engine) {
 	const m = engine === void 0 ? null : /@0\.(\d+)\./u.exec(engine);
@@ -5283,13 +5340,17 @@ function eraOf(engine) {
 		margin: minor < 5 ? 16 : 40,
 		legacyBold: minor < 5,
 		fillCells: minor >= 6,
-		writesTitle: minor >= 7
+		writesTitle: minor >= 7,
+		typography: minor >= 8
 	};
 }
 
 //#endregion
 //#region ../lecture-engine/src/engine/build-text.ts
-const legacy = (style) => style.legacyBold === true ? { legacyBold: true } : {};
+const legacy = (style) => ({
+	...style.legacyBold === true ? { legacyBold: true } : {},
+	...style.strict === true ? { strict: true } : {}
+});
 function glyphInks(runs) {
 	return runs.map((run) => ({
 		t: "glyphs",
@@ -6935,7 +6996,7 @@ function inkRect(model) {
 * a title that does not fit even so is not written, since cut or piled up it would read worse than none. Visible from
 * the scene's first moment at no cost in time. Code lectures draw their own heading.
 */
-function sceneTitle(spec, regions, math) {
+function sceneTitle(spec, regions, math, strict) {
 	if (spec.code !== void 0 || !TITLE_LAYOUTS.has(spec.layout ?? "title-main")) return null;
 	const region = regions.get("title")?.rect;
 	if (region === void 0) return null;
@@ -6949,7 +7010,8 @@ function sceneTitle(spec, regions, math) {
 				maxWidth,
 				align: "center",
 				color: "chalk",
-				math: provider
+				math: provider,
+				...strict ? { strict } : {}
 			});
 		} catch (error) {
 			if (!(error instanceof Error)) throw error;
@@ -7101,7 +7163,7 @@ function startScene(lecture, spec, engine, math) {
 		if (value !== void 0) geo.set(id, value);
 		kept.push(el.key);
 	}
-	const title = era.writesTitle && !live.has("title") ? sceneTitle(spec, regions, math ?? textMathProvider) : null;
+	const title = era.writesTitle && !live.has("title") ? sceneTitle(spec, regions, math ?? textMathProvider, era.typography) : null;
 	if (title !== null) {
 		live.set(TITLE_ID, {
 			id: TITLE_ID,
@@ -7681,10 +7743,11 @@ function sizerFor(d, el, kind, style, path) {
 				gap: lineGap
 			};
 		case "math": {
-			checkTex(d, el.math, `${path}.math`);
-			const layout = d.math.layout(el.math, true);
+			const tex = d.scene.era.typography ? bareTex(el.math) : el.math;
+			checkTex(d, tex, `${path}.math`);
+			const layout = d.math.layout(tex, true);
 			return {
-				sizer: mathSizer(layout, el.math, style),
+				sizer: mathSizer(layout, tex, style),
 				natural: (b) => clampMs(b.revealMs, 300, 6e3),
 				gap: lineGap
 			};
@@ -7814,8 +7877,8 @@ function sizerFor(d, el, kind, style, path) {
 						if (el.label !== void 0 && shape !== "dot") {
 							const size = fontSize(el.size, "s");
 							const room = shape === "circle" || shape === "ellipse" ? .7 : 1;
-							const label = fitted && area ? fitLabel(el.label, size, style.color, d.math, Math.max(size, bw * room - 2 * sw - 12), Math.max(size, bh * room - 2 * sw - 8)) : {
-								...layoutLabel(el.label, size, style.color, d.math),
+							const label = fitted && area ? fitLabel(el.label, size, style.color, d.math, Math.max(size, bw * room - 2 * sw - 12), Math.max(size, bh * room - 2 * sw - 8), d.scene.era.typography) : {
+								...layoutLabel(el.label, size, style.color, d.math, d.scene.era.typography),
 								fits: true
 							};
 							inks.push(...label.at((bw - label.width) / 2, (bh - label.height) / 2, 300));
@@ -7871,7 +7934,7 @@ function baseModel(id, key, kind, role, box, built, reveal, color, extra = {}) {
 }
 /** Label glyph ink beside a board anchor, choosing a clear direction. */
 function placeLabel(d, text, anchor, color, size, exclude, prefer, fixed, ticks = []) {
-	const { width: w, height: h, at } = layoutLabel(text, size, color, d.math);
+	const { width: w, height: h, at } = layoutLabel(text, size, color, d.math, d.scene.era.typography);
 	const first = fixed ?? prefer;
 	const order = fixed !== void 0 && ticks.length === 0 ? [fixed] : [
 		...first === void 0 ? [] : [first],
@@ -7921,7 +7984,26 @@ function withoutWas(el) {
 	return rest;
 }
 /** Text of a scene made before 0.5 keeps the narrower bold of its engine, so it fits its pinned boxes. */
-const legacyText = (d) => d.scene.era.legacyBold ? { legacyBold: true } : {};
+const legacyText = (d) => ({
+	...d.scene.era.legacyBold ? { legacyBold: true } : {},
+	...d.scene.era.typography ? { strict: true } : {}
+});
+/** `$…$`, `$$…$$`, `\(…\)` or `\[…\]` around the whole of a formula, taken off once; anything else stays as written. */
+function bareTex(tex) {
+	const t = tex.trim();
+	for (const [open, close] of [
+		["$$", "$$"],
+		["\\[", "\\]"],
+		["\\(", "\\)"],
+		["$", "$"]
+	]) {
+		if (t.length <= open.length + close.length || !t.startsWith(open) || !t.endsWith(close)) continue;
+		const inner = t.slice(open.length, t.length - close.length);
+		if ((open === "$" || open === "$$") && inner.replace(/\\\$/gu, "").includes("$")) return tex;
+		return inner.trim();
+	}
+	return tex;
+}
 /**
 * Name of an element written without an id, for warnings: its kind and the start of its text, plus how to fix it.
 * @param kind - element kind.
@@ -8191,7 +8273,7 @@ function buildElement(d, el, op, path, reading) {
 		box = pinnedBox;
 		sizer.natural(box[2], box[3]);
 		if (spec.cells === void 0 && spec.pos === void 0 && spec.below === void 0 && spec.above === void 0 && spec.rightOf === void 0 && spec.leftOf === void 0 && spec.near === void 0) flow = `${(spec.in ?? d.scene.main).replace(/@\d$/u, "")}@${panelOf(box)}`;
-		if (spec.below !== void 0 && env.columns === true) {
+		if (spec.below !== void 0 && spec.cells === void 0 && spec.pos === void 0 && env.columns === true) {
 			const ref = env.liveBox(spec.below);
 			if (ref !== void 0 && panelOf(ref) !== panelOf(box)) pans = true;
 		}
@@ -8439,7 +8521,7 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 				const out = geoInks(value, fr, style);
 				const extraInks = [...out.inks];
 				if (label !== void 0) {
-					const measured = el.label === void 0 && value.type === "angle" ? layoutLabel(`${fmt(angleDegrees(value), 0)}°`, labelSizePx, color, d.math) : void 0;
+					const measured = el.label === void 0 && value.type === "angle" ? layoutLabel(`${fmt(angleDegrees(value), 0)}°`, labelSizePx, color, d.math, d.scene.era.typography) : void 0;
 					const b = besideRect(out.anchor, label.dir, measured?.width ?? label.box[2], measured?.height ?? label.box[3], 8);
 					extraInks.push(...(measured ?? label).at(b[0], b[1]));
 				}
@@ -8594,7 +8676,7 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 				const placed = placeLabel(d, el.label, anchor, color, labelSizePx, exclude, void 0, el.dir);
 				inks.push(...placed.inks);
 			} else {
-				const label = layoutLabel(el.label, labelSizePx, color, d.math);
+				const label = layoutLabel(el.label, labelSizePx, color, d.math, d.scene.era.typography);
 				const [cx, cy] = center(anchor);
 				inks.push(...label.at(cx - label.width / 2, cy - label.height / 2, 300));
 			}

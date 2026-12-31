@@ -108,6 +108,11 @@ export interface TypesetOptions {
   readonly bold?: boolean
   /** Bold advances of engines before 0.5 (3 % wider), for calls they pinned. */
   readonly legacyBold?: boolean
+  /**
+   * Lines never break after opening or before closing punctuation, also beside a Latin word, a number or text of
+   * another weight, and symbols take their measured advances (scenes from engine 0.8, see Era.typography).
+   */
+  readonly strict?: boolean
   /** Part name attached to every glyph (list items, table cells, code lines). */
   readonly part?: string
 }
@@ -134,6 +139,7 @@ function atomsOf(segments: readonly RichSegment[], opts: TypesetOptions): Atom[]
       continue
     }
     const bold = seg.bold || opts.bold === true
+    const strict = opts.strict === true
     let word: { ch: string; w: number; o: number }[] = []
     let offset = seg.o
     const flushWord = () => {
@@ -142,13 +148,16 @@ function atomsOf(segments: readonly RichSegment[], opts: TypesetOptions): Atom[]
     }
     for (const ch of seg.s) {
       const cls = charClass(ch)
-      const w = (!bold ? advance(ch, opts.font) : opts.legacyBold === true ? advance(ch, opts.font) * (opts.font === 'mono' ? 1 : 1.03) : boldAdvance(ch, opts.font)) * em
+      const w = (!bold ? advance(ch, opts.font, strict) : opts.legacyBold === true ? advance(ch, opts.font) * (opts.font === 'mono' ? 1 : 1.03) : boldAdvance(ch, opts.font, strict)) * em
+      // Punctuation joins the atom before it only in its own weight; across a change of weight the line keeps them
+      // together instead (see glued).
+      const joins = atoms.length > 0 && atoms[atoms.length - 1]!.kind === 'chars' && (!strict || atoms[atoms.length - 1]!.bold === bold)
       if (cls === 'space') {
         flushWord()
         atoms.push({ kind: 'space', width: w, bold, o: offset })
       } else if (cls === 'cjk') {
         // A CJK character is its own atom; closing punctuation sticks to the previous atom.
-        if (NO_START.has(ch) && word.length === 0 && atoms.length > 0 && atoms[atoms.length - 1]!.kind === 'chars') {
+        if (NO_START.has(ch) && word.length === 0 && joins) {
           const prev = atoms.pop()!
           atoms.push({ ...prev, width: prev.width + w, chars: [...prev.chars!, { ch, w, o: offset }] })
         } else {
@@ -156,7 +165,7 @@ function atomsOf(segments: readonly RichSegment[], opts: TypesetOptions): Atom[]
           word = [{ ch, w, o: offset }]
           if (!NO_END.has(ch)) flushWord()
         }
-      } else if (NO_START.has(ch) && word.length === 0 && atoms.length > 0 && atoms[atoms.length - 1]!.kind === 'chars') {
+      } else if (NO_START.has(ch) && word.length === 0 && joins) {
         const prev = atoms.pop()!
         atoms.push({ ...prev, width: prev.width + w, chars: [...prev.chars!, { ch, w, o: offset }] })
       } else {
@@ -188,10 +197,15 @@ function splitAtom(atom: Atom, maxWidth: number): Atom[] {
   return out
 }
 
-/** Whether a line may not break between `a` and `b`: a formula and the punctuation touching it stay together. */
-function glued(a: Atom, b: Atom): boolean {
+/**
+ * Whether a line may not break between `a` and `b`: a formula and the punctuation touching it stay together; with
+ * `strict` (see TypesetOptions) also any closing punctuation and what stands before it, and any opening punctuation
+ * and what follows, so 「；」 never starts a line after a number nor 「（」 ends one.
+ */
+function glued(a: Atom, b: Atom, strict: boolean): boolean {
   if (a.kind === 'math' && b.kind === 'chars') return NO_START.has(b.chars![0]!.ch)
   if (a.kind === 'chars' && b.kind === 'math') return NO_END.has(a.chars!.at(-1)!.ch)
+  if (strict && a.kind === 'chars' && b.kind === 'chars') return NO_START.has(b.chars![0]!.ch) || NO_END.has(a.chars!.at(-1)!.ch)
   return false
 }
 
@@ -210,7 +224,7 @@ export function typeset(source: string, opts: TypesetOptions): TypesetResult {
   for (const segments of richLines) {
     const atoms = atomsOf(segments, opts).flatMap(a => a.width > opts.maxWidth ? splitAtom(a, opts.maxWidth) : [a])
     const groups: Atom[][] = []
-    atoms.forEach((atom, i) => { if (i > 0 && glued(atoms[i - 1]!, atom)) groups.at(-1)!.push(atom); else groups.push([atom]) })
+    atoms.forEach((atom, i) => { if (i > 0 && glued(atoms[i - 1]!, atom, opts.strict === true)) groups.at(-1)!.push(atom); else groups.push([atom]) })
     // A group wider than a line breaks inside after all, as its atoms did alone.
     for (let g = groups.length - 1; g >= 0; g--) {
       if (groups[g]!.length > 1 && groups[g]!.reduce((sum, atom) => sum + atom.width, 0) > opts.maxWidth + 0.01) groups.splice(g, 1, ...groups[g]!.map(atom => [atom]))

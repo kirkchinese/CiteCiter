@@ -219,12 +219,16 @@ function continueBelow(env: PlaceEnv, req: PlaceRequest, box: Rect, panel: numbe
   }
   const second = column(panel, box[0], box[2])
   if (second !== null) return { box: second, panel, warnings: [] }
-  // The same chain on a following panel; the last measurement is the one of the box returned, so the build uses its width.
+  // The same chain on a following panel, inside that panel's margins; the last measurement is the one of the box
+  // returned, so the build uses its width.
   for (let next = panel + 1; next <= 8; next += 1) {
-    const x = box[0] + (next - panel) * BOARD_W
-    const [w, h] = req.natural(box[2], BOARD_H)
+    const pr = panelRect(next)
+    const left = pr[0] + env.margin
+    const inner = pr[2] - 2 * env.margin
+    const [w, h] = req.natural(Math.min(box[2], inner), BOARD_H)
+    const x = Math.max(left, Math.min(box[0] + (next - panel) * BOARD_W, left + inner - w))
     const down = pushDown([x, top, w, h])
-    const there = bottom(down.box) <= limit + 0.5 ? down.box : column(next, x, box[2])
+    const there = bottom(down.box) <= limit + 0.5 ? down.box : column(next, x, w)
     if (there !== null) return { box: there, panel: next, pannedTo: next, warnings: [], notes: [`${req.label} is now on panel ${next}`] }
   }
   req.natural(box[2], BOARD_H)

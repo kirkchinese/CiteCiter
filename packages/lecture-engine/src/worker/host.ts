@@ -93,7 +93,10 @@ export class RenderHost {
   #drawnAtStart = ''
 
   #publishScenes(): void {
-    const drawn = this.state.scenes.map(scene => scene.era.writesTitle && scene.initial.kept.length > 0)
+    // What the board shows at the scene's first moment, ink and all: a kept axes without lines or an instant erase
+    // leaves it empty, an instant first beat does not. Scenes of earlier engines keep their cover as it was.
+    const timed = this.timed()
+    const drawn = this.state.scenes.map((scene, i) => scene.era.writesTitle && displayList(timed[i]!, frameAt(timed[i]!, 0)).elements.some(e => e.alpha > 0 && e.ops.length > 0))
     const key = drawn.flatMap((d, i) => d ? [i] : []).join(',')
     if (key === this.#drawnAtStart) return
     this.#drawnAtStart = key

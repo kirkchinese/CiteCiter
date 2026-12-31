@@ -50,8 +50,9 @@ export function labelSize(text: string, size: number): readonly [number, number]
 }
 
 /** Measure once with the same inline TeX layout as board text. Reuse the runs when a parameter moves the label. */
-export function layoutLabel(text: string, size: number, color: InkColor, math: MathProvider) {
-  const { width, height, runs } = typeset(text, { font: 'hand', size, maxWidth: Infinity, align: 'start', color, math })
+/** @param strict - line breaks and symbol widths of scenes from engine 0.8 (see TypesetOptions.strict). */
+export function layoutLabel(text: string, size: number, color: InkColor, math: MathProvider, strict = false) {
+  const { width, height, runs } = typeset(text, { font: 'hand', size, maxWidth: Infinity, align: 'start', color, math, ...(strict ? { strict } : {}) })
   const at = (x: number, y: number, ms = 200): Ink[] => offsetRuns(runs, x, y).map(run => ({ t: 'glyphs', run, ms: ms / runs.length }))
   return { width, height, at }
 }
@@ -63,12 +64,13 @@ const LABEL_MIN = 18
  * A label inside a box of `maxW`×`maxH`: one line at its size when it fits, else wrapped at the box's width, else
  * smaller, down to {@link LABEL_MIN}. Lines are centred.
  */
-export function fitLabel(text: string, size: number, color: InkColor, math: MathProvider, maxW: number, maxH: number): { readonly width: number; readonly height: number; readonly fits: boolean; readonly at: (x: number, y: number, ms?: number) => Ink[] } {
+export function fitLabel(text: string, size: number, color: InkColor, math: MathProvider, maxW: number, maxH: number, strict = false): { readonly width: number; readonly height: number; readonly fits: boolean; readonly at: (x: number, y: number, ms?: number) => Ink[] } {
   let s = size
-  let t = typeset(text, { font: 'hand', size: s, maxWidth: Math.max(s, maxW), align: 'center', color, math })
+  const rules = strict ? { strict } : {}
+  let t = typeset(text, { font: 'hand', size: s, maxWidth: Math.max(s, maxW), align: 'center', color, math, ...rules })
   while ((t.width > maxW + 0.5 || t.height > maxH + 0.5) && s > LABEL_MIN) {
     s = Math.max(LABEL_MIN, s - 2)
-    t = typeset(text, { font: 'hand', size: s, maxWidth: Math.max(s, maxW), align: 'center', color, math })
+    t = typeset(text, { font: 'hand', size: s, maxWidth: Math.max(s, maxW), align: 'center', color, math, ...rules })
   }
   const runs = alignRuns(t.runs, t.width, 'center')
   const at = (x: number, y: number, ms = 200): Ink[] => offsetRuns(runs, x, y).map(run => ({ t: 'glyphs', run, ms: ms / runs.length }))
