@@ -700,7 +700,7 @@ function boardLectureParameters(options = {}) {
 		},
 		pos: {
 			...vec,
-			description: "[x, y] board units, 1600x900, y down."
+			description: "[x, y] board units, 1600x900, y down; axes units with frame."
 		},
 		anchor: str,
 		below: str,
@@ -782,7 +782,7 @@ function boardLectureParameters(options = {}) {
 					geo: { type: "json" },
 					frame: {
 						type: "string",
-						description: "Axes id for points, plot and geo."
+						description: "Axes id: plot, geo and this element's [x, y] (points, from, to, pos, near), r and d are in its units."
 					},
 					svg: str,
 					group: {

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 //#region ../lecture-engine/src/version.ts
 /** Engine identity pinned into tool-result meta. Bump the minor version when layout or timing output changes. */
-const LECTURE_ENGINE_VERSION = "0.3.0";
+const LECTURE_ENGINE_VERSION = "0.4.0";
 const ENGINE_ID = `lecture-engine@${LECTURE_ENGINE_VERSION}`;
 
 //#endregion
@@ -168,18 +168,16 @@ const targetObjectSchema = z.object({
 		finite
 	]).optional()
 }).strict();
-/** A bare `[x, y]` is a point on the board, the form models write most for arrow and line ends. */
-const boardPoint = vec2.transform(([x, y]) => ({ rect: [
-	x - 4,
-	y - 4,
-	8,
-	8
-] }));
+/**
+* A bare `[x, y]`, the form models write most for arrow and line ends: a point on the board, or in the axes the element
+* names with `frame`. It stays a point (`{"xy"}` without `el`), so the builder can tell which.
+*/
+const boardPoint = vec2.transform(([x, y]) => ({ xy: [x, y] }));
 const targetSchema = z.union([
 	z.string().min(1).max(80),
 	targetObjectSchema,
 	boardPoint
-], { error: "a target is an element id, \"id#part\", a board point [x, y], or an object such as {\"el\":\"axes\",\"xy\":[1,2]} or {\"rect\":[x,y,w,h]}" });
+], { error: "a target is an element id, \"id#part\", a board point [x, y] (in axes units with \"frame\"), or an object such as {\"el\":\"axes\",\"xy\":[1,2]} or {\"rect\":[x,y,w,h]}" });
 const placementShape = {
 	in: z.string().min(1).max(40).optional(),
 	cells: z.string().regex(/^[A-Pa-p][1-9](?::[A-Pa-p][1-9])?(?:@[1-8])?$/u, "cells look like \"B2:H4\" or \"B2:H4@2\"").optional(),
@@ -3657,6 +3655,121 @@ function frameToBoard(map, p) {
 	const [ax, ay, aw, ah] = map.area;
 	return [ax + (p[0] - map.x0) / (map.x1 - map.x0) * aw, ay + ah - (p[1] - map.y0) / (map.y1 - map.y0) * ah];
 }
+/** Board units per axes unit along x and along y. */
+function frameScale(map) {
+	return [map.area[2] / (map.x1 - map.x0), map.area[3] / (map.y1 - map.y0)];
+}
+/** The affine map {@link frameToBoard} applies, for path data written in axes units (y flips). */
+function frameMatrix(map) {
+	const [sx, sy] = frameScale(map);
+	const [ax, ay, , ah] = map.area;
+	return [
+		sx,
+		0,
+		0,
+		-sy,
+		ax - map.x0 * sx,
+		ay + ah + map.y0 * sy
+	];
+}
+/** Strokes lying on the edge of the axes area are inside it. */
+const CLIP_SLACK = .5;
+/** Parameters along p→q of the part inside the rect (Liang–Barsky), or null when it misses. */
+function clipSegment(p, q, x0, y0, x1, y1) {
+	const dx = q[0] - p[0];
+	const dy = q[1] - p[1];
+	let t0 = 0;
+	let t1 = 1;
+	for (const [a, b] of [
+		[-dx, p[0] - x0],
+		[dx, x1 - p[0]],
+		[-dy, p[1] - y0],
+		[dy, y1 - p[1]]
+	]) {
+		if (a === 0) {
+			if (b < 0) return null;
+			continue;
+		}
+		const r = b / a;
+		if (a < 0) {
+			if (r > t1) return null;
+			if (r > t0) t0 = r;
+		} else {
+			if (r < t0) return null;
+			if (r < t1) t1 = r;
+		}
+	}
+	return t1 - t0 > 1e-9 ? [t0, t1] : null;
+}
+/** A closed polygon cut to the rect (Sutherland–Hodgman; the rect is convex, so any polygon works). */
+function clipPolygon(points, x0, y0, x1, y1) {
+	const cut = (pts, inside, cross) => {
+		const out = [];
+		for (let i = 0; i < pts.length; i += 1) {
+			const cur = pts[i];
+			const prev = pts[(i + pts.length - 1) % pts.length];
+			if (inside(cur)) {
+				if (!inside(prev)) out.push(cross(prev, cur));
+				out.push(cur);
+			} else if (inside(prev)) out.push(cross(prev, cur));
+		}
+		return out;
+	};
+	const atX = (x) => (a, b) => [x, a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])];
+	const atY = (y) => (a, b) => [a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]), y];
+	let pts = points;
+	pts = cut(pts, (p) => p[0] >= x0, atX(x0));
+	pts = cut(pts, (p) => p[0] <= x1, atX(x1));
+	pts = cut(pts, (p) => p[1] >= y0, atY(y0));
+	return cut(pts, (p) => p[1] <= y1, atY(y1));
+}
+/**
+* Geometry cut to the axes area, the way plots are: the visible stroke pieces and, for a closed outline, the visible
+* area to fill. Geometry inside the area comes back unchanged, so most shapes keep their exact curves.
+* @returns `clipped` false when nothing was outside; `empty` when nothing is inside.
+*/
+function clipToArea(segs, area, closed) {
+	const x0 = area[0] - CLIP_SLACK;
+	const y0 = area[1] - CLIP_SLACK;
+	const x1 = area[0] + area[2] + CLIP_SLACK;
+	const y1 = area[1] + area[3] + CLIP_SLACK;
+	const b = pathBounds(segs);
+	if (b[0] >= x0 && b[1] >= y0 && b[0] + b[2] <= x1 && b[1] + b[3] <= y1) return {
+		stroke: [...segs],
+		clipped: false,
+		empty: false
+	};
+	const stroke = [];
+	const fill = [];
+	for (const line of flatten(segs, 3).lines) {
+		const pts = line.xs.map((x, i) => [x, line.ys[i]]);
+		if (closed || line.closed) {
+			const area = clipPolygon(pts, x0, y0, x1, y1);
+			if (area.length >= 3) fill.push(...polylineSegs(area, true));
+			pts.push(pts[0]);
+		}
+		let open = false;
+		for (let i = 1; i < pts.length; i += 1) {
+			const p = pts[i - 1];
+			const q = pts[i];
+			const t = clipSegment(p, q, x0, y0, x1, y1);
+			if (t === null) {
+				open = false;
+				continue;
+			}
+			const at = (k) => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
+			if (!open || t[0] > 0) stroke.push(["M", ...at(t[0])]);
+			stroke.push(["L", ...at(t[1])]);
+			open = t[1] >= 1;
+		}
+	}
+	return {
+		stroke,
+		...fill.length > 0 ? { fill } : {},
+		clipped: true,
+		empty: stroke.length === 0
+	};
+}
 const AXIS_MARGIN = {
 	left: 58,
 	right: 30,
@@ -4366,8 +4479,11 @@ function trailOf(segs) {
 	for (const line of flat.lines) for (let i = 0; i < line.xs.length; i += 1) out.push([line.xs[i], line.ys[i]]);
 	return out;
 }
-/** Annotation ink around a board rect. */
-function markInks(kind, r, color, width) {
+/**
+* Annotation ink around a board rect.
+* @param tight - the rect hugs its ink (a formula, whose fractions reach its edges) instead of a line of text.
+*/
+function markInks(kind, r, color, width, tight = false) {
 	const [x, y, w, h] = r;
 	const right = x + w;
 	const bottom = y + h;
@@ -4421,7 +4537,7 @@ function markInks(kind, r, color, width) {
 			labelDir: "ne"
 		};
 		case "highlight": return {
-			inks: [fillInk(rectSegs(x - 4, y + h * .08, w + 8, h * .88), color, .3)],
+			inks: [fillInk(tight ? rectSegs(x - 6, y - 4, w + 12, h + 8) : rectSegs(x - 4, y + h * .08, w + 8, h * .88), color, .3)],
 			labelAnchor: r,
 			labelDir: "ne"
 		};
@@ -6615,7 +6731,8 @@ var Draft = class {
 		return this.pinned !== void 0 && Object.hasOwn(this.pinned.boxes, key) ? this.pinned.boxes[key] : void 0;
 	}
 	#made = /* @__PURE__ */ new Map();
-	add(model, flow) {
+	/** @param pin - the pinned box the replay kept in its resolution while the element took the box its geometry gives. */
+	add(model, flow, pin) {
 		if ([...this.live.values()].length >= LIMITS.liveElements) throw new BeatError("", `the board holds at most ${LIMITS.liveElements} elements; erase some first`);
 		const live = {
 			id: model.id,
@@ -6627,7 +6744,7 @@ var Draft = class {
 		this.live.set(model.id, live);
 		this.elements.set(model.key, model);
 		this.created.push(model.key);
-		this.boxes[this.pinKey(model.id)] = model.box;
+		this.boxes[this.pinKey(model.id)] = pin ?? model.box;
 		this.#made.set(model.id, (this.#made.get(model.id) ?? 0) + 1);
 		if (model.geo !== void 0) this.geo.set(model.id, model.geo);
 		this.panels = Math.max(this.panels, model.panel);
@@ -6754,7 +6871,11 @@ function resolvePart(d, el, part, path) {
 	const hint = names.length > 0 ? ` (parts: ${names.slice(0, 16).join(", ")})` : el.model.kind === "shape" && /polygon|polyline/u.test(el.model.text) ? "; a shape has no named sides: build it from geo points with {\"polygon\":[\"A\",\"B\",\"C\"]} to target sides like \"tri#AB\", or target the whole shape" : "; it has no parts: target the whole element";
 	throw new BeatError(path, `"${el.id}" has no part "${part}"${hint}`);
 }
-function resolveTarget(d, ref, path) {
+/**
+* Resolve a target to board geometry.
+* @param frame - axes of the element being made: a bare `[x, y]` is in its units.
+*/
+function resolveTarget(d, ref, path, frame) {
 	if (typeof ref === "string") {
 		const hash = ref.indexOf("#");
 		const id = hash < 0 ? ref : ref.slice(0, hash);
@@ -6783,7 +6904,21 @@ function resolveTarget(d, ref, path) {
 		point: center(ref.rect),
 		label: "rect"
 	};
-	if (ref.el === void 0) throw new BeatError(path, "a target object needs \"el\", \"region\" or \"rect\"");
+	if (ref.el === void 0 && ref.xy !== void 0) {
+		const p = frame === void 0 ? ref.xy : frameToBoard(frame, ref.xy);
+		return {
+			rect: [
+				p[0] - 4,
+				p[1] - 4,
+				8,
+				8
+			],
+			point: p,
+			label: `(${fmt(ref.xy[0])}, ${fmt(ref.xy[1])})`,
+			...frame === void 0 ? {} : { exact: true }
+		};
+	}
+	if (ref.el === void 0) throw new BeatError(path, "a target object needs \"el\", \"region\", \"rect\" or \"xy\"");
 	const el = d.need(ref.el, `${path}.el`);
 	if (ref.xy !== void 0) {
 		if (el.model.kind !== "axes") throw new BeatError(path, `"xy" needs an axes element; "${el.id}" is a ${el.model.kind}`);
@@ -6797,7 +6932,8 @@ function resolveTarget(d, ref, path) {
 			],
 			point: p,
 			el,
-			label: `${el.id}(${fmt(ref.xy[0])}, ${fmt(ref.xy[1])})`
+			label: `${el.id}(${fmt(ref.xy[0])}, ${fmt(ref.xy[1])})`,
+			exact: true
 		};
 	}
 	if (ref.x !== void 0) {
@@ -6819,7 +6955,8 @@ function resolveTarget(d, ref, path) {
 			],
 			point: p,
 			el,
-			label: `${el.id}(x = ${fmt(ref.x)})`
+			label: `${el.id}(x = ${fmt(ref.x)})`,
+			exact: true
 		};
 	}
 	if (ref.uv !== void 0 || ref.uvRect !== void 0) {
@@ -7052,14 +7189,15 @@ function sizerFor(d, el, kind, style, path) {
 		}
 		case "shape": {
 			const shape = el.shape;
+			const across = shape === "line" || shape === "arrow" || shape === "doubleArrow";
 			const w = el.w ?? (el.r !== void 0 ? el.r * 2 : shape === "dot" ? 14 : shape === "circle" ? 120 : 240);
-			const h = el.h ?? (el.r !== void 0 ? el.r * 2 : shape === "dot" ? 14 : shape === "circle" ? 120 : 150);
+			const h = el.h ?? (el.r !== void 0 ? el.r * 2 : shape === "dot" ? 14 : shape === "circle" ? 120 : across ? 24 : 150);
 			const sw = strokeWidth(el.stroke);
 			return {
 				sizer: {
 					natural: () => [w, h],
 					build(bw, bh) {
-						const { segs } = shapePaths(shape, [], [
+						const { segs } = across ? { segs: polylineSegs([[sw / 2, bh / 2], [bw - sw / 2, bh / 2]]) } : shapePaths(shape, [], [
 							sw / 2,
 							sw / 2,
 							bw - sw,
@@ -7075,6 +7213,9 @@ function sizerFor(d, el, kind, style, path) {
 							...el.dash === true ? { dash: true } : {},
 							...fill === void 0 ? {} : { fill }
 						})];
+						const head = Math.max(14, sw * 3.2);
+						if (shape === "arrow" || shape === "doubleArrow") inks.push(strokeInk(arrowheadSegs(bw - sw / 2, bh / 2, 0, head), sw, style.color));
+						if (shape === "doubleArrow") inks.push(strokeInk(arrowheadSegs(sw / 2, bh / 2, Math.PI, head), sw, style.color));
 						if (el.label !== void 0 && shape !== "dot") {
 							const size = fontSize(el.size, "s");
 							const label = layoutLabel(el.label, size, style.color, d.math);
@@ -7173,6 +7314,79 @@ function unnamed(kind, text) {
 	const one = text.replace(/\s+/gu, " ").trim();
 	return `${kind}${one === "" ? "" : ` ${JSON.stringify(one.length > 16 ? `${one.slice(0, 15)}…` : one)}`} (no id)`;
 }
+/** A circle, ellipse or dot placed by `pos` in an axes: the point is its centre. */
+function centredInFrame(el) {
+	return el.frame !== void 0 && el.pos !== void 0 && el.points === void 0 && el.from === void 0 && el.to === void 0 && el.d === void 0 && (el.shape === "circle" || el.shape === "ellipse" || el.shape === "dot");
+}
+/** Whether a shape is drawn from its own coordinates (points, connectors, path data or a centre in an axes). */
+function drawnFromPoints(el) {
+	return el.points !== void 0 || el.from !== void 0 || el.to !== void 0 || el.d !== void 0 || centredInFrame(el);
+}
+/** The axes an element names with `frame`. A stored lecture whose older engine ignored a wrong one keeps playing. */
+function frameOfElement(d, el, path, label, warnings) {
+	if (el.frame === void 0) return void 0;
+	try {
+		return d.frameOf(el.frame, `${path}.frame`);
+	} catch (error) {
+		if (d.pinned === void 0 || !(error instanceof BeatError)) throw error;
+		warnings.push(`${label}: ${error.message}; frame ignored`);
+		return;
+	}
+}
+const PLACEMENT_ONLY = [
+	"in",
+	"cells",
+	"below",
+	"above",
+	"rightOf",
+	"leftOf",
+	"near",
+	"align",
+	"anchor",
+	"gap"
+];
+const SHAPE_ONLY = [
+	"points",
+	"d",
+	"r",
+	"from",
+	"to"
+];
+/**
+* Keys an element accepts but does nothing with, each with what to write instead: the model must never believe that
+* something it asked for is on the board when it is not.
+* @returns warnings naming the element by `label`.
+*/
+function ignoredKeys(el, kind, label) {
+	const out = [];
+	const fixed = kind === "plot" || kind === "geo" || kind === "shape" && drawnFromPoints(el);
+	if (fixed) {
+		const sized = kind === "shape" && (el.shape === "circle" || el.shape === "ellipse");
+		const keys = [
+			...PLACEMENT_ONLY,
+			...centredInFrame(el) ? [] : ["pos"],
+			...sized ? [] : ["w", "h"]
+		].filter((k) => el[k] !== void 0);
+		if (keys.length > 0) out.push(`${label}: ${keys.join(", ")} ${keys.length === 1 ? "does" : "do"} nothing for a ${kind === "shape" ? `${el.shape} drawn from its points` : `${kind} drawn in its frame`}; its coordinates place it`);
+	}
+	const labelled = el.label !== void 0 || el.geo !== void 0 && "angle" in el.geo && el.geo.value === true;
+	if (el.size !== void 0 && !labelled && (kind === "shape" || kind === "plot" || kind === "geo" || kind === "axes")) out.push(`${label}: size sets only the size of a label here; ${el.shape === "dot" ? "give r for a bigger dot" : el.geo !== void 0 && "point" in el.geo ? "use stroke \"bold\" for a bigger point" : "use stroke (\"thin\", \"normal\" or \"bold\") for the line"}`);
+	if (el.label !== void 0 && kind !== "shape" && kind !== "plot" && kind !== "geo") out.push(`${label}: label is drawn by shapes, plots and geo only; write it as its own element with near`);
+	if (kind !== "shape") {
+		const keys = SHAPE_ONLY.filter((k) => el[k] !== void 0);
+		if (keys.length > 0) out.push(`${label}: ${keys.join(", ")} belong to shapes; a ${kind} does not use ${keys.length === 1 ? "it" : "them"}`);
+	} else if (fixed && el.r !== void 0 && el.shape !== "circle" && el.shape !== "dot") out.push(`${label}: r sizes circles and dots; a ${el.shape} takes its size from its points`);
+	if (kind === "plot" && el.param !== void 0 && el.domain !== void 0) out.push(`${label}: domain is for y(x) plots; a param curve runs over its t range`);
+	if (kind === "plot" && el.fill !== void 0 && el.fill !== "none") out.push(`${label}: a plot is not filled; shade an area with a polygon shape (points in the frame) and fill`);
+	return out;
+}
+/** Whether two boxes are the same place on the board, give or take a label that moved. */
+function agrees(a, b) {
+	const tolerance = Math.max(16, .25 * Math.max(a[2], a[3], b[2], b[3]));
+	const [ax, ay] = center(a);
+	const [bx, by] = center(b);
+	return Math.abs(ax - bx) <= tolerance && Math.abs(ay - by) <= tolerance && Math.abs(a[2] - b[2]) <= tolerance && Math.abs(a[3] - b[3]) <= tolerance;
+}
 function createElement(d, el, op, path) {
 	if (el.id !== void 0 && d.live.has(el.id)) throw new BeatError(`${path}.id`, `"${el.id}" is already on the board; erase it first or choose another id`);
 	const kind = kindOf(el, path);
@@ -7235,7 +7449,15 @@ function createElement(d, el, op, path) {
 			warnings
 		};
 	}
-	if (kind === "plot" || kind === "geo" || kind === "shape" && (el.points !== void 0 || el.from !== void 0 || el.d !== void 0)) return createFixed(d, el, kind, id, key, color, reveal, sw, fillColor, path, pinnedBox);
+	warnings.push(...ignoredKeys(el, kind, label));
+	if (kind === "plot" || kind === "geo" || kind === "shape" && drawnFromPoints(el)) {
+		const fixed = createFixed(d, el, kind, id, key, color, reveal, sw, fillColor, path, pinnedBox);
+		return {
+			...fixed,
+			warnings: [...warnings, ...fixed.warnings]
+		};
+	}
+	if (kind === "shape" && d.pinned === void 0 && (el.shape === "polygon" || el.shape === "polyline" || el.shape === "path")) throw new BeatError(path, el.shape === "path" ? "path needs \"d\"" : `shape "${el.shape}" needs points`);
 	const size = fontSize(el.size, kind === "code" || kind === "table" ? "s" : isTitleRegion(d, el) ? "l" : "m");
 	const { sizer, natural, gap } = sizerFor(d, el, kind, {
 		font: el.font ?? (kind === "code" ? "mono" : "hand"),
@@ -7243,19 +7465,31 @@ function createElement(d, el, op, path) {
 		color,
 		align: el.align ?? "start"
 	}, path);
-	const spec = placementOf(el);
+	let spec = placementOf(el);
+	let frame = frameOfElement(d, el, path, label, warnings);
+	const nearPoint = typeof spec.near === "object" && spec.near.el === void 0 && spec.near.xy !== void 0;
+	if (frame !== void 0 && spec.pos === void 0 && !nearPoint) {
+		warnings.push(`${label}: "frame" places only pos and [x, y] points; give "pos": [x, y] in the units of axes "${frame.el.id}", or drop frame`);
+		frame = void 0;
+	}
+	if (frame !== void 0 && spec.pos !== void 0) spec = {
+		...spec,
+		pos: frameToBoard(frame.map, spec.pos)
+	};
 	let box;
 	let flow;
 	const env = d.env();
-	if (pinnedBox !== void 0) {
+	const repin = pinnedBox !== void 0 && frame !== void 0 && spec.pos !== void 0;
+	if (pinnedBox !== void 0 && !repin) {
 		box = pinnedBox;
 		sizer.natural(box[2], box[3]);
 		if (spec.cells === void 0 && spec.pos === void 0 && spec.below === void 0 && spec.above === void 0 && spec.rightOf === void 0 && spec.leftOf === void 0 && spec.near === void 0) flow = `${(spec.in ?? d.scene.main).replace(/@\d$/u, "")}@${panelOf(box)}`;
 	} else {
 		let near;
 		const exclude = /* @__PURE__ */ new Set([id]);
+		if (frame !== void 0) exclude.add(frame.el.id);
 		if (spec.near !== void 0) {
-			const target = resolveTarget(d, spec.near, `${path}.near`);
+			const target = resolveTarget(d, spec.near, `${path}.near`, frame?.map);
 			if (target.el !== void 0) {
 				exclude.add(target.el.id);
 				if (target.el.model.frame !== void 0) exclude.add(target.el.model.frame);
@@ -7271,10 +7505,14 @@ function createElement(d, el, op, path) {
 				...preferred === void 0 ? {} : { preferred }
 			};
 		}
+		const measure = pinnedBox === void 0 ? (w, h) => sizer.natural(w, h) : () => {
+			sizer.natural(pinnedBox[2], pinnedBox[3]);
+			return [pinnedBox[2], pinnedBox[3]];
+		};
 		try {
 			const placed = place(env, {
 				spec,
-				natural: (w, h) => sizer.natural(w, h),
+				natural: measure,
 				gap,
 				exclude,
 				label,
@@ -7282,7 +7520,7 @@ function createElement(d, el, op, path) {
 			});
 			box = roundRect(placed.box);
 			flow = placed.flow;
-			warnings.push(...placed.warnings);
+			if (pinnedBox === void 0) warnings.push(...placed.warnings);
 		} catch (error) {
 			if (error instanceof PlacementError) throw new BeatError(path, error.message);
 			throw error;
@@ -7300,6 +7538,7 @@ function createElement(d, el, op, path) {
 	if (spec.near !== void 0) role = "annotation";
 	if (spec.near !== void 0 && typeof spec.near === "string") Object.assign(extra, { target: spec.near.split("#")[0] });
 	if (spec.near !== void 0 && typeof spec.near === "object" && spec.near.el !== void 0) Object.assign(extra, { target: spec.near.el });
+	if (frame !== void 0) Object.assign(extra, { frame: frame.el.id });
 	if (flow !== void 0) d.cursors.set(flow, Math.max(d.cursors.get(flow) ?? 0, bottom(box) + gap));
 	const model = baseModel(id, key, kind, role, box, built, reveal, color, extra);
 	const ms = op === "show" ? 300 : natural(built);
@@ -7307,7 +7546,8 @@ function createElement(d, el, op, path) {
 		model,
 		...flow === void 0 ? {} : { flow },
 		natural: ms,
-		warnings
+		warnings,
+		...repin && pinnedBox !== void 0 ? { pin: pinnedBox } : {}
 	};
 }
 function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinnedBox) {
@@ -7486,31 +7726,81 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 		}
 	} else {
 		const shape = el.shape;
-		let points = (el.points ?? []).map((p) => toBoard(p));
-		if (el.from !== void 0 || el.to !== void 0) {
-			if (el.from === void 0 || el.to === void 0) throw new BeatError(path, "connectors need both \"from\" and \"to\"");
-			const a = resolveTarget(d, el.from, `${path}.from`);
-			const b = resolveTarget(d, el.to, `${path}.to`);
-			points = [borderPoint(a.rect, b.point, 8), borderPoint(b.rect, a.point, 8)];
-			target = a.el?.id;
-			if (a.el !== void 0) exclude.add(a.el.id);
-			if (b.el !== void 0) exclude.add(b.el.id);
+		const map = frame?.map;
+		const name = el.id ?? unnamed(kind, shape);
+		/**
+		* Points and outline. `inAxes` false reads connector points, path data and a centre in board units, as engines
+		* before 0.4 did; only a stored lecture whose shape the axes would put out of sight is rebuilt that way.
+		*/
+		const geometry = (inAxes) => {
+			const axes = inAxes ? map : void 0;
+			let points = (el.points ?? []).map((p) => toBoard(p));
+			if (el.from !== void 0 || el.to !== void 0) {
+				if (el.from === void 0 || el.to === void 0) throw new BeatError(path, "connectors need both \"from\" and \"to\"");
+				const a = resolveTarget(d, el.from, `${path}.from`, axes);
+				const b = resolveTarget(d, el.to, `${path}.to`, axes);
+				points = [a.exact === true ? a.point : borderPoint(a.rect, b.point, 8), b.exact === true ? b.point : borderPoint(b.rect, a.point, 8)];
+				target = a.el?.id;
+				if (a.el !== void 0) exclude.add(a.el.id);
+				if (b.el !== void 0) exclude.add(b.el.id);
+			} else if (points.length === 0 && el.d === void 0 && el.pos !== void 0) points = [axes === void 0 ? el.pos : frameToBoard(axes, el.pos)];
+			return {
+				points,
+				segs: outline(points, axes)
+			};
+		};
+		const outline = (points, axes) => {
+			if (shape !== "path" && points.length === 0) throw new BeatError(path, `shape "${shape}" needs points (or from/to)`);
+			if ((shape === "line" || shape === "arrow" || shape === "doubleArrow" || shape === "brace" || shape === "polyline") && points.length < 2) throw new BeatError(`${path}.points`, `shape "${shape}" needs at least two points`);
+			if (shape === "polygon" && points.length < 3) throw new BeatError(`${path}.points`, "a polygon needs at least three points");
+			if (pinnedBox === void 0) {
+				if ((shape === "brace" || shape === "rect") && points.length !== 2) throw new BeatError(`${path}.points`, `${shape} takes exactly two points; give its two endpoints or opposite corners`);
+				if (shape === "circle" && points.length > 1) throw new BeatError(`${path}.points`, "circle takes one center; use separate shapes for multiple points");
+				if (shape === "ellipse" && points.length > 2) throw new BeatError(`${path}.points`, "ellipse takes one center point or two opposite corner points; use separate shapes for more");
+				if (shape === "path" && points.length > 0) throw new BeatError(`${path}.points`, "path uses d, not points; use polyline to connect a list of points");
+			}
+			const [sx, sy] = map === void 0 ? [1, 1] : frameScale(map);
+			const c = points[0];
+			try {
+				if (shape === "path" && axes !== void 0) return transformPath(parsePath(el.d ?? "M0 0"), frameMatrix(axes));
+				if (shape === "circle" && c !== void 0) {
+					const across = el.w ?? el.h;
+					const [rx, ry] = el.r !== void 0 ? [el.r * sx, el.r * sy] : across !== void 0 ? [across / 2, across / 2] : [60, 60];
+					return ellipseSegs(c[0], c[1], rx, ry);
+				}
+				if (shape === "ellipse" && points.length === 2) {
+					const [a, b] = [points[0], points[1]];
+					return ellipseSegs((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2, Math.abs(b[1] - a[1]) / 2);
+				}
+				if (shape === "ellipse" && c !== void 0 && (el.w !== void 0 || el.h !== void 0)) {
+					const w = el.w ?? el.h * 1.6;
+					const h = el.h ?? el.w / 1.6;
+					return ellipseSegs(c[0], c[1], w / 2, h / 2);
+				}
+				return shapePaths(shape, points, null, el.r, el.d).segs;
+			} catch (error) {
+				throw new BeatError(`${path}.d`, error instanceof Error ? error.message : String(error));
+			}
+		};
+		let { points, segs } = geometry(true);
+		let area;
+		let clipped = false;
+		if (map !== void 0 && frame !== void 0) {
+			const closed = shape === "polygon" || shape === "rect" || shape === "circle" || shape === "ellipse" || shape === "path" && /z/iu.test(el.d ?? "");
+			const cut = shape === "dot" || shape === "brace" ? null : clipToArea(segs, map.area, closed);
+			const b = pathBounds(segs);
+			const [ax, ay, aw, ah] = map.area;
+			if (cut !== null ? cut.empty : b[0] > ax + aw + 1 || b[1] > ay + ah + 1 || b[0] + b[2] < ax - 1 || b[1] + b[3] < ay - 1) {
+				const where = `axes "${frame.el.id}" (x ${fmt(map.x0)}..${fmt(map.x1)}, y ${fmt(map.y0)}..${fmt(map.y1)})`;
+				if (d.pinned === void 0) throw new BeatError(path, `${name} lies outside ${where}; with "frame" its points${shape === "circle" && el.r !== void 0 ? " and r" : ""}${shape === "path" ? " and d" : ""} are in the axes' units`);
+				warnings.push(`${name} lies outside ${where}`);
+				({points, segs} = geometry(false));
+			} else if (cut !== null && cut.clipped) {
+				segs = cut.stroke;
+				clipped = true;
+				if (fill !== "none") area = cut.fill;
+			}
 		}
-		if (shape !== "path" && points.length === 0) throw new BeatError(path, `shape "${shape}" needs points (or from/to)`);
-		if ((shape === "line" || shape === "arrow" || shape === "doubleArrow" || shape === "brace" || shape === "polyline") && points.length < 2) throw new BeatError(`${path}.points`, `shape "${shape}" needs at least two points`);
-		if (shape === "polygon" && points.length < 3) throw new BeatError(`${path}.points`, "a polygon needs at least three points");
-		if (pinnedBox === void 0) {
-			if ((shape === "brace" || shape === "rect") && points.length !== 2) throw new BeatError(`${path}.points`, `${shape} takes exactly two points; give its two endpoints or opposite corners`);
-			if ((shape === "circle" || shape === "ellipse") && points.length > 1) throw new BeatError(`${path}.points`, `${shape} takes one center; use separate shapes for multiple points`);
-			if (shape === "path" && points.length > 0) throw new BeatError(`${path}.points`, "path uses d, not points; use polyline to connect a list of points");
-		}
-		let segs;
-		try {
-			segs = shapePaths(shape, points, null, el.r === void 0 ? void 0 : frame === void 0 || shape === "dot" ? el.r : el.r / (frame.map.x1 - frame.map.x0) * frame.map.area[2], el.d).segs;
-		} catch (error) {
-			throw new BeatError(`${path}.d`, error instanceof Error ? error.message : String(error));
-		}
-		if (shape === "path" && frame !== void 0) warnings.push(`${id}: path data is in board units; frame ignored`);
 		const fillToken = fill === "none" ? void 0 : fill;
 		if (shape === "dot") inks = [{
 			t: "fill",
@@ -7518,6 +7808,7 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 			color,
 			ms: 120
 		}];
+		else if (clipped) inks = [strokeInk(segs, sw, color, el.dash === true ? { dash: true } : {}), ...area !== void 0 && fillToken !== void 0 ? [fillInk(area, fillToken, .22)] : []];
 		else inks = [strokeInk(segs, sw, color, {
 			...el.dash === true ? { dash: true } : {},
 			...fillToken === void 0 ? {} : { fill: fillToken }
@@ -7553,8 +7844,9 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 				const placed = placeLabel(d, el.label, tip, color, labelSizePx, exclude, dirOf(nx, ny), el.dir);
 				inks.push(...placed.inks);
 			} else if (shape === "line" || shape === "arrow" || shape === "doubleArrow" || shape === "polyline") {
-				const a = points[0];
-				const b = points[points.length - 1];
+				const ends = clipped ? trailOf(segs) : points;
+				const a = ends[0];
+				const b = ends[ends.length - 1];
 				const mid = [
 					(a[0] + b[0]) / 2 - 2,
 					(a[1] + b[1]) / 2 - 2,
@@ -7574,7 +7866,8 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 		}
 	}
 	const bounds = inkBounds(inks) ?? anchor;
-	const box = pinnedBox ?? roundRect(expand(bounds, 2));
+	const fresh = roundRect(expand(bounds, 2));
+	const box = pinnedBox !== void 0 && agrees(pinnedBox, fresh) ? pinnedBox : fresh;
 	const local = localize(inks, box[0], box[1]);
 	const localParts = (source, origin) => Object.fromEntries(Object.entries(source).map(([k, r]) => [k, [
 		r[0] - origin[0],
@@ -7623,7 +7916,8 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 	return {
 		model,
 		natural: reveal === "fade" ? 300 : natural,
-		warnings
+		warnings,
+		...pinnedBox !== void 0 && box !== pinnedBox ? { pin: pinnedBox } : {}
 	};
 }
 function createMark(d, action, path) {
@@ -7635,11 +7929,13 @@ function createMark(d, action, path) {
 	const key = d.nextKey(id);
 	const color = action.color ?? (as === "check" ? "green" : as === "cross" || as === "strike" ? "red" : "yellow");
 	const width = strokeWidth("normal");
-	const m = target.side !== void 0 ? sideMarkInks(as, target.side, d, target, color, width) : markInks(as, target.rect, color, width);
+	const m = target.side !== void 0 ? sideMarkInks(as, target.side, d, target, color, width) : markInks(as, target.rect, color, width, target.el?.model.kind === "math");
 	const inks = [...m.inks];
 	const exclude = /* @__PURE__ */ new Set([id, ...target.el === void 0 ? [] : [target.el.id]]);
 	if (action.label !== void 0) inks.push(...placeLabel(d, action.label, m.labelAnchor, color, fontSize("s", "s"), exclude, m.labelDir, void 0).inks);
-	const box = d.pinnedBox(id) ?? roundRect(expand(inkBounds(inks), 2));
+	const pinned = d.pinnedBox(id);
+	const fresh = roundRect(expand(inkBounds(inks), 2));
+	const box = pinned !== void 0 && agrees(pinned, fresh) ? pinned : fresh;
 	return {
 		model: {
 			key,
@@ -7656,7 +7952,8 @@ function createMark(d, action, path) {
 			...target.el === void 0 ? {} : { target: target.el.id }
 		},
 		natural: 450,
-		warnings: []
+		warnings: [],
+		...pinned !== void 0 && box !== pinned ? { pin: pinned } : {}
 	};
 }
 /** Marks that follow a polygon side or segment instead of its bounding box. */
@@ -7782,7 +8079,9 @@ function createArrow(d, action, path) {
 		4,
 		4
 	], color, fontSize("s", "s"), exclude, dirOf(nx * (bend < 0 ? -1 : 1), ny * (bend < 0 ? -1 : 1)), void 0).inks);
-	const box = d.pinnedBox(id) ?? roundRect(expand(inkBounds(inks), 2));
+	const pinned = d.pinnedBox(id);
+	const fresh = roundRect(expand(inkBounds(inks), 2));
+	const box = pinned !== void 0 && agrees(pinned, fresh) ? pinned : fresh;
 	return {
 		model: {
 			key,
@@ -7800,7 +8099,8 @@ function createArrow(d, action, path) {
 			trail: trailOf(segs)
 		},
 		natural: 500,
-		warnings: []
+		warnings: [],
+		...pinned !== void 0 && box !== pinned ? { pin: pinned } : {}
 	};
 }
 /** Elements that go with an element: annotations on it, frame members, group members. */
@@ -7893,7 +8193,7 @@ function runAction(d, action, index, path) {
 			const created = action.el.group !== void 0 && action.op !== "show" ? createElement(d, action.el, "show", `${path}.el`) : createElement(d, action.el, action.op, `${path}.el`);
 			d.warnings.push(...created.warnings);
 			const previousPanel = d.cameraPanel;
-			d.add(created.model, created.flow);
+			d.add(created.model, created.flow, created.pin);
 			const tracks = [];
 			if (created.model.kind !== "group") tracks.push({
 				kind: "reveal",
@@ -7917,7 +8217,7 @@ function runAction(d, action, index, path) {
 		case "mark":
 		case "arrow": {
 			const created = action.op === "mark" ? createMark(d, action, path) : createArrow(d, action, path);
-			d.add(created.model, void 0);
+			d.add(created.model, void 0, created.pin);
 			return {
 				natural: created.natural,
 				tracks: [{

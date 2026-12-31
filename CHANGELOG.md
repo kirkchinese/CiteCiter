@@ -11,6 +11,8 @@
 
 - Chinese, Japanese and Korean inside board formulas are written in the board's chalk hand at their true width and on their own baseline, also in scripts, fractions and table cells, instead of squeezed sans text with a gap before the closing bracket.
 - Question choices that letter themselves ("A. …", "B. …") show each letter once.
+- Lines, arrows, circles, paths and text placed in a graph's axes are drawn at the axes' coordinates and cut off at their edges like curves, instead of as a speck in the board's corner; old lectures show them in place.
+- A highlight on a formula covers its fractions, and a line or arrow placed only by grid cells is drawn across them.
 
 ## 1.0.0-alpha.5 — 2027-01-01
 

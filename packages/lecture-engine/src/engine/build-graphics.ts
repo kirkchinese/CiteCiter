@@ -4,7 +4,7 @@
  */
 import type { AxesSpec, ColorToken, Dir8, Rect, Vec2 } from '../protocol/types.ts'
 import type { FrameMap, GeoValue, Glyph, GlyphRun, Ink, InkColor } from './model.ts'
-import { type Seg, arcSegs, arrowheadSegs, braceSegs, ellipseSegs, flatten, fmt, parsePath, pathBounds, pathToD, polylineSegs, rectSegs, transformPath, translate } from '../util/path.ts'
+import { type Mat, type Seg, arcSegs, arrowheadSegs, braceSegs, ellipseSegs, flatten, fmt, parsePath, pathBounds, pathToD, polylineSegs, rectSegs, transformPath, translate } from '../util/path.ts'
 import { compileExpression } from '../util/expr.ts'
 import { angleDegrees, clipLine } from '../geometry/geo.ts'
 import type { SvgDoc } from '../geometry/svg-subset.ts'
@@ -124,6 +124,92 @@ export function frameToBoard(map: FrameMap, p: Vec2): [number, number] {
 export function boardToFrame(map: FrameMap, p: Vec2): [number, number] {
   const [ax, ay, aw, ah] = map.area
   return [map.x0 + (p[0] - ax) / aw * (map.x1 - map.x0), map.y0 + (ay + ah - p[1]) / ah * (map.y1 - map.y0)]
+}
+
+/** Board units per axes unit along x and along y. */
+export function frameScale(map: FrameMap): readonly [number, number] {
+  return [map.area[2] / (map.x1 - map.x0), map.area[3] / (map.y1 - map.y0)]
+}
+
+/** The affine map {@link frameToBoard} applies, for path data written in axes units (y flips). */
+export function frameMatrix(map: FrameMap): Mat {
+  const [sx, sy] = frameScale(map)
+  const [ax, ay, , ah] = map.area
+  return [sx, 0, 0, -sy, ax - map.x0 * sx, ay + ah + map.y0 * sy]
+}
+
+/** Strokes lying on the edge of the axes area are inside it. */
+const CLIP_SLACK = 0.5
+
+/** Parameters along p→q of the part inside the rect (Liang–Barsky), or null when it misses. */
+function clipSegment(p: Vec2, q: Vec2, x0: number, y0: number, x1: number, y1: number): readonly [number, number] | null {
+  const dx = q[0] - p[0]
+  const dy = q[1] - p[1]
+  let t0 = 0
+  let t1 = 1
+  for (const [a, b] of [[-dx, p[0] - x0], [dx, x1 - p[0]], [-dy, p[1] - y0], [dy, y1 - p[1]]] as const) {
+    if (a === 0) { if (b < 0) return null; continue }
+    const r = b / a
+    if (a < 0) { if (r > t1) return null; if (r > t0) t0 = r } else { if (r < t0) return null; if (r < t1) t1 = r }
+  }
+  return t1 - t0 > 1e-9 ? [t0, t1] : null
+}
+
+/** A closed polygon cut to the rect (Sutherland–Hodgman; the rect is convex, so any polygon works). */
+function clipPolygon(points: readonly Vec2[], x0: number, y0: number, x1: number, y1: number): Vec2[] {
+  const cut = (pts: readonly Vec2[], inside: (p: Vec2) => boolean, cross: (a: Vec2, b: Vec2) => Vec2): Vec2[] => {
+    const out: Vec2[] = []
+    for (let i = 0; i < pts.length; i += 1) {
+      const cur = pts[i]!
+      const prev = pts[(i + pts.length - 1) % pts.length]!
+      if (inside(cur)) { if (!inside(prev)) out.push(cross(prev, cur)); out.push(cur) } else if (inside(prev)) out.push(cross(prev, cur))
+    }
+    return out
+  }
+  const atX = (x: number) => (a: Vec2, b: Vec2): Vec2 => [x, a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])]
+  const atY = (y: number) => (a: Vec2, b: Vec2): Vec2 => [a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]), y]
+  let pts: readonly Vec2[] = points
+  pts = cut(pts, p => p[0] >= x0, atX(x0))
+  pts = cut(pts, p => p[0] <= x1, atX(x1))
+  pts = cut(pts, p => p[1] >= y0, atY(y0))
+  return cut(pts, p => p[1] <= y1, atY(y1))
+}
+
+/**
+ * Geometry cut to the axes area, the way plots are: the visible stroke pieces and, for a closed outline, the visible
+ * area to fill. Geometry inside the area comes back unchanged, so most shapes keep their exact curves.
+ * @returns `clipped` false when nothing was outside; `empty` when nothing is inside.
+ */
+export function clipToArea(segs: readonly Seg[], area: Rect, closed: boolean): { readonly stroke: Seg[]; readonly fill?: Seg[]; readonly clipped: boolean; readonly empty: boolean } {
+  const x0 = area[0] - CLIP_SLACK
+  const y0 = area[1] - CLIP_SLACK
+  const x1 = area[0] + area[2] + CLIP_SLACK
+  const y1 = area[1] + area[3] + CLIP_SLACK
+  const b = pathBounds(segs)
+  if (b[0] >= x0 && b[1] >= y0 && b[0] + b[2] <= x1 && b[1] + b[3] <= y1) return { stroke: [...segs], clipped: false, empty: false }
+  const stroke: Seg[] = []
+  const fill: Seg[] = []
+  for (const line of flatten(segs, 3).lines) {
+    const pts: Vec2[] = line.xs.map((x, i) => [x, line.ys[i]!])
+    const ring = closed || line.closed
+    if (ring) {
+      const area = clipPolygon(pts, x0, y0, x1, y1)
+      if (area.length >= 3) fill.push(...polylineSegs(area, true))
+      pts.push(pts[0]!)
+    }
+    let open = false
+    for (let i = 1; i < pts.length; i += 1) {
+      const p = pts[i - 1]!
+      const q = pts[i]!
+      const t = clipSegment(p, q, x0, y0, x1, y1)
+      if (t === null) { open = false; continue }
+      const at = (k: number): Vec2 => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k]
+      if (!open || t[0] > 0) stroke.push(['M', ...at(t[0])])
+      stroke.push(['L', ...at(t[1])])
+      open = t[1] >= 1
+    }
+  }
+  return { stroke, ...(fill.length > 0 ? { fill } : {}), clipped: true, empty: stroke.length === 0 }
 }
 
 const AXIS_MARGIN = { left: 58, right: 30, top: 30, bottom: 46 }
@@ -510,8 +596,11 @@ export function trailOf(segs: readonly Seg[]): Vec2[] {
 
 export type MarkKind = 'underline' | 'circle' | 'box' | 'highlight' | 'strike' | 'check' | 'cross' | 'brace'
 
-/** Annotation ink around a board rect. */
-export function markInks(kind: MarkKind, r: Rect, color: ColorToken, width: number): { readonly inks: Ink[]; readonly labelAnchor: Rect; readonly labelDir: Dir8 } {
+/**
+ * Annotation ink around a board rect.
+ * @param tight - the rect hugs its ink (a formula, whose fractions reach its edges) instead of a line of text.
+ */
+export function markInks(kind: MarkKind, r: Rect, color: ColorToken, width: number, tight = false): { readonly inks: Ink[]; readonly labelAnchor: Rect; readonly labelDir: Dir8 } {
   const [x, y, w, h] = r
   const right = x + w
   const bottom = y + h
@@ -527,7 +616,7 @@ export function markInks(kind: MarkKind, r: Rect, color: ColorToken, width: numb
       return { inks: [strokeInk(ellipseSegs(cx, cy, rx, ry, -Math.PI * 0.8), width, color)], labelAnchor: [cx - rx, cy - ry, 2 * rx, 2 * ry], labelDir: 'ne' }
     }
     case 'box': return { inks: [strokeInk(rectSegs(x - 8, y - 6, w + 16, h + 12), width, color)], labelAnchor: [x - 8, y - 6, w + 16, h + 12], labelDir: 'ne' }
-    case 'highlight': return { inks: [fillInk(rectSegs(x - 4, y + h * 0.08, w + 8, h * 0.88), color, 0.3)], labelAnchor: r, labelDir: 'ne' }
+    case 'highlight': return { inks: [fillInk(tight ? rectSegs(x - 6, y - 4, w + 12, h + 8) : rectSegs(x - 4, y + h * 0.08, w + 8, h * 0.88), color, 0.3)], labelAnchor: r, labelDir: 'ne' }
     case 'strike': return { inks: [strokeInk([['M', x - 6, y + h * 0.55], ['L', right + 6, y + h * 0.45]], width, color)], labelAnchor: r, labelDir: 'e' }
     case 'check': {
       const s = Math.max(24, Math.min(60, h))

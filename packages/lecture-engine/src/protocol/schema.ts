@@ -27,11 +27,14 @@ export const targetObjectSchema = z.object({
   rect: z.tuple([finite, finite, finite, finite]).optional(),
 }).strict()
 
-/** A bare `[x, y]` is a point on the board, the form models write most for arrow and line ends. */
-const boardPoint = vec2.transform(([x, y]) => ({ rect: [x - 4, y - 4, 8, 8] as [number, number, number, number] }))
+/**
+ * A bare `[x, y]`, the form models write most for arrow and line ends: a point on the board, or in the axes the element
+ * names with `frame`. It stays a point (`{"xy"}` without `el`), so the builder can tell which.
+ */
+const boardPoint = vec2.transform(([x, y]) => ({ xy: [x, y] as [number, number] }))
 
 export const targetSchema = z.union([z.string().min(1).max(80), targetObjectSchema, boardPoint], {
-  error: 'a target is an element id, "id#part", a board point [x, y], or an object such as {"el":"axes","xy":[1,2]} or {"rect":[x,y,w,h]}',
+  error: 'a target is an element id, "id#part", a board point [x, y] (in axes units with "frame"), or an object such as {"el":"axes","xy":[1,2]} or {"rect":[x,y,w,h]}',
 })
 
 const placementShape = {

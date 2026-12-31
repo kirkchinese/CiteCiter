@@ -48,7 +48,7 @@ export function boardLectureParameters(options: SchemaOptions = {}): DshParamete
   const placement: DshParameterSchema = {
     in: { type: 'string', description: 'Region id; default main.' },
     cells: { type: 'string', description: 'Grid cells A-P x 1-9, e.g. "B2:H4"; "@2" for panel 2.' },
-    pos: { ...vec, description: '[x, y] board units, 1600x900, y down.' },
+    pos: { ...vec, description: '[x, y] board units, 1600x900, y down; axes units with frame.' },
     anchor: str, below: str, above: str, rightOf: str, leftOf: str, near: ref, dir: str, gap: num, align: str, w: num, h: num,
   }
   const element: DshValueSchema = {
@@ -59,7 +59,7 @@ export function boardLectureParameters(options: SchemaOptions = {}): DshParamete
       table: { type: 'array', items: { type: 'array', items: str } }, header: bool, shape: str,
       points: { type: 'array', items: vec }, d: str, r: num, from: ref, to: ref, label: str,
       axes: { type: 'json' }, plot: str, param: { type: 'json' }, domain: { type: 'array', items: num }, geo: { type: 'json' },
-      frame: { type: 'string', description: 'Axes id for points, plot and geo.' }, svg: str,
+      frame: { type: 'string', description: 'Axes id: plot, geo and this element\'s [x, y] (points, from, to, pos, near), r and d are in its units.' }, svg: str,
       group: { type: 'array', items: str },
       ...placement,
       color, size: { type: 'json', description: 'xs s m l xl or a number.' }, font: str, stroke: str, dash: bool, fill: str,

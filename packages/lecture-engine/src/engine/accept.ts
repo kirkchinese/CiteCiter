@@ -12,12 +12,12 @@ import type { EngineOptions, LectureState, LiveElement, SceneState } from './sta
 import { BOARD_H, BOARD_W, panelOf, panelRect, regionRect, sceneRegions } from '../layout/grid.ts'
 import { type PlaceEnv, PlacementError, dirOf, place } from '../layout/place.ts'
 import { codeSizer, listSizer, mathSizer, substringRect, tableSizer, textSizer, type Built, type Sizer, type TextStyle } from './build-text.ts'
-import { axesSizer, besideRect, endTangent, frameToBoard, geoInks, imageSizer, inkBounds, layoutLabel, localize, markInks, placeholderBuilt, plotInks, samplePlot, shapePaths, strokeInk, svgSizer, trailOf, type MarkKind } from './build-graphics.ts'
+import { axesSizer, besideRect, clipToArea, endTangent, fillInk, frameMatrix, frameScale, frameToBoard, geoInks, imageSizer, inkBounds, layoutLabel, localize, markInks, placeholderBuilt, plotInks, samplePlot, shapePaths, strokeInk, svgSizer, trailOf, type MarkKind } from './build-graphics.ts'
 import { fontSize, strokeWidth } from './style.ts'
 import { type GeoEnv, angleDegrees, geoDependencies, geoParams, solveGeo } from '../geometry/geo.ts'
 import { parseSvg } from '../geometry/svg-subset.ts'
 import { compileExpression } from '../util/expr.ts'
-import { arrowheadSegs, flatten, fmt, parsePath, polylineSegs, type Seg } from '../util/path.ts'
+import { arrowheadSegs, ellipseSegs, flatten, fmt, parsePath, pathBounds, polylineSegs, transformPath, type Seg } from '../util/path.ts'
 import { borderPoint, bottom, center, expand, roundRect, unionAll } from '../util/rect.ts'
 import { narrationTiming, parseNarration, resolveThen } from '../timing/narration.ts'
 import { type ScheduleItem, clampMs, cueKey, scheduleBeat } from '../timing/schedule.ts'
@@ -226,13 +226,14 @@ class Draft {
 
   readonly #made = new Map<Id, number>()
 
-  add(model: ElementModel, flow: string | undefined): LiveElement {
+  /** @param pin - the pinned box the replay kept in its resolution while the element took the box its geometry gives. */
+  add(model: ElementModel, flow: string | undefined, pin?: Rect): LiveElement {
     if ([...this.live.values()].length >= LIMITS.liveElements) throw new BeatError('', `the board holds at most ${LIMITS.liveElements} elements; erase some first`)
     const live: LiveElement = { id: model.id, key: model.key, box: model.box, model, ...(flow === undefined ? {} : { flow }) }
     this.live.set(model.id, live)
     this.elements.set(model.key, model)
     this.created.push(model.key)
-    this.boxes[this.pinKey(model.id)] = model.box
+    this.boxes[this.pinKey(model.id)] = pin ?? model.box
     this.#made.set(model.id, (this.#made.get(model.id) ?? 0) + 1)
     if (model.geo !== undefined) this.geo.set(model.id, model.geo)
     this.panels = Math.max(this.panels, model.panel)
@@ -258,6 +259,8 @@ interface Resolved {
   readonly el?: LiveElement
   readonly side?: readonly [Vec2, Vec2]
   readonly label: string
+  /** A point in axes units: a shape drawn to it ends there, not short of it. */
+  readonly exact?: true
 }
 
 function partRect(el: LiveElement, local: Rect): Rect {
@@ -324,7 +327,11 @@ function resolvePart(d: Draft, el: LiveElement, part: string, path: string): Res
   throw new BeatError(path, `"${el.id}" has no part "${part}"${hint}`)
 }
 
-function resolveTarget(d: Draft, ref: TargetRef, path: string): Resolved {
+/**
+ * Resolve a target to board geometry.
+ * @param frame - axes of the element being made: a bare `[x, y]` is in its units.
+ */
+function resolveTarget(d: Draft, ref: TargetRef, path: string, frame?: FrameMap): Resolved {
   if (typeof ref === 'string') {
     const hash = ref.indexOf('#')
     const id = hash < 0 ? ref : ref.slice(0, hash)
@@ -340,12 +347,17 @@ function resolveTarget(d: Draft, ref: TargetRef, path: string): Resolved {
     return { rect: r.rect, point: center(r.rect), label: `region ${ref.region}` }
   }
   if (ref.rect !== undefined) return { rect: ref.rect, point: center(ref.rect), label: 'rect' }
-  if (ref.el === undefined) throw new BeatError(path, 'a target object needs "el", "region" or "rect"')
+  if (ref.el === undefined && ref.xy !== undefined) {
+    // A bare [x, y]: a board point, or a point of the axes the element names with "frame".
+    const p: Vec2 = frame === undefined ? ref.xy : frameToBoard(frame, ref.xy)
+    return { rect: [p[0] - 4, p[1] - 4, 8, 8], point: p, label: `(${fmt(ref.xy[0])}, ${fmt(ref.xy[1])})`, ...(frame === undefined ? {} : { exact: true as const }) }
+  }
+  if (ref.el === undefined) throw new BeatError(path, 'a target object needs "el", "region", "rect" or "xy"')
   const el = d.need(ref.el, `${path}.el`)
   if (ref.xy !== undefined) {
     if (el.model.kind !== 'axes') throw new BeatError(path, `"xy" needs an axes element; "${el.id}" is a ${el.model.kind}`)
     const p = frameToBoard(currentFrame(el), ref.xy)
-    return { rect: [p[0] - 4, p[1] - 4, 8, 8], point: p, el, label: `${el.id}(${fmt(ref.xy[0])}, ${fmt(ref.xy[1])})` }
+    return { rect: [p[0] - 4, p[1] - 4, 8, 8], point: p, el, label: `${el.id}(${fmt(ref.xy[0])}, ${fmt(ref.xy[1])})`, exact: true }
   }
   if (ref.x !== undefined) {
     const spec = el.model.plotSpec
@@ -354,7 +366,7 @@ function resolveTarget(d: Draft, ref: TargetRef, path: string): Resolved {
     const y = compileExpression(spec.y, ['x', ...Object.keys(d.params)]).evaluate({ ...d.params, x: ref.x })
     if (!Number.isFinite(y)) throw new BeatError(path, `plot "${el.id}" is not defined at x = ${fmt(ref.x)}`)
     const p = frameToBoard(currentFrame(frame), [ref.x, y])
-    return { rect: [p[0] - 4, p[1] - 4, 8, 8], point: p, el, label: `${el.id}(x = ${fmt(ref.x)})` }
+    return { rect: [p[0] - 4, p[1] - 4, 8, 8], point: p, el, label: `${el.id}(x = ${fmt(ref.x)})`, exact: true }
   }
   if (ref.uv !== undefined || ref.uvRect !== undefined) {
     const image = el.model.inks.find(i => i.t === 'image' || i.t === 'placeholder')
@@ -433,6 +445,8 @@ interface Created {
   readonly flow?: string
   readonly natural: number
   readonly warnings: readonly string[]
+  /** A pinned box this engine draws elsewhere; the resolution keeps it, so the replay still honors its pin. */
+  readonly pin?: Rect
 }
 
 function checkTex(d: Draft, tex: string, path: string): void {
@@ -488,16 +502,21 @@ function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle
     }
     case 'shape': {
       const shape = el.shape!
+      // A line or arrow given only a place runs across it; it has no points of its own to draw.
+      const across = shape === 'line' || shape === 'arrow' || shape === 'doubleArrow'
       const w = el.w ?? (el.r !== undefined ? el.r * 2 : shape === 'dot' ? 14 : shape === 'circle' ? 120 : 240)
-      const h = el.h ?? (el.r !== undefined ? el.r * 2 : shape === 'dot' ? 14 : shape === 'circle' ? 120 : 150)
+      const h = el.h ?? (el.r !== undefined ? el.r * 2 : shape === 'dot' ? 14 : shape === 'circle' ? 120 : across ? 24 : 150)
       const sw = strokeWidth(el.stroke)
       return {
         sizer: {
           natural: () => [w, h],
           build(bw, bh) {
-            const { segs } = shapePaths(shape, [], [sw / 2, sw / 2, bw - sw, bh - sw], el.r, undefined)
+            const { segs } = across ? { segs: polylineSegs([[sw / 2, bh / 2], [bw - sw / 2, bh / 2]]) } : shapePaths(shape, [], [sw / 2, sw / 2, bw - sw, bh - sw], el.r, undefined)
             const fill = el.fill !== undefined && el.fill !== 'none' ? el.fill : undefined
             const inks: Ink[] = shape === 'dot' ? [{ t: 'fill', d: polyD(segs), color: style.color, ms: 120 }] : [strokeInk(segs, sw, style.color, { ...(el.dash === true ? { dash: true } : {}), ...(fill === undefined ? {} : { fill }) })]
+            const head = Math.max(14, sw * 3.2)
+            if (shape === 'arrow' || shape === 'doubleArrow') inks.push(strokeInk(arrowheadSegs(bw - sw / 2, bh / 2, 0, head), sw, style.color))
+            if (shape === 'doubleArrow') inks.push(strokeInk(arrowheadSegs(sw / 2, bh / 2, Math.PI, head), sw, style.color))
             if (el.label !== undefined && shape !== 'dot') {
               const size = fontSize(el.size, 's')
               const label = layoutLabel(el.label, size, style.color, d.math)
@@ -562,6 +581,67 @@ function unnamed(kind: string, text: string): string {
   return `${kind}${one === '' ? '' : ` ${JSON.stringify(one.length > 16 ? `${one.slice(0, 15)}…` : one)}`} (no id)`
 }
 
+/** A circle, ellipse or dot placed by `pos` in an axes: the point is its centre. */
+function centredInFrame(el: ElementSpec): boolean {
+  return el.frame !== undefined && el.pos !== undefined && el.points === undefined && el.from === undefined && el.to === undefined && el.d === undefined
+    && (el.shape === 'circle' || el.shape === 'ellipse' || el.shape === 'dot')
+}
+
+/** Whether a shape is drawn from its own coordinates (points, connectors, path data or a centre in an axes). */
+function drawnFromPoints(el: ElementSpec): boolean {
+  return el.points !== undefined || el.from !== undefined || el.to !== undefined || el.d !== undefined || centredInFrame(el)
+}
+
+/** The axes an element names with `frame`. A stored lecture whose older engine ignored a wrong one keeps playing. */
+function frameOfElement(d: Draft, el: ElementSpec, path: string, label: string, warnings: string[]): { readonly el: LiveElement; readonly map: FrameMap } | undefined {
+  if (el.frame === undefined) return undefined
+  try {
+    return d.frameOf(el.frame, `${path}.frame`)
+  } catch (error) {
+    if (d.pinned === undefined || !(error instanceof BeatError)) throw error
+    warnings.push(`${label}: ${error.message}; frame ignored`)
+    return undefined
+  }
+}
+
+const PLACEMENT_ONLY = ['in', 'cells', 'below', 'above', 'rightOf', 'leftOf', 'near', 'align', 'anchor', 'gap'] as const
+const SHAPE_ONLY = ['points', 'd', 'r', 'from', 'to'] as const
+
+/**
+ * Keys an element accepts but does nothing with, each with what to write instead: the model must never believe that
+ * something it asked for is on the board when it is not.
+ * @returns warnings naming the element by `label`.
+ */
+function ignoredKeys(el: ElementSpec, kind: ElementKind, label: string): string[] {
+  const out: string[] = []
+  const fixed = kind === 'plot' || kind === 'geo' || (kind === 'shape' && drawnFromPoints(el))
+  if (fixed) {
+    const sized = kind === 'shape' && (el.shape === 'circle' || el.shape === 'ellipse')
+    const keys = [...PLACEMENT_ONLY, ...(centredInFrame(el) ? [] : ['pos'] as const), ...(sized ? [] : ['w', 'h'] as const)].filter(k => el[k] !== undefined)
+    if (keys.length > 0) out.push(`${label}: ${keys.join(', ')} ${keys.length === 1 ? 'does' : 'do'} nothing for a ${kind === 'shape' ? `${el.shape} drawn from its points` : `${kind} drawn in its frame`}; its coordinates place it`)
+  }
+  const labelled = el.label !== undefined || (el.geo !== undefined && 'angle' in el.geo && el.geo.value === true)
+  if (el.size !== undefined && !labelled && (kind === 'shape' || kind === 'plot' || kind === 'geo' || kind === 'axes')) {
+    out.push(`${label}: size sets only the size of a label here; ${el.shape === 'dot' ? 'give r for a bigger dot' : el.geo !== undefined && 'point' in el.geo ? 'use stroke "bold" for a bigger point' : 'use stroke ("thin", "normal" or "bold") for the line'}`)
+  }
+  if (el.label !== undefined && kind !== 'shape' && kind !== 'plot' && kind !== 'geo') out.push(`${label}: label is drawn by shapes, plots and geo only; write it as its own element with near`)
+  if (kind !== 'shape') {
+    const keys = SHAPE_ONLY.filter(k => el[k] !== undefined)
+    if (keys.length > 0) out.push(`${label}: ${keys.join(', ')} belong to shapes; a ${kind} does not use ${keys.length === 1 ? 'it' : 'them'}`)
+  } else if (fixed && el.r !== undefined && el.shape !== 'circle' && el.shape !== 'dot') out.push(`${label}: r sizes circles and dots; a ${el.shape} takes its size from its points`)
+  if (kind === 'plot' && el.param !== undefined && el.domain !== undefined) out.push(`${label}: domain is for y(x) plots; a param curve runs over its t range`)
+  if (kind === 'plot' && el.fill !== undefined && el.fill !== 'none') out.push(`${label}: a plot is not filled; shade an area with a polygon shape (points in the frame) and fill`)
+  return out
+}
+
+/** Whether two boxes are the same place on the board, give or take a label that moved. */
+function agrees(a: Rect, b: Rect): boolean {
+  const tolerance = Math.max(16, 0.25 * Math.max(a[2], a[3], b[2], b[3]))
+  const [ax, ay] = center(a)
+  const [bx, by] = center(b)
+  return Math.abs(ax - bx) <= tolerance && Math.abs(ay - by) <= tolerance && Math.abs(a[2] - b[2]) <= tolerance && Math.abs(a[3] - b[3]) <= tolerance
+}
+
 function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', path: string): Created {
   if (el.id !== undefined && d.live.has(el.id)) throw new BeatError(`${path}.id`, `"${el.id}" is already on the board; erase it first or choose another id`)
   const kind = kindOf(el, path)
@@ -592,18 +672,33 @@ function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show',
   }
 
   // Frame-bound or point-defined geometry: the geometry decides the box.
-  if (kind === 'plot' || kind === 'geo' || (kind === 'shape' && (el.points !== undefined || el.from !== undefined || el.d !== undefined))) {
-    return createFixed(d, el, kind, id, key, color, reveal, sw, fillColor, path, pinnedBox)
+  warnings.push(...ignoredKeys(el, kind, label))
+  if (kind === 'plot' || kind === 'geo' || (kind === 'shape' && drawnFromPoints(el))) {
+    const fixed = createFixed(d, el, kind, id, key, color, reveal, sw, fillColor, path, pinnedBox)
+    return { ...fixed, warnings: [...warnings, ...fixed.warnings] }
+  }
+  if (kind === 'shape' && d.pinned === undefined && (el.shape === 'polygon' || el.shape === 'polyline' || el.shape === 'path')) {
+    throw new BeatError(path, el.shape === 'path' ? 'path needs "d"' : `shape "${el.shape}" needs points`)
   }
 
   const size = fontSize(el.size, kind === 'code' || kind === 'table' ? 's' : isTitleRegion(d, el) ? 'l' : 'm')
   const style: TextStyle = { font: el.font ?? (kind === 'code' ? 'mono' : 'hand'), size, color, align: el.align ?? 'start' }
   const { sizer, natural, gap } = sizerFor(d, el, kind, style, path)
-  const spec = placementOf(el)
+  let spec = placementOf(el)
+  // With a frame, pos and a bare near point are in the axes' units, and the element goes with the axes.
+  let frame = frameOfElement(d, el, path, label, warnings)
+  const nearPoint = typeof spec.near === 'object' && spec.near.el === undefined && spec.near.xy !== undefined
+  if (frame !== undefined && spec.pos === undefined && !nearPoint) {
+    warnings.push(`${label}: "frame" places only pos and [x, y] points; give "pos": [x, y] in the units of axes "${frame.el.id}", or drop frame`)
+    frame = undefined
+  }
+  if (frame !== undefined && spec.pos !== undefined) spec = { ...spec, pos: frameToBoard(frame.map, spec.pos) }
   let box: Rect
   let flow: string | undefined
   const env = d.env()
-  if (pinnedBox !== undefined) {
+  // An older engine placed a framed pos in board units; replay keeps the pinned size at the point the axes give.
+  const repin = pinnedBox !== undefined && frame !== undefined && spec.pos !== undefined
+  if (pinnedBox !== undefined && !repin) {
     box = pinnedBox
     sizer.natural(box[2], box[3])
     const isFlow = spec.cells === undefined && spec.pos === undefined && spec.below === undefined && spec.above === undefined && spec.rightOf === undefined && spec.leftOf === undefined && spec.near === undefined
@@ -611,18 +706,20 @@ function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show',
   } else {
     let near: { rect: Rect; preferred?: Dir8 } | undefined
     const exclude = new Set<Id>([id])
+    if (frame !== undefined) exclude.add(frame.el.id)
     if (spec.near !== undefined) {
-      const target = resolveTarget(d, spec.near, `${path}.near`)
+      const target = resolveTarget(d, spec.near, `${path}.near`, frame?.map)
       if (target.el !== undefined) { exclude.add(target.el.id); if (target.el.model.frame !== undefined) exclude.add(target.el.model.frame) }
       const preferred = preferredDir(d, target)
       const anchor: Rect = target.side !== undefined ? [target.point[0] - 3, target.point[1] - 3, 6, 6] : target.rect
       near = { rect: anchor, ...(preferred === undefined ? {} : { preferred }) }
     }
+    const measure = pinnedBox === undefined ? (w: number, h: number) => sizer.natural(w, h) : () => { sizer.natural(pinnedBox[2], pinnedBox[3]); return [pinnedBox[2], pinnedBox[3]] as const }
     try {
-      const placed = place(env, { spec, natural: (w, h) => sizer.natural(w, h), gap, exclude, label, ...(near === undefined ? {} : { near }) })
+      const placed = place(env, { spec, natural: measure, gap, exclude, label, ...(near === undefined ? {} : { near }) })
       box = roundRect(placed.box)
       flow = placed.flow
-      warnings.push(...placed.warnings)
+      if (pinnedBox === undefined) warnings.push(...placed.warnings)
     } catch (error) {
       if (error instanceof PlacementError) throw new BeatError(path, error.message)
       throw error
@@ -640,10 +737,11 @@ function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show',
   if (spec.near !== undefined) role = 'annotation'
   if (spec.near !== undefined && typeof spec.near === 'string') Object.assign(extra, { target: spec.near.split('#')[0]! })
   if (spec.near !== undefined && typeof spec.near === 'object' && spec.near.el !== undefined) Object.assign(extra, { target: spec.near.el })
+  if (frame !== undefined) Object.assign(extra, { frame: frame.el.id })
   if (flow !== undefined) d.cursors.set(flow, Math.max(d.cursors.get(flow) ?? 0, bottom(box) + gap))
   const model = baseModel(id, key, kind, role, box, built, reveal, color, extra)
   const ms = op === 'show' ? 300 : natural(built)
-  return { model, ...(flow === undefined ? {} : { flow }), natural: ms, warnings }
+  return { model, ...(flow === undefined ? {} : { flow }), natural: ms, warnings, ...(repin && pinnedBox !== undefined ? { pin: pinnedBox } : {}) }
 }
 
 function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: string, color: ColorToken, reveal: RevealMode, sw: number, fill: ColorToken | 'none', path: string, pinnedBox: Rect | undefined): Created {
@@ -755,31 +853,88 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
       }
     }
   } else {
-    // Shapes from points, connectors or path data.
+    // Shapes from points, connectors, path data or a centre. With a frame, every one of them is in the axes' units.
     const shape = el.shape!
-    let points: Vec2[] = (el.points ?? []).map(p => toBoard(p))
-    if (el.from !== undefined || el.to !== undefined) {
-      if (el.from === undefined || el.to === undefined) throw new BeatError(path, 'connectors need both "from" and "to"')
-      const a = resolveTarget(d, el.from, `${path}.from`)
-      const b = resolveTarget(d, el.to, `${path}.to`)
-      points = [borderPoint(a.rect, b.point, 8), borderPoint(b.rect, a.point, 8)]
-      target = a.el?.id
-      if (a.el !== undefined) exclude.add(a.el.id)
-      if (b.el !== undefined) exclude.add(b.el.id)
+    const map = frame?.map
+    const name = el.id ?? unnamed(kind, shape)
+    /**
+     * Points and outline. `inAxes` false reads connector points, path data and a centre in board units, as engines
+     * before 0.4 did; only a stored lecture whose shape the axes would put out of sight is rebuilt that way.
+     */
+    const geometry = (inAxes: boolean): { readonly points: Vec2[]; readonly segs: Seg[] } => {
+      const axes = inAxes ? map : undefined
+      let points: Vec2[] = (el.points ?? []).map(p => toBoard(p))
+      if (el.from !== undefined || el.to !== undefined) {
+        if (el.from === undefined || el.to === undefined) throw new BeatError(path, 'connectors need both "from" and "to"')
+        const a = resolveTarget(d, el.from, `${path}.from`, axes)
+        const b = resolveTarget(d, el.to, `${path}.to`, axes)
+        // A point in axes units is where the shape ends; an element or a board point keeps a gap before it.
+        points = [a.exact === true ? a.point : borderPoint(a.rect, b.point, 8), b.exact === true ? b.point : borderPoint(b.rect, a.point, 8)]
+        target = a.el?.id
+        if (a.el !== undefined) exclude.add(a.el.id)
+        if (b.el !== undefined) exclude.add(b.el.id)
+      } else if (points.length === 0 && el.d === undefined && el.pos !== undefined) points = [axes === undefined ? el.pos : frameToBoard(axes, el.pos)]
+      return { points, segs: outline(points, axes) }
     }
-    if (shape !== 'path' && points.length === 0) throw new BeatError(path, `shape "${shape}" needs points (or from/to)`)
-    if ((shape === 'line' || shape === 'arrow' || shape === 'doubleArrow' || shape === 'brace' || shape === 'polyline') && points.length < 2) throw new BeatError(`${path}.points`, `shape "${shape}" needs at least two points`)
-    if (shape === 'polygon' && points.length < 3) throw new BeatError(`${path}.points`, 'a polygon needs at least three points')
-    if (pinnedBox === undefined) {
-      if ((shape === 'brace' || shape === 'rect') && points.length !== 2) throw new BeatError(`${path}.points`, `${shape} takes exactly two points; give its two endpoints or opposite corners`)
-      if ((shape === 'circle' || shape === 'ellipse') && points.length > 1) throw new BeatError(`${path}.points`, `${shape} takes one center; use separate shapes for multiple points`)
-      if (shape === 'path' && points.length > 0) throw new BeatError(`${path}.points`, 'path uses d, not points; use polyline to connect a list of points')
+    const outline = (points: readonly Vec2[], axes: FrameMap | undefined): Seg[] => {
+      if (shape !== 'path' && points.length === 0) throw new BeatError(path, `shape "${shape}" needs points (or from/to)`)
+      if ((shape === 'line' || shape === 'arrow' || shape === 'doubleArrow' || shape === 'brace' || shape === 'polyline') && points.length < 2) throw new BeatError(`${path}.points`, `shape "${shape}" needs at least two points`)
+      if (shape === 'polygon' && points.length < 3) throw new BeatError(`${path}.points`, 'a polygon needs at least three points')
+      if (pinnedBox === undefined) {
+        if ((shape === 'brace' || shape === 'rect') && points.length !== 2) throw new BeatError(`${path}.points`, `${shape} takes exactly two points; give its two endpoints or opposite corners`)
+        if (shape === 'circle' && points.length > 1) throw new BeatError(`${path}.points`, 'circle takes one center; use separate shapes for multiple points')
+        if (shape === 'ellipse' && points.length > 2) throw new BeatError(`${path}.points`, 'ellipse takes one center point or two opposite corner points; use separate shapes for more')
+        if (shape === 'path' && points.length > 0) throw new BeatError(`${path}.points`, 'path uses d, not points; use polyline to connect a list of points')
+      }
+      const [sx, sy] = map === undefined ? [1, 1] : frameScale(map)
+      const c = points[0]
+      try {
+        if (shape === 'path' && axes !== undefined) return transformPath(parsePath(el.d ?? 'M0 0'), frameMatrix(axes))
+        if (shape === 'circle' && c !== undefined) {
+          // r is in axes units, so on axes with unequal scales the circle is the ellipse those axes make of it, as a
+          // geo circle or a plotted circle is; "equal" axes keep it round. Without r, w or h give its board diameter.
+          const across = el.w ?? el.h
+          const [rx, ry] = el.r !== undefined ? [el.r * sx, el.r * sy] : across !== undefined ? [across / 2, across / 2] : [60, 60]
+          return ellipseSegs(c[0], c[1], rx, ry)
+        }
+        if (shape === 'ellipse' && points.length === 2) {
+          const [a, b] = [points[0]!, points[1]!]
+          return ellipseSegs((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2, Math.abs(b[1] - a[1]) / 2)
+        }
+        if (shape === 'ellipse' && c !== undefined && (el.w !== undefined || el.h !== undefined)) {
+          const w = el.w ?? el.h! * 1.6
+          const h = el.h ?? el.w! / 1.6
+          return ellipseSegs(c[0], c[1], w / 2, h / 2)
+        }
+        return shapePaths(shape, points, null, el.r, el.d).segs
+      } catch (error) { throw new BeatError(`${path}.d`, error instanceof Error ? error.message : String(error)) }
     }
-    let segs: Seg[]
-    try { segs = shapePaths(shape, points, null, el.r === undefined ? undefined : frame === undefined || shape === 'dot' ? el.r : el.r / (frame.map.x1 - frame.map.x0) * frame.map.area[2], el.d).segs } catch (error) { throw new BeatError(`${path}.d`, error instanceof Error ? error.message : String(error)) }
-    if (shape === 'path' && frame !== undefined) warnings.push(`${id}: path data is in board units; frame ignored`)
+    let { points, segs } = geometry(true)
+    let area: Seg[] | undefined
+    let clipped = false
+    if (map !== undefined && frame !== undefined) {
+      // Cut at the axes like a plot; a dot or a brace beside the axes is a marker, not part of the graph.
+      const closed = shape === 'polygon' || shape === 'rect' || shape === 'circle' || shape === 'ellipse' || (shape === 'path' && /z/iu.test(el.d ?? ''))
+      const cut = shape === 'dot' || shape === 'brace' ? null : clipToArea(segs, map.area, closed)
+      const b = pathBounds(segs)
+      const [ax, ay, aw, ah] = map.area
+      const outside = cut !== null ? cut.empty : b[0] > ax + aw + 1 || b[1] > ay + ah + 1 || b[0] + b[2] < ax - 1 || b[1] + b[3] < ay - 1
+      if (outside) {
+        const where = `axes "${frame.el.id}" (x ${fmt(map.x0)}..${fmt(map.x1)}, y ${fmt(map.y0)}..${fmt(map.y1)})`
+        if (d.pinned === undefined) throw new BeatError(path, `${name} lies outside ${where}; with "frame" its points${shape === 'circle' && el.r !== undefined ? ' and r' : ''}${shape === 'path' ? ' and d' : ''} are in the axes' units`)
+        // A stored lecture keeps what its engine drew: connector points, path data and a centre in board units.
+        warnings.push(`${name} lies outside ${where}`)
+        ;({ points, segs } = geometry(false))
+      } else if (cut !== null && cut.clipped) {
+        segs = cut.stroke
+        clipped = true
+        if (fill !== 'none') area = cut.fill
+      }
+    }
     const fillToken = fill === 'none' ? undefined : fill
     if (shape === 'dot') inks = [{ t: 'fill', d: polyD(segs), color, ms: 120 }]
+    // A cut outline is open pieces; the part of its area inside the axes is filled on its own.
+    else if (clipped) inks = [strokeInk(segs, sw, color, el.dash === true ? { dash: true } : {}), ...(area !== undefined && fillToken !== undefined ? [fillInk(area, fillToken, 0.22)] : [])]
     else inks = [strokeInk(segs, sw, color, { ...(el.dash === true ? { dash: true } : {}), ...(fillToken === undefined ? {} : { fill: fillToken }) })]
     if (shape === 'arrow' || shape === 'doubleArrow') {
       const end = endTangent(segs)
@@ -807,8 +962,9 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
         const placed = placeLabel(d, el.label, tip, color, labelSizePx, exclude, dirOf(nx, ny), el.dir)
         inks.push(...placed.inks)
       } else if (shape === 'line' || shape === 'arrow' || shape === 'doubleArrow' || shape === 'polyline') {
-        const a = points[0]!
-        const b = points[points.length - 1]!
+        const ends = clipped ? trailOf(segs) : points
+        const a = ends[0]!
+        const b = ends[ends.length - 1]!
         const mid: Rect = [(a[0] + b[0]) / 2 - 2, (a[1] + b[1]) / 2 - 2, 4, 4]
         const placed = placeLabel(d, el.label, mid, color, labelSizePx, exclude, dirOf(-(b[1] - a[1]), b[0] - a[0]), el.dir)
         inks.push(...placed.inks)
@@ -823,7 +979,10 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
     }
   }
   const bounds = inkBounds(inks) ?? anchor!
-  const box = pinnedBox ?? roundRect(expand(bounds, 2))
+  const fresh = roundRect(expand(bounds, 2))
+  // Geometry decides this box. A pin from an engine that drew it elsewhere (a frame it ignored) would leave marks,
+  // pointing, focus and erasing at the old place.
+  const box = pinnedBox !== undefined && agrees(pinnedBox, fresh) ? pinnedBox : fresh
   const local = localize(inks, box[0], box[1])
   const localParts = (source: Record<string, Rect>, origin: Rect) => Object.fromEntries(Object.entries(source).map(([k, r]) => [k, [r[0] - origin[0], r[1] - origin[1], r[2], r[3]] as Rect]))
   const role: ElementRole = frame !== undefined ? 'member' : target !== undefined ? 'annotation' : 'content'
@@ -843,7 +1002,7 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
     ...(kind === 'shape' && el.shape === 'dot' ? { dot: true } : {}),
   }
   if (kind === 'shape' || kind === 'plot') natural = reveal === 'fade' ? 300 : natural
-  return { model, natural: reveal === 'fade' ? 300 : natural, warnings }
+  return { model, natural: reveal === 'fade' ? 300 : natural, warnings, ...(pinnedBox !== undefined && box !== pinnedBox ? { pin: pinnedBox } : {}) }
 }
 
 // ---------------------------------------------------------------- annotations
@@ -857,17 +1016,19 @@ function createMark(d: Draft, action: ActionSpec, path: string): Created {
   const key = d.nextKey(id)
   const color: ColorToken = action.color ?? (as === 'check' ? 'green' : as === 'cross' || as === 'strike' ? 'red' : 'yellow')
   const width = strokeWidth('normal')
-  const m = target.side !== undefined ? sideMarkInks(as, target.side, d, target, color, width) : markInks(as, target.rect, color, width)
+  const m = target.side !== undefined ? sideMarkInks(as, target.side, d, target, color, width) : markInks(as, target.rect, color, width, target.el?.model.kind === 'math')
   const inks = [...m.inks]
   const exclude = new Set<Id>([id, ...(target.el === undefined ? [] : [target.el.id])])
   if (action.label !== undefined) inks.push(...placeLabel(d, action.label, m.labelAnchor, color, fontSize('s', 's'), exclude, m.labelDir, undefined).inks)
-  const box = d.pinnedBox(id) ?? roundRect(expand(inkBounds(inks)!, 2))
+  const pinned = d.pinnedBox(id)
+  const fresh = roundRect(expand(inkBounds(inks)!, 2))
+  const box = pinned !== undefined && agrees(pinned, fresh) ? pinned : fresh
   const model: ElementModel = {
     key, id, kind: 'mark', role: 'annotation', box, panel: panelOf(box), inks: localize(inks, box[0], box[1]), reveal: 'draw', color,
     text: `${as} ${target.label}${action.label === undefined ? '' : ` "${action.label}"`}`, parts: {},
     ...(target.el === undefined ? {} : { target: target.el.id }),
   }
-  return { model, natural: 450, warnings: [] }
+  return { model, natural: 450, warnings: [], ...(pinned !== undefined && box !== pinned ? { pin: pinned } : {}) }
 }
 
 /** Marks that follow a polygon side or segment instead of its bounding box. */
@@ -938,14 +1099,16 @@ function createArrow(d: Draft, action: ActionSpec, path: string): Created {
   const inks: Ink[] = [strokeInk(segs, width, color), strokeInk(arrowheadSegs(end.x, end.y, end.angle, 16), width, color)]
   const exclude = new Set<Id>([id, ...(a.el === undefined ? [] : [a.el.id]), ...(b.el === undefined ? [] : [b.el.id])])
   if (action.label !== undefined) inks.push(...placeLabel(d, action.label, [mid[0] - 2, mid[1] - 2, 4, 4], color, fontSize('s', 's'), exclude, dirOf(nx * (bend < 0 ? -1 : 1), ny * (bend < 0 ? -1 : 1)), undefined).inks)
-  const box = d.pinnedBox(id) ?? roundRect(expand(inkBounds(inks)!, 2))
+  const pinned = d.pinnedBox(id)
+  const fresh = roundRect(expand(inkBounds(inks)!, 2))
+  const box = pinned !== undefined && agrees(pinned, fresh) ? pinned : fresh
   const model: ElementModel = {
     key, id, kind: 'arrow', role: 'annotation', box, panel: panelOf(box), inks: localize(inks, box[0], box[1]), reveal: 'draw', color,
     text: `arrow ${a.label} → ${b.label}${action.label === undefined ? '' : ` "${action.label}"`}`, parts: {},
     ...(a.el === undefined ? {} : { target: a.el.id }),
     trail: trailOf(segs),
   }
-  return { model, natural: 500, warnings: [] }
+  return { model, natural: 500, warnings: [], ...(pinned !== undefined && box !== pinned ? { pin: pinned } : {}) }
 }
 
 // ---------------------------------------------------------------- actions
@@ -1021,7 +1184,7 @@ function runAction(d: Draft, action: ActionSpec, index: number, path: string): A
       const created = action.el.group !== undefined && action.op !== 'show' ? createElement(d, action.el, 'show', `${path}.el`) : createElement(d, action.el, action.op, `${path}.el`)
       d.warnings.push(...created.warnings)
       const previousPanel = d.cameraPanel
-      d.add(created.model, created.flow)
+      d.add(created.model, created.flow, created.pin)
       const tracks: (TrackBody & { rel?: readonly [number, number | null] })[] = []
       if (created.model.kind !== 'group') tracks.push({ kind: 'reveal', key: created.model.key, mode: created.model.reveal })
       if (created.flow !== undefined && created.model.panel !== previousPanel) {
@@ -1033,7 +1196,7 @@ function runAction(d: Draft, action: ActionSpec, index: number, path: string): A
     }
     case 'mark': case 'arrow': {
       const created = action.op === 'mark' ? createMark(d, action, path) : createArrow(d, action, path)
-      d.add(created.model, undefined)
+      d.add(created.model, undefined, created.pin)
       return { natural: created.natural, tracks: [{ kind: 'reveal', key: created.model.key, mode: 'draw' }] }
     }
     case 'point': {

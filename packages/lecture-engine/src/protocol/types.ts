@@ -36,7 +36,10 @@ export interface TargetObject {
   readonly uv?: Vec2
   /** Crop-local rectangle in an image: [u0, v0, u1, v1]. */
   readonly uvRect?: readonly [number, number, number, number]
-  /** Frame coordinates of an axes element. */
+  /**
+   * With `el` (an axes id), a point in its units. Alone, the parsed form of a bare `[x, y]`: a board point, or a point
+   * of the axes the element being made names with `frame`.
+   */
   readonly xy?: Vec2
   /** Point on a plot at this x. */
   readonly x?: number
@@ -54,7 +57,7 @@ export interface PlacementSpec {
   readonly in?: Id
   /** Grid cells, `"B2:H4"`, or `"B2:H4@2"` on panel 2. */
   readonly cells?: string
-  /** Absolute position of `anchor` (default topLeft). */
+  /** Absolute position of `anchor` (default topLeft); axes units when the element names a `frame`. */
   readonly pos?: Vec2
   readonly anchor?: Anchor
   readonly below?: Id
@@ -146,7 +149,10 @@ export interface ElementSpec extends PlacementSpec, StyleSpec {
   readonly param?: { readonly x: string; readonly y: string; readonly t: readonly [number, number] }
   readonly domain?: readonly [number, number]
   readonly geo?: GeoSpec
-  /** Axes element whose coordinates points, plots and geo use. */
+  /**
+   * Axes element whose units plots, geo and this element's points, from/to and near points, pos, a circle's r and
+   * path data use. Shapes are cut off at the axes like plots.
+   */
   readonly frame?: Id
   readonly svg?: string
   readonly image?: ImageRef
