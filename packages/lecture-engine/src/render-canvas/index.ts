@@ -7,7 +7,7 @@
 import type { DisplayList, DrawOp, ElementOp } from '../engine/display.ts'
 import type { GlyphRun } from '../engine/model.ts'
 import { type Theme, CHALK_THEME, inkCss } from '../engine/style.ts'
-import { CHALK_GRIP, CHALK_STICK, FONT_FAMILIES, glyphText } from '../render-svg/index.ts'
+import { CHALK_GRIP, CHALK_STICK, FONT_FAMILIES, boldInk, glyphText } from '../render-svg/index.ts'
 import { seeded } from '../util/hash.ts'
 import { HAND_FONT_WOFF_BASE64 } from './font-data.ts'
 
@@ -52,9 +52,9 @@ function makeCanvas(w: number, h: number): AnyCanvas {
 
 const ctx2d = (c: AnyCanvas): Ctx => c.getContext('2d') as Ctx
 
-function fontFor(run: GlyphRun, size: number): string {
+function fontFor(run: GlyphRun, size: number, bold = run.bold === true): string {
   const family = run.font === 'math' ? FONT_FAMILIES.print : FONT_FAMILIES[run.font]
-  return `${run.bold === true ? 'bold ' : ''}${size}px ${family}`
+  return `${bold ? 'bold ' : ''}${size}px ${family}`
 }
 
 export class CanvasRenderer {
@@ -171,7 +171,11 @@ export class CanvasRenderer {
     ctx.globalAlpha *= op.alpha
     ctx.textAlign = 'center'
     ctx.textBaseline = 'alphabetic'
+    ctx.lineJoin = 'round'
     const font = fontFor(run, run.size)
+    // Bold narrow glyphs are the plain face with an outline (see boldInk); only wide ones take the bold face.
+    const plainFont = run.bold === true ? fontFor(run, run.size, false) : font
+    let current = font
     ctx.font = font
     const jitter = seeded(op.seed)
     for (let i = 0; i < count; i += 1) {
@@ -194,24 +198,25 @@ export class CanvasRenderer {
       if (g.d !== undefined) {
         ctx.save()
         ctx.translate(run.x + dx, run.y + dy)
+        if (g.alpha !== undefined) ctx.globalAlpha *= g.alpha
         ctx.fill(this.#path(g.d))
         ctx.restore()
       } else {
         const at = glyphText(run, g)
+        const bold = run.bold === true && g.text === undefined ? boldInk(g.ch, run.size) : null
         // Text inside a formula has its own face, size and baseline.
-        if (g.text !== undefined) ctx.font = `${at.bold ? 'bold ' : ''}${at.size}px ${at.family}`
+        const want = g.text !== undefined ? `${at.bold ? 'bold ' : ''}${at.size}px ${at.family}` : bold !== null && !bold.face ? plainFont : font
+        if (want !== current) { ctx.font = want; current = want }
         const cx = at.x + dx
         const cy = at.y + dy
         ctx.fillText(g.ch, cx, cy)
-        if (run.bold === true) {
-          // Thick outlines close the counters of small CJK characters in a sidebar.
-          ctx.lineWidth = run.size * (/\p{Script=Han}/u.test(g.ch) ? 0.012 : 0.05)
+        if (bold !== null) {
+          ctx.lineWidth = bold.outline
           ctx.strokeStyle = color
           ctx.strokeText(g.ch, cx, cy)
         }
-        if (g.text !== undefined) ctx.font = font
       }
-      if (clip) ctx.restore()
+      if (clip) { ctx.restore(); current = '' }
     }
     ctx.restore()
   }

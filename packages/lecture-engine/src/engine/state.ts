@@ -57,6 +57,11 @@ export interface EngineOptions {
   /** Math layout; the MathJax provider from `./math` in production. Defaults to the plain-text fallback. */
   readonly math?: MathProvider
   readonly images?: ImageResolver
+  /**
+   * Engine that pinned the call being replayed ("lecture-engine@0.4.0"), set by the call driver from its meta: what
+   * changed since is laid out as that engine did, so the call fits its pinned boxes.
+   */
+  readonly pinnedBy?: string
 }
 
 /** Freeze a scene state into the model that timing, frames and renderers use. */

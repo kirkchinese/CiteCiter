@@ -8,8 +8,14 @@ export const BOARD_W = 1600
 export const BOARD_H = 900
 export const CELL = 100
 export const CELL_INSET = 8
-/** Margin kept free at panel edges by clamping. */
+/** Margin kept free at panel edges by clamping: nothing is placed closer to an edge. */
 export const EDGE = 16
+/**
+ * The board's margin, as in the layout templates: writing in cells, in regions made of cells, beside other content
+ * or near a target stays this far from the panel edges, so it does not sit on the board's frame. Cells give up their
+ * part inside it only as far as their content leaves room, so nothing grows out of its cells because of it.
+ */
+export const MARGIN = 40
 
 export const TEMPLATES: Readonly<Record<LayoutTemplate, readonly { readonly id: string; readonly rect: Rect }[]>> = {
   'full': [{ id: 'main', rect: [40, 40, 1520, 820] }],
@@ -21,6 +27,16 @@ export const TEMPLATES: Readonly<Record<LayoutTemplate, readonly { readonly id: 
 
 export const panelRect = (panel: number): Rect => [BOARD_W * (panel - 1), 0, BOARD_W, BOARD_H]
 export const panelOf = (r: Rect): number => Math.max(1, Math.floor((r[0] + r[2] / 2) / BOARD_W) + 1)
+
+/** The part of a rect on a panel that lies inside the board margin (unchanged where it keeps clear of it). */
+export function insideMargin(r: Rect, panel: number): Rect {
+  const p0 = BOARD_W * (panel - 1)
+  const x0 = Math.max(r[0], p0 + MARGIN)
+  const y0 = Math.max(r[1], MARGIN)
+  const x1 = Math.min(r[0] + r[2], p0 + BOARD_W - MARGIN)
+  const y1 = Math.min(r[1] + r[3], BOARD_H - MARGIN)
+  return x1 - x0 < 1 || y1 - y0 < 1 ? r : [x0, y0, x1 - x0, y1 - y0]
+}
 
 /** Parse `"B2:H4"`, `"B2"` or `"B2:H4@2"` into a panel rect (inset by 8 units). */
 export function parseCells(value: string): { readonly rect: Rect; readonly panel: number } | null {
@@ -68,7 +84,8 @@ export function sceneRegions(spec: SceneSpec): { readonly regions: ReadonlyMap<s
   for (const r of template) regions.set(r.id, r)
   for (const custom of spec.regions ?? []) {
     const parsed = parseCells(custom.cells)
-    if (parsed !== null) regions.set(custom.id, { id: custom.id, rect: parsed.rect })
+    // Content flows inside the board margin, as in the templates.
+    if (parsed !== null) regions.set(custom.id, { id: custom.id, rect: insideMargin(parsed.rect, parsed.panel) })
   }
   const main = regions.has('main') ? 'main' : (spec.regions?.[0]?.id ?? template.find(r => r.id !== 'title')?.id ?? template[0]!.id)
   return { regions, main }

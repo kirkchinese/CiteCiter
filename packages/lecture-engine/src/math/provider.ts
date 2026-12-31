@@ -23,6 +23,8 @@ export interface MathGlyph {
   readonly part?: string
   /** `\color{…}` mapped to a palette token. */
   readonly color?: ColorToken
+  /** A background (`\colorbox`, `\bbox[color]`): drawn this translucent behind what follows, so chalk reads on it. */
+  readonly alpha?: number
 }
 
 export interface MathLayout {

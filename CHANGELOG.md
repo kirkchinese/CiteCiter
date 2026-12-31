@@ -7,15 +7,19 @@
 - Citer describes itself as a teacher on the plugin page and in the README: DeepSeek explains at the blackboard whatever you select.
 - The README names the authors of the whale girl on the icon and the licence of that picture, which the MIT license does not cover.
 - The blackboard tool tells the model that its description and schema are the whole board format, so it no longer searches files and the web for it before a lecture.
+- New lectures keep their writing 40 units from the board's edges, as the layout templates do, instead of writing on the board's frame; old lectures keep their places.
 
 ### Fixed
 
 - The first question on Citer's page is sent in a new DSH home. Opening Citer while DSH still made its first session cancelled that session, and Citer then ignored every question and document. Citer now asks DSH for the session it needs.
 - A question the page cannot send stays in its field with the reason below it, instead of a notice that goes after four seconds.
 - Chinese, Japanese and Korean inside board formulas are written in the board's chalk hand at their true width and on their own baseline, also in scripts, fractions and table cells, instead of squeezed sans text with a gap before the closing bracket.
-- Question choices that letter themselves ("A. …", "B. …") show each letter once.
+- Question choices that letter themselves ("A. …", "B. …") show each letter once, while choices such as "1．5米" and "2．5米" keep their numbers and never come out alike.
 - Lines, arrows, circles, paths and text placed in a graph's axes are drawn at the axes' coordinates and cut off at their edges like curves, instead of as a speck in the board's corner; old lectures show them in place.
 - A highlight on a formula covers its fractions, and a line or arrow placed only by grid cells is drawn across them.
+- Bold numbers and Latin words on the board are readable at the size of a docked board and on a phone, instead of melting into one blot.
+- A highlight on a shape, table, cell or picture covers the thing itself, inside its outline, instead of a band that sticks out at its sides.
+- `\boxed`, `\fbox` and `\enclose{box}` frame a formula instead of hiding it under a solid block, `\colorbox` lies dim behind its content, `\bbox` and `\enclose` work, and `\%`, `\&`, `\$` and the other escapes in `\text{}` show the character without its backslash.
 
 ## 1.0.0-alpha.5 — 2027-01-01
 

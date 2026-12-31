@@ -1,4 +1,4 @@
-import { C as scale, S as pathToD, _ as apply, b as parseTransform, g as IDENTITY, h as cssToToken, m as mathTextFace, v as multiply, w as transformPath, x as pathBounds, y as parsePath } from "./host-src.js";
+import { C as pathToD, S as pathBounds, T as transformPath, _ as apply, b as parsePath, g as IDENTITY, h as cssToToken, m as mathTextFace, v as arcSegs, w as scale, x as parseTransform, y as multiply } from "./host-src.js";
 
 //#region node_modules/@mathjax/src/mjs/components/version.js
 const VERSION = "4.1.3";
@@ -41698,6 +41698,51 @@ const BoldsymbolConfiguration = Configuration.create("boldsymbol", {
 });
 
 //#endregion
+//#region node_modules/@mathjax/src/mjs/input/tex/bbox/BboxConfiguration.js
+const BboxMethods = { BBox(parser, name) {
+	const bbox = parser.GetBrackets(name, "");
+	let math = parser.ParseArg(name);
+	const parts = bbox.split(/,/);
+	let def, background, style;
+	for (let i = 0, m = parts.length; i < m; i++) {
+		const part = parts[i].trim();
+		const match = part.match(/^(\.\d+|\d+(\.\d*)?)(pt|em|ex|mu|px|in|cm|mm)$/);
+		if (match) {
+			if (def) throw new TexError("MultipleBBoxProperty", "%1 specified twice in %2", "Padding", name);
+			const pad = BBoxPadding(match[1] + match[3]);
+			if (pad) def = {
+				height: "+" + pad,
+				depth: "+" + pad,
+				lspace: pad,
+				width: "+" + 2 * parseFloat(match[1]) + match[3]
+			};
+		} else if (part.match(/^([a-z0-9]+|#[0-9a-f]{6}|#[0-9a-f]{3})$/i)) {
+			if (background) throw new TexError("MultipleBBoxProperty", "%1 specified twice in %2", "Background", name);
+			background = part;
+		} else if (part.match(/^[-a-z]+:/i)) {
+			if (style) throw new TexError("MultipleBBoxProperty", "%1 specified twice in %2", "Style", name);
+			style = BBoxStyle(part);
+		} else if (part !== "") throw new TexError("InvalidBBoxProperty", "\"%1\" doesn't look like a color, a padding dimension, or a style", part);
+	}
+	if (def) math = parser.create("node", "mpadded", [math], def);
+	if (background || style) {
+		def = {};
+		if (background) Object.assign(def, { mathbackground: background });
+		if (style) Object.assign(def, { style });
+		math = parser.create("node", "mstyle", [math], def);
+	}
+	parser.Push(math);
+} };
+function BBoxStyle(styles) {
+	return styles;
+}
+function BBoxPadding(pad) {
+	return pad;
+}
+new CommandMap("bbox", { bbox: BboxMethods.BBox });
+const BboxConfiguration = Configuration.create("bbox", { [ConfigurationType.HANDLER]: { [HandlerType.MACRO]: ["bbox"] } });
+
+//#endregion
 //#region ../lecture-engine/src/math/mathjax.ts
 /**
 * MathJax 4 math provider (`@citeciter/lecture-engine/math`): TeX input, SVG output with the bundled TeX font and no
@@ -41707,8 +41752,120 @@ const BoldsymbolConfiguration = Configuration.create("boldsymbol", {
 const MATHJAX_VERSION = "4.1.3";
 /** TeX commands that define macros, environments or colors; each formula must stand alone. */
 const MACRO_DEFINITION = /\\(?:(?:re)?newcommand|(?:re)?newenvironment|newdelimiter|def|let|DeclareMathOperator|definecolor)(?![A-Za-z])/u;
+/** Commands whose argument MathJax writes as text, with `$…$` and `\(…\)` inside it as math. */
+const TEXT_COMMAND = /\\(?:text(?:bf|it|rm|sf|tt|up|md|sl|normal)?|mbox)\s*\{/gu;
+/**
+* Escapes in text arguments, which MathJax writes literally (`\text{年化利率\%}` showed the backslash): `\%`, `\&`,
+* `\#`, `\_` and `\ ` become the plain character; `\$`, `\{` and `\}` become a little math, since the plain character
+* would open math or end the argument. Math inside the text keeps its escapes, where they already work.
+*/
+function unescapeText(source) {
+	let out = "";
+	let at = 0;
+	TEXT_COMMAND.lastIndex = 0;
+	for (let m = TEXT_COMMAND.exec(source); m !== null; m = TEXT_COMMAND.exec(source)) {
+		const open = m.index + m[0].length;
+		let depth = 1;
+		let end = open;
+		while (end < source.length && depth > 0) {
+			const c = source[end];
+			if (c === "\\") {
+				end += 2;
+				continue;
+			}
+			if (c === "{") depth += 1;
+			else if (c === "}") depth -= 1;
+			end += 1;
+		}
+		if (depth > 0) break;
+		const body = source.slice(open, end - 1);
+		let text = "";
+		let math = "";
+		for (let i = 0; i < body.length; i += 1) {
+			const c = body[i];
+			const next = body[i + 1] ?? "";
+			if (math !== "") {
+				if (c === "\\") {
+					text += c + next;
+					i += 1;
+					if (math === ")" && next === ")") math = "";
+					continue;
+				}
+				if (c === "$" && math === "$") math = "";
+				text += c;
+				continue;
+			}
+			if (c === "$") {
+				math = "$";
+				text += c;
+				continue;
+			}
+			if (c !== "\\") {
+				text += c;
+				continue;
+			}
+			if (next === "(") {
+				math = ")";
+				text += "\\(";
+				i += 1;
+				continue;
+			}
+			if (next === "\\") {
+				text += "\\\\";
+				i += 1;
+				continue;
+			}
+			if ("%&#_ ".includes(next) && next !== "") {
+				text += next;
+				i += 1;
+				continue;
+			}
+			if (next === "$" || next === "{" || next === "}") {
+				text += `\\(\\${next}\\)`;
+				i += 1;
+				continue;
+			}
+			text += c;
+		}
+		out += source.slice(at, open) + text + "}";
+		at = end;
+		TEXT_COMMAND.lastIndex = end;
+	}
+	return out + source.slice(at);
+}
 /** The size MathJax gives text the math font lacks, in em of the math around it ("884px" → 0.884). */
 const fallbackSize = (fontSize) => Number(String(fontSize ?? "1000").replace("px", "")) / 1e3;
+/** How translucent a formula's background is, like a highlight: chalk stays readable on it. */
+const BACKGROUND_ALPHA = .3;
+/** A closed rect, clockwise on screen or, with `reverse`, counter-clockwise. */
+function rectRing(x, y, w, h, reverse) {
+	const pts = [
+		[x, y],
+		[x + w, y],
+		[x + w, y + h],
+		[x, y + h]
+	];
+	if (reverse) pts.reverse();
+	return [
+		["M", ...pts[0]],
+		...pts.slice(1).map((p) => ["L", ...p]),
+		["Z"]
+	];
+}
+/**
+* An outline as one filled path: the band between an outer and an inner contour wound the other way, so the
+* renderers' nonzero fill leaves the inside, and what is written there, free.
+*/
+function outlineSegs(shape, cx, cy, rx, ry, sw) {
+	const half = sw / 2;
+	if (shape === "rect") return [...rectRing(cx - rx - half, cy - ry - half, 2 * (rx + half), 2 * (ry + half), false), ...rectRing(cx - rx + half, cy - ry + half, Math.max(0, 2 * (rx - half)), Math.max(0, 2 * (ry - half)), true)];
+	return [
+		...arcSegs(cx, cy, rx + half, ry + half, 0, 2 * Math.PI),
+		["Z"],
+		...arcSegs(cx, cy, Math.max(0, rx - half), Math.max(0, ry - half), 0, -2 * Math.PI),
+		["Z"]
+	];
+}
 /**
 * liteDOM measures text the math font lacks with fixed widths (1 em for CJK, 0.6 em for anything else). This adaptor
 * measures it in the faces the board writes it in, so the room MathJax leaves is exactly the width that is drawn.
@@ -41733,7 +41890,9 @@ function createProvider() {
 			"html",
 			"cancel",
 			"color",
-			"boldsymbol"
+			"boldsymbol",
+			"bbox",
+			"enclose"
 		],
 		macros: { part: ["\\class{part-#1}{#2}", 2] },
 		formatError: (_jax, error) => {
@@ -41763,7 +41922,7 @@ function createProvider() {
 			tex.reset();
 			let container;
 			try {
-				container = doc.convert(source, {
+				container = doc.convert(unescapeText(source), {
 					display,
 					em: 16,
 					ex: 8,
@@ -41821,6 +41980,16 @@ function createProvider() {
 						const w = num(el, "width");
 						const h = num(el, "height");
 						if (w <= 0 || h <= 0) return;
+						if (fill === "none") {
+							const segs = transformPath(outlineSegs("rect", x + w / 2, y + h / 2, w / 2, h / 2, num(el, "stroke-width")), multiply(toEm, m));
+							push({
+								ch: "",
+								box: pathBounds(segs),
+								d: pathToD(segs, 4),
+								...extra
+							});
+							return;
+						}
 						const segs = transformPath([
 							[
 								"M",
@@ -41844,6 +42013,39 @@ function createProvider() {
 							],
 							["Z"]
 						], multiply(toEm, m));
+						const background = fill !== null && fill !== "currentColor" ? { alpha: BACKGROUND_ALPHA } : {};
+						push({
+							ch: "",
+							box: pathBounds(segs),
+							d: pathToD(segs, 4),
+							...extra,
+							...background
+						});
+						return;
+					}
+					case "ellipse": {
+						const rx = num(el, "rx");
+						const ry = num(el, "ry");
+						if (rx <= 0 || ry <= 0) return;
+						const segs = transformPath(fill === "none" ? outlineSegs("ellipse", num(el, "cx"), num(el, "cy"), rx, ry, num(el, "stroke-width")) : [...arcSegs(num(el, "cx"), num(el, "cy"), rx, ry, 0, 2 * Math.PI), ["Z"]], multiply(toEm, m));
+						push({
+							ch: "",
+							box: pathBounds(segs),
+							d: pathToD(segs, 4),
+							...extra
+						});
+						return;
+					}
+					case "polygon": {
+						const values = (attr(el, "points") ?? "").trim().split(/[\s,]+/u).map(Number);
+						if (values.length < 6 || values.some((v) => !Number.isFinite(v))) return;
+						const pts = [];
+						for (let i = 0; i + 1 < values.length; i += 2) pts.push([
+							pts.length === 0 ? "M" : "L",
+							values[i],
+							values[i + 1]
+						]);
+						const segs = transformPath([...pts, ["Z"]], multiply(toEm, m));
 						push({
 							ch: "",
 							box: pathBounds(segs),

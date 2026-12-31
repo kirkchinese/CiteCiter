@@ -5,6 +5,7 @@
 import type { DisplayList, DrawOp, ElementOp } from '../engine/display.ts'
 import type { Glyph, GlyphRun } from '../engine/model.ts'
 import { type Theme, CHALK_THEME, inkCss } from '../engine/style.ts'
+import { BOLD_OUTLINE, BOLD_WIDE_OUTLINE, isWide } from '../text/metrics.ts'
 import { fmt } from '../util/path.ts'
 
 export const FONT_FAMILIES = {
@@ -41,24 +42,38 @@ export function glyphText(run: GlyphRun, g: Glyph): { readonly x: number; readon
     : { x, y: run.y + t.dy, family: FONT_FAMILIES[t.font], size: t.size, bold: t.bold === true }
 }
 
+/**
+ * How a glyph of a bold run is inked, shared by both renderers: a wide (CJK) character in the bold face with a light
+ * outline, anything else in the plain face with a round outline that layout gave room for ({@link BOLD_OUTLINE}).
+ */
+export function boldInk(ch: string, size: number): { readonly face: boolean; readonly outline: number } {
+  return isWide(ch.codePointAt(0) ?? 0) ? { face: true, outline: size * BOLD_WIDE_OUTLINE } : { face: false, outline: size * BOLD_OUTLINE }
+}
+
 function glyphsSvg(op: Extract<DrawOp, { op: 'glyphs' }>, theme: Theme, clipId: () => string, defs: string[]): string {
   const run = op.run
   const full = Math.floor(op.reveal + 1e-9)
   const partial = op.reveal - full
   const parts: string[] = []
   const color = (c: string | undefined) => inkCss(theme, c ?? run.color)
-  const textGlyphs: { x: number; ch: string; color: string }[] = []
+  // Bold glyphs carry their face and outline (see boldInk); plain glyphs carry nothing.
+  const bold = (ch: string, fill: string): string => {
+    if (run.bold !== true) return ''
+    const ink = boldInk(ch, run.size)
+    return `${ink.face ? ' font-weight="bold"' : ''} stroke="${fill}" stroke-width="${fmt(ink.outline)}" stroke-linejoin="round"`
+  }
+  const textGlyphs: { x: number; ch: string; color: string; bold: string }[] = []
   const pathGlyphs: string[] = []
   const emit = (index: number, clip: string | null) => {
     const g = run.glyphs[index]!
     if (g.d !== undefined) {
-      pathGlyphs.push(`<path d="${g.d}" transform="translate(${fmt(run.x)} ${fmt(run.y)})" fill="${color(g.color)}"${clip === null ? '' : ` clip-path="url(#${clip})"`}/>`)
+      pathGlyphs.push(`<path d="${g.d}" transform="translate(${fmt(run.x)} ${fmt(run.y)})" fill="${color(g.color)}"${g.alpha === undefined ? '' : ` fill-opacity="${fmt(g.alpha, 3)}"`}${clip === null ? '' : ` clip-path="url(#${clip})"`}/>`)
     } else if (g.ch.trim() !== '') {
       if (g.text !== undefined) {
         const at = glyphText(run, g)
         parts.push(`<text x="${fmt(at.x)}" y="${fmt(at.y)}" font-family="${esc(at.family)}" font-size="${fmt(at.size)}"${at.bold ? ' font-weight="bold"' : ''} fill="${color(g.color)}"${clip === null ? '' : ` clip-path="url(#${clip})"`}>${esc(g.ch)}</text>`)
-      } else if (clip === null) textGlyphs.push({ x: run.x + g.x + g.w / 2, ch: g.ch, color: color(g.color) })
-      else parts.push(`<text x="${fmt(run.x + g.x + g.w / 2)}" y="${fmt(run.y)}" fill="${color(g.color)}" clip-path="url(#${clip})">${esc(g.ch)}</text>`)
+      } else if (clip === null) textGlyphs.push({ x: run.x + g.x + g.w / 2, ch: g.ch, color: color(g.color), bold: bold(g.ch, color(g.color)) })
+      else parts.push(`<text x="${fmt(run.x + g.x + g.w / 2)}" y="${fmt(run.y)}" fill="${color(g.color)}"${bold(g.ch, color(g.color))} clip-path="url(#${clip})">${esc(g.ch)}</text>`)
     }
   }
   for (let i = 0; i < Math.min(full, run.glyphs.length); i += 1) emit(i, null)
@@ -70,16 +85,16 @@ function glyphsSvg(op: Extract<DrawOp, { op: 'glyphs' }>, theme: Theme, clipId: 
     defs.push(`<clipPath id="${id}"><rect x="${fmt(run.x + g.x - 2)}" y="${fmt(top)}" width="${fmt(g.w * partial + 2)}" height="${fmt(h)}"/></clipPath>`)
     emit(full, id)
   }
-  // Group consecutive same-colored text glyphs into one element with per-glyph positions.
+  // Group consecutive text glyphs of one color and ink into one element with per-glyph positions.
   let i = 0
   while (i < textGlyphs.length) {
     let j = i
-    while (j + 1 < textGlyphs.length && textGlyphs[j + 1]!.color === textGlyphs[i]!.color) j += 1
+    while (j + 1 < textGlyphs.length && textGlyphs[j + 1]!.color === textGlyphs[i]!.color && textGlyphs[j + 1]!.bold === textGlyphs[i]!.bold) j += 1
     const slice = textGlyphs.slice(i, j + 1)
-    parts.push(`<text x="${slice.map(t => fmt(t.x)).join(' ')}" y="${fmt(run.y)}" fill="${slice[0]!.color}">${esc(slice.map(t => t.ch).join(''))}</text>`)
+    parts.push(`<text x="${slice.map(t => fmt(t.x)).join(' ')}" y="${fmt(run.y)}" fill="${slice[0]!.color}"${slice[0]!.bold}>${esc(slice.map(t => t.ch).join(''))}</text>`)
     i = j + 1
   }
-  const attrs = `font-family="${esc(family(run))}" font-size="${fmt(run.size)}" text-anchor="middle"${run.bold === true ? ' font-weight="bold"' : ''}${op.alpha < 1 ? ` opacity="${fmt(op.alpha, 3)}"` : ''}`
+  const attrs = `font-family="${esc(family(run))}" font-size="${fmt(run.size)}" text-anchor="middle"${op.alpha < 1 ? ` opacity="${fmt(op.alpha, 3)}"` : ''}`
   return `<g ${attrs}>${pathGlyphs.join('')}${parts.join('')}</g>`
 }
 

@@ -29,7 +29,11 @@ export interface TextStyle {
   readonly size: number
   readonly color: ColorToken
   readonly align: Align
+  /** Bold advances of engines before 0.5, for calls they pinned (see TypesetOptions.legacyBold). */
+  readonly legacyBold?: boolean
 }
+
+const legacy = (style: TextStyle): { readonly legacyBold?: true } => style.legacyBold === true ? { legacyBold: true } : {}
 
 function glyphInks(runs: readonly GlyphRun[]): Ink[] {
   return runs.map(run => ({ t: 'glyphs', run, ms: run.glyphs.reduce((s, g) => s + (run.font === 'math' ? 90 : writeMs(g.ch)), 0) }))
@@ -75,10 +79,12 @@ export function substringRect(runs: readonly GlyphRun[], plain: string, text: st
 
 export function textSizer(source: string, style: TextStyle, math: MathProvider, fixedW?: number): Sizer & { readonly plain: () => string; readonly runs: (w: number) => readonly GlyphRun[] } {
   let size = style.size
-  const layout = (maxW: number) => typeset(source, { font: style.font, size, maxWidth: maxW, align: style.align, color: style.color, math })
+  const layout = (maxW: number) => typeset(source, { font: style.font, size, maxWidth: maxW, align: style.align, color: style.color, math, ...legacy(style) })
   return {
     natural(maxW, maxH) {
       const width = fixedW ?? maxW
+      // Each measurement starts from the given size; the last one is what build writes.
+      size = style.size
       let ts = layout(width)
       // Shrink to fit a bounded height (cells), never below the minimum size.
       while (Number.isFinite(maxH) && ts.height > maxH + 0.5 && size > LIMITS.minFontSize) {
@@ -129,6 +135,7 @@ export function mathSizer(layout: MathLayout, tex: string, style: TextStyle): Si
         ...(g.d === undefined ? {} : { d: scalePath(g.d, scale) }),
         ...(g.part === undefined ? {} : { part: g.part }),
         ...(g.color === undefined ? {} : { color: g.color }),
+        ...(g.alpha === undefined ? {} : { alpha: g.alpha }),
         ...(g.text === undefined ? {} : { text: mathText(g.text, scale) }),
       }))
       const run: GlyphRun = { font: 'math', size: scale, x, y, glyphs, color: style.color }
@@ -158,7 +165,7 @@ export function listSizer(items: readonly string[], ordered: boolean, style: Tex
     const runs: GlyphRun[] = []
     const parts: Record<string, Rect> = {}
     items.forEach((item, i) => {
-      const ts = typeset(item, { font: style.font, size: em, maxWidth: Math.max(em * 2, maxW - indent), align: 'start', color: style.color, math, part: String(i + 1) })
+      const ts = typeset(item, { font: style.font, size: em, maxWidth: Math.max(em * 2, maxW - indent), align: 'start', color: style.color, math, part: String(i + 1), ...legacy(style) })
       const bulletGlyphs: Glyph[] = []
       let bx = 0
       for (const ch of bullets[i]!) { const w = advance(ch, style.font) * em; bulletGlyphs.push({ ch, x: bx, w, part: String(i + 1) }); bx += w }
@@ -221,6 +228,7 @@ export function codeSizer(code: string, lang: string, style: TextStyle): Sizer &
   return {
     lineCount: lines.length,
     natural(maxW) {
+      size = style.size
       while (lay(size).width > maxW && size > LIMITS.minFontSize) size = Math.max(LIMITS.minFontSize, size - 1)
       const l = lay(size)
       return [Math.ceil(l.width + 1), Math.ceil(l.height)]
@@ -270,7 +278,7 @@ export function tableSizer(rows: readonly (readonly string[])[], header: boolean
     const natural = Array.from({ length: cols }, (_, c) => Math.max(em, ...rows.map((r, i) => {
       const cell = r[c] ?? ''
       if (cell === '') return 0
-      return typeset(cell, { font: style.font, size: em, maxWidth: Infinity, align: 'start', color: style.color, math, bold: header && i === 0 }).width
+      return typeset(cell, { font: style.font, size: em, maxWidth: Infinity, align: 'start', color: style.color, math, bold: header && i === 0, ...legacy(style) }).width
     })))
     const available = Math.max(cols * 2 * em, maxW - cols * 2 * padX)
     let widths = natural.slice()
@@ -288,7 +296,7 @@ export function tableSizer(rows: readonly (readonly string[])[], header: boolean
         widths = widths.map(w => Math.min(w, next))
       }
     }
-    const cells = rows.map((r, i) => Array.from({ length: cols }, (_, c) => typeset(r[c] ?? '', { font: style.font, size: em, maxWidth: widths[c]!, align: 'start', color: style.color, math, bold: header && i === 0, part: `r${i + 1}c${c + 1}` })))
+    const cells = rows.map((r, i) => Array.from({ length: cols }, (_, c) => typeset(r[c] ?? '', { font: style.font, size: em, maxWidth: widths[c]!, align: 'start', color: style.color, math, bold: header && i === 0, part: `r${i + 1}c${c + 1}`, ...legacy(style) })))
     const heights = cells.map(row => Math.max(LINE_HEIGHT * em, ...row.map(t => t.height)) + 2 * padY)
     const colW = widths.map(w => w + 2 * padX)
     return { cells, heights, colW, width: colW.reduce((s, w) => s + w, 0), height: heights.reduce((s, h) => s + h, 0) }

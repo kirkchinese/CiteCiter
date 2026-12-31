@@ -6,7 +6,7 @@
 import type { Align, FontToken } from '../protocol/types.ts'
 import type { Glyph, GlyphRun, InkColor } from '../engine/model.ts'
 import type { MathGlyph, MathLayout, MathProvider } from '../math/provider.ts'
-import { BASELINE, LINE_HEIGHT, advance, charClass, writeMs } from './metrics.ts'
+import { BASELINE, LINE_HEIGHT, advance, boldAdvance, charClass, writeMs } from './metrics.ts'
 import { fmt } from '../util/path.ts'
 
 export type RichSegment =
@@ -106,6 +106,8 @@ export interface TypesetOptions {
   readonly color: InkColor
   readonly math: MathProvider
   readonly bold?: boolean
+  /** Bold advances of engines before 0.5 (3 % wider), for calls they pinned. */
+  readonly legacyBold?: boolean
   /** Part name attached to every glyph (list items, table cells, code lines). */
   readonly part?: string
 }
@@ -140,7 +142,7 @@ function atomsOf(segments: readonly RichSegment[], opts: TypesetOptions): Atom[]
     }
     for (const ch of seg.s) {
       const cls = charClass(ch)
-      const w = advance(ch, opts.font) * em * (bold && opts.font !== 'mono' ? 1.03 : 1)
+      const w = (!bold ? advance(ch, opts.font) : opts.legacyBold === true ? advance(ch, opts.font) * (opts.font === 'mono' ? 1 : 1.03) : boldAdvance(ch, opts.font)) * em
       if (cls === 'space') {
         flushWord()
         atoms.push({ kind: 'space', width: w, bold, o: offset })
@@ -264,6 +266,7 @@ export function typeset(source: string, opts: TypesetOptions): TypesetResult {
             o: atom.o,
             ...(g.part === undefined ? {} : { part: g.part }),
             ...(g.color === undefined ? {} : { color: g.color }),
+            ...(g.alpha === undefined ? {} : { alpha: g.alpha }),
             ...(g.text === undefined ? {} : { text: mathText(g.text, em) }),
           }
           return g.d === undefined ? base : { ...base, d: scalePath(g.d, em) }

@@ -176,6 +176,37 @@ function clipPolygon(points: readonly Vec2[], x0: number, y0: number, x1: number
 }
 
 /**
+ * A simple polygon moved inward by `by` along its edge normals, each vertex where its two offset edges meet: a fill
+ * inside a stroked outline. A polygon too small for it comes back unchanged.
+ */
+export function insetPolygon(points: readonly Vec2[], by: number): Vec2[] {
+  const n = points.length
+  const area = (pts: readonly Vec2[]) => pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]!; return s + p[0] * q[1] - q[0] * p[1] }, 0)
+  const a0 = area(points)
+  if (n < 3 || Math.abs(a0) < 1e-6) return [...points]
+  // With y down, a positive area runs clockwise on screen and its inside lies left of each edge's direction turned by +90°.
+  const side = a0 > 0 ? 1 : -1
+  const edge = (i: number) => {
+    const p = points[i]!
+    const q = points[(i + 1) % n]!
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1
+    const u: Vec2 = [(q[0] - p[0]) / len, (q[1] - p[1]) / len]
+    const normal: Vec2 = [-u[1] * side, u[0] * side]
+    return { p: [p[0] + normal[0] * by, p[1] + normal[1] * by] as Vec2, u, normal }
+  }
+  const out: Vec2[] = []
+  for (let i = 0; i < n; i += 1) {
+    const a = edge((i + n - 1) % n)
+    const b = edge(i)
+    const cross = a.u[0] * b.u[1] - a.u[1] * b.u[0]
+    if (Math.abs(cross) < 1e-6) { out.push(b.p); continue }
+    const t = ((b.p[0] - a.p[0]) * b.u[1] - (b.p[1] - a.p[1]) * b.u[0]) / cross
+    out.push([a.p[0] + a.u[0] * t, a.p[1] + a.u[1] * t])
+  }
+  return Math.sign(area(out)) === Math.sign(a0) && Math.abs(area(out)) < Math.abs(a0) ? out : [...points]
+}
+
+/**
  * Geometry cut to the axes area, the way plots are: the visible stroke pieces and, for a closed outline, the visible
  * area to fill. Geometry inside the area comes back unchanged, so most shapes keep their exact curves.
  * @returns `clipped` false when nothing was outside; `empty` when nothing is inside.

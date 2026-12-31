@@ -27,6 +27,15 @@ function glyphText(run, g) {
 		bold: t.bold === true
 	};
 }
+function boldInk(ch, size) {
+	return require_src.isWide(ch.codePointAt(0) ?? 0) ? {
+		face: true,
+		outline: size * require_src.BOLD_WIDE_OUTLINE
+	} : {
+		face: false,
+		outline: size * require_src.BOLD_OUTLINE
+	};
+}
 const CHALK_STICK = "M-6 9Q0-1 6 9L7 60Q0 64-7 60Z";
 const CHALK_GRIP = "M-7 42L7 42L7 60Q0 64-7 60Z";
 
@@ -246,9 +255,9 @@ function makeCanvas(w, h) {
 	return c;
 }
 const ctx2d = (c) => c.getContext("2d");
-function fontFor(run, size) {
+function fontFor(run, size, bold = run.bold === true) {
 	const family = run.font === "math" ? FONT_FAMILIES.print : FONT_FAMILIES[run.font];
-	return `${run.bold === true ? "bold " : ""}${size}px ${family}`;
+	return `${bold ? "bold " : ""}${size}px ${family}`;
 }
 var CanvasRenderer = class {
 	#canvas;
@@ -362,7 +371,10 @@ var CanvasRenderer = class {
 		ctx.globalAlpha *= op.alpha;
 		ctx.textAlign = "center";
 		ctx.textBaseline = "alphabetic";
+		ctx.lineJoin = "round";
 		const font = fontFor(run, run.size);
+		const plainFont = run.bold === true ? fontFor(run, run.size, false) : font;
+		let current = font;
 		ctx.font = font;
 		const jitter = require_src.seeded(op.seed);
 		for (let i = 0; i < count; i += 1) {
@@ -384,22 +396,30 @@ var CanvasRenderer = class {
 			if (g.d !== void 0) {
 				ctx.save();
 				ctx.translate(run.x + dx, run.y + dy);
+				if (g.alpha !== void 0) ctx.globalAlpha *= g.alpha;
 				ctx.fill(this.#path(g.d));
 				ctx.restore();
 			} else {
 				const at = glyphText(run, g);
-				if (g.text !== void 0) ctx.font = `${at.bold ? "bold " : ""}${at.size}px ${at.family}`;
+				const bold = run.bold === true && g.text === void 0 ? boldInk(g.ch, run.size) : null;
+				const want = g.text !== void 0 ? `${at.bold ? "bold " : ""}${at.size}px ${at.family}` : bold !== null && !bold.face ? plainFont : font;
+				if (want !== current) {
+					ctx.font = want;
+					current = want;
+				}
 				const cx = at.x + dx;
 				const cy = at.y + dy;
 				ctx.fillText(g.ch, cx, cy);
-				if (run.bold === true) {
-					ctx.lineWidth = run.size * (/\p{Script=Han}/u.test(g.ch) ? .012 : .05);
+				if (bold !== null) {
+					ctx.lineWidth = bold.outline;
 					ctx.strokeStyle = color;
 					ctx.strokeText(g.ch, cx, cy);
 				}
-				if (g.text !== void 0) ctx.font = font;
 			}
-			if (clip) ctx.restore();
+			if (clip) {
+				ctx.restore();
+				current = "";
+			}
 		}
 		ctx.restore();
 	}

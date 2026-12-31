@@ -12,12 +12,12 @@ import type { EngineOptions, LectureState, LiveElement, SceneState } from './sta
 import { BOARD_H, BOARD_W, panelOf, panelRect, regionRect, sceneRegions } from '../layout/grid.ts'
 import { type PlaceEnv, PlacementError, dirOf, place } from '../layout/place.ts'
 import { codeSizer, listSizer, mathSizer, substringRect, tableSizer, textSizer, type Built, type Sizer, type TextStyle } from './build-text.ts'
-import { axesSizer, besideRect, clipToArea, endTangent, fillInk, frameMatrix, frameScale, frameToBoard, geoInks, imageSizer, inkBounds, layoutLabel, localize, markInks, placeholderBuilt, plotInks, samplePlot, shapePaths, strokeInk, svgSizer, trailOf, type MarkKind } from './build-graphics.ts'
+import { axesSizer, besideRect, clipToArea, endTangent, fillInk, frameMatrix, frameScale, frameToBoard, geoInks, imageSizer, inkBounds, insetPolygon, layoutLabel, localize, markInks, placeholderBuilt, plotInks, samplePlot, shapePaths, strokeInk, svgSizer, trailOf, type MarkKind } from './build-graphics.ts'
 import { fontSize, strokeWidth } from './style.ts'
 import { type GeoEnv, angleDegrees, geoDependencies, geoParams, solveGeo } from '../geometry/geo.ts'
 import { parseSvg } from '../geometry/svg-subset.ts'
 import { compileExpression } from '../util/expr.ts'
-import { arrowheadSegs, ellipseSegs, flatten, fmt, parsePath, pathBounds, polylineSegs, transformPath, type Seg } from '../util/path.ts'
+import { arrowheadSegs, ellipseSegs, flatten, fmt, parsePath, pathBounds, polylineSegs, rectSegs, transformPath, type Mat, type Seg } from '../util/path.ts'
 import { borderPoint, bottom, center, expand, roundRect, unionAll } from '../util/rect.ts'
 import { narrationTiming, parseNarration, resolveThen } from '../timing/narration.ts'
 import { type ScheduleItem, clampMs, cueKey, scheduleBeat } from '../timing/schedule.ts'
@@ -261,6 +261,12 @@ interface Resolved {
   readonly label: string
   /** A point in axes units: a shape drawn to it ends there, not short of it. */
   readonly exact?: true
+  /** The target is the whole element, not a part, a substring or a point of it. */
+  readonly whole?: true
+  /** The structural part the target names (a table cell, row or column, a code line, a list item). */
+  readonly part?: string
+  /** A rect the model gave (a board rect, a region, part of an image): a highlight covers exactly it. */
+  readonly cover?: true
 }
 
 function partRect(el: LiveElement, local: Rect): Rect {
@@ -296,8 +302,9 @@ function resolvePart(d: Draft, el: LiveElement, part: string, path: string): Res
   }
   const parts = el.model.parts
   const own = (name: string): Rect | undefined => Object.hasOwn(parts, name) ? parts[name] : undefined
-  const direct = own(part) ?? own(part.replace(/^#/u, ''))
-  if (direct !== undefined) { const rect = partRect(el, direct); return { rect, point: center(rect), el, label } }
+  const name = own(part) !== undefined ? part : part.replace(/^#/u, '')
+  const direct = own(name)
+  if (direct !== undefined) { const rect = partRect(el, direct); return { rect, point: center(rect), el, label, part: name } }
   const range = /^L(\d{1,4})\s*-\s*L?(\d{1,4})$/u.exec(part)
   const lines = lineCount(parts)
   if (range !== null && lines > 0) {
@@ -338,15 +345,15 @@ function resolveTarget(d: Draft, ref: TargetRef, path: string, frame?: FrameMap)
     if (id.startsWith('region:')) return resolveTarget(d, { region: id.slice(7) }, path)
     const el = d.need(id, path)
     if (hash >= 0) return resolvePart(d, el, ref.slice(hash + 1), path)
-    return { rect: el.box, point: center(el.box), el, label: id }
+    return { rect: el.box, point: center(el.box), el, label: id, whole: true }
   }
   if (ref.region !== undefined) {
     const name = /@\d$/u.test(ref.region) ? ref.region : `${ref.region}@${d.cameraPanel}`
     const r = regionRect(d.scene.regions, name)
     if (r === null) throw new BeatError(path, `region "${ref.region}" does not exist (regions: ${[...d.scene.regions.keys()].join(', ')})`)
-    return { rect: r.rect, point: center(r.rect), label: `region ${ref.region}` }
+    return { rect: r.rect, point: center(r.rect), label: `region ${ref.region}`, cover: true }
   }
-  if (ref.rect !== undefined) return { rect: ref.rect, point: center(ref.rect), label: 'rect' }
+  if (ref.rect !== undefined) return { rect: ref.rect, point: center(ref.rect), label: 'rect', cover: true }
   if (ref.el === undefined && ref.xy !== undefined) {
     // A bare [x, y]: a board point, or a point of the axes the element names with "frame".
     const p: Vec2 = frame === undefined ? ref.xy : frameToBoard(frame, ref.xy)
@@ -378,7 +385,7 @@ function resolveTarget(d: Draft, ref: TargetRef, path: string, frame?: FrameMap)
     }
     const [u0, v0, u1, v1] = ref.uvRect!
     const rect: Rect = [r[0] + Math.min(u0, u1) * r[2], r[1] + Math.min(v0, v1) * r[3], Math.abs(u1 - u0) * r[2], Math.abs(v1 - v0) * r[3]]
-    return { rect, point: center(rect), el, label: `${el.id} region` }
+    return { rect, point: center(rect), el, label: `${el.id} region`, cover: true }
   }
   if (ref.text !== undefined) {
     const local = substringRect(glyphRuns(el.model), el.model.text, ref.text, ref.nth ?? 1)
@@ -387,7 +394,7 @@ function resolveTarget(d: Draft, ref: TargetRef, path: string, frame?: FrameMap)
     return { rect, point: center(rect), el, label: `"${ref.text}" in ${el.id}` }
   }
   if (ref.part !== undefined) return resolvePart(d, el, ref.part, path)
-  return { rect: el.box, point: center(el.box), el, label: el.id }
+  return { rect: el.box, point: center(el.box), el, label: el.id, whole: true }
 }
 
 /** Preferred label direction: outward from a polygon side or away from the other points of a frame. */
@@ -570,6 +577,15 @@ function placeLabel(d: Draft, text: string, anchor: Rect, color: ColorToken, siz
   return { inks: at(chosen.box[0], chosen.box[1]), at, box: chosen.box, dir: chosen.dir }
 }
 
+/** Whether the call being replayed was pinned by an engine older than 0.`minor` (see EngineOptions.pinnedBy). */
+function pinnedBefore(d: Draft, minor: number): boolean {
+  const m = d.options.pinnedBy === undefined ? null : /@0\.(\d+)\./u.exec(d.options.pinnedBy)
+  return m !== null && Number(m[1]) < minor
+}
+
+/** Text of a call pinned before 0.5 keeps the narrower bold of its engine, so it fits its pinned box. */
+const legacyText = (d: Draft): { readonly legacyBold?: true } => pinnedBefore(d, 5) ? { legacyBold: true } : {}
+
 /**
  * Name of an element written without an id, for warnings: its kind and the start of its text, plus how to fix it.
  * @param kind - element kind.
@@ -682,7 +698,7 @@ function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show',
   }
 
   const size = fontSize(el.size, kind === 'code' || kind === 'table' ? 's' : isTitleRegion(d, el) ? 'l' : 'm')
-  const style: TextStyle = { font: el.font ?? (kind === 'code' ? 'mono' : 'hand'), size, color, align: el.align ?? 'start' }
+  const style: TextStyle = { font: el.font ?? (kind === 'code' ? 'mono' : 'hand'), size, color, align: el.align ?? 'start', ...legacyText(d) }
   const { sizer, natural, gap } = sizerFor(d, el, kind, style, path)
   let spec = placementOf(el)
   // With a frame, pos and a bare near point are in the axes' units, and the element goes with the axes.
@@ -716,7 +732,8 @@ function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show',
     }
     const measure = pinnedBox === undefined ? (w: number, h: number) => sizer.natural(w, h) : () => { sizer.natural(pinnedBox[2], pinnedBox[3]); return [pinnedBox[2], pinnedBox[3]] as const }
     try {
-      const placed = place(env, { spec, natural: measure, gap, exclude, label, ...(near === undefined ? {} : { near }) })
+      const elastic = kind === 'axes' || kind === 'image' || kind === 'svg'
+      const placed = place(env, { spec, natural: measure, gap, exclude, label, ...(near === undefined ? {} : { near }), ...(elastic ? { elastic } : {}) })
       box = roundRect(placed.box)
       flow = placed.flow
       if (pinnedBox === undefined) warnings.push(...placed.warnings)
@@ -738,6 +755,7 @@ function createElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show',
   if (spec.near !== undefined && typeof spec.near === 'string') Object.assign(extra, { target: spec.near.split('#')[0]! })
   if (spec.near !== undefined && typeof spec.near === 'object' && spec.near.el !== undefined) Object.assign(extra, { target: spec.near.el })
   if (frame !== undefined) Object.assign(extra, { frame: frame.el.id })
+  if (kind === 'shape' && el.shape !== undefined) Object.assign(extra, { shape: el.shape })
   if (flow !== undefined) d.cursors.set(flow, Math.max(d.cursors.get(flow) ?? 0, bottom(box) + gap))
   const model = baseModel(id, key, kind, role, box, built, reveal, color, extra)
   const ms = op === 'show' ? 300 : natural(built)
@@ -1000,6 +1018,7 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
     } } : {}),
     ...(kind === 'plot' ? { plotSpec: el.plot !== undefined ? { y: el.plot } : { x: el.param!.x, yt: el.param!.y } } : {}),
     ...(kind === 'shape' && el.shape === 'dot' ? { dot: true } : {}),
+    ...(kind === 'shape' && el.shape !== undefined ? { shape: el.shape } : {}),
   }
   if (kind === 'shape' || kind === 'plot') natural = reveal === 'fade' ? 300 : natural
   return { model, natural: reveal === 'fade' ? 300 : natural, warnings, ...(pinnedBox !== undefined && box !== pinnedBox ? { pin: pinnedBox } : {}) }
@@ -1016,7 +1035,10 @@ function createMark(d: Draft, action: ActionSpec, path: string): Created {
   const key = d.nextKey(id)
   const color: ColorToken = action.color ?? (as === 'check' ? 'green' : as === 'cross' || as === 'strike' ? 'red' : 'yellow')
   const width = strokeWidth('normal')
-  const m = target.side !== undefined ? sideMarkInks(as, target.side, d, target, color, width) : markInks(as, target.rect, color, width, target.el?.model.kind === 'math')
+  const cover = as === 'highlight' && target.side === undefined ? highlightCover(target, color) : null
+  const m = cover !== null ? { inks: cover, labelAnchor: target.rect, labelDir: 'ne' as const }
+    : target.side !== undefined ? sideMarkInks(as, target.side, d, target, color, width)
+    : markInks(as, target.rect, color, width, target.el?.model.kind === 'math')
   const inks = [...m.inks]
   const exclude = new Set<Id>([id, ...(target.el === undefined ? [] : [target.el.id])])
   if (action.label !== undefined) inks.push(...placeLabel(d, action.label, m.labelAnchor, color, fontSize('s', 's'), exclude, m.labelDir, undefined).inks)
@@ -1029,6 +1051,75 @@ function createMark(d: Draft, action: ActionSpec, path: string): Created {
     ...(target.el === undefined ? {} : { target: target.el.id }),
   }
   return { model, natural: 450, warnings: [], ...(pinned !== undefined && box !== pinned ? { pin: pinned } : {}) }
+}
+
+/** Table parts a highlight covers between their grid lines: cells, rows and columns. */
+const TABLE_PART = /^(?:r\d+c\d+|r\d+|c\d+)$/u
+
+/** Band a highlight lays along a line or curve, as along a polygon side. */
+function highlightBand(segs: readonly Seg[], color: ColorToken): Ink {
+  const band = strokeInk(segs, 22, color)
+  return band.t === 'stroke' ? { ...band, alpha: 0.38, ms: 450 } : band
+}
+
+/**
+ * A highlight over the thing itself rather than a band behind a line of text: a shape, a table or a polygon inside
+ * its outline (a closed path filled to its line), a band along a line, arrow or curve, a disc around a dot, a table
+ * cell, row or column between its grid lines, an image, the plotting area of axes, a rect or region the model gave.
+ * @returns null for text, lists, code, formulas and groups, which keep the band behind their letters.
+ */
+function highlightCover(target: Resolved, color: ColorToken): Ink[] | null {
+  const fill = (segs: Seg[]): Ink[] => [fillInk(segs, color, 0.3)]
+  const box = ([x, y, w, h]: Rect): Ink[] => fill(rectSegs(x, y, w, h))
+  if (target.cover === true) return box(target.rect)
+  const el = target.el
+  if (el === undefined) return null
+  const model = el.model
+  if (target.part !== undefined) {
+    // Grid lines are 2 units wide: the cell inside them.
+    if (model.kind !== 'table' || !TABLE_PART.test(target.part)) return null
+    const [x, y, w, h] = target.rect
+    return box([x + 1, y + 1, w - 2, h - 2])
+  }
+  if (target.whole !== true) return null
+  if (model.kind === 'image' || model.kind === 'svg') {
+    const image = model.inks.find(i => i.t === 'image' || i.t === 'placeholder')
+    const rect = image !== undefined && (image.t === 'image' || image.t === 'placeholder') ? image.rect : inkBounds(model.inks)
+    return rect === null ? null : box(partRect(el, rect))
+  }
+  if (model.kind === 'axes') return box(currentFrame(el).area)
+  if (model.kind !== 'shape' && model.kind !== 'table' && model.kind !== 'plot' && model.kind !== 'geo') return null
+  const sx = model.box[2] === 0 ? 1 : el.box[2] / model.box[2]
+  const sy = model.box[3] === 0 ? 1 : el.box[3] / model.box[3]
+  const toBoard: Mat = [sx, 0, 0, sy, el.box[0], el.box[1]]
+  if (model.dot === true || model.geo?.type === 'point') {
+    const dots = model.inks.filter(i => i.t === 'fill')
+    const b = inkBounds(dots)
+    if (b === null || dots.length !== 1 || dots[0]!.t !== 'fill' || dots[0]!.d.split('M').length > 2) return null
+    const [x, y, w, h] = partRect(el, b)
+    const r = Math.max(w, h) / 2 + 8
+    return fill(ellipseSegs(x + w / 2, y + h / 2, r, r))
+  }
+  const outline = model.inks.find(i => i.t === 'stroke')
+  if (outline === undefined || outline.t !== 'stroke') return null
+  const segs = transformPath(parsePath(outline.d), toBoard)
+  const half = outline.width / 2
+  const shape = model.shape ?? (model.kind === 'table' || model.geo?.type === 'polygon' ? 'polygon' : model.geo?.type === 'circle' ? 'circle' : undefined)
+  // Segment end points; for straight outlines, the vertices.
+  const points = segs.flatMap(s => s[0] === 'Z' ? [] : [[s[s.length - 2] as number, s[s.length - 1] as number] as Vec2])
+  const returns = points.length > 2 && Math.hypot(points[0]![0] - points[points.length - 1]![0], points[0]![1] - points[points.length - 1]![1]) < 0.5
+  // An outline cut at the axes is open pieces; a band follows them.
+  const closed = segs.filter(s => s[0] === 'M').length === 1 && points.length > 2 && (segs[segs.length - 1]![0] === 'Z' || returns)
+  if (closed && (shape === 'circle' || shape === 'ellipse')) {
+    const [x, y, w, h] = pathBounds(segs)
+    return fill(ellipseSegs(x + w / 2, y + h / 2, Math.max(1, w / 2 - half), Math.max(1, h / 2 - half)))
+  }
+  if (closed && (shape === 'rect' || shape === 'polygon') && segs.every(s => s[0] === 'M' || s[0] === 'L' || s[0] === 'Z')) {
+    if (returns) points.pop()
+    return fill(polylineSegs(insetPolygon(points, half), true))
+  }
+  if (closed && (shape === 'rect' || shape === 'polygon' || shape === 'path')) return fill(segs)
+  return [highlightBand(segs, color)]
 }
 
 /** Marks that follow a polygon side or segment instead of its bounding box. */
@@ -1049,10 +1140,7 @@ function sideMarkInks(kind: MarkKind, side: readonly [Vec2, Vec2], d: Draft, tar
   const dir = dirOf(nx, ny)
   const off = (p: Vec2, k: number): Vec2 => [p[0] + nx * k, p[1] + ny * k]
   switch (kind) {
-    case 'highlight': {
-      const band = strokeInk(polylineSegs([a, b]), 22, color)
-      return { inks: [band.t === 'stroke' ? { ...band, alpha: 0.38, ms: 450 } : band], labelAnchor: anchor, labelDir: dir }
-    }
+    case 'highlight': return { inks: [highlightBand(polylineSegs([a, b]), color)], labelAnchor: anchor, labelDir: dir }
     case 'underline': return { inks: [strokeInk(polylineSegs([off(a, 12), off(b, 12)]), width, color)], labelAnchor: anchor, labelDir: dir }
     case 'strike': return { inks: [strokeInk(polylineSegs([a, b]), width + 2, color)], labelAnchor: anchor, labelDir: dir }
     default: {
@@ -1297,7 +1385,7 @@ function runAction(d: Draft, action: ActionSpec, index: number, path: string): A
       const kind = el.model.kind
       const runs = el.model.inks.flatMap(i => i.t === 'glyphs' ? [i.run] : [])
       const size = el.model.minSize ?? runs[0]?.size ?? 38
-      const style: TextStyle = { font: runs[0]?.font === 'math' || runs[0] === undefined ? 'hand' : runs[0].font, size: kind === 'math' ? fontSize(undefined, 'm') * (el.box[3] > 0 ? 1 : 1) : size, color: el.model.color, align: 'start' }
+      const style: TextStyle = { font: runs[0]?.font === 'math' || runs[0] === undefined ? 'hand' : runs[0].font, size: kind === 'math' ? fontSize(undefined, 'm') * (el.box[3] > 0 ? 1 : 1) : size, color: el.model.color, align: 'start', ...legacyText(d) }
       const spec: ElementSpec = kind === 'math' ? { math: action.into } : { text: action.into }
       const { sizer } = sizerFor(d, spec, kind, kind === 'math' ? { ...style, size: mathSizeOf(el) } : style, `${path}.into`)
       const pinned = d.pinned?.moves?.[String(index)]

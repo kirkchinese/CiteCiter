@@ -4,7 +4,7 @@
  * clamp into the panel). Repairs are reported as warnings, never errors.
  */
 import type { Anchor, Dir8, Id, PlacementSpec, Rect } from '../protocol/types.ts'
-import { BOARD_H, BOARD_W, EDGE, panelOf, panelRect, parseCells } from './grid.ts'
+import { BOARD_H, BOARD_W, EDGE, MARGIN, insideMargin, panelOf, panelRect, parseCells } from './grid.ts'
 import { bottom, center, overlapRatio, right } from '../util/rect.ts'
 import { besideRect } from '../engine/build-graphics.ts'
 
@@ -48,6 +48,8 @@ export interface PlaceRequest {
   readonly near?: { readonly rect: Rect; readonly preferred?: Dir8 }
   /** Region used when the spec names none (title-like defaults). */
   readonly region?: string
+  /** Graphics that scale to any width (axes, images, SVG): inside the board margin they simply get narrower. */
+  readonly elastic?: boolean
 }
 
 export interface Placed {
@@ -82,14 +84,15 @@ export function contains(outer: Rect, inner: Rect): boolean {
   return inner[0] >= outer[0] - 2 && inner[1] >= outer[1] - 2 && right(inner) <= right(outer) + 2 && bottom(inner) <= bottom(outer) + 2
 }
 
-export function clampToPanel(box: Rect, panel: number): { readonly box: Rect; readonly moved: boolean } {
+/** Move a box inside a panel, `edge` from its sides. */
+export function clampToPanel(box: Rect, panel: number, edge = EDGE): { readonly box: Rect; readonly moved: boolean } {
   const p = panelRect(panel)
   let [x, y] = box
   const [, , w, h] = box
-  const x0 = p[0] + EDGE
-  const x1 = p[0] + p[2] - EDGE
-  const y0 = EDGE
-  const y1 = BOARD_H - EDGE
+  const x0 = p[0] + edge
+  const x1 = p[0] + p[2] - edge
+  const y0 = edge
+  const y1 = BOARD_H - edge
   if (x + w > x1) x = x1 - w
   if (x < x0) x = x0
   if (y + h > y1) y = y1 - h
@@ -185,15 +188,34 @@ export function place(env: PlaceEnv, req: PlaceRequest): Placed {
   if (s.cells !== undefined) {
     const cells = parseCells(s.cells)
     if (cells === null) throw new PlacementError(`cells "${s.cells}" are not like "B2:H4"`)
-    const [w, h] = req.natural(s.w ?? cells.rect[2], s.h ?? cells.rect[3])
-    const x = alignX(s.align, cells.rect[0], cells.rect[2], Math.min(w, cells.rect[2]))
+    // Content starts inside the board margin where its cells reach into it. Graphics just get smaller; text, lists,
+    // tables and code as wide as their cells are laid out again inside the margin when that costs no line, and
+    // otherwise keep their layout and as much of the margin as their cells leave.
+    const c = cells.rect
+    const room = insideMargin(c, cells.panel)
+    let [w, h] = req.elastic === true ? req.natural(s.w ?? room[2], s.h ?? room[3]) : req.natural(s.w ?? c[2], s.h ?? c[3])
+    if (req.elastic !== true && s.w === undefined && w > room[2] + 0.5) {
+      const unbounded = (maxW: number): readonly [number, number] | null => {
+        try { return req.natural(maxW, Infinity) } catch (error) { if (error instanceof Error) return null /* a table whose columns cannot be that narrow */; throw error }
+      }
+      const full = unbounded(c[2])
+      const inside = unbounded(room[2])
+      // The last measurement decides what is built, so a rejected one is undone by measuring the cells again.
+      if (full !== null && inside !== null && Math.abs(inside[1] - full[1]) <= 0.5) [w, h] = req.natural(room[2], s.h ?? c[3])
+      else [w, h] = req.natural(c[2], s.h ?? c[3])
+    }
+    // Within its cells and EDGE from the board's edge, as near the margin as it fits.
+    const p = panelRect(cells.panel)
+    const fit = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, Math.max(lo, hi)))
+    const x = fit(alignX(s.align, room[0], room[2], Math.min(w, room[2])), Math.max(c[0], p[0] + EDGE), Math.min(right(c), right(p) - EDGE) - w)
+    const y = fit(room[1] + h > bottom(room) ? bottom(room) - h : room[1], Math.max(c[1], EDGE), Math.min(bottom(c), BOARD_H - EDGE) - h)
     if (h > cells.rect[3] + 1) warnings.push(`${req.label} is taller than cells ${s.cells}`)
-    return finish([x, cells.rect[1], w, h], cells.panel)
+    return finish([x, y, w, h], cells.panel)
   }
   if (s.pos !== undefined) {
     const panel = Math.max(1, Math.floor(s.pos[0] / BOARD_W) + 1)
     const p = panelRect(panel)
-    const [w, h] = req.natural(s.w ?? Math.max(120, p[0] + p[2] - EDGE - s.pos[0]), s.h ?? BOARD_H)
+    const [w, h] = req.natural(s.w ?? Math.max(120, p[0] + p[2] - MARGIN - s.pos[0]), s.h ?? BOARD_H)
     return finish(anchored(s.pos, s.anchor ?? 'topLeft', w, h), panel)
   }
   const relative = s.below !== undefined ? 'below' : s.above !== undefined ? 'above' : s.rightOf !== undefined ? 'rightOf' : s.leftOf !== undefined ? 'leftOf' : null
@@ -206,14 +228,14 @@ export function place(env: PlaceEnv, req: PlaceRequest): Placed {
     const p = panelRect(panel)
     if (relative === 'below' || relative === 'above') {
       const region = [...['main', 'side', 'left', 'right', 'title', 'a', 'b', 'c', 'd']].map(n => env.regionRect(`${n}@${panel}`)).find(r => r !== null && center(ref)[0] >= r.rect[0] && center(ref)[0] <= right(r.rect))
-      const span = region?.rect ?? [p[0] + EDGE, 0, p[2] - 2 * EDGE, BOARD_H]
+      const span = region?.rect ?? [p[0] + MARGIN, 0, p[2] - 2 * MARGIN, BOARD_H]
       const maxW = s.w ?? Math.max(120, right(span) - (s.align === 'center' || s.align === 'end' ? span[0] : ref[0]))
       const [w, h] = req.natural(maxW, BOARD_H)
       const x = s.align === 'center' ? ref[0] + (ref[2] - w) / 2 : s.align === 'end' ? right(ref) - w : ref[0]
       const y = relative === 'below' ? bottom(ref) + gap : ref[1] - gap - h
       return finish([x, y, w, h], panel, relative === 'below' ? 'down' : 'up')
     }
-    const maxW = s.w ?? Math.max(120, relative === 'rightOf' ? right(p) - EDGE - right(ref) - gap : ref[0] - gap - p[0] - EDGE)
+    const maxW = s.w ?? Math.max(120, relative === 'rightOf' ? right(p) - MARGIN - right(ref) - gap : ref[0] - gap - p[0] - MARGIN)
     const [w, h] = req.natural(maxW, BOARD_H)
     const x = relative === 'rightOf' ? right(ref) + gap : ref[0] - gap - w
     const y = s.align === 'center' ? ref[1] + (ref[3] - h) / 2 : s.align === 'end' ? bottom(ref) - h : ref[1]
@@ -228,7 +250,7 @@ export function place(env: PlaceEnv, req: PlaceRequest): Placed {
     const obstacles = [...env.obstacles(req.exclude), ...env.annotations(req.exclude)]
     let best: { box: Rect; score: number; dir: Dir8 } | null = null
     for (const dir of dirs) {
-      const candidate = clampToPanel(besideRect(target, dir, w, h, gap), panel).box
+      const candidate = clampToPanel(besideRect(target, dir, w, h, gap), panel, MARGIN).box
       let score = 0
       for (const o of obstacles) score += overlapRatio(candidate, o.box)
       if (s.dir === undefined && overlapRatio(candidate, target) > 0.35) score += 1
@@ -238,7 +260,7 @@ export function place(env: PlaceEnv, req: PlaceRequest): Placed {
     if (best !== null && best.score > OVERLAP_LIMIT && s.dir !== undefined) {
       // A fixed direction moves the label further out instead of turning it.
       for (let extra = 12; extra <= 72; extra += 12) {
-        const candidate = clampToPanel(besideRect(target, s.dir, w, h, gap + extra), panel).box
+        const candidate = clampToPanel(besideRect(target, s.dir, w, h, gap + extra), panel, MARGIN).box
         let score = 0
         for (const o of obstacles) score += overlapRatio(candidate, o.box)
         if (score < best.score) best = { box: candidate, score, dir: s.dir }

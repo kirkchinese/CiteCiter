@@ -73,6 +73,24 @@ export function advance(ch: string, font: FontToken): number {
   return FALLBACK_ADVANCE
 }
 
+/**
+ * Bold has no face of its own: the hand face has one weight, and a browser's synthetic bold differs between browsers
+ * and closed the counters of digits and the gaps between narrow letters under any outline. A bold narrow glyph (Latin,
+ * digits, Greek, symbols) is the plain glyph with a round outline of this many em, and its advance grows as much, so
+ * bold keeps the spacing of plain text.
+ */
+export const BOLD_OUTLINE = 0.04
+/** Outline in em of a bold wide (CJK) character, which also takes the bold face and 3 % more advance. */
+export const BOLD_WIDE_OUTLINE = 0.012
+
+/** Advance width in em of one character of bold text (see {@link BOLD_OUTLINE}). */
+export function boldAdvance(ch: string, font: FontToken): number {
+  const plain = advance(ch, font)
+  if (font === 'mono') return plain
+  const cls = charClass(ch)
+  return cls === 'cjk' || cls === 'space' ? plain * 1.03 : plain + BOLD_OUTLINE
+}
+
 /** Width in em of a string without wrapping. */
 export function measure(text: string, font: FontToken): number {
   let w = 0

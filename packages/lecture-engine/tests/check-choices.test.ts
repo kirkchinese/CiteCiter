@@ -16,9 +16,22 @@ test('a complete series of own labels is dropped, whatever the separator', () =>
 })
 
 test('choices that merely start with a letter or a number keep it', () => {
-  for (const choices of [['A 股', 'B 股'], ['A 股', '港股'], ['A. 对', 'C. 错'], ['1.5', '2.5'], ['B. 先', 'A. 后'], ['A.', 'B.'], ['Apple', 'Banana']]) {
+  for (const choices of [['A 股', 'B 股'], ['A 股', '港股'], ['A. 对', 'C. 错'], ['1.5', '2.5'], ['B. 先', 'A. 后'], ['A.', 'B.'], ['Apple', 'Banana'],
+    ['1．5米', '2．5米'], ['1.５米', '2.５米'], ['１．５米', '２．５米'], ['A.foo', 'B.foo'], ['A. 1. 甲', 'B. 2. 乙'], ['A. 同', 'B. 同']]) {
     assert.deepEqual(unlabelChoices(choices), choices)
   }
+})
+
+test('removing labels twice changes nothing more than once, and never makes two choices alike', () => {
+  for (const choices of [['A. 甲', 'B. 乙'], ['A. 1. 5 米', 'B. 2. 5 米'], ['1. 2 米', '2. 2 米'], ['①5米', '②6米'], ['A、1.5', 'B、2.5']]) {
+    const once = unlabelChoices(choices)
+    assert.deepEqual(unlabelChoices(once), once, choices.join(' | '))
+    assert.equal(new Set(once).size, new Set(choices).size, choices.join(' | '))
+  }
+  assert.deepEqual(unlabelChoices(['A、1.5', 'B、2.5']), ['1.5', '2.5'])
+  assert.deepEqual(unlabelChoices(['1. 2 米', '2. 2 米']), ['1. 2 米', '2. 2 米'])
+  // The outer letters go; the numbers stay, since without them the choices would read alike.
+  assert.deepEqual(unlabelChoices(['A. 1. 5 米', 'B. 2. 5 米']), ['1. 5 米', '2. 5 米'])
 })
 
 test('the accepted check, and so the card, the summary and the replay, carry the choices without labels', () => {

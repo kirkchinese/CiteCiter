@@ -3,7 +3,7 @@
  * scene models, and the pure frame sample renderers read. Models live in one thread (Host, worker or main thread)
  * and may hold functions; only specs, resolved beats and frames cross thread boundaries.
  */
-import type { BeatSpec, BeatThen, ColorToken, FontToken, Id, Rect, ResolvedBeat, SceneSpec, Vec2 } from '../protocol/types.ts'
+import type { BeatSpec, BeatThen, ColorToken, FontToken, Id, Rect, ResolvedBeat, SceneSpec, ShapeKind, Vec2 } from '../protocol/types.ts'
 import type { SheetLayout } from './sheet.ts'
 import type { ElementOp } from './display.ts'
 
@@ -22,6 +22,8 @@ export interface Glyph {
   /** Offset of the character in the element's plain text (text substring targets). */
   readonly o?: number
   readonly color?: InkColor
+  /** A formula's background, drawn translucent (see MathGlyph.alpha). */
+  readonly alpha?: number
   /** Part name (TeX \part, list item, table cell, code line). */
   readonly part?: string
   /**
@@ -109,6 +111,8 @@ export interface ElementModel {
   readonly plotSpec?: { readonly y?: string; readonly x?: string; readonly yt?: string }
   /** A dot shape (trace targets). */
   readonly dot?: boolean
+  /** Which shape a shape element is: a highlight fills a closed one inside its outline and runs along an open one. */
+  readonly shape?: ShapeKind
   /** Sampled path for `trace` (board units). */
   readonly trail?: readonly Vec2[]
   /** Geometry facts for constructions (frame units). */

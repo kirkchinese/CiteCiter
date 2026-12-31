@@ -2,7 +2,7 @@ window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.
 var module = { exports: {} }; var exports = module.exports;
 let zod = require("zod");
 
-const LECTURE_ENGINE_VERSION = "0.4.0";
+const LECTURE_ENGINE_VERSION = "0.5.0";
 const ENGINE_ID = `lecture-engine@${LECTURE_ENGINE_VERSION}`;
 
 const LIMITS = {
@@ -397,19 +397,23 @@ function unlabelled(choice, mark, circled) {
 		rest = rest.slice(1);
 	} else if (rest.startsWith(mark)) {
 		rest = rest.slice(mark.length).trimStart();
-		if (AFTER.includes(rest[0] ?? "") && !(rest[0] === "." && /\d/u.test(rest[1] ?? ""))) rest = rest.slice(1);
+		if (AFTER.includes(rest[0] ?? "") && !((rest[0] === "." || rest[0] === "．") && /[\p{Nd}\p{Script=Latin}]/u.test(rest[1] ?? ""))) rest = rest.slice(1);
 		else if (!circled) return null;
 	} else return null;
 	rest = rest.trim();
 	return rest === "" ? null : rest;
 }
-function unlabelChoices(choices) {
+function stripLabels(choices) {
 	for (const marks of LABELS) {
 		if (choices.length > marks.length) continue;
 		const out = choices.map((choice, i) => unlabelled(choice, marks[i], marks[0] === "①"));
-		if (out.every((choice) => choice !== null)) return out;
+		if (out.every((choice) => choice !== null) && new Set(out).size === new Set(choices).size) return out;
 	}
-	return [...choices];
+	return null;
+}
+function unlabelChoices(choices) {
+	const once = stripLabels(choices);
+	return once !== null && stripLabels(once) === null ? once : [...choices];
 }
 const beatSchema = zod.z.object({
 	id: id.optional(),
@@ -732,6 +736,7 @@ const BOARD_W = 1600;
 const BOARD_H = 900;
 const CELL = 100;
 const CELL_INSET = 8;
+const MARGIN = 40;
 const TEMPLATES = {
 	"full": [{
 		id: "main",
@@ -863,6 +868,19 @@ const panelRect = (panel) => [
 	900
 ];
 const panelOf = (r) => Math.max(1, Math.floor((r[0] + r[2] / 2) / BOARD_W) + 1);
+function insideMargin(r, panel) {
+	const p0 = BOARD_W * (panel - 1);
+	const x0 = Math.max(r[0], p0 + 40);
+	const y0 = Math.max(r[1], 40);
+	const x1 = Math.min(r[0] + r[2], p0 + BOARD_W - 40);
+	const y1 = Math.min(r[1] + r[3], 860);
+	return x1 - x0 < 1 || y1 - y0 < 1 ? r : [
+		x0,
+		y0,
+		x1 - x0,
+		y1 - y0
+	];
+}
 function parseCells(value) {
 	const m = /^([A-Pa-p])([1-9])(?::([A-Pa-p])([1-9]))?(?:@([1-8]))?$/u.exec(value.trim());
 	if (m === null) return null;
@@ -894,7 +912,7 @@ function sceneRegions(spec) {
 		const parsed = parseCells(custom.cells);
 		if (parsed !== null) regions.set(custom.id, {
 			id: custom.id,
-			rect: parsed.rect
+			rect: insideMargin(parsed.rect, parsed.panel)
 		});
 	}
 	return {
@@ -2846,6 +2864,14 @@ function advance(ch, font) {
 	if (cp === 9) return 4 * (table.get(32) ?? .25);
 	return FALLBACK_ADVANCE;
 }
+const BOLD_OUTLINE = .04;
+const BOLD_WIDE_OUTLINE = .012;
+function boldAdvance(ch, font) {
+	const plain = advance(ch, font);
+	if (font === "mono") return plain;
+	const cls = charClass(ch);
+	return cls === "cjk" || cls === "space" ? plain * 1.03 : plain + BOLD_OUTLINE;
+}
 function writeMs(ch) {
 	const c = charClass(ch);
 	if (c === "space") return 0;
@@ -2976,7 +3002,7 @@ function atomsOf(segments, opts) {
 		};
 		for (const ch of seg.s) {
 			const cls = charClass(ch);
-			const w = advance(ch, opts.font) * em * (bold && opts.font !== "mono" ? 1.03 : 1);
+			const w = (!bold ? advance(ch, opts.font) : opts.legacyBold === true ? advance(ch, opts.font) * (opts.font === "mono" ? 1 : 1.03) : boldAdvance(ch, opts.font)) * em;
 			if (cls === "space") {
 				flushWord();
 				atoms.push({
@@ -3143,6 +3169,7 @@ function typeset(source, opts) {
 						o: atom.o,
 						...g.part === void 0 ? {} : { part: g.part },
 						...g.color === void 0 ? {} : { color: g.color },
+						...g.alpha === void 0 ? {} : { alpha: g.alpha },
 						...g.text === void 0 ? {} : { text: mathText(g.text, em) }
 					};
 					return g.d === void 0 ? base : {
@@ -3528,6 +3555,41 @@ function clipPolygon(points, x0, y0, x1, y1) {
 	pts = cut(pts, (p) => p[0] <= x1, atX(x1));
 	pts = cut(pts, (p) => p[1] >= y0, atY(y0));
 	return cut(pts, (p) => p[1] <= y1, atY(y1));
+}
+function insetPolygon(points, by) {
+	const n = points.length;
+	const area = (pts) => pts.reduce((s, p, i) => {
+		const q = pts[(i + 1) % pts.length];
+		return s + p[0] * q[1] - q[0] * p[1];
+	}, 0);
+	const a0 = area(points);
+	if (n < 3 || Math.abs(a0) < 1e-6) return [...points];
+	const side = a0 > 0 ? 1 : -1;
+	const edge = (i) => {
+		const p = points[i];
+		const q = points[(i + 1) % n];
+		const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+		const u = [(q[0] - p[0]) / len, (q[1] - p[1]) / len];
+		const normal = [-u[1] * side, u[0] * side];
+		return {
+			p: [p[0] + normal[0] * by, p[1] + normal[1] * by],
+			u,
+			normal
+		};
+	};
+	const out = [];
+	for (let i = 0; i < n; i += 1) {
+		const a = edge((i + n - 1) % n);
+		const b = edge(i);
+		const cross = a.u[0] * b.u[1] - a.u[1] * b.u[0];
+		if (Math.abs(cross) < 1e-6) {
+			out.push(b.p);
+			continue;
+		}
+		const t = ((b.p[0] - a.p[0]) * b.u[1] - (b.p[1] - a.p[1]) * b.u[0]) / cross;
+		out.push([a.p[0] + a.u[0] * t, a.p[1] + a.u[1] * t]);
+	}
+	return Math.sign(area(out)) === Math.sign(a0) && Math.abs(area(out)) < Math.abs(a0) ? out : [...points];
 }
 function clipToArea(segs, area, closed) {
 	const x0 = area[0] - CLIP_SLACK;
@@ -4444,14 +4506,14 @@ function collider(box, obstacles) {
 function contains(outer, inner) {
 	return inner[0] >= outer[0] - 2 && inner[1] >= outer[1] - 2 && right(inner) <= right(outer) + 2 && bottom(inner) <= bottom(outer) + 2;
 }
-function clampToPanel(box, panel) {
+function clampToPanel(box, panel, edge = 16) {
 	const p = panelRect(panel);
 	let [x, y] = box;
 	const [, , w, h] = box;
-	const x0 = p[0] + 16;
-	const x1 = p[0] + p[2] - 16;
-	const y0 = 16;
-	const y1 = 900 - 16;
+	const x0 = p[0] + edge;
+	const x1 = p[0] + p[2] - edge;
+	const y0 = edge;
+	const y1 = 900 - edge;
 	if (x + w > x1) x = x1 - w;
 	if (x < x0) x = x0;
 	if (y + h > y1) y = y1 - h;
@@ -4644,12 +4706,31 @@ function place(env, req) {
 	if (s.cells !== void 0) {
 		const cells = parseCells(s.cells);
 		if (cells === null) throw new PlacementError(`cells "${s.cells}" are not like "B2:H4"`);
-		const [w, h] = req.natural(s.w ?? cells.rect[2], s.h ?? cells.rect[3]);
-		const x = alignX(s.align, cells.rect[0], cells.rect[2], Math.min(w, cells.rect[2]));
+		const c = cells.rect;
+		const room = insideMargin(c, cells.panel);
+		let [w, h] = req.elastic === true ? req.natural(s.w ?? room[2], s.h ?? room[3]) : req.natural(s.w ?? c[2], s.h ?? c[3]);
+		if (req.elastic !== true && s.w === void 0 && w > room[2] + .5) {
+			const unbounded = (maxW) => {
+				try {
+					return req.natural(maxW, Infinity);
+				} catch (error) {
+					if (error instanceof Error) return null;
+					throw error;
+				}
+			};
+			const full = unbounded(c[2]);
+			const inside = unbounded(room[2]);
+			if (full !== null && inside !== null && Math.abs(inside[1] - full[1]) <= .5) [w, h] = req.natural(room[2], s.h ?? c[3]);
+			else [w, h] = req.natural(c[2], s.h ?? c[3]);
+		}
+		const p = panelRect(cells.panel);
+		const fit = (v, lo, hi) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
+		const x = fit(alignX(s.align, room[0], room[2], Math.min(w, room[2])), Math.max(c[0], p[0] + 16), Math.min(right(c), right(p) - 16) - w);
+		const y = fit(room[1] + h > bottom(room) ? bottom(room) - h : room[1], Math.max(c[1], 16), Math.min(bottom(c), 900 - 16) - h);
 		if (h > cells.rect[3] + 1) warnings.push(`${req.label} is taller than cells ${s.cells}`);
 		return finish([
 			x,
-			cells.rect[1],
+			y,
 			w,
 			h
 		], cells.panel);
@@ -4657,7 +4738,7 @@ function place(env, req) {
 	if (s.pos !== void 0) {
 		const panel = Math.max(1, Math.floor(s.pos[0] / BOARD_W) + 1);
 		const p = panelRect(panel);
-		const [w, h] = req.natural(s.w ?? Math.max(120, p[0] + p[2] - 16 - s.pos[0]), s.h ?? 900);
+		const [w, h] = req.natural(s.w ?? Math.max(120, p[0] + p[2] - 40 - s.pos[0]), s.h ?? 900);
 		return finish(anchored(s.pos, s.anchor ?? "topLeft", w, h), panel);
 	}
 	const relative = s.below !== void 0 ? "below" : s.above !== void 0 ? "above" : s.rightOf !== void 0 ? "rightOf" : s.leftOf !== void 0 ? "leftOf" : null;
@@ -4680,9 +4761,9 @@ function place(env, req) {
 				"c",
 				"d"
 			]].map((n) => env.regionRect(`${n}@${panel}`)).find((r) => r !== null && center(ref)[0] >= r.rect[0] && center(ref)[0] <= right(r.rect))?.rect ?? [
-				p[0] + 16,
+				p[0] + 40,
 				0,
-				p[2] - 2 * 16,
+				p[2] - 2 * 40,
 				900
 			];
 			const maxW = s.w ?? Math.max(120, right(span) - (s.align === "center" || s.align === "end" ? span[0] : ref[0]));
@@ -4694,7 +4775,7 @@ function place(env, req) {
 				h
 			], panel, relative === "below" ? "down" : "up");
 		}
-		const maxW = s.w ?? Math.max(120, relative === "rightOf" ? right(p) - 16 - right(ref) - gap : ref[0] - gap - p[0] - 16);
+		const maxW = s.w ?? Math.max(120, relative === "rightOf" ? right(p) - 40 - right(ref) - gap : ref[0] - gap - p[0] - 40);
 		const [w, h] = req.natural(maxW, 900);
 		return finish([
 			relative === "rightOf" ? right(ref) + gap : ref[0] - gap - w,
@@ -4712,7 +4793,7 @@ function place(env, req) {
 		const obstacles = [...env.obstacles(req.exclude), ...env.annotations(req.exclude)];
 		let best = null;
 		for (const dir of dirs) {
-			const candidate = clampToPanel(besideRect(target, dir, w, h, gap), panel).box;
+			const candidate = clampToPanel(besideRect(target, dir, w, h, gap), panel, 40).box;
 			let score = 0;
 			for (const o of obstacles) score += overlapRatio(candidate, o.box);
 			if (s.dir === void 0 && overlapRatio(candidate, target) > .35) score += 1;
@@ -4724,7 +4805,7 @@ function place(env, req) {
 			if (score <= .04) break;
 		}
 		if (best !== null && best.score > .04 && s.dir !== void 0) for (let extra = 12; extra <= 72; extra += 12) {
-			const candidate = clampToPanel(besideRect(target, s.dir, w, h, gap + extra), panel).box;
+			const candidate = clampToPanel(besideRect(target, s.dir, w, h, gap + extra), panel, 40).box;
 			let score = 0;
 			for (const o of obstacles) score += overlapRatio(candidate, o.box);
 			if (score < best.score) best = {
@@ -4759,6 +4840,7 @@ function dirOf(dx, dy) {
 	][(Math.round(a / 45) % 8 + 8) % 8];
 }
 
+const legacy = (style) => style.legacyBold === true ? { legacyBold: true } : {};
 function glyphInks(runs) {
 	return runs.map((run) => ({
 		t: "glyphs",
@@ -4813,11 +4895,13 @@ function textSizer(source, style, math, fixedW) {
 		maxWidth: maxW,
 		align: style.align,
 		color: style.color,
-		math
+		math,
+		...legacy(style)
 	});
 	return {
 		natural(maxW, maxH) {
 			const width = fixedW ?? maxW;
+			size = style.size;
 			let ts = layout(width);
 			while (Number.isFinite(maxH) && ts.height > maxH + .5 && size > LIMITS.minFontSize) {
 				size = Math.max(LIMITS.minFontSize, size - 2);
@@ -4870,6 +4954,7 @@ function mathSizer(layout, tex, style) {
 				...g.d === void 0 ? {} : { d: scalePath(g.d, scale) },
 				...g.part === void 0 ? {} : { part: g.part },
 				...g.color === void 0 ? {} : { color: g.color },
+				...g.alpha === void 0 ? {} : { alpha: g.alpha },
 				...g.text === void 0 ? {} : { text: mathText(g.text, scale) }
 			}));
 			const run = {
@@ -4926,7 +5011,8 @@ function listSizer(items, ordered, style, math) {
 				align: "start",
 				color: style.color,
 				math,
-				part: String(i + 1)
+				part: String(i + 1),
+				...legacy(style)
 			});
 			const bulletGlyphs = [];
 			let bx = 0;
@@ -5026,6 +5112,7 @@ function codeSizer(code, lang, style) {
 	return {
 		lineCount: lines.length,
 		natural(maxW) {
+			size = style.size;
 			while (lay(size).width > maxW && size > LIMITS.minFontSize) size = Math.max(LIMITS.minFontSize, size - 1);
 			const l = lay(size);
 			return [Math.ceil(l.width + 1), Math.ceil(l.height)];
@@ -5126,7 +5213,8 @@ function tableSizer(rows, header, style, math) {
 				align: "start",
 				color: style.color,
 				math,
-				bold: header && i === 0
+				bold: header && i === 0,
+				...legacy(style)
 			}).width;
 		})));
 		const available = Math.max(cols * 2 * em, maxW - cols * 2 * padX);
@@ -5152,7 +5240,8 @@ function tableSizer(rows, header, style, math) {
 			color: style.color,
 			math,
 			bold: header && i === 0,
-			part: `r${i + 1}c${c + 1}`
+			part: `r${i + 1}c${c + 1}`,
+			...legacy(style)
 		})));
 		const heights = cells.map((row) => Math.max(LINE_HEIGHT * em, ...row.map((t) => t.height)) + 2 * padY);
 		const colW = widths.map((w) => w + 2 * padX);
@@ -6564,14 +6653,16 @@ function resolvePart(d, el, part, path) {
 	}
 	const parts = el.model.parts;
 	const own = (name) => Object.hasOwn(parts, name) ? parts[name] : void 0;
-	const direct = own(part) ?? own(part.replace(/^#/u, ""));
+	const name = own(part) !== void 0 ? part : part.replace(/^#/u, "");
+	const direct = own(name);
 	if (direct !== void 0) {
 		const rect = partRect(el, direct);
 		return {
 			rect,
 			point: center(rect),
 			el,
-			label
+			label,
+			part: name
 		};
 	}
 	const range = /^L(\d{1,4})\s*-\s*L?(\d{1,4})$/u.exec(part);
@@ -6633,7 +6724,8 @@ function resolveTarget(d, ref, path, frame) {
 			rect: el.box,
 			point: center(el.box),
 			el,
-			label: id
+			label: id,
+			whole: true
 		};
 	}
 	if (ref.region !== void 0) {
@@ -6643,13 +6735,15 @@ function resolveTarget(d, ref, path, frame) {
 		return {
 			rect: r.rect,
 			point: center(r.rect),
-			label: `region ${ref.region}`
+			label: `region ${ref.region}`,
+			cover: true
 		};
 	}
 	if (ref.rect !== void 0) return {
 		rect: ref.rect,
 		point: center(ref.rect),
-		label: "rect"
+		label: "rect",
+		cover: true
 	};
 	if (ref.el === void 0 && ref.xy !== void 0) {
 		const p = frame === void 0 ? ref.xy : frameToBoard(frame, ref.xy);
@@ -6735,7 +6829,8 @@ function resolveTarget(d, ref, path, frame) {
 			rect,
 			point: center(rect),
 			el,
-			label: `${el.id} region`
+			label: `${el.id} region`,
+			cover: true
 		};
 	}
 	if (ref.text !== void 0) {
@@ -6754,7 +6849,8 @@ function resolveTarget(d, ref, path, frame) {
 		rect: el.box,
 		point: center(el.box),
 		el,
-		label: el.id
+		label: el.id,
+		whole: true
 	};
 }
 function preferredDir(d, target) {
@@ -7049,6 +7145,11 @@ function placeLabel(d, text, anchor, color, size, exclude, prefer, fixed, ticks 
 		dir: chosen.dir
 	};
 }
+function pinnedBefore(d, minor) {
+	const m = d.options.pinnedBy === void 0 ? null : /@0\.(\d+)\./u.exec(d.options.pinnedBy);
+	return m !== null && Number(m[1]) < minor;
+}
+const legacyText = (d) => pinnedBefore(d, 5) ? { legacyBold: true } : {};
 function unnamed(kind, text) {
 	const one = text.replace(/\s+/gu, " ").trim();
 	return `${kind}${one === "" ? "" : ` ${JSON.stringify(one.length > 16 ? `${one.slice(0, 15)}…` : one)}`} (no id)`;
@@ -7193,7 +7294,8 @@ function createElement(d, el, op, path) {
 		font: el.font ?? (kind === "code" ? "mono" : "hand"),
 		size,
 		color,
-		align: el.align ?? "start"
+		align: el.align ?? "start",
+		...legacyText(d)
 	}, path);
 	let spec = placementOf(el);
 	let frame = frameOfElement(d, el, path, label, warnings);
@@ -7240,13 +7342,15 @@ function createElement(d, el, op, path) {
 			return [pinnedBox[2], pinnedBox[3]];
 		};
 		try {
+			const elastic = kind === "axes" || kind === "image" || kind === "svg";
 			const placed = place(env, {
 				spec,
 				natural: measure,
 				gap,
 				exclude,
 				label,
-				...near === void 0 ? {} : { near }
+				...near === void 0 ? {} : { near },
+				...elastic ? { elastic } : {}
 			});
 			box = roundRect(placed.box);
 			flow = placed.flow;
@@ -7269,6 +7373,7 @@ function createElement(d, el, op, path) {
 	if (spec.near !== void 0 && typeof spec.near === "string") Object.assign(extra, { target: spec.near.split("#")[0] });
 	if (spec.near !== void 0 && typeof spec.near === "object" && spec.near.el !== void 0) Object.assign(extra, { target: spec.near.el });
 	if (frame !== void 0) Object.assign(extra, { frame: frame.el.id });
+	if (kind === "shape" && el.shape !== void 0) Object.assign(extra, { shape: el.shape });
 	if (flow !== void 0) d.cursors.set(flow, Math.max(d.cursors.get(flow) ?? 0, bottom(box) + gap));
 	const model = baseModel(id, key, kind, role, box, built, reveal, color, extra);
 	const ms = op === "show" ? 300 : natural(built);
@@ -7636,7 +7741,8 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 			x: el.param.x,
 			yt: el.param.y
 		} } : {},
-		...kind === "shape" && el.shape === "dot" ? { dot: true } : {}
+		...kind === "shape" && el.shape === "dot" ? { dot: true } : {},
+		...kind === "shape" && el.shape !== void 0 ? { shape: el.shape } : {}
 	};
 	if (kind === "shape" || kind === "plot") natural = reveal === "fade" ? 300 : natural;
 	return {
@@ -7655,7 +7761,12 @@ function createMark(d, action, path) {
 	const key = d.nextKey(id);
 	const color = action.color ?? (as === "check" ? "green" : as === "cross" || as === "strike" ? "red" : "yellow");
 	const width = strokeWidth("normal");
-	const m = target.side !== void 0 ? sideMarkInks(as, target.side, d, target, color, width) : markInks(as, target.rect, color, width, target.el?.model.kind === "math");
+	const cover = as === "highlight" && target.side === void 0 ? highlightCover(target, color) : null;
+	const m = cover !== null ? {
+		inks: cover,
+		labelAnchor: target.rect,
+		labelDir: "ne"
+	} : target.side !== void 0 ? sideMarkInks(as, target.side, d, target, color, width) : markInks(as, target.rect, color, width, target.el?.model.kind === "math");
 	const inks = [...m.inks];
 	const exclude = /* @__PURE__ */ new Set([id, ...target.el === void 0 ? [] : [target.el.id]]);
 	if (action.label !== void 0) inks.push(...placeLabel(d, action.label, m.labelAnchor, color, fontSize("s", "s"), exclude, m.labelDir, void 0).inks);
@@ -7681,6 +7792,75 @@ function createMark(d, action, path) {
 		warnings: [],
 		...pinned !== void 0 && box !== pinned ? { pin: pinned } : {}
 	};
+}
+const TABLE_PART = /^(?:r\d+c\d+|r\d+|c\d+)$/u;
+function highlightBand(segs, color) {
+	const band = strokeInk(segs, 22, color);
+	return band.t === "stroke" ? {
+		...band,
+		alpha: .38,
+		ms: 450
+	} : band;
+}
+function highlightCover(target, color) {
+	const fill = (segs) => [fillInk(segs, color, .3)];
+	const box = ([x, y, w, h]) => fill(rectSegs(x, y, w, h));
+	if (target.cover === true) return box(target.rect);
+	const el = target.el;
+	if (el === void 0) return null;
+	const model = el.model;
+	if (target.part !== void 0) {
+		if (model.kind !== "table" || !TABLE_PART.test(target.part)) return null;
+		const [x, y, w, h] = target.rect;
+		return box([
+			x + 1,
+			y + 1,
+			w - 2,
+			h - 2
+		]);
+	}
+	if (target.whole !== true) return null;
+	if (model.kind === "image" || model.kind === "svg") {
+		const image = model.inks.find((i) => i.t === "image" || i.t === "placeholder");
+		const rect = image !== void 0 && (image.t === "image" || image.t === "placeholder") ? image.rect : inkBounds(model.inks);
+		return rect === null ? null : box(partRect(el, rect));
+	}
+	if (model.kind === "axes") return box(currentFrame(el).area);
+	if (model.kind !== "shape" && model.kind !== "table" && model.kind !== "plot" && model.kind !== "geo") return null;
+	const toBoard = [
+		model.box[2] === 0 ? 1 : el.box[2] / model.box[2],
+		0,
+		0,
+		model.box[3] === 0 ? 1 : el.box[3] / model.box[3],
+		el.box[0],
+		el.box[1]
+	];
+	if (model.dot === true || model.geo?.type === "point") {
+		const dots = model.inks.filter((i) => i.t === "fill");
+		const b = inkBounds(dots);
+		if (b === null || dots.length !== 1 || dots[0].t !== "fill" || dots[0].d.split("M").length > 2) return null;
+		const [x, y, w, h] = partRect(el, b);
+		const r = Math.max(w, h) / 2 + 8;
+		return fill(ellipseSegs(x + w / 2, y + h / 2, r, r));
+	}
+	const outline = model.inks.find((i) => i.t === "stroke");
+	if (outline === void 0 || outline.t !== "stroke") return null;
+	const segs = transformPath(parsePath(outline.d), toBoard);
+	const half = outline.width / 2;
+	const shape = model.shape ?? (model.kind === "table" || model.geo?.type === "polygon" ? "polygon" : model.geo?.type === "circle" ? "circle" : void 0);
+	const points = segs.flatMap((s) => s[0] === "Z" ? [] : [[s[s.length - 2], s[s.length - 1]]]);
+	const returns = points.length > 2 && Math.hypot(points[0][0] - points[points.length - 1][0], points[0][1] - points[points.length - 1][1]) < .5;
+	const closed = segs.filter((s) => s[0] === "M").length === 1 && points.length > 2 && (segs[segs.length - 1][0] === "Z" || returns);
+	if (closed && (shape === "circle" || shape === "ellipse")) {
+		const [x, y, w, h] = pathBounds(segs);
+		return fill(ellipseSegs(x + w / 2, y + h / 2, Math.max(1, w / 2 - half), Math.max(1, h / 2 - half)));
+	}
+	if (closed && (shape === "rect" || shape === "polygon") && segs.every((s) => s[0] === "M" || s[0] === "L" || s[0] === "Z")) {
+		if (returns) points.pop();
+		return fill(polylineSegs(insetPolygon(points, half), true));
+	}
+	if (closed && (shape === "rect" || shape === "polygon" || shape === "path")) return fill(segs);
+	return [highlightBand(segs, color)];
 }
 function sideMarkInks(kind, side, d, target, color, width) {
 	const [a, b] = side;
@@ -7716,18 +7896,11 @@ function sideMarkInks(kind, side, d, target, color, width) {
 	const dir = dirOf(nx, ny);
 	const off = (p, k) => [p[0] + nx * k, p[1] + ny * k];
 	switch (kind) {
-		case "highlight": {
-			const band = strokeInk(polylineSegs([a, b]), 22, color);
-			return {
-				inks: [band.t === "stroke" ? {
-					...band,
-					alpha: .38,
-					ms: 450
-				} : band],
-				labelAnchor: anchor,
-				labelDir: dir
-			};
-		}
+		case "highlight": return {
+			inks: [highlightBand(polylineSegs([a, b]), color)],
+			labelAnchor: anchor,
+			labelDir: dir
+		};
 		case "underline": return {
 			inks: [strokeInk(polylineSegs([off(a, 12), off(b, 12)]), width, color)],
 			labelAnchor: anchor,
@@ -8105,7 +8278,8 @@ function runAction(d, action, index, path) {
 				font: runs[0]?.font === "math" || runs[0] === void 0 ? "hand" : runs[0].font,
 				size: kind === "math" ? fontSize(void 0, "m") * (el.box[3] > 0 ? 1 : 1) : size,
 				color: el.model.color,
-				align: "start"
+				align: "start",
+				...legacyText(d)
 			};
 			const { sizer } = sizerFor(d, kind === "math" ? { math: action.into } : { text: action.into }, kind, kind === "math" ? {
 				...style,
@@ -8433,7 +8607,10 @@ var LiveCall = class {
 	constructor(base, options, pinned, compiled = pinned !== void 0) {
 		this.#base = base;
 		this.#state = base;
-		this.#options = options;
+		this.#options = pinned === void 0 ? options : {
+			...options,
+			pinnedBy: pinned.engine
+		};
 		this.#pinned = pinned;
 		this.#compiled = compiled;
 	}
@@ -9965,6 +10142,18 @@ var LectureProjection = class {
 	}
 };
 
+Object.defineProperty(exports, 'BOLD_OUTLINE', {
+  enumerable: true,
+  get: function () {
+    return BOLD_OUTLINE;
+  }
+});
+Object.defineProperty(exports, 'BOLD_WIDE_OUTLINE', {
+  enumerable: true,
+  get: function () {
+    return BOLD_WIDE_OUTLINE;
+  }
+});
 Object.defineProperty(exports, 'CHALK_THEME', {
   enumerable: true,
   get: function () {
@@ -10041,6 +10230,12 @@ Object.defineProperty(exports, 'inkCss', {
   enumerable: true,
   get: function () {
     return inkCss;
+  }
+});
+Object.defineProperty(exports, 'isWide', {
+  enumerable: true,
+  get: function () {
+    return isWide;
   }
 });
 Object.defineProperty(exports, 'narrationTiming', {

@@ -164,26 +164,35 @@ function unlabelled(choice: string, mark: string, circled: boolean): string | nu
     rest = rest.slice(1)
   } else if (rest.startsWith(mark)) {
     rest = rest.slice(mark.length).trimStart()
-    // "1.5" is a number, not a label.
-    if (AFTER.includes(rest[0] ?? '') && !(rest[0] === '.' && /\d/u.test(rest[1] ?? ''))) rest = rest.slice(1)
+    // "1.5", "1．5" and "1.５" are numbers and "A.foo" a name, not labels: a digit of any width or a Latin letter
+    // right after the dot.
+    if (AFTER.includes(rest[0] ?? '') && !((rest[0] === '.' || rest[0] === '．') && /[\p{Nd}\p{Script=Latin}]/u.test(rest[1] ?? ''))) rest = rest.slice(1)
     else if (!circled) return null
   } else return null
   rest = rest.trim()
   return rest === '' ? null : rest
 }
 
-/**
- * Choices that letter or number themselves in order ("A. …", "B. …") lose those labels, so the card, the answer
- * summary and the message to the model show each letter once. A choice that merely starts with a letter ("A 股")
- * keeps it, because only a complete series in order counts.
- */
-export function unlabelChoices(choices: readonly string[]): string[] {
+/** The choices without one complete series of own labels, or null when they have none. */
+function stripLabels(choices: readonly string[]): string[] | null {
   for (const marks of LABELS) {
     if (choices.length > marks.length) continue
     const out = choices.map((choice, i) => unlabelled(choice, marks[i]!, marks[0] === '①'))
-    if (out.every((choice): choice is string => choice !== null)) return out
+    // Labels whose removal would make two choices alike were part of what tells them apart.
+    if (out.every((choice): choice is string => choice !== null) && new Set(out).size === new Set(choices).size) return out
   }
-  return [...choices]
+  return null
+}
+
+/**
+ * Choices that letter or number themselves in order ("A. …", "B. …") lose those labels, so the card, the answer
+ * summary and the message to the model show each letter once. A choice that merely starts with a letter ("A 股")
+ * keeps it, because only a complete series in order counts. Choices labelled twice ("A. 1. …") keep both: the host
+ * and the client both parse a spec, and a second pass must change nothing.
+ */
+export function unlabelChoices(choices: readonly string[]): string[] {
+  const once = stripLabels(choices)
+  return once !== null && stripLabels(once) === null ? once : [...choices]
 }
 
 export const beatSchema = z.object({
