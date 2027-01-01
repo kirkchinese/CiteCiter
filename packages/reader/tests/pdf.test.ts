@@ -6,7 +6,7 @@ import { book } from './book.ts'
 import { openPdf, PdfExtractError } from '../src/node.ts'
 import { PDF_ASSET_VERSION, PDF_PROJECTION, PDFJS_VERSION } from '../src/model.ts'
 import { checkPdfVersion } from '../src/pdf.ts'
-import { RenderCleanup } from '../src/raster.ts'
+import { rasters, RenderCleanup, untilAborted } from '../src/raster.ts'
 import { textHash } from '../src/text.ts'
 
 test('text-only worker resolves labels, named bookmarks, raw text runs, rotation, CJK and scans', async () => {
@@ -51,6 +51,18 @@ test('document maintenance defers cancelled operator lists and never fails a sub
   await maintenance.beforePaint(doc)
   await maintenance.beforePaint(doc)
   assert.equal(cleanups, 1)
+})
+
+test('a call PDF.js never answers ends with its page, and the queue goes on with the next one', async () => {
+  const closed = new AbortController(), shown = new AbortController()
+  const stuck = rasters.schedule(0, closed.signal, () => untilAborted(new Promise<never>(() => undefined), closed.signal))
+  const next = rasters.schedule(0, shown.signal, async () => 'drawn')
+  setImmediate(() => { closed.abort() })
+  await assert.rejects(stuck, { name: 'AbortError' })
+  assert.equal(await next, 'drawn')
+  assert.equal(await untilAborted(Promise.resolve('answer'), shown.signal), 'answer')
+  await assert.rejects(untilAborted(Promise.reject(new Error('refused')), shown.signal), /refused/u)
+  await assert.rejects(untilAborted(Promise.reject(new Error('too late')), closed.signal), { name: 'AbortError' })
 })
 
 test('process isolation checks input before spawn, times out, reports crashes and aborts page pulls', async () => {

@@ -5,7 +5,7 @@ import type { ByteSource } from './bytes.ts'
 import { PDF_PROJECTION, type Affine, type Anchor, type Box, type Fixed, type PageShard, type PdfInfo, type ReadingPlace } from './model.ts'
 import { clamp, pdfInfo, type projectPage } from './pdf.ts'
 import { pageLayout } from './passages.ts'
-import { rasters, rotateBox } from './raster.ts'
+import { rasters, rotateBox, untilAborted } from './raster.ts'
 import { asError, destination, useRows, useSelectionEmitter, type ReaderProps } from './window.ts'
 
 type Runtime = typeof import('./browser-pdf.ts')
@@ -275,8 +275,7 @@ function Pages({ open, props }: { open: OpenBook; props: PdfViewerProps }) {
       signal.throwIfAborted()
       if (!Number.isInteger(number) || number < 1 || number > count) throw new RangeError('Invalid page')
       const region = anchor(latest.current.edition, [{ kind: 'page', page: number, boxes: [box] }])
-      const page = await open.doc.getPage(number)
-      signal.throwIfAborted()
+      const page = await untilAborted(open.doc.getPage(number), signal)
       const result = await open.runtime.crop(open.doc, page, box, signal, detail)
       return { ...result, anchor: region }
     })

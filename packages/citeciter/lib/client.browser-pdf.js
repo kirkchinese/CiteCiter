@@ -27714,7 +27714,7 @@ async function render(page, canvas, scale, rotation, signal, transform) {
 }
 async function paint({ doc, page, surface, scale, rotation, priority, signal, cache, onPaint, onText, onTextError, onEvict }) {
 	const maintenance = cleanup.get(doc);
-	await maintenance.beforePaint(doc);
+	await require_page.untilAborted(maintenance.beforePaint(doc), signal);
 	signal.throwIfAborted();
 	const view = page.getViewport({
 		scale,
@@ -27746,7 +27746,7 @@ async function paint({ doc, page, surface, scale, rotation, priority, signal, ca
 			signal.addEventListener("abort", dispose, { once: true });
 			return;
 		}
-		const { content, shard } = cache.current ??= await require_page.projectPage(page, signal);
+		const { content, shard } = cache.current ??= await require_page.untilAborted(require_page.projectPage(page, signal), signal);
 		const text = document.createElement("div");
 		text.className = "cr-text";
 		text.lang = content.lang || "und";

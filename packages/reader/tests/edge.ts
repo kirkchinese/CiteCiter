@@ -10,7 +10,7 @@ import type { PdfRenderer } from '../src/react.ts'
 declare global {
   interface Window {
     probe: {
-      selections: number; selection: Anchor | null; errors: string[]; renderer?: PdfRenderer
+      selections: number; selection: Anchor | null; errors: string[]; renderer?: PdfRenderer; owed?: boolean
       stats(): { busy: boolean; pending: number; pixels: number; peak: number }
     }
   }
@@ -84,6 +84,21 @@ try {
       await jump(997)
       assert.equal(workers, 1, 'inline byte sources must not reopen the worker')
       assert((await page.evaluate(() => window.probe.stats().peak)) <= 12_000_000)
+      // PDF.js never answers what it still owes a closed document. The queue all documents share must go on all the same.
+      await page.evaluate(() => {
+        const send = Worker.prototype.postMessage as (this: Worker, message: unknown, transfer?: Transferable[]) => void
+        Worker.prototype.postMessage = function (this: Worker, message: { action?: string; data?: { pageIndex?: number } }, transfer?: Transferable[]) {
+          const again = message.action === 'GetOperatorList' && message.data?.pageIndex === 499 && document.querySelector('[data-page="500"] canvas')
+          if (again) { window.probe.owed = true; Worker.prototype.postMessage = send as Worker['postMessage']; return }
+          send.call(this, message, transfer ?? [])
+        } as Worker['postMessage']
+      })
+      await page.getByLabel('Jump').fill('500')
+      await page.getByRole('button', { name: 'Go', exact: true }).click()
+      await page.waitForFunction(() => window.probe.owed)
+      await page.getByRole('button', { name: 'Close', exact: true }).click()
+      await page.getByRole('button', { name: 'Reopen', exact: true }).click()
+      await ready(499)
       await page.getByLabel('Format').selectOption('markdown')
       await page.locator('.katex').first().waitFor()
       assert.equal(await page.evaluate(() => window.probe.renderer === undefined), true)

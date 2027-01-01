@@ -1,7 +1,7 @@
 import { AnnotationMode, getDocument, PDFDataRangeTransport, PDFWorker, PermissionFlag, TextLayer, version, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { ByteWindows, CHUNK, type ByteSource } from './bytes.ts'
 import { checkPdf, checkPdfVersion, pdfOptions, projectPage } from './pdf.ts'
-import { planCrop, rasters, RenderCleanup } from './raster.ts'
+import { planCrop, rasters, RenderCleanup, untilAborted } from './raster.ts'
 import type { Affine, Box, PageShard } from './model.ts'
 import type { BrowserPdfAssets } from './pdf-viewer.tsx'
 
@@ -96,7 +96,7 @@ interface PaintOptions {
 /** A visible raster and text layer have the exact same viewport, independent of raster DPR. */
 export async function paint({ doc, page, surface, scale, rotation, priority, signal, cache, onPaint, onText, onTextError, onEvict }: PaintOptions) {
   const maintenance = cleanup.get(doc)!
-  await maintenance.beforePaint(doc)
+  await untilAborted(maintenance.beforePaint(doc), signal)
   signal.throwIfAborted()
   const view = page.getViewport({ scale, rotation })
   // Five full-sized rows plus a requested image must fit concurrently.
@@ -116,7 +116,7 @@ export async function paint({ doc, page, surface, scale, rotation, priority, sig
       signal.addEventListener('abort', dispose, { once: true })
       return
     }
-    const { content, shard } = cache.current ??= await projectPage(page, signal)
+    const { content, shard } = cache.current ??= await untilAborted(projectPage(page, signal), signal)
     const text = document.createElement('div')
     text.className = 'cr-text'
     // Match PDF.js's document-local font measurements. A Chinese shell can otherwise widen untagged Latin runs.

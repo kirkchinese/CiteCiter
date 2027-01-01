@@ -45,6 +45,8 @@ export async function book(count = 1000): Promise<Uint8Array> {
       page.node.set(PDFName.of('UserUnit'), ctx.obj(1.25))
     }
     page.drawText(`Field notes  /  ${i}`, { x: 44, y: 734, font: heading, size: 21 })
+    // Nothing but a running head: the reader asks PDF.js for the operator list, to tell a scan from a divider.
+    if (i === 500) continue
     if (i === 2) {
       page.node.setFontDictionary(PDFName.of('Study'), font)
       // No ToUnicode map: both projection engines must use the pinned Adobe CMaps.

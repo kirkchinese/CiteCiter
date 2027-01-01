@@ -34,6 +34,23 @@ const CROP_RESERVE = 2_000_000
 interface Lease { canvas: HTMLCanvasElement; pixels: number; priority(): number; thumbnail: boolean; evict(): void }
 interface Work { signal: AbortSignal; priority: number; run(): Promise<void>; reject(error: unknown): void }
 
+/**
+ * Wait for `work`, but no longer than `signal`. PDF.js never answers some calls of a destroyed document: an operator
+ * list, a font fallback, a cleanup. One of them awaited on the queue below would keep every later page of every
+ * document from being drawn.
+ * @param work - the call to PDF.js.
+ * @param signal - ends the wait when the page is no longer shown.
+ * @returns the result of `work`; rejects with the signal's reason when that comes first.
+ */
+export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const stop = (): void => { reject(signal.reason as Error) }
+    if (signal.aborted) stop()
+    else signal.addEventListener('abort', stop, { once: true })
+    void work.then(resolve, reject).finally(() => { signal.removeEventListener('abort', stop) })
+  })
+}
+
 /** One serial raster queue across readers; allocate only after the previous task has settled. */
 class RasterPool {
   #leases = new Set<Lease>()

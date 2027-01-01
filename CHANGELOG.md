@@ -27,6 +27,7 @@
 
 ### Fixed
 
+- A document opens also when another one was closed while one of its pages was still being read. Before, every later document stayed at "Opening document…" until the page was reloaded.
 - The first question on Citer's page is sent in a new DSH home. Opening Citer while DSH still made its first session cancelled that session, and Citer then ignored every question and document. Citer now asks DSH for the session it needs.
 - A question the page cannot send stays in its field with the reason below it, until you change it, instead of a notice that goes after four seconds. One that only lacks a model waits in the new Topic's message box, and the page says to choose one.
 - A new Topic's first title keeps the signs of a formula or of code, so a quoted `ε>0` no longer reads `ε0`.
