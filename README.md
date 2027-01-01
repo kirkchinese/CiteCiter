@@ -6,13 +6,13 @@
 
 **让 DeepSeek 给你上网课，哪句没看懂就点哪句。**
 
-CiteCiter（界面里叫 Citer）是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的插件。选中没看懂的那句话，点「上黑板讲」，DeepSeek 就在黑板上边写边讲，讲完考你一题，你随时可以打断。有自己的问题要问，就点「问 Citer」。这句话可以是 AI 的回答、它刚改的代码，也可以是论文和课本里的一段。
+CiteCiter（界面里叫 Citer）是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的插件。选中没看懂的那句话，点「上黑板讲」，DeepSeek 就在黑板上边写边讲，讲完考你一题，你随时可以打断。这句话可以是 AI 的回答、它刚改的代码，也可以是论文和课本里的一段。想自己提问，就点「问 Citer」。
 
 上课在右侧栏单独的一段对话里，Citer 叫它 Topic，不会打乱主对话。Topic 记得你引用的话出自哪里；讲代码时，代码行由 Citer 从改动里取出来；读论文时，回答里的页码点一下就回到原文。
 
-![在主对话里选中「原因：响应返回顺序和请求发起顺序不一致」，点「问 Citer」，在右侧的 Topic 里请模型用黑板画出两个请求，黑板上出现两条时间线](assets/docs/demo.zh.gif)
+![在主对话里选中极限的 ε-δ 定义，点「上黑板讲」。黑板自己打开，写出定义，画出曲线、黄色的 ε 误差带和蓝色的 δ 窗口，最后出一道选择题，选对以后给出讲解](assets/docs/demo.zh.gif)
 
-<sub>黑板上的内容是 DeepSeek Flash 画的，40 秒的讲解在这里压成了几秒。</sub>
+<sub>这节课是 DeepSeek Flash 讲的。两分多钟的备课和两分钟的讲解，在这里压成了十几秒。</sub>
 
 ## 安装
 

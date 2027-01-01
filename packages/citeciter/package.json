@@ -1,6 +1,6 @@
 {
   "name": "@kirkchinese/dsh-citeciter",
-  "version": "1.0.0-alpha.5",
+  "version": "1.0.0",
   "description": "Let DeepSeek teach you: select what you don't understand in an answer, a code change, a paper or a textbook, and it explains on a blackboard, writing as it talks.",
   "icon": "assets/citeciter-mascot.png",
   "keywords": [

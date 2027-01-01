@@ -2,49 +2,48 @@
 
 ## Unreleased
 
+## 1.0.0 — 2027-01-01
+
+Targets DSH `>=0.3.0-rc.4 <0.5.0-0`.
+
+The first stable release of the rebuilt Citer. Coming from 0.9, read the notes of 1.0.0-alpha.5 below as well. Lectures made by earlier versions keep their pictures, order and timing; only graph lines that had vanished into a corner now stand in place.
+
 ### Added
 
-- Added Teach me next to Ask Citer, for text selected in a conversation, a Topic or the Reader and for an area framed there. One click sends the selection and starts a Blackboard lecture that ends with a question; until it begins, a line above the composer says how long that usually takes. Settings → Citer → Entry points hides it, and it starts hidden where Ask Citer was hidden.
-- **Settings → Citer → Topics → Reasoning effort of new Topics** can start new Topics at Low or High effort instead of the main conversation's. Low thinks less before a board lecture, so most lectures start a little sooner, with boards that are sometimes plainer. If a conversation's model does not offer the chosen effort, its new Topics follow the conversation. The main conversation never changes.
+- **Teach me**, next to Ask Citer, for text selected in a conversation, a Topic or the Reader and for an area framed there. One click sends the selection and starts a Blackboard lecture that ends with a question. Until it begins, a line above the composer says how long that usually takes. **Settings → Citer → Entry points** hides it. It starts hidden where Ask Citer was hidden.
+- **Settings → Citer → Topics → Reasoning effort of new Topics** starts new Topics at Low or High instead of the conversation's effort. Low thinks less before a lecture, so most start a little sooner, with boards that are sometimes plainer. If a conversation's model does not offer the chosen effort, its new Topics follow the conversation. The main conversation never changes.
+- Boards with a title layout show the scene's title from the first moment. A heading the model writes itself takes its place.
 
 ### Changed
 
-- While an answer is on its way, the first-use card for the teaching style says that a choice counts from the next question.
-- Citer describes itself as a teacher on the plugin page and in the README: DeepSeek explains at the blackboard whatever you select.
-- The README names the authors of the whale girl on the icon and the licence of that picture, which the MIT license does not cover.
-- A question on the board shows its hint only after a click on Hint, because the hint often gave the answer away.
-- The question card takes less room, so the board stays larger while you answer. The explanation after an answer is no longer boxed, cut to three lines or gone after five seconds.
+- A question on the board shows its hint only after a click on Hint. Before, the hint stood there from the start and often gave the answer away.
+- The question card takes less room, so the board stays larger while you answer. The explanation after an answer shows in full, for as long as it takes to read.
 - The lecture's state, such as "Writing…", stands beside the caption, so the board no longer changes its size when it comes and goes.
-- The blackboard tool tells the model that its description and schema are the whole board format, so it no longer searches files and the web for it before a lecture.
-- New lectures keep their writing 40 units from the board's edges, as the layout templates do, instead of writing on the board's frame; old lectures keep their places.
-- A box, ellipse, circle, line, picture or graph placed by grid cells fills those cells, so doors, cards and diagrams are as large as the model laid them out and what it writes into their middle lies inside them; sizes it gives still win, a shape's label wraps or shrinks to stay inside it, and old lectures keep their sizes.
-- Citer writes the scene's title at the top of boards with a title layout, from the first moment of the scene and at no cost in time, instead of leaving the band the model expects it to fill empty; a title that cannot stand inside its band is not written, the model's own heading in its first beat takes its place wherever it is put, the play cover of a scene that shows it leaves its own title out, and old lectures show no title they did not have.
-- Writing placed in the cells of a box stands in the box's middle as its label, an arrow between things that stand close keeps pointing the right way, a brace under a box keeps clear of what is written below it, and lines written one below the other that reach the bottom go on in a second column or on the next panel, where the camera follows them in the live picture, replays and exports alike, instead of piling up on the last row.
-- A new scene that keeps only writing from another panel opens on that panel, so the student sees what was kept.
-- The blackboard tool's result names a chain that went on on another panel as a plain note, outside the warnings, and says a warning that concerns several elements once, so the model does not spend a round correcting what is fine.
-- A formula the model wrote with its own `$…$`, `$$…$$`, `\(…\)` or `\[…\]` around it is drawn without them.
-- Lines on the board no longer start with closing punctuation such as 「；」 after a number or a Latin word, nor end with an opening bracket such as 「（」, also where bold and plain text meet.
-- Arrows, relations and other symbols the handwriting lacks take the width they are drawn with, so `x→1` no longer looks struck through.
-- A focus fades out at the end of a beat that asks a question or waits and at the end of the scene, so the question, the finished board and its note show the whole board instead of a dimmed one.
-- A graph takes only ranges it can draw, refusing a span too large or lost in its numbers with the reason instead of failing to paint; its tick labels carry the precision of their step, write very small and very large numbers as powers of ten such as 2×10⁻⁵, and leave out labels that would touch.
-- In a graph, a filled shape may shade all of it, each part of a path closes only itself, arrowheads and moving points are cut at the graph's edge like curves, and writing placed in the graph's units far outside it is refused with its ranges while writing at its edge moves inside; an element given both cells and a position is told that its cells decide.
-- The blackboard tool names the fields it did not use and what to write instead (a size on axes, a label on a dot placed by cells, points beside from and to, w and h beside a circle's r), gives the 2–5 choices a check takes, and points out two boxes of one shape on the same cells and a graph too small to read.
-- A formula too wide for the board even written smaller is refused with the advice to write long words as text, and a `\colorbox` around `\text{…}` writes its text instead of the command.
+- New lectures keep their writing away from the board's edges.
+- Boxes, circles, pictures and graphs are as large as the model planned them. Before, every box without a stated size was drawn equally small, and labels lay across its edge.
+- Text written into a box stands in its middle. Arrows between things that stand close point the right way, and a brace keeps clear of the text below it.
+- When a column is full, the writing goes on in a second column or on the next panel, and the camera follows. Before, the last lines piled up on one row.
+- The whole board shows again when a question comes and when a scene ends. Before, it could stay dimmed around the line in focus.
+- Graphs write very small and very large numbers as powers of ten, such as 2×10⁻⁵, and tick labels no longer touch.
+- The model no longer searches files and the web for the board's format before a lecture. Its tool reports only what it should repair, so it repeats fewer scenes.
+- While an answer is on its way, the first-use card for the teaching style says that a choice counts from the next question.
+- Citer describes itself as a teacher on the plugin page and in the README. The README says what a lesson costs. It also names the authors and the licence of the whale girl on the icon, which the MIT license does not cover.
 
 ### Fixed
 
 - A document opens also when another one was closed while one of its pages was still being read. Before, every later document stayed at "Opening document…" until the page was reloaded.
-- The first question on Citer's page is sent in a new DSH home. Opening Citer while DSH still made its first session cancelled that session, and Citer then ignored every question and document. Citer now asks DSH for the session it needs.
-- A question the page cannot send stays in its field with the reason below it, until you change it, instead of a notice that goes after four seconds. One that only lacks a model waits in the new Topic's message box, and the page says to choose one.
-- A new Topic's first title keeps the signs of a formula or of code, so a quoted `ε>0` no longer reads `ε0`.
-- Chinese, Japanese and Korean inside board formulas are written in the board's chalk hand at their true width and on their own baseline, also in scripts, fractions and table cells, instead of squeezed sans text with a gap before the closing bracket.
-- Question choices that letter themselves ("A. …", "B. …") show each letter once, while choices such as "1．5米" and "2．5米" keep their numbers and never come out alike.
-- Lines, arrows, circles, paths and text placed in a graph's axes are drawn at the axes' coordinates and cut off at their edges like curves, instead of as a speck in the board's corner; old lectures show them in place.
-- Lectures made by earlier versions keep their pictures, beats and timing in every view, after any number of reopenings: board coordinates written beside a graph stay where they were drawn, only coordinates of the graph that were drawn as a speck in the corner move into it, and their regions, margins and bold stay as they were.
-- A highlight on a formula covers its fractions, and a line or arrow placed only by grid cells is drawn across them.
-- Bold numbers and Latin words on the board are readable at the size of a docked board and on a phone, instead of melting into one blot.
-- A highlight on a shape, table, cell or picture covers the thing itself, inside its outline, instead of a band that sticks out at its sides.
-- `\boxed`, `\fbox` and `\enclose{box}` frame a formula instead of hiding it under a solid block, `\colorbox` lies dim behind its content, `\bbox` and `\enclose` work, and `\%`, `\&`, `\$` and the other escapes in `\text{}` show the character without its backslash.
+- The first question on Citer's page is sent in a new DSH home. Before, opening Citer while DSH still made its first session left Citer without one, and it ignored every question and document.
+- A question the page cannot send stays in its field with the reason below it. One that only lacks a model waits in the new Topic's message box, and the page says to choose one.
+- A new Topic's first title keeps the signs of formulas and code. Before, `ε>0` became `ε0`, and `n != 1` became `n = 1`.
+- Lines, arrows, circles and text placed in a graph stand at the graph's coordinates and end at its edges. Before, many shrank to a speck in the board's corner.
+- Chinese, Japanese and Korean in formulas are written in the board's hand at their true width. Before, the characters ran into each other.
+- `\boxed` frames a formula. Before, it hid the formula under a solid block. `\colorbox`, `\bbox`, `\enclose` and escapes such as `\%` in `\text{}` work too.
+- A formula the model wraps in its own dollar signs shows without them.
+- Bold numbers and Latin words are readable at the size of a docked board.
+- A highlight covers the whole formula, shape, table or picture, inside its outline.
+- Arrows and other symbols take the width they are drawn with, so `x→1` no longer looks struck through.
+- Lines no longer begin with closing punctuation or end with an opening bracket.
+- Choices that letter themselves ("A. …") show each letter once. Choices such as "1．5米" and "2．5米" keep their numbers.
 
 ## 1.0.0-alpha.5 — 2027-01-01
 

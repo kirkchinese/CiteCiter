@@ -6,13 +6,13 @@
 
 **Let DeepSeek teach you. Didn't get a sentence? Select it.**
 
-CiteCiter (called Citer in the interface) is a plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Select the sentence you didn't understand and choose **Teach me**: DeepSeek explains it on the blackboard, writing while it talks, and then asks you a question to see whether you got it. You can interrupt at any moment. If you have a question of your own, choose **Ask Citer** instead. The sentence can come from an answer, from code the assistant just changed, from a paper or from a textbook.
+CiteCiter (called Citer in the interface) is a plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Select the sentence you didn't understand and choose **Teach me**: DeepSeek explains it on the blackboard, writing while it talks, and then asks you a question to see whether you got it. You can interrupt at any moment. The sentence can come from an answer, from code the assistant just changed, from a paper or from a textbook. If you have a question of your own, choose **Ask Citer** instead.
 
 The lesson happens in a conversation of its own in the right sidebar, which Citer calls a Topic, so it never disturbs the main conversation. The Topic knows where your quote came from; in a code lecture, Citer takes the lines from the change itself; when you read a paper, each page number in an answer takes you back to the source.
 
-![Selecting “Cause: responses come back in a different order than the requests went out” in the main conversation, choosing Ask Citer, and asking the Topic beside it to draw both requests on the Blackboard, which then shows two timelines](assets/docs/demo.en.gif)
+![Selecting the ε-δ definition of a limit in the main conversation and choosing Teach me. The Blackboard opens by itself, writes the definition, draws a graph with an ε band and a δ window, asks a multiple-choice question and explains the right answer](assets/docs/demo.en.gif)
 
-<sub>The board was drawn by DeepSeek Flash; its 40-second lecture is cut to a few seconds here.</sub>
+<sub>DeepSeek Flash taught this lesson. Its 83 seconds of preparation and 102 seconds of teaching are cut to a few seconds here.</sub>
 
 ## Install
 

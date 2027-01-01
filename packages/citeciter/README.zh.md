@@ -1,18 +1,18 @@
-<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.5/packages/citeciter/assets/citeciter-mascot.png" alt="" width="72" align="right" />
+<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/packages/citeciter/assets/citeciter-mascot.png" alt="" width="72" align="right" />
 
 # CiteCiter
 
-[English](README.md) · [使用指南](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.5/docs/guide.zh.md) · [更新记录](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.5/CHANGELOG.md) · [QQ 群 1108040435](#交流)
+[English](README.md) · [使用指南](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/docs/guide.zh.md) · [更新记录](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/CHANGELOG.md) · [QQ 群 1108040435](#交流)
 
 **让 DeepSeek 给你上网课，哪句没看懂就点哪句。**
 
-CiteCiter（界面里叫 Citer）是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的插件。选中没看懂的那句话，点「上黑板讲」，DeepSeek 就在黑板上边写边讲，讲完考你一题，你随时可以打断。有自己的问题要问，就点「问 Citer」。这句话可以是 AI 的回答、它刚改的代码，也可以是论文和课本里的一段。
+CiteCiter（界面里叫 Citer）是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的插件。选中没看懂的那句话，点「上黑板讲」，DeepSeek 就在黑板上边写边讲，讲完考你一题，你随时可以打断。这句话可以是 AI 的回答、它刚改的代码，也可以是论文和课本里的一段。想自己提问，就点「问 Citer」。
 
 上课在右侧栏单独的一段对话里，Citer 叫它 Topic，不会打乱主对话。Topic 记得你引用的话出自哪里；讲代码时，代码行由 Citer 从改动里取出来；读论文时，回答里的页码点一下就回到原文。
 
-![在主对话里选中「原因：响应返回顺序和请求发起顺序不一致」，点「问 Citer」，在右侧的 Topic 里请模型用黑板画出两个请求，黑板上出现两条时间线](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.5/assets/docs/demo.zh.gif)
+![在主对话里选中极限的 ε-δ 定义，点「上黑板讲」。黑板自己打开，写出定义，画出曲线、黄色的 ε 误差带和蓝色的 δ 窗口，最后出一道选择题，选对以后给出讲解](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/assets/docs/demo.zh.gif)
 
-<sub>黑板上的内容是 DeepSeek Flash 画的，40 秒的讲解在这里压成了几秒。</sub>
+<sub>这节课是 DeepSeek Flash 讲的。两分多钟的备课和两分钟的讲解，在这里压成了十几秒。</sub>
 
 ## 安装
 
@@ -64,7 +64,7 @@ Topic 不出现在会话列表里，其余和普通 DSH 对话一样。工具、
 
 改动少于 12 个文件、增删不到 800 行时，点下去就开讲，代码会发给模型并消耗 token。想先看范围和模型，点旁边的「选择文件」。
 
-![黑板圈出修自动保存那次改动里的三行代码，旁边写着「版本相等才写回」](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.5/assets/docs/change-board.zh.webp)
+![黑板圈出修自动保存那次改动里的三行代码，旁边写着「版本相等才写回」](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/assets/docs/change-board.zh.webp)
 
 ### 要读一篇论文
 
@@ -72,7 +72,7 @@ Topic 不出现在会话列表里，其余和普通 DSH 对话一样。工具、
 
 「看重点」把方法、结论和限制标在原页上，卡片排在旁边。「对照代码」把公式和实现它的代码行并排放。点按钮时，两者都先告诉你范围和模型，你点「开始」才运行。在 Topic 里直接说「把前三页的重点标出来」也行。
 
-![左侧导航打开的 Citer 页面：左边是论文原页和重点卡片，右边的对话讲同一页，句末带着页码链接](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.5/assets/docs/page.zh.webp)
+![左侧导航打开的 Citer 页面：左边是论文原页和重点卡片，右边的对话讲同一页，句末带着页码链接](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/assets/docs/page.zh.webp)
 
 <sub>图中论文：Kross 等（2013），[*Facebook Use Predicts Declines in Subjective Well-Being in Young Adults*](https://doi.org/10.1371/journal.pone.0069841)，PLOS ONE，CC BY。</sub>
 
@@ -83,7 +83,7 @@ Topic 不出现在会话列表里，其余和普通 DSH 对话一样。工具、
 - DSH 装在你自己电脑上时，黑板还能在浏览器里打开，拖到第二块屏幕上看。
 - 教师模式（默认关闭）在本地标出主对话里「命令先失败后成功」这类值得回头看的时刻，不调用模型。你点「复盘」看过以后，再决定问不问。
 
-每一项怎么用，见[使用指南](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.5/docs/guide.zh.md)。
+每一项怎么用，见[使用指南](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/docs/guide.zh.md)。
 
 ## 花费
 
@@ -101,9 +101,9 @@ Topic 不出现在会话列表里，其余和普通 DSH 对话一样。工具、
 
 模型服务会收到你的问题、引用，以及模型为回答读到的对话、文件和工具结果。新 Topic 的第一条消息还带着主对话的工作目录、分支和最近改过的文件。你的学习背景和相关的档案条目会随问题发过去。连了 Obsidian 时，还有库路径和读到的笔记。
 
-默认每次发送还会附上仓库里变动文件的清单，只有文件名和增删行数，不带代码。这个功能叫「代码库感知」。仓库里有敏感内容时，请在第一次发送前[把它关掉](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.5/docs/guide.zh.md#控制代码库感知范围)。
+默认每次发送还会附上仓库里变动文件的清单，只有文件名和增删行数，不带代码。这个功能叫「代码库感知」。仓库里有敏感内容时，请在第一次发送前[把它关掉](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/docs/guide.zh.md#控制代码库感知范围)。
 
-即使把 Topic 设成只读，它能读到的也和主对话一样多，因为 DSH 的只读只限制改文件。详见[数据与权限](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.5/docs/guide.zh.md#了解数据与权限)。
+即使把 Topic 设成只读，它能读到的也和主对话一样多，因为 DSH 的只读只限制改文件。详见[数据与权限](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/docs/guide.zh.md#了解数据与权限)。
 
 Citer 的数据存在运行 DSH 的那台机器上的 `$DSH_HOME/citeciter/v1/`，远程 DSH 就在远程机器上。Citer 从不写进你的主对话。Topic 打开期间，输入 `@` 时可能看到它。
 
@@ -118,11 +118,11 @@ Citer 的数据存在运行 DSH 的那台机器上的 `$DSH_HOME/citeciter/v1/`�
 
 <table>
 <tr>
-<td width="236"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.5/assets/docs/qq-group.png" alt="QQ 群 DSH-Citeciter 交流群的二维码" width="220" /></td>
+<td width="236"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/assets/docs/qq-group.png" alt="QQ 群 DSH-Citeciter 交流群的二维码" width="220" /></td>
 <td>QQ 群：DSH-Citeciter 交流群<br />群号：1108040435<br /><br />在手机上看这一页时扫不了自己的屏幕，在 QQ 里搜群号就能找到。</td>
 </tr>
 </table>
 
 问题和建议也可以发到 [GitHub Issues](https://github.com/kirkchinese/CiteCiter/issues)。请写明 DSH 和 Citer 的版本、你做了哪几步、期望看到什么、实际看到什么。截图前请遮住密钥和私人对话。
 
-开发说明见 [CONTRIBUTING.md](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.5/CONTRIBUTING.md)。代码用 MIT 许可。图标画的是鲸鱼娘：角色「溟月」的作者是[上善无形](https://space.bilibili.com/4456176)，女仆版的作者是 [ZipZipPipe](https://space.bilibili.com/4168597)。图标按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 使用，不在 MIT 范围内。
+开发说明见 [CONTRIBUTING.md](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/CONTRIBUTING.md)。代码用 MIT 许可。图标画的是鲸鱼娘：角色「溟月」的作者是[上善无形](https://space.bilibili.com/4456176)，女仆版的作者是 [ZipZipPipe](https://space.bilibili.com/4168597)。图标按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 使用，不在 MIT 范围内。

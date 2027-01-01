@@ -1,18 +1,18 @@
-<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.5/packages/citeciter/assets/citeciter-mascot.png" alt="" width="72" align="right" />
+<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/packages/citeciter/assets/citeciter-mascot.png" alt="" width="72" align="right" />
 
 # CiteCiter
 
-[中文](README.zh.md) · [User guide](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.5/docs/guide.en.md) · [Changelog](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.5/CHANGELOG.md) · [QQ group 1108040435](#community)
+[中文](README.zh.md) · [User guide](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/docs/guide.en.md) · [Changelog](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/CHANGELOG.md) · [QQ group 1108040435](#community)
 
 **Let DeepSeek teach you. Didn't get a sentence? Select it.**
 
-CiteCiter (called Citer in the interface) is a plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Select the sentence you didn't understand and choose **Teach me**: DeepSeek explains it on the blackboard, writing while it talks, and then asks you a question to see whether you got it. You can interrupt at any moment. If you have a question of your own, choose **Ask Citer** instead. The sentence can come from an answer, from code the assistant just changed, from a paper or from a textbook.
+CiteCiter (called Citer in the interface) is a plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Select the sentence you didn't understand and choose **Teach me**: DeepSeek explains it on the blackboard, writing while it talks, and then asks you a question to see whether you got it. You can interrupt at any moment. The sentence can come from an answer, from code the assistant just changed, from a paper or from a textbook. If you have a question of your own, choose **Ask Citer** instead.
 
 The lesson happens in a conversation of its own in the right sidebar, which Citer calls a Topic, so it never disturbs the main conversation. The Topic knows where your quote came from; in a code lecture, Citer takes the lines from the change itself; when you read a paper, each page number in an answer takes you back to the source.
 
-![Selecting “Cause: responses come back in a different order than the requests went out” in the main conversation, choosing Ask Citer, and asking the Topic beside it to draw both requests on the Blackboard, which then shows two timelines](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.5/assets/docs/demo.en.gif)
+![Selecting the ε-δ definition of a limit in the main conversation and choosing Teach me. The Blackboard opens by itself, writes the definition, draws a graph with an ε band and a δ window, asks a multiple-choice question and explains the right answer](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/assets/docs/demo.en.gif)
 
-<sub>The board was drawn by DeepSeek Flash; its 40-second lecture is cut to a few seconds here.</sub>
+<sub>DeepSeek Flash taught this lesson. Its 83 seconds of preparation and 102 seconds of teaching are cut to a few seconds here.</sub>
 
 ## Install
 
@@ -64,7 +64,7 @@ The lecture has two links. **Why this change?** jumps to the words in the main c
 
 With fewer than 12 files and fewer than 800 lines added and deleted, the lecture starts at once, which sends code to the model and uses tokens. To check the scope and the model first, choose **Select files** next to it.
 
-![The Blackboard strikes out the old autosave check and points at the new line that only the newest save passes](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.5/assets/docs/change-board.en.webp)
+![The Blackboard strikes out the old autosave check and points at the new line that only the newest save passes](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/assets/docs/change-board.en.webp)
 
 ### You need to read a paper
 
@@ -72,7 +72,7 @@ Import a PDF into Citer's **Library** (in the Topic list, or on the large page),
 
 **Key points** marks methods, results and limits on the original pages, with cards beside them. **Compare code** puts formulas next to the lines that implement them. From their buttons, both show the range and the model first and run only when you choose **Start**. You can also just say in the Topic, “Mark the key points of the first three pages.”
 
-![The page that Citer in the left navigation opens: a paper with cards for its key points on the left, and a conversation about the same page with page links on the right](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.5/assets/docs/page.en.webp)
+![The page that Citer in the left navigation opens: a paper with cards for its key points on the left, and a conversation about the same page with page links on the right](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/assets/docs/page.en.webp)
 
 <sub>Paper shown: Kross et al. (2013), [*Facebook Use Predicts Declines in Subjective Well-Being in Young Adults*](https://doi.org/10.1371/journal.pone.0069841), PLOS ONE, CC BY.</sub>
 
@@ -83,7 +83,7 @@ Import a PDF into Citer's **Library** (in the Topic list, or on the large page),
 - When DSH runs on your own computer, the Blackboard can open in a browser that you drag to a second screen.
 - Teacher mode (off by default) marks moments in the main conversation worth a second look, such as a command that failed and then worked. It does this on your computer, without a model. After **Review** you decide whether to ask about them.
 
-The [user guide](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.5/docs/guide.en.md) explains each of them.
+The [user guide](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/docs/guide.en.md) explains each of them.
 
 ## Cost
 
@@ -101,9 +101,9 @@ Voice narration is billed per character on top. Suggested follow-ups (two or thr
 
 The model provider receives your questions, your quotes, and the conversation, files and tool results the model reads to answer. The first message of a new Topic also carries the working folders, branch and last changed files of the main conversation. Your learning background and matching profile entries go along with your questions. With Obsidian connected, it also gets the vault path and the notes read.
 
-By default each message also carries the list of changed files in your repository: names and line counts, no code. This is called codebase change reports. If the repository holds sensitive material, [turn it off](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.5/docs/guide.en.md#control-codebase-change-reports) before you send the first message.
+By default each message also carries the list of changed files in your repository: names and line counts, no code. This is called codebase change reports. If the repository holds sensitive material, [turn it off](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/docs/guide.en.md#control-codebase-change-reports) before you send the first message.
 
-Even a read-only Topic can read as much as the main conversation, because DSH's read-only mode only stops changes. See [data and permissions](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.5/docs/guide.en.md#understand-data-and-permissions).
+Even a read-only Topic can read as much as the main conversation, because DSH's read-only mode only stops changes. See [data and permissions](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/docs/guide.en.md#understand-data-and-permissions).
 
 Citer keeps its data under `$DSH_HOME/citeciter/v1/` on the machine that runs DSH, which is the remote machine for a remote DSH. Citer never writes into your main conversation. While a Topic is open, it may show up when you type `@`.
 
@@ -118,11 +118,11 @@ Citer keeps its data under `$DSH_HOME/citeciter/v1/` on the machine that runs DS
 
 <table>
 <tr>
-<td width="236"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0-alpha.5/assets/docs/qq-group.png" alt="QR code of the QQ group DSH-Citeciter 交流群" width="220" /></td>
+<td width="236"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/assets/docs/qq-group.png" alt="QR code of the QQ group DSH-Citeciter 交流群" width="220" /></td>
 <td>QQ group: DSH-Citeciter 交流群<br />Group number: 1108040435<br /><br />On a phone you can't scan your own screen; search for the number in QQ instead.</td>
 </tr>
 </table>
 
 Questions and ideas are also welcome on [GitHub Issues](https://github.com/kirkchinese/CiteCiter/issues), in English or Chinese. Please give your DSH and Citer versions, the steps you took, what you expected and what you saw. Hide keys and private conversations in screenshots.
 
-Developer notes are in [CONTRIBUTING.md](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0-alpha.5/CONTRIBUTING.md). The code is under the MIT license. The icon shows the DeepSeek whale girl: the character 溟月 is by [上善无形](https://space.bilibili.com/4456176), her maid version by [ZipZipPipe](https://space.bilibili.com/4168597). The icon is used under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) and is not covered by the MIT license.
+Developer notes are in [CONTRIBUTING.md](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/CONTRIBUTING.md). The code is under the MIT license. The icon shows the DeepSeek whale girl: the character 溟月 is by [上善无形](https://space.bilibili.com/4456176), her maid version by [ZipZipPipe](https://space.bilibili.com/4168597). The icon is used under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) and is not covered by the MIT license.
