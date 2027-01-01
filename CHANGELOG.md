@@ -20,6 +20,8 @@
 - Lines on the board no longer start with closing punctuation such as 「；」 after a number or a Latin word, nor end with an opening bracket such as 「（」, also where bold and plain text meet.
 - Arrows, relations and other symbols the handwriting lacks take the width they are drawn with, so `x→1` no longer looks struck through.
 - A focus fades out at the end of a beat that asks a question or waits and at the end of the scene, so the question, the finished board and its note show the whole board instead of a dimmed one.
+- A graph takes only ranges it can draw, refusing a span too large or lost in its numbers with the reason instead of failing to paint; its tick labels carry the precision of their step, write very small and very large numbers as powers of ten such as 2×10⁻⁵, and leave out labels that would touch.
+- In a graph, a filled shape may shade all of it, each part of a path closes only itself, arrowheads and moving points are cut at the graph's edge like curves, and writing placed in the graph's units far outside it is refused with its ranges while writing at its edge moves inside; an element given both cells and a position is told that its cells decide.
 
 ### Fixed
 

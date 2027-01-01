@@ -38,6 +38,13 @@ export interface Era {
    * waits, and at the end of the scene (see focusAt in frame.ts).
    */
   readonly endsFocus: boolean
+  /**
+   * From 0.8 axes take only spans they can draw and label ticks with the precision of their step, spaced so they
+   * never touch; a filled shape may cover the whole plotting area; a path's Z closes only its own subpath;
+   * arrowheads and moving points are cut at the axes' edge like curves; and writing placed in axes units stays in or
+   * beside the axes, or is refused with their ranges.
+   */
+  readonly fitsAxes: boolean
 }
 
 const CURRENT = Number(/^0\.(\d+)\./u.exec(LECTURE_ENGINE_VERSION)?.[1] ?? 0)
@@ -46,5 +53,5 @@ const CURRENT = Number(/^0\.(\d+)\./u.exec(LECTURE_ENGINE_VERSION)?.[1] ?? 0)
 export function eraOf(engine: string | undefined): Era {
   const m = engine === undefined ? null : /@0\.(\d+)\./u.exec(engine)
   const minor = m === null ? CURRENT : Number(m[1])
-  return { engine: m === null ? ENGINE_ID : engine!, minor, frameByNumbers: minor < 4, margin: minor < 5 ? EDGE : MARGIN, legacyBold: minor < 5, fillCells: minor >= 6, writesTitle: minor >= 7, typography: minor >= 8, endsFocus: minor >= 8 }
+  return { engine: m === null ? ENGINE_ID : engine!, minor, frameByNumbers: minor < 4, margin: minor < 5 ? EDGE : MARGIN, legacyBold: minor < 5, fillCells: minor >= 6, writesTitle: minor >= 7, typography: minor >= 8, endsFocus: minor >= 8, fitsAxes: minor >= 8 }
 }

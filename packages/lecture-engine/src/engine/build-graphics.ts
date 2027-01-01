@@ -29,13 +29,16 @@ export function fillInk(segs: readonly Seg[], color: InkColor, alpha?: number): 
   return { t: 'fill', d: pathToD(segs), color, ms: 60, ...(alpha === undefined ? {} : { alpha }) }
 }
 
-/** A single-line label as a glyph run with its baseline-left origin chosen so the label box sits at `box`. */
-export function labelRun(text: string, size: number, color: InkColor, x: number, top: number): { readonly run: GlyphRun; readonly box: Rect } {
+/**
+ * A single-line label as a glyph run with its baseline-left origin chosen so the label box sits at `box`.
+ * @param symbols - measured symbol advances (scenes from engine 0.8, see SYMBOL_ADVANCES).
+ */
+export function labelRun(text: string, size: number, color: InkColor, x: number, top: number, symbols = false): { readonly run: GlyphRun; readonly box: Rect } {
   const glyphs: Glyph[] = []
   let w = 0
   let o = 0
   for (const ch of text) {
-    const a = advance(ch, 'hand') * size
+    const a = advance(ch, 'hand', symbols) * size
     glyphs.push({ ch, x: w, w: a, o })
     w += a
     o += ch.length
@@ -43,9 +46,9 @@ export function labelRun(text: string, size: number, color: InkColor, x: number,
   return { run: { font: 'hand', size, x, y: top + BASELINE * size, glyphs, color }, box: [x, top, w, LINE_HEIGHT * size] }
 }
 
-export function labelSize(text: string, size: number): readonly [number, number] {
+export function labelSize(text: string, size: number, symbols = false): readonly [number, number] {
   let w = 0
-  for (const ch of text) w += advance(ch, 'hand') * size
+  for (const ch of text) w += advance(ch, 'hand', symbols) * size
   return [w, LINE_HEIGHT * size]
 }
 
@@ -135,6 +138,29 @@ function niceStep(span: number): number {
   const p = 10 ** Math.floor(Math.log10(raw))
   const m = raw / p
   return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p
+}
+
+/** A tick's label: plain digits, or a mantissa with "×10" and its exponent, written smaller and raised. */
+export interface TickText { readonly text: string; readonly exp?: string }
+
+const whole = (x: number) => Math.abs(x - Math.round(x)) < 1e-9
+const trimZeros = (s: string) => s.includes('.') ? s.replace(/0+$/u, '').replace(/\.$/u, '') : s
+
+/**
+ * A tick value with the precision its step needs: 0.25 steps get two decimals, 10⁻⁵ steps no row of zeros. With
+ * `sci`, for axes whose numbers reach a million or whose step is below a thousandth, the value is a mantissa times a
+ * power of ten (2×10⁻⁵, 1.5×10⁶) instead of zeros or twenty digits.
+ */
+export function tickText(v: number, step: number, sci: boolean): TickText {
+  const s = Math.abs(step)
+  if (Math.abs(v) < s * 1e-6) return { text: '0' }
+  const e = Math.floor(Math.log10(s) + 1e-9)
+  const extra = whole(s / 10 ** e) ? 0 : 1
+  if (!sci) return { text: trimZeros(v.toFixed(Math.max(0, Math.min(12, extra - e)))) }
+  let exp = Math.floor(Math.log10(Math.abs(v)) + 1e-9)
+  let mantissa = Number((v / 10 ** exp).toFixed(Math.max(0, Math.min(6, exp - e + extra))))
+  if (Math.abs(mantissa) >= 10) { mantissa /= 10; exp += 1 }
+  return { text: `${trimZeros(mantissa.toFixed(Math.max(0, Math.min(6, exp - e + extra))))}×10`, exp: String(exp) }
 }
 
 export function frameToBoard(map: FrameMap, p: Vec2): [number, number] {
@@ -266,8 +292,12 @@ export function clipToArea(segs: readonly Seg[], area: Rect, closed: boolean): {
 
 const AXIS_MARGIN = { left: 58, right: 30, top: 30, bottom: 46 }
 
-/** @param fill - placed by cells or a region made of cells: the axes take their whole height too. */
-export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, labelSizePx: number, explicit: { readonly w?: number; readonly h?: number }, math: MathProvider, fill = false): Sizer & { readonly frameFor: (box: Rect) => FrameMap } {
+/**
+ * @param fill - placed by cells or a region made of cells: the axes take their whole height too.
+ * @param fine - tick labels with the precision of their step, in scientific notation where needed, and only as many as
+ *   have room (scenes from engine 0.8, see Era.fitsAxes).
+ */
+export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, labelSizePx: number, explicit: { readonly w?: number; readonly h?: number }, math: MathProvider, fill = false, fine = false): Sizer & { readonly frameFor: (box: Rect) => FrameMap } {
   const [x0, x1] = spec.x.range[0] <= spec.x.range[1] ? spec.x.range : [spec.x.range[1], spec.x.range[0]]
   const [y0, y1] = spec.y.range[0] <= spec.y.range[1] ? spec.y.range : [spec.y.range[1], spec.y.range[0]]
   const hidden = spec.hidden === true
@@ -313,6 +343,21 @@ export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, lab
       }
       const xt = ticks(x0, x1, sx)
       const yt = ticks(y0, y1, sy)
+      // Labels: the old two decimals, or the step's precision with every k-th tick labelled, so labels never touch.
+      const sci = (lo: number, hi: number, step: number) => Math.max(Math.abs(lo), Math.abs(hi)) >= 1e6 || Math.abs(step) < 1e-3
+      const xSci = sci(x0, x1, sx)
+      const ySci = sci(y0, y1, sy)
+      const text = (v: number, step: number, useSci: boolean): TickText => fine ? tickText(v, step, useSci) : { text: fmt(v) }
+      const expSize = labelSizePx * 0.62
+      const widthOf = (t: TickText) => labelSize(t.text, labelSizePx, fine)[0] + (t.exp === undefined ? 0 : labelSize(t.exp, expSize, fine)[0])
+      const every = (spacing: number, need: number) => !fine ? 1 : [1, 2, 5, 10, 20, 50, 100].find(k => k * spacing >= need) ?? 100
+      const xEvery = every(Math.abs(sx) / (x1 - x0) * aw, Math.max(0, ...xt.map(v => widthOf(text(v, sx, xSci)))) + 12)
+      const yEvery = every(Math.abs(sy) / (y1 - y0) * ah, labelSizePx * 0.8 + 6)
+      const labelAt = (t: TickText, x: number, top: number) => {
+        const base = labelRun(t.text, labelSizePx, 'dim', x, top, fine)
+        inks.push({ t: 'glyphs', run: base.run, ms: 40 })
+        if (t.exp !== undefined) inks.push({ t: 'glyphs', run: labelRun(t.exp, expSize, 'dim', x + base.box[2], top - labelSizePx * 0.12, fine).run, ms: 40 })
+      }
       if (spec.grid === true) {
         for (const v of xt) { const [bx] = toB([v, 0]); inks.push(strokeInk([['M', bx, ay], ['L', bx, ay + ah]], 1.5, 'dim')) }
         for (const v of yt) { const [, by] = toB([0, v]); inks.push(strokeInk([['M', ax, by], ['L', ax + aw, by]], 1.5, 'dim')) }
@@ -328,32 +373,30 @@ export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, lab
         const [bx, by] = toB([v, xAxisY])
         inks.push(strokeInk([['M', bx, by - tick], ['L', bx, by + tick]], 2, color))
         if (Math.abs(v - yAxisX) < 1e-9 && yAxisX === 0) continue
-        const label = fmt(v)
-        const [lw] = labelSize(label, labelSizePx)
-        const { run } = labelRun(label, labelSizePx, 'dim', bx - lw / 2, by + tick + 2)
-        inks.push({ t: 'glyphs', run, ms: 40 })
+        if (Math.round(v / sx) % xEvery !== 0) continue
+        const label = text(v, sx, xSci)
+        labelAt(label, bx - widthOf(label) / 2, by + tick + 2)
       }
       for (const v of yt) {
         const [bx, by] = toB([yAxisX, v])
         inks.push(strokeInk([['M', bx - tick, by], ['L', bx + tick, by]], 2, color))
         if (Math.abs(v - xAxisY) < 1e-9 && xAxisY === 0) continue
-        const label = fmt(v)
-        const [lw, lh] = labelSize(label, labelSizePx)
-        const { run } = labelRun(label, labelSizePx, 'dim', bx - tick - 6 - lw, by - lh / 2)
-        inks.push({ t: 'glyphs', run, ms: 40 })
+        if (Math.round(v / sy) % yEvery !== 0) continue
+        const label = text(v, sy, ySci)
+        labelAt(label, bx - tick - 6 - widthOf(label), by - LINE_HEIGHT * labelSizePx / 2)
       }
       if (xAxisY === 0 && yAxisX === 0) {
         const [ox, oy] = toB([0, 0])
-        const { run } = labelRun('O', labelSizePx, 'dim', ox - 22, oy + 4)
+        const { run } = labelRun('O', labelSizePx, 'dim', ox - 22, oy + 4, fine)
         inks.push({ t: 'glyphs', run, ms: 40 })
       }
       if (spec.x.label !== undefined) {
         // Keep the unit inside the right margin and above the arrow; the last tick sits below it.
-        const label = layoutLabel(spec.x.label, labelSizePx + 4, color, math)
+        const label = layoutLabel(spec.x.label, labelSizePx + 4, color, math, fine)
         inks.push(...label.at(xa1 + 18 - label.width, xay - tick - label.height - 4, 45 * spec.x.label.length))
       }
       if (spec.y.label !== undefined) {
-        const label = layoutLabel(spec.y.label, labelSizePx + 4, color, math)
+        const label = layoutLabel(spec.y.label, labelSizePx + 4, color, math, fine)
         inks.push(...label.at(yax + 14, yay1 - 30, 45 * spec.y.label.length))
       }
       return { inks, parts: {}, text: `axes x ${fmt(x0)}..${fmt(x1)}, y ${fmt(y0)}..${fmt(y1)}`, minSize: labelSizePx, revealMs: 900 }
@@ -426,6 +469,8 @@ export interface GeoDrawStyle {
   readonly dash: boolean
   readonly fill: ColorToken | 'none'
   readonly labelSize: number
+  /** A point outside the axes is not drawn, as a curve is cut there (scenes from engine 0.8, see Era.fitsAxes). */
+  readonly clip?: boolean
 }
 
 /** Board-space ink for a solved construction (labels excluded). */
@@ -436,6 +481,8 @@ export function geoInks(value: GeoValue, map: FrameMap, style: GeoDrawStyle): { 
     case 'point': {
       const [x, y] = toB(value.p)
       const r = Math.max(5, style.width + 2)
+      const [ax, ay, aw, ah] = map.area
+      if (style.clip === true && (x < ax - 1 || x > ax + aw + 1 || y < ay - 1 || y > ay + ah + 1)) return { inks: [], parts, anchor: [x - r, y - r, 2 * r, 2 * r] }
       return { inks: [fillInk(ellipseSegs(x, y, r, r), style.color)], parts, anchor: [x - r, y - r, 2 * r, 2 * r] }
     }
     case 'line': {

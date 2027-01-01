@@ -3351,12 +3351,12 @@ function fillInk(segs, color, alpha) {
 		...alpha === void 0 ? {} : { alpha }
 	};
 }
-function labelRun(text, size, color, x, top) {
+function labelRun(text, size, color, x, top, symbols = false) {
 	const glyphs = [];
 	let w = 0;
 	let o = 0;
 	for (const ch of text) {
-		const a = advance(ch, "hand") * size;
+		const a = advance(ch, "hand", symbols) * size;
 		glyphs.push({
 			ch,
 			x: w,
@@ -3383,9 +3383,9 @@ function labelRun(text, size, color, x, top) {
 		]
 	};
 }
-function labelSize(text, size) {
+function labelSize(text, size, symbols = false) {
 	let w = 0;
-	for (const ch of text) w += advance(ch, "hand") * size;
+	for (const ch of text) w += advance(ch, "hand", symbols) * size;
 	return [w, LINE_HEIGHT * size];
 }
 function layoutLabel(text, size, color, math, strict = false) {
@@ -3575,6 +3575,25 @@ function niceStep(span) {
 	const m = raw / p;
 	return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p;
 }
+const whole = (x) => Math.abs(x - Math.round(x)) < 1e-9;
+const trimZeros = (s) => s.includes(".") ? s.replace(/0+$/u, "").replace(/\.$/u, "") : s;
+function tickText(v, step, sci) {
+	const s = Math.abs(step);
+	if (Math.abs(v) < s * 1e-6) return { text: "0" };
+	const e = Math.floor(Math.log10(s) + 1e-9);
+	const extra = whole(s / 10 ** e) ? 0 : 1;
+	if (!sci) return { text: trimZeros(v.toFixed(Math.max(0, Math.min(12, extra - e)))) };
+	let exp = Math.floor(Math.log10(Math.abs(v)) + 1e-9);
+	let mantissa = Number((v / 10 ** exp).toFixed(Math.max(0, Math.min(6, exp - e + extra))));
+	if (Math.abs(mantissa) >= 10) {
+		mantissa /= 10;
+		exp += 1;
+	}
+	return {
+		text: `${trimZeros(mantissa.toFixed(Math.max(0, Math.min(6, exp - e + extra))))}×10`,
+		exp: String(exp)
+	};
+}
 function frameToBoard(map, p) {
 	const [ax, ay, aw, ah] = map.area;
 	return [ax + (p[0] - map.x0) / (map.x1 - map.x0) * aw, ay + ah - (p[1] - map.y0) / (map.y1 - map.y0) * ah];
@@ -3725,7 +3744,7 @@ const AXIS_MARGIN = {
 	top: 30,
 	bottom: 46
 };
-function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = false) {
+function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = false, fine = false) {
 	const [x0, x1] = spec.x.range[0] <= spec.x.range[1] ? spec.x.range : [spec.x.range[1], spec.x.range[0]];
 	const [y0, y1] = spec.y.range[0] <= spec.y.range[1] ? spec.y.range : [spec.y.range[1], spec.y.range[0]];
 	const hidden = spec.hidden === true;
@@ -3797,6 +3816,36 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 			};
 			const xt = ticks(x0, x1, sx);
 			const yt = ticks(y0, y1, sy);
+			const sci = (lo, hi, step) => Math.max(Math.abs(lo), Math.abs(hi)) >= 1e6 || Math.abs(step) < .001;
+			const xSci = sci(x0, x1, sx);
+			const ySci = sci(y0, y1, sy);
+			const text = (v, step, useSci) => fine ? tickText(v, step, useSci) : { text: fmt(v) };
+			const expSize = labelSizePx * .62;
+			const widthOf = (t) => labelSize(t.text, labelSizePx, fine)[0] + (t.exp === void 0 ? 0 : labelSize(t.exp, expSize, fine)[0]);
+			const every = (spacing, need) => !fine ? 1 : [
+				1,
+				2,
+				5,
+				10,
+				20,
+				50,
+				100
+			].find((k) => k * spacing >= need) ?? 100;
+			const xEvery = every(Math.abs(sx) / (x1 - x0) * aw, Math.max(0, ...xt.map((v) => widthOf(text(v, sx, xSci)))) + 12);
+			const yEvery = every(Math.abs(sy) / (y1 - y0) * ah, labelSizePx * .8 + 6);
+			const labelAt = (t, x, top) => {
+				const base = labelRun(t.text, labelSizePx, "dim", x, top, fine);
+				inks.push({
+					t: "glyphs",
+					run: base.run,
+					ms: 40
+				});
+				if (t.exp !== void 0) inks.push({
+					t: "glyphs",
+					run: labelRun(t.exp, expSize, "dim", x + base.box[2], top - labelSizePx * .12, fine).run,
+					ms: 40
+				});
+			};
 			if (spec.grid === true) {
 				for (const v of xt) {
 					const [bx] = toB([v, 0]);
@@ -3866,14 +3915,9 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 					by + tick
 				]], 2, color));
 				if (Math.abs(v - yAxisX) < 1e-9 && yAxisX === 0) continue;
-				const label = fmt(v);
-				const [lw] = labelSize(label, labelSizePx);
-				const { run } = labelRun(label, labelSizePx, "dim", bx - lw / 2, by + tick + 2);
-				inks.push({
-					t: "glyphs",
-					run,
-					ms: 40
-				});
+				if (Math.round(v / sx) % xEvery !== 0) continue;
+				const label = text(v, sx, xSci);
+				labelAt(label, bx - widthOf(label) / 2, by + tick + 2);
 			}
 			for (const v of yt) {
 				const [bx, by] = toB([yAxisX, v]);
@@ -3887,18 +3931,13 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 					by
 				]], 2, color));
 				if (Math.abs(v - xAxisY) < 1e-9 && xAxisY === 0) continue;
-				const label = fmt(v);
-				const [lw, lh] = labelSize(label, labelSizePx);
-				const { run } = labelRun(label, labelSizePx, "dim", bx - tick - 6 - lw, by - lh / 2);
-				inks.push({
-					t: "glyphs",
-					run,
-					ms: 40
-				});
+				if (Math.round(v / sy) % yEvery !== 0) continue;
+				const label = text(v, sy, ySci);
+				labelAt(label, bx - tick - 6 - widthOf(label), by - LINE_HEIGHT * labelSizePx / 2);
 			}
 			if (xAxisY === 0 && yAxisX === 0) {
 				const [ox, oy] = toB([0, 0]);
-				const { run } = labelRun("O", labelSizePx, "dim", ox - 22, oy + 4);
+				const { run } = labelRun("O", labelSizePx, "dim", ox - 22, oy + 4, fine);
 				inks.push({
 					t: "glyphs",
 					run,
@@ -3906,11 +3945,11 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 				});
 			}
 			if (spec.x.label !== void 0) {
-				const label = layoutLabel(spec.x.label, labelSizePx + 4, color, math);
+				const label = layoutLabel(spec.x.label, labelSizePx + 4, color, math, fine);
 				inks.push(...label.at(xa1 + 18 - label.width, xay - tick - label.height - 4, 45 * spec.x.label.length));
 			}
 			if (spec.y.label !== void 0) {
-				const label = layoutLabel(spec.y.label, labelSizePx + 4, color, math);
+				const label = layoutLabel(spec.y.label, labelSizePx + 4, color, math, fine);
 				inks.push(...label.at(yax + 14, yay1 - 30, 45 * spec.y.label.length));
 			}
 			return {
@@ -4003,6 +4042,17 @@ function geoInks(value, map, style) {
 		case "point": {
 			const [x, y] = toB(value.p);
 			const r = Math.max(5, style.width + 2);
+			const [ax, ay, aw, ah] = map.area;
+			if (style.clip === true && (x < ax - 1 || x > ax + aw + 1 || y < ay - 1 || y > ay + ah + 1)) return {
+				inks: [],
+				parts,
+				anchor: [
+					x - r,
+					y - r,
+					2 * r,
+					2 * r
+				]
+			};
 			return {
 				inks: [fillInk(ellipseSegs(x, y, r, r), style.color)],
 				parts,
@@ -5069,7 +5119,8 @@ function eraOf(engine) {
 		fillCells: minor >= 6,
 		writesTitle: minor >= 7,
 		typography: minor >= 8,
-		endsFocus: minor >= 8
+		endsFocus: minor >= 8,
+		fitsAxes: minor >= 8
 	};
 }
 
@@ -7420,10 +7471,17 @@ function sizerFor(d, el, kind, style, path) {
 			gap: lineGap
 		};
 		case "axes": {
+			const fine = d.scene.era.fitsAxes;
+			if (fine) for (const axis of ["x", "y"]) {
+				const [a, b] = el.axes[axis].range;
+				const span = Math.abs(b - a);
+				const size = Math.max(Math.abs(a), Math.abs(b));
+				if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(span) || span > 0 && span < size * 1e-9) throw new BeatError(`${path}.axes.${axis}.range`, `axis ${axis} from ${a} to ${b} cannot be drawn; give ends whose difference is a finite number not lost in their size`);
+			}
 			const sizer = axesSizer(el.axes, style.color, strokeWidth(el.stroke, "thin"), 24, {
 				...el.w === void 0 ? {} : { w: el.w },
 				...el.h === void 0 ? {} : { h: el.h }
-			}, d.math, fills);
+			}, d.math, fills, fine);
 			const [x0, x1] = el.axes.x.range;
 			const [y0, y1] = el.axes.y.range;
 			if (x0 === x1 || y0 === y1) throw new BeatError(`${path}.axes`, "axis ranges need two different numbers");
@@ -7887,6 +7945,14 @@ function buildElement(d, el, op, path, reading) {
 		warnings.push(`${label}: "frame" places only pos and [x, y] points; give "pos": [x, y] in the units of axes "${frame.el.id}", or drop frame`);
 		frame = void 0;
 	}
+	const fine = d.scene.era.fitsAxes;
+	if (fine && spec.cells !== void 0 && (spec.pos !== void 0 || spec.below !== void 0 || spec.above !== void 0 || spec.rightOf !== void 0 || spec.leftOf !== void 0)) warnings.push(`${label}: it stands at its cells; cells decide before ${spec.pos !== void 0 ? "pos" : "a relative place"}, so give one of them`);
+	if (fine && frame !== void 0 && spec.cells === void 0) {
+		const at = spec.pos ?? (nearPoint && typeof spec.near === "object" ? spec.near.xy : void 0);
+		const { x0, x1, y0, y1 } = frame.map;
+		const [sx, sy] = [(x1 - x0) * .1, (y1 - y0) * .1];
+		if (at !== void 0 && (at[0] < x0 - sx || at[0] > x1 + sx || at[1] < y0 - sy || at[1] > y1 + sy)) throw new BeatError(`${path}.${spec.pos !== void 0 ? "pos" : "near"}`, `[${fmt(at[0])}, ${fmt(at[1])}] lies outside axes "${frame.el.id}" (x ${fmt(x0)}..${fmt(x1)}, y ${fmt(y0)}..${fmt(y1)}); give a point within them, or drop frame to place ${label} on the board`);
+	}
 	if (frame !== void 0 && spec.pos !== void 0) spec = {
 		...spec,
 		pos: frameToBoard(frame.map, spec.pos)
@@ -7946,6 +8012,16 @@ function buildElement(d, el, op, path, reading) {
 				...inside === null ? {} : { inside }
 			});
 			box = roundRect(placed.box);
+			if (fine && frame !== void 0 && spec.pos !== void 0 && spec.cells === void 0) {
+				const [ax, ay, aw, ah] = frame.map.area;
+				const [px, py] = spec.pos;
+				if (px >= ax && px <= ax + aw && py >= ay && py <= ay + ah && box[2] <= aw && box[3] <= ah) box = [
+					Math.min(Math.max(box[0], ax), ax + aw - box[2]),
+					Math.min(Math.max(box[1], ay), ay + ah - box[3]),
+					box[2],
+					box[3]
+				];
+			}
 			flow = placed.flow;
 			if (placed.pannedTo !== void 0 && flow === void 0) pans = true;
 			if (pinnedBox === void 0) {
@@ -8145,7 +8221,10 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 				const fr = renv?.frame(frameId) ?? map;
 				const value = solveGeo(spec, { get: (gid) => renv?.geo(gid) ?? d.geo.get(gid) }, p);
 				renv?.setGeo(id, value);
-				const out = geoInks(value, fr, style);
+				const out = geoInks(value, fr, d.scene.era.fitsAxes ? {
+					...style,
+					clip: true
+				} : style);
 				const extraInks = [...out.inks];
 				if (label !== void 0) {
 					const measured = el.label === void 0 && value.type === "angle" ? layoutLabel(`${fmt(angleDegrees(value), 0)}°`, labelSizePx, color, d.math, d.scene.era.typography) : void 0;
@@ -8226,11 +8305,13 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 		let area;
 		let clipped = false;
 		if (map !== void 0 && frame !== void 0 && !old) {
-			const closed = shape === "polygon" || shape === "rect" || shape === "circle" || shape === "ellipse" || shape === "path" && /z/iu.test(el.d ?? "");
+			const fine = d.scene.era.fitsAxes;
+			const closed = shape === "polygon" || shape === "rect" || shape === "circle" || shape === "ellipse" || shape === "path" && !fine && /z/iu.test(el.d ?? "");
 			const cut = shape === "dot" || shape === "brace" ? null : clipToArea(segs, map.area, closed);
 			const b = pathBounds(segs);
 			const [ax, ay, aw, ah] = map.area;
-			if (cut !== null ? cut.empty : b[0] > ax + aw + 1 || b[1] > ay + ah + 1 || b[0] + b[2] < ax - 1 || b[1] + b[3] < ay - 1) {
+			const shades = fine && fill !== "none" && cut?.fill !== void 0;
+			if (cut !== null ? cut.empty && !shades : b[0] > ax + aw + 1 || b[1] > ay + ah + 1 || b[0] + b[2] < ax - 1 || b[1] + b[3] < ay - 1) {
 				const where = `axes "${frame.el.id}" (x ${fmt(map.x0)}..${fmt(map.x1)}, y ${fmt(map.y0)}..${fmt(map.y1)})`;
 				if (d.pinned === void 0) throw new BeatError(path, `${name} lies outside ${where}; with "frame" its points${shape === "circle" && el.r !== void 0 ? " and r" : ""}${shape === "path" ? " and d" : ""} are in the axes' units`);
 				warnings.push(`${name} lies outside ${where}`);
@@ -8248,17 +8329,20 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 			color,
 			ms: 120
 		}];
-		else if (clipped) inks = [strokeInk(segs, sw, color, el.dash === true ? { dash: true } : {}), ...area !== void 0 && fillToken !== void 0 ? [fillInk(area, fillToken, .22)] : []];
+		else if (clipped) inks = [...segs.length > 0 ? [strokeInk(segs, sw, color, el.dash === true ? { dash: true } : {})] : [], ...area !== void 0 && fillToken !== void 0 ? [fillInk(area, fillToken, .22)] : []];
 		else inks = [strokeInk(segs, sw, color, {
 			...el.dash === true ? { dash: true } : {},
 			...fillToken === void 0 ? {} : { fill: fillToken }
 		})];
-		if (shape === "arrow" || shape === "doubleArrow") {
+		const headIn = (h) => map !== void 0 && frame !== void 0 && !old && d.scene.era.fitsAxes ? clipToArea(h, map.area, false).stroke : h;
+		if ((shape === "arrow" || shape === "doubleArrow") && segs.length > 0) {
 			const end = endTangent(segs);
-			inks.push(strokeInk(arrowheadSegs(end.x, end.y, end.angle, head), sw, color));
+			const tip = headIn(arrowheadSegs(end.x, end.y, end.angle, head));
+			if (tip.length > 0) inks.push(strokeInk(tip, sw, color));
 			if (shape === "doubleArrow") {
 				const start = endTangent(segs, true);
-				inks.push(strokeInk(arrowheadSegs(start.x, start.y, start.angle, head), sw, color));
+				const tail = headIn(arrowheadSegs(start.x, start.y, start.angle, head));
+				if (tail.length > 0) inks.push(strokeInk(tail, sw, color));
 			}
 		}
 		trail = trailOf(segs);

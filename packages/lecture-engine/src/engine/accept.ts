@@ -689,7 +689,19 @@ function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle
     }
     case 'table': return { sizer: tableSizer(el.table!, el.header === true, style, d.math), natural: b => clampMs(b.revealMs, 300, 6000), gap: lineGap }
     case 'axes': {
-      const sizer = axesSizer(el.axes!, style.color, strokeWidth(el.stroke, 'thin'), 24, { ...(el.w === undefined ? {} : { w: el.w }), ...(el.h === undefined ? {} : { h: el.h }) }, d.math, fills)
+      const fine = d.scene.era.fitsAxes
+      if (fine) {
+        for (const axis of ['x', 'y'] as const) {
+          const [a, b] = el.axes![axis].range
+          const span = Math.abs(b - a)
+          const size = Math.max(Math.abs(a), Math.abs(b))
+          // A span too large to be a number, or lost in the size of its ends, would come out as no axis at all.
+          if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(span) || (span > 0 && span < size * 1e-9)) {
+            throw new BeatError(`${path}.axes.${axis}.range`, `axis ${axis} from ${a} to ${b} cannot be drawn; give ends whose difference is a finite number not lost in their size`)
+          }
+        }
+      }
+      const sizer = axesSizer(el.axes!, style.color, strokeWidth(el.stroke, 'thin'), 24, { ...(el.w === undefined ? {} : { w: el.w }), ...(el.h === undefined ? {} : { h: el.h }) }, d.math, fills, fine)
       const [x0, x1] = el.axes!.x.range
       const [y0, y1] = el.axes!.y.range
       if (x0 === x1 || y0 === y1) throw new BeatError(`${path}.axes`, 'axis ranges need two different numbers')
@@ -1051,6 +1063,19 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
     warnings.push(`${label}: "frame" places only pos and [x, y] points; give "pos": [x, y] in the units of axes "${frame.el.id}", or drop frame`)
     frame = undefined
   }
+  const fine = d.scene.era.fitsAxes
+  if (fine && spec.cells !== undefined && (spec.pos !== undefined || spec.below !== undefined || spec.above !== undefined || spec.rightOf !== undefined || spec.leftOf !== undefined)) {
+    warnings.push(`${label}: it stands at its cells; cells decide before ${spec.pos !== undefined ? 'pos' : 'a relative place'}, so give one of them`)
+  }
+  if (fine && frame !== undefined && spec.cells === undefined) {
+    // A point in axes units well beyond the axes puts the writing anywhere on the board, even on another panel.
+    const at = spec.pos ?? (nearPoint && typeof spec.near === 'object' ? spec.near.xy : undefined)
+    const { x0, x1, y0, y1 } = frame.map
+    const [sx, sy] = [(x1 - x0) * 0.1, (y1 - y0) * 0.1]
+    if (at !== undefined && (at[0] < x0 - sx || at[0] > x1 + sx || at[1] < y0 - sy || at[1] > y1 + sy)) {
+      throw new BeatError(`${path}.${spec.pos !== undefined ? 'pos' : 'near'}`, `[${fmt(at[0])}, ${fmt(at[1])}] lies outside axes "${frame.el.id}" (x ${fmt(x0)}..${fmt(x1)}, y ${fmt(y0)}..${fmt(y1)}); give a point within them, or drop frame to place ${label} on the board`)
+    }
+  }
   if (frame !== undefined && spec.pos !== undefined) spec = { ...spec, pos: frameToBoard(frame.map, spec.pos) }
   let box: Rect
   let flow: string | undefined
@@ -1089,6 +1114,14 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
       const inside = (kind === 'text' || kind === 'list' || kind === 'math') && d.scene.era.fillCells && spec.cells !== undefined ? labelRoom(d, spec.cells) : null
       const placed = place(env, { spec, natural: measure, gap, exclude, label, ...(near === undefined ? {} : { near }), ...(elastic ? { elastic } : {}), ...(centred ? { center: true } : {}), ...(inside === null ? {} : { inside }) })
       box = roundRect(placed.box)
+      // Writing whose point lies in the axes but whose box reaches over their edge moves inward, where it is legible.
+      if (fine && frame !== undefined && spec.pos !== undefined && spec.cells === undefined) {
+        const [ax, ay, aw, ah] = frame.map.area
+        const [px, py] = spec.pos
+        if (px >= ax && px <= ax + aw && py >= ay && py <= ay + ah && box[2] <= aw && box[3] <= ah) {
+          box = [Math.min(Math.max(box[0], ax), ax + aw - box[2]), Math.min(Math.max(box[1], ay), ay + ah - box[3]), box[2], box[3]]
+        }
+      }
       flow = placed.flow
       if (placed.pannedTo !== undefined && flow === undefined) pans = true
       if (pinnedBox === undefined) { warnings.push(...placed.warnings); notes.push(...(placed.notes ?? [])) }
@@ -1215,7 +1248,8 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
         const fr = renv?.frame(frameId) ?? map
         const value = solveGeo(spec, { get: gid => renv?.geo(gid) ?? d.geo.get(gid) }, p)
         renv?.setGeo(id, value)
-        const out = geoInks(value, fr, style)
+        // A point moved beyond the axes goes out of sight as a plotted curve does (from engine 0.8).
+        const out = geoInks(value, fr, d.scene.era.fitsAxes ? { ...style, clip: true } : style)
         const extraInks = [...out.inks]
         if (label !== undefined) {
           const measured = el.label === undefined && value.type === 'angle'
@@ -1298,11 +1332,15 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
     let clipped = false
     if (map !== undefined && frame !== undefined && !old) {
       // Cut at the axes like a plot; a dot or a brace beside the axes is a marker, not part of the graph.
-      const closed = shape === 'polygon' || shape === 'rect' || shape === 'circle' || shape === 'ellipse' || (shape === 'path' && /z/iu.test(el.d ?? ''))
+      // A path's Z closes only its own subpath (from engine 0.8); before, any Z closed all of them.
+      const fine = d.scene.era.fitsAxes
+      const closed = shape === 'polygon' || shape === 'rect' || shape === 'circle' || shape === 'ellipse' || (shape === 'path' && !fine && /z/iu.test(el.d ?? ''))
       const cut = shape === 'dot' || shape === 'brace' ? null : clipToArea(segs, map.area, closed)
       const b = pathBounds(segs)
       const [ax, ay, aw, ah] = map.area
-      const outside = cut !== null ? cut.empty : b[0] > ax + aw + 1 || b[1] > ay + ah + 1 || b[0] + b[2] < ax - 1 || b[1] + b[3] < ay - 1
+      // A filled shape whose outline lies beyond the axes still shades them (from engine 0.8).
+      const shades = fine && fill !== 'none' && cut?.fill !== undefined
+      const outside = cut !== null ? cut.empty && !shades : b[0] > ax + aw + 1 || b[1] > ay + ah + 1 || b[0] + b[2] < ax - 1 || b[1] + b[3] < ay - 1
       if (outside) {
         const where = `axes "${frame.el.id}" (x ${fmt(map.x0)}..${fmt(map.x1)}, y ${fmt(map.y0)}..${fmt(map.y1)})`
         if (d.pinned === undefined) throw new BeatError(path, `${name} lies outside ${where}; with "frame" its points${shape === 'circle' && el.r !== undefined ? ' and r' : ''}${shape === 'path' ? ' and d' : ''} are in the axes' units`)
@@ -1318,14 +1356,18 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
     const fillToken = fill === 'none' ? undefined : fill
     if (shape === 'dot') inks = [{ t: 'fill', d: polyD(segs), color, ms: 120 }]
     // A cut outline is open pieces; the part of its area inside the axes is filled on its own.
-    else if (clipped) inks = [strokeInk(segs, sw, color, el.dash === true ? { dash: true } : {}), ...(area !== undefined && fillToken !== undefined ? [fillInk(area, fillToken, 0.22)] : [])]
+    else if (clipped) inks = [...(segs.length > 0 ? [strokeInk(segs, sw, color, el.dash === true ? { dash: true } : {})] : []), ...(area !== undefined && fillToken !== undefined ? [fillInk(area, fillToken, 0.22)] : [])]
     else inks = [strokeInk(segs, sw, color, { ...(el.dash === true ? { dash: true } : {}), ...(fillToken === undefined ? {} : { fill: fillToken }) })]
-    if (shape === 'arrow' || shape === 'doubleArrow') {
+    // Arrowheads in axes are cut at their edge like the shaft (from engine 0.8).
+    const headIn = (h: Seg[]): Seg[] => map !== undefined && frame !== undefined && !old && d.scene.era.fitsAxes ? clipToArea(h, map.area, false).stroke : h
+    if ((shape === 'arrow' || shape === 'doubleArrow') && segs.length > 0) {
       const end = endTangent(segs)
-      inks.push(strokeInk(arrowheadSegs(end.x, end.y, end.angle, head), sw, color))
+      const tip = headIn(arrowheadSegs(end.x, end.y, end.angle, head))
+      if (tip.length > 0) inks.push(strokeInk(tip, sw, color))
       if (shape === 'doubleArrow') {
         const start = endTangent(segs, true)
-        inks.push(strokeInk(arrowheadSegs(start.x, start.y, start.angle, head), sw, color))
+        const tail = headIn(arrowheadSegs(start.x, start.y, start.angle, head))
+        if (tail.length > 0) inks.push(strokeInk(tail, sw, color))
       }
     }
     trail = trailOf(segs)
