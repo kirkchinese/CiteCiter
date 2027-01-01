@@ -466,6 +466,8 @@ export const STEPS: Step[] = [
       const ids = [...new Set([...w.facts.entries()].filter(([key]) => ['alone', 'doc', 'codeDoc', 'side'].includes(key)).map(([, id]) => id))]
       await w.restart()
       await w.user.openCiter()
+      // All rows arrive together, later than the page after a restart.
+      await until('首页的 Topic', () => w.page.locator('[data-citeciter-topic-row], [data-citeciter-home-topic]').count(), 15_000)
       const missing = []
       for (const id of ids) if (await w.page.locator(`[data-citeciter-topic-row="${id}"], [data-citeciter-home-topic="${id}"]`).count() === 0) missing.push(id)
       if (missing.length) throw new Seen(`首页少了 ${String(missing.length)} 个 Topic`)

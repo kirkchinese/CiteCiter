@@ -87,11 +87,16 @@ class Script extends LlmAdapter {
       if (block.tool) {
         called = true
         const id = `call_${randomUUID().replaceAll('-', '').slice(0, 20)}`
-        const json = typeof block.args === 'string' ? block.args : JSON.stringify(block.args ?? {})
+        let name = block.tool, json = typeof block.args === 'string' ? block.args : JSON.stringify(block.args ?? {})
+        // The code-mode preset, the default since DSH 0.4.1, offers only `run_code`; a model reaches the other tools from a program.
+        if (request.tools.includes('run_code') && !request.tools.includes(name)) {
+          json = JSON.stringify({ code: `inspect(await tools.${name}(${json}))`, description: `Use ${name}` })
+          name = 'run_code'
+        }
         yield { type: 'block-start', index, blockType: 'tool-call' }
-        yield { type: 'tool-call-delta', index, id, name: block.tool, argumentsDelta: '' }
+        yield { type: 'tool-call-delta', index, id, name, argumentsDelta: '' }
         for (let i = 0; i < json.length; i += 32) { await wait(speed, signal); yield { type: 'tool-call-delta', index, id, argumentsDelta: json.slice(i, i + 32) } }
-        yield { type: 'block-end', index, block: { type: 'tool-call', id, name: block.tool, arguments: json } }
+        yield { type: 'block-end', index, block: { type: 'tool-call', id, name, arguments: json } }
         out += Math.ceil(json.length / 3)
       } else {
         const kind = block.think ? 'reasoning' : 'text'
