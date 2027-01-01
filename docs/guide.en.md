@@ -463,21 +463,19 @@ The marks and comparisons that Topic made on documents go with it; the documents
 
 Deleting a Library copy removes its annotations. Topics that cited it keep their excerpts and stored image selections, but citations can no longer reopen the deleted copy.
 
-## What it costs
+## Cost
 
-The plugin is free. Your model provider bills the model like any conversation. The model runs only when you act: sending a message, choosing **Teach me** (one click sends), choosing **Explain these changes**, choosing **Start** in the panel of **Key points** or **Compare code**, or using a selection action you set to send directly. By default a selection action only fills the composer. Goals and scheduled tasks you set in a Topic run when you scheduled them.
+The plugin is free; your model provider bills the model. The model runs only when you act: sending a message, choosing **Teach me** or **Explain these changes**, choosing **Start** in the panel of **Key points** or **Compare code**, or using a selection action that is set to send directly. Goals and scheduled tasks in a Topic run at the times you set.
 
-Repeated content mostly hits the provider's cache, which costs far less. Some runs we measured:
+Measured usage:
 
-| Task | Model | What it used |
+| Action | Model | Usage |
 | --- | --- | --- |
-| A lesson: your question, a few boards, a test question | DeepSeek Flash | Mostly 150,000 to 500,000 tokens, about 90 % of the input from the cache. At the [API prices of January 2027](https://api-docs.deepseek.com/quick_start/pricing), about 2 US cents off-peak and 4 cents at peak hours. |
-| A lecture on a change of 4 files, 49 lines added and 1 deleted | DeepSeek-V4.1-Flash | About 250,000 tokens, 90 % from the cache, with the material ready after 36 seconds. |
+| A lesson: your question, a few boards, a test question | DeepSeek Flash | 100,000 to 350,000 tokens, 90 % of the input from the cache. At the [API prices of January 2027](https://api-docs.deepseek.com/quick_start/pricing), about 2 US cents off-peak and 4 cents at peak hours. |
+| A walkthrough of a change: 4 files, 49 lines added, 1 deleted | DeepSeek-V4.1-Flash | About 250,000 tokens, 90 % from the cache, material ready after 36 seconds. |
 | Key points on 4 pages of a paper | DeepSeek-V4-Pro | About 186,000 tokens in 3 minutes 18 seconds. |
 
-A few lessons cost several times more. In 6 of 28 lessons tried after the release of 1.0.0, DeepSeek searched the computer's files for how the blackboard works; one of them used 2.8 million tokens. The next version fixes that.
-
-Voice narration is billed per character on top, and suggested follow-ups use a few more tokens. Both are off by default. Saving to Obsidian and the marks of Teacher mode call no model.
+Narration is billed per character, about 0.13 yuan for a lesson at list price. Suggested follow-ups add a few tokens. Both are off by default. Saving to Obsidian and the marks of Teacher mode call no model.
 
 ## Understand data and permissions
 

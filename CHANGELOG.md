@@ -4,8 +4,7 @@
 
 ### Changed
 
-- The README has its banner back and is shorter. What was measured about cost is in the user guide now.
-- The README no longer credits the icon to others; that note was a mistake.
+- The README has its banner back and follows the usual order: features, install, usage, documentation. What a lesson costs is in the user guide.
 
 ## 1.0.0 — 2027-01-01
 
