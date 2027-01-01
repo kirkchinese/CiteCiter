@@ -727,7 +727,7 @@ const dictionaries = {
 };
 
 const prefix = `dsh-resource://${require_addresses.RESOURCE_PROTOCOL}/doc/`;
-const Page = (0, react.lazy)(() => require.async("./client.page.js", { deps: ["./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-follow-ups.js","./client.client-streams.js","./client.client-topic-title.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-new-id.js","./client.workspace-lecture-engine-src-version.js","./client.workspace-lecture-engine-src-code-types.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-board-board-model.js","./client.workspace-lecture-engine-src-player-feed.js","./client.board-page.js","./client.client-topic-icons.js","./client.client-page-places.js"] }).then((n) => n.page_exports));
+const Page = (0, react.lazy)(() => require.async("./client.page.js", { deps: ["./client.workspace-reader-src-model.js","./client.shared-ids.js","./client.workspace-reader-src-search.js","./client.client-follow-ups.js","./client.client-streams.js","./client.client-topic-title.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.client-new-id.js","./client.workspace-lecture-engine-src-version.js","./client.workspace-lecture-engine-src-code-types.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-board-board-model.js","./client.client-voice.js","./client.workspace-lecture-engine-src-player-feed.js","./client.board-page.js","./client.client-topic-icons.js","./client.client-page-places.js"] }).then((n) => n.page_exports));
 function storage() {
 	try {
 		return window.localStorage;

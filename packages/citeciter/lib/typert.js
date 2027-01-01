@@ -1,6 +1,51 @@
 import { B as renameInputSchema, D as BOARD_METHODS, Dt as SERVICE, Et as PACKAGE, F as deleteResultSchema, G as topicsFrameSchema, I as deliverInputSchema, J as TEACHER_SCHEMAS, K as topicsInputSchema, L as deliverResultSchema, M as archiveInputSchema, N as attachFrameSchema, O as BOARD_SCHEMAS, Ot as sessionIdSchema, P as deleteInputSchema, R as prepareInputSchema, U as topicInputSchema, W as topicResultSchema, X as READER_METHODS, Z as READER_SCHEMAS, b as PAPER_METHODS, bt as CODE_SCHEMAS, c as MIGRATION_METHODS, h as PROFILE_SCHEMAS, l as MIGRATION_SCHEMAS, m as PROFILE_METHODS, n as NOTES_SCHEMAS, q as TEACHER_METHODS, t as NOTES_METHODS, x as PAPER_SCHEMAS, yt as CODE_METHODS, z as prepareResultSchema } from "./host-notes.js";
 import { z } from "zod";
 
+//#region .build/host/shared/read-aloud.js
+/** DSH's optional read-aloud inside a Topic: the plan and segment calls of the bundle's `readAloud` namespace, for Topics. */
+const target = {
+	sessionId: sessionIdSchema,
+	messageId: z.string().min(1).max(200)
+};
+const offset = z.number().int().nonnegative();
+const plan = z.object({
+	seq: offset,
+	segments: z.array(z.object({
+		start: offset,
+		end: offset
+	})),
+	dispatchBelowMs: z.number().nonnegative(),
+	sampleRate: z.number().int().positive(),
+	voice: z.string()
+});
+const segment = z.strictObject({
+	...target,
+	seq: offset,
+	voice: z.string().min(1).max(200),
+	start: offset,
+	end: offset
+});
+const READ_ALOUD_SCHEMAS = {
+	ReadAloudTarget: z.strictObject(target),
+	ReadAloudPlan: plan,
+	ReadAloudSegment: segment,
+	ReadAloudFrame: z.object({ pcm: z.string() })
+};
+/** Same meaning as the bundle's `readAloud.plan` and `readAloud.synthesize`, for a Topic. */
+const READ_ALOUD_METHODS = {
+	readAloudPlan: {
+		mode: "unary",
+		input: "ReadAloudTarget",
+		result: "ReadAloudPlan"
+	},
+	readAloudSynthesize: {
+		mode: "stream",
+		input: "ReadAloudSegment",
+		result: "ReadAloudFrame"
+	}
+};
+
+//#endregion
 //#region .build/host/shared/reasoning.js
 /** DSH's optional reasoning translation inside a Topic: one fragment of a Topic's thinking, as the bundle's browser part asks for it. */
 /** Language and provider names are short codes; the translator checks them and the text length itself. */
@@ -91,7 +136,8 @@ const SCHEMAS = {
 	...CODE_SCHEMAS,
 	...PAPER_SCHEMAS,
 	...NOTES_SCHEMAS,
-	...REASONING_SCHEMAS
+	...REASONING_SCHEMAS,
+	...READ_ALOUD_SCHEMAS
 };
 /**
 * The `citeciter` namespace. The Host class composed in `../host/remote.ts` decorates exactly these methods. A name
@@ -108,7 +154,8 @@ const METHODS = {
 	...CODE_METHODS,
 	...PAPER_METHODS,
 	...NOTES_METHODS,
-	...REASONING_METHODS
+	...REASONING_METHODS,
+	...READ_ALOUD_METHODS
 };
 /**
 * Members of `RemoteNamespaceService` and its Cordis `Service` base in `@deepseek-ai/dsh-api-gateway` 0.3.0-rc.4
@@ -156,7 +203,8 @@ assertDisjoint("schema", [
 	CODE_SCHEMAS,
 	PAPER_SCHEMAS,
 	NOTES_SCHEMAS,
-	REASONING_SCHEMAS
+	REASONING_SCHEMAS,
+	READ_ALOUD_SCHEMAS
 ]);
 assertDisjoint("method", [
 	TOPIC_METHODS,
@@ -168,7 +216,8 @@ assertDisjoint("method", [
 	CODE_METHODS,
 	PAPER_METHODS,
 	NOTES_METHODS,
-	REASONING_METHODS
+	REASONING_METHODS,
+	READ_ALOUD_METHODS
 ]);
 for (const name of Object.keys(METHODS)) if (RESERVED_METHOD_NAMES.includes(name)) throw new Error(`citeciter: method "${name}" collides with the Remote namespace service`);
 /**

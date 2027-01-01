@@ -18,6 +18,7 @@ import { CODE_METHODS, CODE_SCHEMAS } from './code.ts'
 import { PAPER_METHODS, PAPER_SCHEMAS } from './paper.ts'
 import { NOTES_METHODS, NOTES_SCHEMAS } from './notes.ts'
 import { READER_METHODS, READER_SCHEMAS } from './reader.ts'
+import { READ_ALOUD_METHODS, READ_ALOUD_SCHEMAS } from './read-aloud.ts'
 import { REASONING_METHODS, REASONING_SCHEMAS } from './reasoning.ts'
 import { MIGRATION_METHODS, MIGRATION_SCHEMAS } from './migration.ts'
 import { PROFILE_METHODS, PROFILE_SCHEMAS } from './profile.ts'
@@ -57,7 +58,7 @@ const TOPIC_METHODS = {
 /** Every wire schema by its Typert type name (`<package>#<name>`). */
 export const SCHEMAS = {
   ...TOPIC_SCHEMAS, ...READER_SCHEMAS, ...BOARD_SCHEMAS, ...TEACHER_SCHEMAS, ...MIGRATION_SCHEMAS, ...PROFILE_SCHEMAS,
-  ...CODE_SCHEMAS, ...PAPER_SCHEMAS, ...NOTES_SCHEMAS, ...REASONING_SCHEMAS,
+  ...CODE_SCHEMAS, ...PAPER_SCHEMAS, ...NOTES_SCHEMAS, ...REASONING_SCHEMAS, ...READ_ALOUD_SCHEMAS,
 } as const satisfies Record<string, ZodType>
 
 /** Name of a registered wire schema. */
@@ -73,7 +74,7 @@ type CheckedSpec = MethodSpec & { readonly input: SchemaName; readonly result: S
  */
 export const METHODS = {
   ...TOPIC_METHODS, ...READER_METHODS, ...BOARD_METHODS, ...TEACHER_METHODS, ...MIGRATION_METHODS, ...PROFILE_METHODS,
-  ...CODE_METHODS, ...PAPER_METHODS, ...NOTES_METHODS, ...REASONING_METHODS,
+  ...CODE_METHODS, ...PAPER_METHODS, ...NOTES_METHODS, ...REASONING_METHODS, ...READ_ALOUD_METHODS,
 } as const satisfies Record<string, CheckedSpec>
 
 /**
@@ -101,8 +102,8 @@ function assertDisjoint(kind: string, lists: readonly object[]): void {
   }
 }
 
-assertDisjoint('schema', [TOPIC_SCHEMAS, READER_SCHEMAS, BOARD_SCHEMAS, TEACHER_SCHEMAS, MIGRATION_SCHEMAS, PROFILE_SCHEMAS, CODE_SCHEMAS, PAPER_SCHEMAS, NOTES_SCHEMAS, REASONING_SCHEMAS])
-assertDisjoint('method', [TOPIC_METHODS, READER_METHODS, BOARD_METHODS, TEACHER_METHODS, MIGRATION_METHODS, PROFILE_METHODS, CODE_METHODS, PAPER_METHODS, NOTES_METHODS, REASONING_METHODS])
+assertDisjoint('schema', [TOPIC_SCHEMAS, READER_SCHEMAS, BOARD_SCHEMAS, TEACHER_SCHEMAS, MIGRATION_SCHEMAS, PROFILE_SCHEMAS, CODE_SCHEMAS, PAPER_SCHEMAS, NOTES_SCHEMAS, REASONING_SCHEMAS, READ_ALOUD_SCHEMAS])
+assertDisjoint('method', [TOPIC_METHODS, READER_METHODS, BOARD_METHODS, TEACHER_METHODS, MIGRATION_METHODS, PROFILE_METHODS, CODE_METHODS, PAPER_METHODS, NOTES_METHODS, REASONING_METHODS, READ_ALOUD_METHODS])
 for (const name of Object.keys(METHODS)) {
   if (RESERVED_METHOD_NAMES.includes(name)) throw new Error(`citeciter: method "${name}" collides with the Remote namespace service`)
 }

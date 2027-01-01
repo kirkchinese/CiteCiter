@@ -108,13 +108,7 @@ function register(ctx: Context, config: SyncedFields): void {
   ctx.effect(() => ctx.locale.register(LOCALE_NAMESPACE, DICTIONARIES), 'citeciter: dictionary')
   const t = ctx.locale.bind(LOCALE_NAMESPACE)
   // The Topic list, a Topic and its dialogs share one chunk, and their words and reasoning translation register with it.
-  setTopicWords(lazyLocale(ctx, 'citeciterTopics'), ctx.slots, async (topicId, request, signal) => {
-    const { text, provider, targetLanguage, sourceLanguage } = request
-    const result = await ctx.remote.citeciter.translateReasoning({ topicId, text, targetLanguage,
-      ...provider === undefined ? {} : { provider }, ...sourceLanguage === undefined ? {} : { sourceLanguage } }, signal)
-    if (!result.ok) throw result.error
-    return result.value.text
-  })
+  setTopicWords(lazyLocale(ctx, 'citeciterTopics'), ctx.slots, ctx.remote.citeciter)
 
   const drafts = createDraftIndex({
     getItem: key => window.localStorage.getItem(key), setItem: (key, value) => { window.localStorage.setItem(key, value) },

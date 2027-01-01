@@ -9,13 +9,34 @@ import type { TopicWords } from '../topic/locale.ts'
 import type { workspaceStore } from '../tabs.tsx'
 import type { Context } from '@deepseek-ai/cordis'
 import { TopicContext } from '../topic/follow-ups.tsx'
-import { registerReasoning as shadowReasoning, type TranslateReasoning } from '../topic/reasoning.ts'
+import type { CiteciterRemoteNamespace } from '../remote.ts'
+import { registerReasoning } from '../topic/reasoning.ts'
+import { registerReadAloud } from '../topic/read-aloud.ts'
 import HomePage from './home-page.tsx'
 
 export { TopicTab, TopicConversation } from '../topic/topic-tab.tsx'
 export { FollowUps, registerDock } from '../topic/follow-ups.tsx'
-/** Shadow DSH's reasoning translation inside Topics; see `../topic/reasoning.ts`. */
-export const registerReasoning = (slots: Context['slots'], translate: TranslateReasoning): void => { shadowReasoning(slots, translate, TopicContext) }
+/**
+ * Shadow DSH's reasoning translation and read-aloud inside Topics; see `../topic/reasoning.ts` and `../topic/read-aloud.ts`.
+ * @param slots - the Client plugin's slots service.
+ * @param remote - Citer's Remote namespace.
+ */
+export function registerShadows(slots: Context['slots'], remote: CiteciterRemoteNamespace): void {
+  registerReasoning(slots, async (topicId, { text, provider, targetLanguage, sourceLanguage }, signal) => {
+    const result = await remote.translateReasoning({ topicId, text, targetLanguage,
+      ...provider === undefined ? {} : { provider }, ...sourceLanguage === undefined ? {} : { sourceLanguage } }, signal)
+    if (!result.ok) throw result.error
+    return result.value.text
+  }, TopicContext)
+  registerReadAloud(slots, {
+    plan: async (target, signal) => {
+      const result = await remote.readAloudPlan(target, signal)
+      if (!result.ok) throw result.error
+      return result.value
+    },
+    synthesize: (request, signal) => remote.readAloudSynthesize(request, signal),
+  }, TopicContext)
+}
 export { TopicDialogBody } from './topic-dialog.tsx'
 export { dictionaries } from '../topic/locale.ts'
 export { optionActions } from '../topic/options.ts'

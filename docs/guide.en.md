@@ -80,6 +80,12 @@ With DSH's plugin **Machine translation of reasoning** enabled, the thinking you
 
 The translation is kept in the Topic, so it shows at once after you fold it, reload the page or reopen the Topic, without another request. If a translation fails, you see the original text and can try again.
 
+## Read a Topic's answers aloud
+
+With DSH's **Read Aloud** bundle enabled and a DeepSeek sign-in or API key, every answer in a Topic has the read-aloud button too. Voice, pacing and notices are those of the main conversation, and it is billed per character in the same way. Click it again to stop.
+
+One voice speaks in a window at a time: starting a reading stops another reading, a voice audition or board narration, and the one started last goes on.
+
 ## Check a Topic's context statistics
 
 The Topic list shows token counts and a total across Topics for this source conversation. The total includes closed and archived Topics regardless of search filters. If an older Topic lacks a count, open it to fill in available usage data.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- DSH's read-aloud works under the answers of a Topic, with the voice, pacing and notices of the main conversation. Before, every reading there stopped at once with 朗读中断. A reading, a voice audition and board narration no longer speak at the same time in one window: the one started last goes on.
+
 ## 1.0.0 — 2027-01-01
 
 Targets DSH `>=0.3.0-rc.4 <0.5.0-0`.

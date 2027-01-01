@@ -22,6 +22,7 @@ import { withMigration } from './migration/remote.ts'
 import { withProfile } from './profile/remote.ts'
 import { withNotes } from './notes/remote.ts'
 import { withReader } from './reader/remote.ts'
+import { withReadAloud } from './read-aloud/remote.ts'
 import { withReasoning } from './reasoning/remote.ts'
 import type { Config } from './settings.ts'
 import { withTeacher } from './teacher/remote.ts'
@@ -168,4 +169,4 @@ export class TopicRemote extends TypertRemoteService {
 export type TopicRemoteClass = (new (...args: any[]) => TopicRemote) & { readonly inject: readonly string[] }
 
 /** The served class: the Topic core plus one mixin per feature. */
-export const CiteciterRemote = withReasoning(withNotes(withProfile(withTeacher(withBoard(withMigration(withReader(TopicRemote)))))))
+export const CiteciterRemote = withReadAloud(withReasoning(withNotes(withProfile(withTeacher(withBoard(withMigration(withReader(TopicRemote))))))))
