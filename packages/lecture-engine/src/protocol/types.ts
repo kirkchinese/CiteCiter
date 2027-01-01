@@ -87,6 +87,8 @@ export interface AxisSpec {
   readonly range: readonly [number, number]
   readonly step?: number
   readonly label?: string
+  /** Keeps its range, draws nothing: no line, ticks, numbers, label or grid lines of its own. */
+  readonly hidden?: boolean
 }
 
 export interface AxesSpec {

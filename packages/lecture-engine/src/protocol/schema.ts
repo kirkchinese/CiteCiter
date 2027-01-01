@@ -60,6 +60,7 @@ const axisSchema = z.object({
   range: z.tuple([finite, finite]),
   step: z.number().positive().optional(),
   label: z.string().max(LIMITS.labelChars).optional(),
+  hidden: z.boolean().optional(),
 }).strict()
 
 const geoSchema = z.union([
@@ -198,8 +199,8 @@ export function unlabelChoices(choices: readonly string[]): string[] {
 export const beatSchema = z.object({
   id: id.optional(),
   say: z.string().max(LIMITS.sayChars).optional(),
-  // `parseBeat` checks the written count (12); multi-target marks expand within this bound.
-  do: z.array(actionSchema).max(48, 'at most 48 marks and actions per beat; split it into two beats').optional(),
+  // Counted after multi-target marks expand; a beat's time limit bounds the rest.
+  do: z.array(actionSchema).max(LIMITS.actionsPerBeat, `at most ${LIMITS.actionsPerBeat} actions and marks per beat; split it into two beats`).optional(),
   pause: z.number().int().min(0).max(LIMITS.maxDurMs).optional(),
   then: z.union([z.enum(['go', 'wait']), z.object({ check: checkSchema }).strict()]).optional(),
   chapter: z.string().min(1).max(LIMITS.chapterChars).optional(),
@@ -215,7 +216,7 @@ export const sceneSchema = z.object({
 
 const compiledElement = elementSchema.extend({ sheet: sheetSchema.optional() })
 const compiledAction = actionSchema.extend({ el: compiledElement.optional() })
-const compiledBeat = beatSchema.extend({ code: shotSchema.optional(), do: z.array(compiledAction).max(48).optional() })
+const compiledBeat = beatSchema.extend({ code: shotSchema.optional(), do: z.array(compiledAction).max(LIMITS.actionsPerBeat).optional() })
 const compiledScene = sceneSchema.extend({ code: codeSceneSchema.optional() })
 export const compiledArgsSchema = z.strictObject({ scene: compiledScene.optional(), replaceFrom: id.optional(), beats: z.array(compiledBeat).max(LIMITS.beatsPerCall) })
 
@@ -233,14 +234,152 @@ function formatPath(prefix: string, path: readonly PropertyKey[]): string {
   return out
 }
 
-export function firstIssue(prefix: string, error: z.ZodError): ShapeIssue {
-  const issue = error.issues[0]
-  if (issue === undefined) return { path: prefix, message: 'invalid value' }
+/**
+ * The first problem of a failed parse. Given the schema and the value it parsed, the message names what the object at
+ * fault takes (its keys, the values of the field, or the form a value must have), so no one has to look it up.
+ */
+export function firstIssue(prefix: string, error: z.ZodError, schema?: z.ZodType, value?: unknown): ShapeIssue {
+  const first = error.issues[0]
+  if (first === undefined) return { path: prefix, message: 'invalid value' }
+  const issue = schema === undefined ? first : deepest(first)
   // Unions report every branch; the first path segment still names the offending key.
-  return { path: formatPath(prefix, issue.path), message: issue.message }
+  return { path: formatPath(prefix, issue.path), message: schema === undefined ? issue.message : described(issue, schema, value) }
+}
+
+/**
+ * The problem inside the one branch of a union that the value took (the object of a `{"check": {…}}`), so the message
+ * names the key at fault instead of every form the union has; a union with its own message keeps it.
+ */
+function deepest(issue: z.core.$ZodIssue): z.core.$ZodIssue {
+  if (issue.code !== 'invalid_union' || issue.message !== 'Invalid input') return issue
+  for (const branch of issue.errors) {
+    const first = branch[0]
+    // A branch of another type, or another fixed value, is not the one the value took.
+    if (first === undefined || (first.path.length === 0 && (first.code === 'invalid_type' || first.code === 'invalid_value'))) continue
+    // An unknown key says more than the key it stands for being missing: its message lists the keys there are.
+    const inner = branch.find(i => i.code === 'unrecognized_keys') ?? first
+    return deepest({ ...inner, path: [...issue.path, ...inner.path] })
+  }
+  return issue
+}
+
+/** Keys the format hides from the model: images come only with a conversation's own pictures. */
+const HIDDEN_KEYS: ReadonlySet<string> = new Set(['image', 'fit', 'uv', 'uvRect'])
+
+interface Def {
+  readonly type: string
+  readonly shape?: Readonly<Record<string, z.ZodType>>
+  readonly innerType?: z.ZodType
+  readonly element?: z.ZodType
+  readonly options?: readonly z.ZodType[]
+  readonly items?: readonly z.ZodType[]
+  readonly in?: z.ZodType
+  readonly entries?: Readonly<Record<string, string | number>>
+  readonly values?: readonly unknown[]
+}
+const defOf = (schema: z.ZodType): Def => (schema as unknown as { readonly _zod: { readonly def: Def } })._zod.def
+
+/** The schema without its optional, default and transform wrappers. */
+function bare(schema: z.ZodType): z.ZodType {
+  let s = schema
+  for (let d = defOf(s); ; d = defOf(s)) {
+    if ((d.type === 'optional' || d.type === 'nullable' || d.type === 'default' || d.type === 'readonly') && d.innerType !== undefined) s = d.innerType
+    else if (d.type === 'pipe' && d.in !== undefined) s = d.in
+    else return s
+  }
+}
+
+/** The schema of the value at `path`; in a union, the branch that has the key. */
+function schemaAt(root: z.ZodType, path: readonly PropertyKey[]): z.ZodType | undefined {
+  let s: z.ZodType | undefined = bare(root)
+  for (const key of path) {
+    if (s === undefined) return undefined
+    let d = defOf(s)
+    if (d.type === 'union') {
+      const branch: z.ZodType | undefined = d.options?.map(bare).find(o => typeof key === 'number' ? defOf(o).type === 'array' : defOf(o).shape?.[String(key)] !== undefined)
+      if (branch === undefined) return undefined
+      d = defOf(branch)
+    }
+    const next: z.ZodType | undefined = d.type === 'object' ? d.shape?.[String(key)] : d.type === 'array' ? d.element : d.type === 'tuple' && typeof key === 'number' ? d.items?.[key] : undefined
+    s = next === undefined ? undefined : bare(next)
+  }
+  return s
+}
+
+/** The keys an object schema takes, as the model sees them; of a union, those of its objects. */
+function keysOf(schema: z.ZodType): string[] {
+  const d = defOf(bare(schema))
+  if (d.type === 'union') return [...new Set((d.options ?? []).flatMap(keysOf))]
+  return d.type === 'object' ? Object.keys(d.shape ?? {}).filter(key => !HIDDEN_KEYS.has(key)) : []
+}
+
+/** A short picture of what a schema takes: `{ask, choices}`, `"go" | "wait"`, `[x, y]`, `a number`. */
+function formOf(schema: z.ZodType): string {
+  const d = defOf(bare(schema))
+  switch (d.type) {
+    case 'object': return `{${keysOf(schema).join(', ')}}`
+    case 'enum': return Object.values(d.entries ?? {}).map(v => JSON.stringify(v)).join(' | ')
+    case 'literal': return (d.values ?? []).map(v => JSON.stringify(v)).join(' | ')
+    case 'tuple': {
+      const items = d.items ?? []
+      if (items.every(item => defOf(bare(item)).type === 'number')) return items.length === 2 ? '[x, y]' : items.length === 4 ? '[x, y, w, h]' : `[${items.length} numbers]`
+      return `[${items.map(formOf).join(', ')}]`
+    }
+    case 'array': return d.element === undefined ? 'a list' : `a list of ${formOf(d.element)}`
+    case 'union': return (d.options ?? []).map(formOf).join(' or ')
+    case 'string': return 'text'
+    case 'number': return 'a number'
+    case 'boolean': return 'true or false'
+    default: return d.type
+  }
+}
+
+/** The value at `path` inside `value`. */
+function valueAt(value: unknown, path: readonly PropertyKey[]): unknown {
+  let v = value
+  for (const key of path) v = v !== null && typeof v === 'object' ? (v as Record<PropertyKey, unknown>)[key] : undefined
+  return v
+}
+
+/** A value as a message names it: the value itself when it is short, else its kind. */
+function shown(value: unknown): string {
+  const text = JSON.stringify(value)
+  if (text !== undefined && text.length <= 40) return text
+  return Array.isArray(value) ? 'a list' : value === null ? 'null' : typeof value === 'object' ? 'an object' : typeof value
+}
+
+/** Keys that are content of their own: written as a shape they are the element's kind, not a shape. */
+const OWN_KINDS = 'axes, plot, param, geo, svg, text, math, list, code and table'
+
+/** A zod issue said with what the object at fault takes. */
+function described(issue: z.core.$ZodIssue, schema: z.ZodType, value: unknown): string {
+  const at = schemaAt(schema, issue.path)
+  switch (issue.code) {
+    case 'unrecognized_keys': {
+      const keys = at === undefined ? [] : keysOf(at)
+      // An action also takes its element's keys beside el; anywhere else only the object's own keys are meant.
+      const candidates = keys.length === 0 ? undefined : keys.includes('el') ? [...keys, ...ELEMENT_KEYS] : keys
+      const suggestion = issue.keys[0] === undefined ? undefined : nearest(issue.keys[0], undefined, candidates)
+      return `${issue.message}${suggestion === undefined ? '' : `; did you mean ${suggestion}?`}${keys.length === 0 ? '' : `; this object takes ${keys.join(', ')}`}`
+    }
+    case 'invalid_value': {
+      const field = issue.path.at(-1)
+      const values = issue.values.map(v => String(v)).join(', ')
+      return `${shown(valueAt(value, issue.path))} is not one of ${values}${field === 'shape' ? `; ${OWN_KINDS} are keys of their own, beside id` : ''}`
+    }
+    case 'invalid_union':
+      // A union with its own message says it best; the others list their forms.
+      return issue.message === 'Invalid input' && at !== undefined ? `expected ${formOf(at)}, not ${shown(valueAt(value, issue.path))}` : issue.message
+    case 'invalid_type':
+      if (at === undefined) return issue.message
+      return valueAt(value, issue.path) === undefined ? `missing; give ${formOf(at)}` : `expected ${formOf(at)}, not ${shown(valueAt(value, issue.path))}`
+    default:
+      return issue.message
+  }
 }
 
 const ELEMENT_KEYS: ReadonlySet<string> = new Set(Object.keys(elementSchema.shape))
+const ACTION_KEYS: ReadonlySet<string> = new Set(Object.keys(actionSchema.shape))
 const PLACEMENT_KEYS: ReadonlySet<string> = new Set(Object.keys(placementShape))
 /** Keys that keep their action meaning on every op. */
 const ACTION_TIMING: ReadonlySet<string> = new Set(['op', 'el', 'place', 'at', 'with', 'speed', 'dur'])
@@ -257,19 +396,99 @@ const DIRECTION: Readonly<Record<string, string>> = {
   right: 'e', left: 'w', up: 'n', above: 'n', top: 'n', down: 's', below: 's', bottom: 's',
   'top-right': 'ne', 'bottom-right': 'se', 'bottom-left': 'sw', 'top-left': 'nw',
 }
+const ALIGNS: ReadonlySet<string> = new Set(['start', 'center', 'end'])
+const DIRS: ReadonlySet<string> = new Set(['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'])
+const ANCHORS: ReadonlySet<string> = new Set(['center', 'top', 'bottom', 'left', 'right', 'topLeft', 'topRight', 'bottomLeft', 'bottomRight'])
 
-/** An element or placement with its alignment and direction words mapped, when it used other ones. */
-function alignNormalized(value: Record<string, unknown>): Record<string, unknown> {
-  const { align, dir } = value
-  const side = typeof align === 'string' && Object.hasOwn(ALIGN, align) ? ALIGN[align] : undefined
-  const toward = typeof dir === 'string' && Object.hasOwn(DIRECTION, dir) ? DIRECTION[dir] : undefined
-  return side === undefined && toward === undefined ? value : { ...value, ...side && { align: side }, ...toward && { dir: toward } }
+/** Words for a side of a box, as models write them: "top-left", "upper left", "middle", "end", "NE". */
+const SIDE_WORDS: Readonly<Record<string, 'top' | 'bottom' | 'left' | 'right' | 'mid'>> = {
+  top: 'top', upper: 'top', up: 'top', above: 'top', north: 'top', n: 'top',
+  bottom: 'bottom', lower: 'bottom', down: 'bottom', below: 'bottom', south: 'bottom', s: 'bottom',
+  left: 'left', west: 'left', w: 'left', start: 'left',
+  right: 'right', east: 'right', e: 'right', end: 'right',
+  center: 'mid', centre: 'mid', middle: 'mid', mid: 'mid', centered: 'mid', centred: 'mid',
 }
+
+/** The vertical and horizontal side a placement word names, or null when it names none or two opposite ones. */
+function sidesOf(word: string): { readonly v?: 'top' | 'bottom'; readonly h?: 'left' | 'right' } | null {
+  const compass = /^(n|s)?(e|w)?$/u.exec(word.toLowerCase())
+  const parts = compass !== null && word.length > 0 ? [compass[1], compass[2]].filter((p): p is string => p !== undefined)
+    : word.replace(/([a-z])([A-Z])/gu, '$1 $2').toLowerCase().match(/top|upper|bottom|lower|left|right|center|centre|middle|mid|north|south|east|west|above|below|start|end|up|down|[a-z]+/gu) ?? []
+  let v: 'top' | 'bottom' | undefined
+  let h: 'left' | 'right' | undefined
+  for (const part of parts) {
+    const side = Object.hasOwn(SIDE_WORDS, part) ? SIDE_WORDS[part] : undefined
+    if (side === undefined) return null
+    if (side === 'top' || side === 'bottom') { if (v !== undefined && v !== side) return null; v = side }
+    else if (side === 'left' || side === 'right') { if (h !== undefined && h !== side) return null; h = side }
+  }
+  return parts.length === 0 ? null : { ...(v === undefined ? {} : { v }), ...(h === undefined ? {} : { h }) }
+}
+
+/** A placement word in the form the board takes, or undefined when it means nothing certain there. */
+function placeWord(key: 'align' | 'dir' | 'anchor', word: string): string | undefined {
+  if (key === 'align' && Object.hasOwn(ALIGN, word)) return ALIGN[word]
+  if (key === 'dir' && Object.hasOwn(DIRECTION, word)) return DIRECTION[word]
+  const sides = sidesOf(word)
+  if (sides === null) return undefined
+  const { v, h } = sides
+  if (key === 'anchor') return v !== undefined && h !== undefined ? `${v}${h === 'left' ? 'Left' : 'Right'}` : v ?? h ?? 'center'
+  if (key === 'dir') return v === undefined && h === undefined ? undefined : `${v === undefined ? '' : v === 'top' ? 'n' : 's'}${h === undefined ? '' : h === 'left' ? 'w' : 'e'}`
+  if (v !== undefined && h !== undefined) return undefined
+  return h === 'left' || v === 'top' ? 'start' : h === 'right' || v === 'bottom' ? 'end' : 'center'
+}
+
+const SHAPES: ReadonlySet<string> = new Set(elementSchema.shape.shape.unwrap().options)
+/** Shape names models use for the board's own, by their letters only ("double-arrow", "Rectangle"). */
+const SHAPE_WORDS: Readonly<Record<string, string>> = {
+  ...Object.fromEntries([...SHAPES].map(shape => [shape.toLowerCase(), shape])),
+  rectangle: 'rect', square: 'rect', box: 'rect', oval: 'ellipse', point: 'dot', segment: 'line', vector: 'arrow', triangle: 'polygon',
+}
+/** Content keys other than shape, by the names models give them as a shape. */
+const OTHER_CONTENT: Readonly<Record<string, string>> = {
+  text: 'text', math: 'math', list: 'list', code: 'code', table: 'table', axes: 'axes', axis: 'axes', plot: 'plot', param: 'param', geo: 'geo', svg: 'svg',
+}
+
+/**
+ * An element or placement with the words models use mapped to the board's: alignment, direction and anchor words
+ * ("middle", "top-left", "end"), and a shape name of another spelling; a shape that names the element's other content
+ * key (`"shape": "axes"` beside `axes`) says nothing that key does not, so it goes.
+ * @returns the value itself when nothing changed.
+ */
+function wordsNormalized(value: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  const legal = { align: ALIGNS, dir: DIRS, anchor: ANCHORS } as const
+  for (const key of ['align', 'dir', 'anchor'] as const) {
+    const word = value[key]
+    if (typeof word !== 'string' || legal[key].has(word)) continue
+    const mapped = placeWord(key, word)
+    if (mapped !== undefined) out[key] = mapped
+  }
+  const shape = value['shape']
+  let dropShape = false
+  if (typeof shape === 'string' && !SHAPES.has(shape)) {
+    const word = shape.toLowerCase().replace(/[\s_-]+/gu, '')
+    const other = Object.hasOwn(OTHER_CONTENT, word) ? OTHER_CONTENT[word] : undefined
+    const named = Object.hasOwn(SHAPE_WORDS, word) ? SHAPE_WORDS[word] : undefined
+    if (other !== undefined && value[other] !== undefined) dropShape = true
+    else if (named !== undefined && !Object.values(OTHER_CONTENT).some(key => value[key] !== undefined)) out['shape'] = named
+  }
+  if (!dropShape && Object.keys(out).length === 0) return value
+  const next = { ...value, ...out }
+  if (dropShape) delete next['shape']
+  return next
+}
+
+/** Keys of an action's timing that models also write inside its element or placement. */
+const TIMING_KEYS = ['at', 'with', 'speed', 'dur'] as const
+/** Content keys written as the op: `{"op": "list", "list": [...]}` is a write. */
+const CONTENT_OPS: Readonly<Record<string, 'write' | 'draw'>> = { text: 'write', math: 'write', list: 'write', code: 'write', table: 'write', shape: 'draw', axes: 'draw', plot: 'draw', geo: 'draw', svg: 'draw' }
 
 /**
  * Models often write element keys beside `el` (`{"op":"write","el":{…},"pos":[x,y],"size":"l"}`) or a move's target
  * placement on the action itself. Each has one meaning, so the keys are moved where they belong before validation. A
- * key given in both places stays, and fails validation if the action does not take it.
+ * key given in both places with the same value says it once; with two values it stays, and fails validation if the
+ * action does not take it.
  * @param action - one raw action.
  * @returns the action, normalized when anything moved.
  */
@@ -277,6 +496,11 @@ function normalizeAction(action: unknown): unknown {
   if (!plainObject(action)) return action
   const op = action['op']
   if (typeof action['bend'] === 'number' && Math.abs(action['bend']) > 1) return normalizeAction({ ...action, bend: Math.sign(action['bend']) })
+  // A content key written as the op names what is written or drawn: `{"op":"list","list":[…]}`.
+  if (typeof op === 'string' && Object.hasOwn(CONTENT_OPS, op)) {
+    const el = action['el']
+    if (action[op] !== undefined || (plainObject(el) && el[op] !== undefined)) return normalizeAction({ ...action, op: CONTENT_OPS[op] })
+  }
   // One target where the op takes one, a list where it takes several.
   if (SINGLE_TARGET.has(op as string) && action['target'] === undefined && action['targets'] !== undefined) {
     const targets = action['targets']
@@ -290,12 +514,21 @@ function normalizeAction(action: unknown): unknown {
     const { target, ...rest } = action
     return { ...rest, targets: [target] }
   }
+  // One element id where the op takes a list: `{"op":"focus","targets":"recap"}`.
+  const list = action['targets']
+  if (MANY_TARGETS.has(op as string) && typeof list === 'string' && list !== 'all' && list !== 'off' && !list.startsWith('region:')) return { ...action, targets: [list] }
   const creates = op === 'write' || op === 'draw' || op === 'show'
   if (!creates && op !== 'move') return action
   const into = creates ? 'el' : 'place'
   const nested = action[into]
   if (nested !== undefined && !plainObject(nested)) return action
-  if (nested !== undefined && alignNormalized(nested) !== nested) return normalizeAction({ ...action, [into]: alignNormalized(nested) })
+  // A cue or timing written inside the element starts the action: `"el": {…, "at": 1}`.
+  const timing = nested === undefined ? [] : TIMING_KEYS.filter(key => Object.hasOwn(nested, key) && !Object.hasOwn(action, key))
+  if (nested !== undefined && timing.length > 0) {
+    const inner = Object.fromEntries(Object.entries(nested).filter(([key]) => !(timing as readonly string[]).includes(key)))
+    return normalizeAction({ ...action, ...Object.fromEntries(timing.map(key => [key, nested[key]])), [into]: inner })
+  }
+  if (nested !== undefined && wordsNormalized(nested) !== nested) return normalizeAction({ ...action, [into]: wordsNormalized(nested) })
   const allowed = creates ? ELEMENT_KEYS : PLACEMENT_KEYS
   const target: Record<string, unknown> = { ...nested }
   const rest: Record<string, unknown> = {}
@@ -305,10 +538,11 @@ function normalizeAction(action: unknown): unknown {
       // `place` on a write means where the new element goes.
       Object.assign(target, value)
       moved = true
-    } else if (ACTION_TIMING.has(key) || !allowed.has(key) || Object.hasOwn(target, key)) rest[key] = value
+    } else if (Object.hasOwn(target, key) && !ACTION_KEYS.has(key) && JSON.stringify(target[key]) === JSON.stringify(value)) moved = true
+    else if (ACTION_TIMING.has(key) || !allowed.has(key) || Object.hasOwn(target, key)) rest[key] = value
     else { target[key] = value; moved = true }
   }
-  return moved ? { ...rest, [into]: alignNormalized(target) } : action
+  return moved ? { ...rest, [into]: wordsNormalized(target) } : action
 }
 
 /**
@@ -334,12 +568,12 @@ const STYLE_KEYS = new Set(['color', 'fill', 'font', 'size', 'stroke', 'dash', '
 const LEGAL_KEYS = [...new Set([...ELEMENT_KEYS, ...Object.keys(actionSchema.shape), 'answer', 'choices', 'position', ...STYLE_KEYS])]
 
 /** Suggest a close key, but never apply a spelling correction to authored content. */
-function nearest(key: string, value?: unknown): string | undefined {
+function nearest(key: string, value?: unknown, candidates: readonly string[] = LEGAL_KEYS): string | undefined {
   if (key.length < 3 || key.length > 16) return undefined
   const source = key.toLowerCase()
   let best: string | undefined
   let score = key.length < 5 ? 2 : 3
-  for (const candidate of LEGAL_KEYS) {
+  for (const candidate of candidates) {
     if (Math.abs(key.length - candidate.length) > score) continue
     let row = Array.from({ length: key.length + 1 }, (_, i) => i)
     for (const ch of candidate.toLowerCase()) {
@@ -371,8 +605,9 @@ function styles(value: unknown, schema: typeof actionSchema | typeof elementSche
       out['dash'] = true
       warnings.push(`stroke:${field} interpreted as dash:true`)
     } else {
-      const suggestion = ELEMENT_KEYS.has(match) ? match : match === 'emphasis' || match === 'bold' ? '**bold** in text' : 'color or stroke'
-      warnings.push(`ignored style ${key.slice(0, 24)}; use ${suggestion} with a supported value`)
+      const field = (elementSchema.shape as Record<string, z.ZodType>)[match]
+      const suggestion = field !== undefined ? `${match}: ${formOf(field)}` : match === 'emphasis' || match === 'bold' ? '**bold** in text' : 'color or stroke'
+      warnings.push(`ignored style ${key.slice(0, 24)}; use ${suggestion}`)
     }
   }
   if (schema === actionSchema && out['el'] !== undefined) out['el'] = styles(out['el'], elementSchema, warnings)
@@ -428,23 +663,15 @@ function normalizeBeat(value: unknown, warnings: string[]): unknown {
 
 /** Check one beat's shape. @returns the parsed beat or the first issue. */
 export function parseBeat(value: unknown, prefix: string, replay = false, compiled = replay): { readonly beat: BeatSpec; readonly warnings: string[] } | { readonly issue: ShapeIssue } {
-  // The action limit counts what the model wrote; an expanded multi-target mark counts once.
-  // A validated replay may already contain the expanded marks. The schema still enforces the expanded upper bound.
-  if (!compiled && !replay && plainObject(value) && Array.isArray(value['do']) && value['do'].length > LIMITS.actionsPerBeat) {
-    return { issue: { path: `${prefix}.do`, message: `at most ${LIMITS.actionsPerBeat} actions per beat; split it into two beats` } }
-  }
   const warnings: string[] = []
   // A union of then values reports only "Invalid input" for a check with too few or too many choices.
   const choices = plainObject(value) && plainObject(value['then']) && plainObject(value['then']['check']) ? value['then']['check']['choices'] : undefined
   if (Array.isArray(choices) && (choices.length < 2 || choices.length > 5)) {
     return { issue: { path: `${prefix}.then.check.choices`, message: `a check takes 2–5 choices, not ${choices.length}; ask the rest in a second check` } }
   }
-  const result = (compiled ? compiledBeat : beatSchema).safeParse(normalizeBeat(value, warnings))
-  const problem = result.error?.issues[0]
-  if (problem?.code === 'unrecognized_keys' && problem.keys[0]) {
-    const suggestion = nearest(problem.keys[0])
-    if (suggestion) return { issue: { path: formatPath(prefix, problem.path), message: `${problem.message}; did you mean ${suggestion}?` } }
-  }
+  const schema = compiled ? compiledBeat : beatSchema
+  const normalized = normalizeBeat(value, warnings)
+  const result = schema.safeParse(normalized)
   const then = result.data?.then
   if (typeof then === 'object' && then.check.choices !== undefined) then.check.choices = unlabelChoices(then.check.choices)
   if (typeof then === 'object' && then.check.answer !== undefined && then.check.answer >= (then.check.choices?.length ?? 0)) {
@@ -452,13 +679,14 @@ export function parseBeat(value: unknown, prefix: string, replay = false, compil
     // Older pins accepted any index in 0..4. Strip only the invalid grade from the parsed copy, never the log.
     delete then.check.answer
   }
-  return result.success ? { beat: result.data as BeatSpec, warnings } : { issue: firstIssue(prefix, result.error) }
+  return result.success ? { beat: result.data as BeatSpec, warnings } : { issue: firstIssue(prefix, result.error, schema, normalized) }
 }
 
 /** Check a scene header. */
 export function parseScene(value: unknown, prefix = 'scene', compiled = false): { readonly scene: SceneSpec } | { readonly issue: ShapeIssue } {
-  const result = (compiled ? compiledScene : sceneSchema).safeParse(value)
-  return result.success ? { scene: result.data as SceneSpec } : { issue: firstIssue(prefix, result.error) }
+  const schema = compiled ? compiledScene : sceneSchema
+  const result = schema.safeParse(value)
+  return result.success ? { scene: result.data as SceneSpec } : { issue: firstIssue(prefix, result.error, schema, value) }
 }
 
 /** Check `board_inspect` arguments. */

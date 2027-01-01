@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Changed
+
+- The blackboard tool describes its whole format, so the model has nothing to look up: what the ends of a line or arrow take, how each shape is given, that a path stands at its own coordinates, the full form of a graph's axes, what fills its cells, which corner `pos` names, the sizes of text and the limits of a beat. A refused beat names the keys or values the part at fault takes and says that no file on the computer describes the format better.
+- On the 28 questions that 1.0.0 was measured with, DeepSeek Flash searched the computer for the board's format in none of the lessons instead of 6, three beats were refused instead of nine, and the lessons took 6.4 instead of 13.3 million tokens together. The first spoken line comes about as soon as before (median 121 seconds instead of 131). The tool's description costs about 100 tokens more per request.
+- A beat holds up to 48 actions instead of 12, so a drawing of many small parts fits in one beat; a beat still lasts at most 60 seconds.
+
+### Fixed
+
+- The board takes what the model writes that can only mean one thing, instead of refusing the beat and costing a minute or two: an axis with `hidden`, which keeps its numbers for placing and draws nothing, for a number line; `"shape": "axes"` beside the axes; anchors such as `middle`, `end` or `top-left`; a cue written inside the element; a key written beside the element and in it with the same value; one element id where a list of targets goes; a kind of content written as the action, such as `"op": "list"`; and shape names such as `rectangle` or `double-arrow`.
+
 ## 1.0.0 — 2027-01-01
 
 Targets DSH `>=0.3.0-rc.4 <0.5.0-0`.
@@ -25,7 +35,7 @@ The first stable release of the rebuilt Citer. Coming from 0.9, read the notes o
 - When a column is full, the writing goes on in a second column or on the next panel, and the camera follows. Before, the last lines piled up on one row.
 - The whole board shows again when a question comes and when a scene ends. Before, it could stay dimmed around the line in focus.
 - Graphs write very small and very large numbers as powers of ten, such as 2×10⁻⁵, and tick labels no longer touch.
-- The model no longer searches files and the web for the board's format before a lecture. Its tool reports only what it should repair, so it repeats fewer scenes.
+- The model searches files and the web for the board's format much less often before a lecture. Its tool reports only what it should repair, so it repeats fewer scenes.
 - While an answer is on its way, the first-use card for the teaching style says that a choice counts from the next question.
 - Citer describes itself as a teacher on the plugin page and in the README. The README says what a lesson costs. It also names the authors and the licence of the whale girl on the icon, which the MIT license does not cover.
 

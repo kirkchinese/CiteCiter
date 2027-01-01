@@ -1,6 +1,6 @@
 import { n as __exportAll, t as ccount } from "./host-ccount.js";
 import { $ as documentEvidenceSchema, A as LEGACY_BOARD_TOOLS, C as paperRunRefSchema, Ct as codeOriginSchema, Dt as SERVICE, E as paperUpdateSchema, H as topicFacts, Ot as sessionIdSchema, Q as UPLOAD_CHUNK, S as paperRecordSchema, St as codeMaterialSchema, T as paperSetSchema, Tt as preselect, V as titleSourceSchema, Y as READER_HANDLE_GONE, _ as profileName, _t as PRIOR_PDF_PROJECTION, a as TOTAL_BYTES, at as QuerySchema, bt as CODE_SCHEMAS, ct as BoxSchema, d as migrationIssueSchema, dt as MAX_FLOW_BYTES, et as documentName, f as migrationWarningSchema, ft as MAX_PAGES, g as SUBJECT_BYTES, gt as PDF_PROJECTION, ht as OutlineNodeSchema, i as PICTURE_BYTES, it as readerOpenMetaSchema, j as overviewPreview, k as BOARD_TOOLS, lt as EditionSchema, mt as MAX_QUOTE, nt as readerFolder, o as reservedName, ot as AnchorSchema, p as PROFILE_BYTES, pt as MAX_PDF_BYTES, r as NOTE_BYTES, rt as readerFormat, s as validNotesFolder, st as AnnotationSchema, tt as readerCitationSchema, u as migrationDetailsSchema, ut as FLOW_PROJECTION, v as readProfile, vt as ReadingPlaceSchema, w as paperRunSchema, wt as fits, xt as CODE_TOOL, y as NOTE_KINDS } from "./host-notes.js";
-import { D as parseInspectArgs, E as parseBeat, a as timeScene, c as acceptCodeCall, d as renderCallResult, f as plainMath, i as inspect, l as LiveCall, n as checkMeta, o as sceneModel, p as textMathProvider, r as BeatStreamScanner, s as CodeCall, t as LectureProjection, u as acceptCall } from "./host-src.js";
+import { A as parseInspectArgs, D as BOARD_LECTURE_DESCRIPTION, E as BOARD_INSPECT_DESCRIPTION, O as LECTURE_PROMPT_SECTION, a as timeScene, c as acceptCodeCall, d as renderCallResult, f as plainMath, i as inspect, k as parseBeat, l as LiveCall, n as checkMeta, o as sceneModel, p as textMathProvider, r as BeatStreamScanner, s as CodeCall, t as LectureProjection, u as acceptCall } from "./host-src.js";
 import * as JsonlSessionPersistence from "@deepseek-ai/dsh-session-persistence-jsonl";
 import { Remote, RemoteError, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 import { z } from "zod";
@@ -686,7 +686,7 @@ function boardLectureParameters(options = {}) {
 	const open = options.openObjects === true;
 	const target = {
 		type: "json",
-		description: "Target: element id; \"id#part\" (TeX \\part name, list item n, table r2c3, code L4 or L4-L6, polygon side AB, or visible text); or {\"el\",\"text\",\"nth\"}, {\"region\"}, {\"rect\":[x,y,w,h]}, {\"el\",\"xy\":[x,y]} in axes, {\"el\",\"x\"} on a plot."
+		description: "Target: element id; \"id#part\" (TeX \\part name, list item n, table r2c3, code L4 or L4-L6, polygon side AB, or visible text); [x, y]; or {el, text, nth}, {region}, {rect:[x,y,w,h]}, {el, xy:[x,y]} in axes, {el, x} on a plot."
 	};
 	const ref = { type: "json" };
 	const placement = {
@@ -696,21 +696,30 @@ function boardLectureParameters(options = {}) {
 		},
 		cells: {
 			type: "string",
-			description: "Grid cells A-P x 1-9, e.g. \"B2:H4\"; \"@2\" for panel 2."
+			description: "Grid cells A-P x 1-9, e.g. \"B2:H4\"; \"@2\" for panel 2. Shapes without points, svg and axes fill them."
 		},
 		pos: {
 			...vec,
-			description: "[x, y] board units, 1600x900, y down; axes units with frame."
+			description: "[x, y] of its top-left corner, or of anchor; board units, y down; axes units with frame."
 		},
-		anchor: str,
+		anchor: {
+			type: "string",
+			description: "topLeft by default."
+		},
 		below: str,
 		above: str,
 		rightOf: str,
 		leftOf: str,
-		near: ref,
+		near: {
+			type: "json",
+			description: "A target; dir n … nw."
+		},
 		dir: str,
 		gap: num,
-		align: str,
+		align: {
+			type: "string",
+			description: "start center end"
+		},
 		w: num,
 		h: num
 	};
@@ -737,12 +746,12 @@ function boardLectureParameters(options = {}) {
 					"trace",
 					"wait"
 				],
-				description: "write text/math/list/code/table; draw shape/axes/plot/geo/svg; show fades in; mark target as; arrow from to, its text in label; point at target (\"off\"); focus targets (\"off\"); move target to place; morph target into; erase targets, \"all\" or \"region:<id>\"; camera target, \"panel:N\" or \"reset\"; set param value; trace target along; wait ms."
+				description: "write or draw el; show fades el in; mark target as; arrow from to, its text in label; point at target (\"off\"); focus targets (\"off\"); move target to place; morph target into; erase targets, \"all\" or \"region:<id>\"; camera target, \"panel:N\" or \"reset\"; set param value; trace target along; wait ms."
 			},
 			el: {
 				type: "object",
 				additionalProperties: open,
-				description: "The new element with everything about it: its id, exactly one content key, its placement (in, cells, pos, below, rightOf, near…) and its style (color, size, font). Content: text short, **bold**, $TeX$; math display TeX; code with parts L1..; table rows; shape line arrow doubleArrow rect circle ellipse polygon polyline path brace dot with points, d, r or from/to; axes {x:{range,step,label}, y, grid, hidden}; plot y(x) over scene params; param {x, y, t:[a,b]}; geo one construction such as {\"point\":[x,y]} or {\"intersect\":[\"c\",\"l\"]} with frame; svg plain SVG; group ids.",
+				description: "The new element: id and exactly one content key. Content: text short, **bold**, $TeX$; math display TeX; code with parts L1..; table rows; plot y(x) such as \"exp(-x^2/2)\", with scene params; param {x, y, t:[a,b]}; geo one construction such as {point:[x,y]} or {intersect:[\"c\",\"l\"]} with frame; svg plain SVG; group ids. A shape with points, from/to or d stands at those coordinates, anything else at its placement or below the last element of its region.",
 				properties: {
 					id: str,
 					text: str,
@@ -762,17 +771,26 @@ function boardLectureParameters(options = {}) {
 						}
 					},
 					header: bool,
-					shape: str,
+					shape: {
+						type: "string",
+						description: "line arrow doubleArrow brace: from, to or 2 points; rect: 2 corners; circle dot: center, r; ellipse: center, w, h or 2 corners; polygon polyline: points; path: SVG d. Without points, rect ellipse circle fill their place, a line spans it."
+					},
 					points: {
 						type: "array",
 						items: vec
 					},
 					d: str,
 					r: num,
-					from: ref,
+					from: {
+						type: "json",
+						description: "A target."
+					},
 					to: ref,
 					label: str,
-					axes: { type: "json" },
+					axes: {
+						type: "json",
+						description: "{x:{range:[a,b],step,label,hidden}, y, grid, equal, hidden}; hidden keeps units, draws nothing."
+					},
 					plot: str,
 					param: { type: "json" },
 					domain: {
@@ -782,7 +800,7 @@ function boardLectureParameters(options = {}) {
 					geo: { type: "json" },
 					frame: {
 						type: "string",
-						description: "Axes id: plot, geo and this element's [x, y] (points, from, to, pos, near), r and d are in its units; a dot's r stays in board units."
+						description: "Axes id whose units plot, geo and this element's points, from, to, pos, near, r and d use; a dot's r stays in board units."
 					},
 					svg: str,
 					group: {
@@ -793,7 +811,7 @@ function boardLectureParameters(options = {}) {
 					color: color$1,
 					size: {
 						type: "json",
-						description: "xs s m l xl or a number."
+						description: "xs 24, s 30, m 38, l 50, xl 68 or 24-120."
 					},
 					font: str,
 					stroke: str,
@@ -835,7 +853,7 @@ function boardLectureParameters(options = {}) {
 			ms: int,
 			id: str,
 			label: str,
-			color: color$1,
+			color: str,
 			at: {
 				type: "json",
 				description: "Start at cue [[at]] of say."
@@ -876,7 +894,7 @@ function boardLectureParameters(options = {}) {
 						"title-main-side",
 						"grid-2x2"
 					],
-					description: "Regions: main; title, main; title, left, right; title, main, side; a-d."
+					description: "Regions: main; title (row 1), main; title, left (A-H), right (I-P); title, main (A-J), side (K-P); a-d, quarters."
 				},
 				regions: {
 					type: "json",
@@ -900,7 +918,7 @@ function boardLectureParameters(options = {}) {
 		beats: {
 			type: "array",
 			required: true,
-			description: "1-24 beats.",
+			description: "1-24 beats of at most 60 s.",
 			items: {
 				type: "object",
 				additionalProperties: open,
@@ -917,7 +935,7 @@ function boardLectureParameters(options = {}) {
 					pause: int,
 					then: {
 						type: "json",
-						description: "\"go\" by default. For questions use {\"check\": {ask, choices, answer (0-based), explain, hint}} with 2-5 choices, not \"wait\"."
+						description: "\"go\" by default. For questions use {check: {ask, choices (2-5), answer (0-based), explain, hint}}, not \"wait\"."
 					},
 					chapter: str
 				}
@@ -939,17 +957,6 @@ function boardInspectParameters() {
 		}
 	};
 }
-
-//#endregion
-//#region ../lecture-engine/src/protocol/guidance.ts
-/**
-* Model-facing text: tool descriptions and the Topic prompt section. Both travel with every model request, so the
-* descriptions state how the tool works and the prompt section holds how to teach with it. Stable wording keeps the
-* provider prefix cache warm; change it deliberately.
-*/
-const BOARD_LECTURE_DESCRIPTION = "Teach on the Citer blackboard. A lecture is a list of beats: what you say (say) and what you write or draw meanwhile (do). The board is 1600x900 units with a 16x9 grid of 100-unit cells A-P, 1-9; prefer in, below, rightOf, near or cells over coordinates. Actions run one after another. This text and the schema are the whole format; do not search for more. The result lists accepted beats and warnings.";
-const BOARD_INSPECT_DESCRIPTION = "Check the blackboard at chosen moments: visible elements with grid cells, overlaps, off-board content, smallest text and crowding. images adds rendered frames only for models that accept images while a board is open; at most two per request.";
-const LECTURE_PROMPT_SECTION = "When a picture, derivation or process helps, teach it with board_lecture instead of a long chat answer. Plan the scene first: what stays on the board, where it goes, and the order of ideas; then send the whole scene in one call. Citer wraps text and warns about overlaps, so do not count characters. Give every element you will point at, mark, move or erase an id. Use 6-15 beats per scene, one idea per beat; say at most two short spoken sentences per beat, formulas in words; write keywords and formulas, not your sentences; yellow for emphasis. Time the writing to the speech: put [[n]] in say where an action should start (at: n), and reveal a result only when you say it, splitting a formula across beats or cues. Write text and formulas with write, diagrams with draw, constructions with geo (Citer computes intersections); point, mark, arrow or focus on what you talk about; erase or start a new scene when the board fills. For questions, use then.check with choices, a zero-based answer and an explanation, not then:\"wait\". End with a short recap. Everything you send is part of the lecture the student watches, so never send test or probe beats: when a beat is rejected, resend it and the beats after it without scene, and use replaceFrom to redo accepted beats. In chat, reply with one sentence that names the lecture; do not repeat the narration. Call board_inspect only when warnings mention layout, and do not claim to have seen the board unless it returned an image.";
 
 //#endregion
 //#region .build/host/host/board/screen.js

@@ -10,7 +10,8 @@ const ENGINE_ID = `lecture-engine@${LECTURE_ENGINE_VERSION}`;
 /** Protocol bounds. The model-visible tool schema states them in descriptions; the validator enforces them. */
 const LIMITS = {
 	beatsPerCall: 24,
-	actionsPerBeat: 12,
+	/** Actions and marks of one beat, counted after a mark of several targets has become one mark per target. */
+	actionsPerBeat: 48,
 	sayChars: 400,
 	textChars: 600,
 	texChars: 1e3,
@@ -221,7 +222,8 @@ const placementSchema = z.object(placementShape).strict();
 const axisSchema = z.object({
 	range: z.tuple([finite, finite]),
 	step: z.number().positive().optional(),
-	label: z.string().max(LIMITS.labelChars).optional()
+	label: z.string().max(LIMITS.labelChars).optional(),
+	hidden: z.boolean().optional()
 }).strict();
 const geoSchema = z.union([
 	z.object({ point: z.tuple([coord, coord]) }).strict(),
@@ -445,7 +447,7 @@ function unlabelChoices(choices) {
 const beatSchema = z.object({
 	id: id.optional(),
 	say: z.string().max(LIMITS.sayChars).optional(),
-	do: z.array(actionSchema).max(48, "at most 48 marks and actions per beat; split it into two beats").optional(),
+	do: z.array(actionSchema).max(LIMITS.actionsPerBeat, `at most ${LIMITS.actionsPerBeat} actions and marks per beat; split it into two beats`).optional(),
 	pause: z.number().int().min(0).max(LIMITS.maxDurMs).optional(),
 	then: z.union([z.enum(["go", "wait"]), z.object({ check: checkSchema }).strict()]).optional(),
 	chapter: z.string().min(1).max(LIMITS.chapterChars).optional()
@@ -470,7 +472,7 @@ const compiledElement = elementSchema.extend({ sheet: sheetSchema.optional() });
 const compiledAction = actionSchema.extend({ el: compiledElement.optional() });
 const compiledBeat = beatSchema.extend({
 	code: shotSchema.optional(),
-	do: z.array(compiledAction).max(48).optional()
+	do: z.array(compiledAction).max(LIMITS.actionsPerBeat).optional()
 });
 const compiledScene = sceneSchema.extend({ code: codeSceneSchema.optional() });
 const compiledArgsSchema = z.strictObject({
@@ -487,18 +489,134 @@ function formatPath(prefix, path) {
 	for (const key of path) out += typeof key === "number" ? `[${key}]` : `${out === "" ? "" : "."}${String(key)}`;
 	return out;
 }
-function firstIssue(prefix, error) {
-	const issue = error.issues[0];
-	if (issue === void 0) return {
+/**
+* The first problem of a failed parse. Given the schema and the value it parsed, the message names what the object at
+* fault takes (its keys, the values of the field, or the form a value must have), so no one has to look it up.
+*/
+function firstIssue(prefix, error, schema, value) {
+	const first = error.issues[0];
+	if (first === void 0) return {
 		path: prefix,
 		message: "invalid value"
 	};
+	const issue = schema === void 0 ? first : deepest(first);
 	return {
 		path: formatPath(prefix, issue.path),
-		message: issue.message
+		message: schema === void 0 ? issue.message : described(issue, schema, value)
 	};
 }
+/**
+* The problem inside the one branch of a union that the value took (the object of a `{"check": {…}}`), so the message
+* names the key at fault instead of every form the union has; a union with its own message keeps it.
+*/
+function deepest(issue) {
+	if (issue.code !== "invalid_union" || issue.message !== "Invalid input") return issue;
+	for (const branch of issue.errors) {
+		const first = branch[0];
+		if (first === void 0 || first.path.length === 0 && (first.code === "invalid_type" || first.code === "invalid_value")) continue;
+		const inner = branch.find((i) => i.code === "unrecognized_keys") ?? first;
+		return deepest({
+			...inner,
+			path: [...issue.path, ...inner.path]
+		});
+	}
+	return issue;
+}
+/** Keys the format hides from the model: images come only with a conversation's own pictures. */
+const HIDDEN_KEYS = /* @__PURE__ */ new Set([
+	"image",
+	"fit",
+	"uv",
+	"uvRect"
+]);
+const defOf = (schema) => schema._zod.def;
+/** The schema without its optional, default and transform wrappers. */
+function bare(schema) {
+	let s = schema;
+	for (let d = defOf(s);; d = defOf(s)) if ((d.type === "optional" || d.type === "nullable" || d.type === "default" || d.type === "readonly") && d.innerType !== void 0) s = d.innerType;
+	else if (d.type === "pipe" && d.in !== void 0) s = d.in;
+	else return s;
+}
+/** The schema of the value at `path`; in a union, the branch that has the key. */
+function schemaAt(root, path) {
+	let s = bare(root);
+	for (const key of path) {
+		if (s === void 0) return void 0;
+		let d = defOf(s);
+		if (d.type === "union") {
+			const branch = d.options?.map(bare).find((o) => typeof key === "number" ? defOf(o).type === "array" : defOf(o).shape?.[String(key)] !== void 0);
+			if (branch === void 0) return void 0;
+			d = defOf(branch);
+		}
+		const next = d.type === "object" ? d.shape?.[String(key)] : d.type === "array" ? d.element : d.type === "tuple" && typeof key === "number" ? d.items?.[key] : void 0;
+		s = next === void 0 ? void 0 : bare(next);
+	}
+	return s;
+}
+/** The keys an object schema takes, as the model sees them; of a union, those of its objects. */
+function keysOf(schema) {
+	const d = defOf(bare(schema));
+	if (d.type === "union") return [...new Set((d.options ?? []).flatMap(keysOf))];
+	return d.type === "object" ? Object.keys(d.shape ?? {}).filter((key) => !HIDDEN_KEYS.has(key)) : [];
+}
+/** A short picture of what a schema takes: `{ask, choices}`, `"go" | "wait"`, `[x, y]`, `a number`. */
+function formOf(schema) {
+	const d = defOf(bare(schema));
+	switch (d.type) {
+		case "object": return `{${keysOf(schema).join(", ")}}`;
+		case "enum": return Object.values(d.entries ?? {}).map((v) => JSON.stringify(v)).join(" | ");
+		case "literal": return (d.values ?? []).map((v) => JSON.stringify(v)).join(" | ");
+		case "tuple": {
+			const items = d.items ?? [];
+			if (items.every((item) => defOf(bare(item)).type === "number")) return items.length === 2 ? "[x, y]" : items.length === 4 ? "[x, y, w, h]" : `[${items.length} numbers]`;
+			return `[${items.map(formOf).join(", ")}]`;
+		}
+		case "array": return d.element === void 0 ? "a list" : `a list of ${formOf(d.element)}`;
+		case "union": return (d.options ?? []).map(formOf).join(" or ");
+		case "string": return "text";
+		case "number": return "a number";
+		case "boolean": return "true or false";
+		default: return d.type;
+	}
+}
+/** The value at `path` inside `value`. */
+function valueAt(value, path) {
+	let v = value;
+	for (const key of path) v = v !== null && typeof v === "object" ? v[key] : void 0;
+	return v;
+}
+/** A value as a message names it: the value itself when it is short, else its kind. */
+function shown(value) {
+	const text = JSON.stringify(value);
+	if (text !== void 0 && text.length <= 40) return text;
+	return Array.isArray(value) ? "a list" : value === null ? "null" : typeof value === "object" ? "an object" : typeof value;
+}
+/** Keys that are content of their own: written as a shape they are the element's kind, not a shape. */
+const OWN_KINDS = "axes, plot, param, geo, svg, text, math, list, code and table";
+/** A zod issue said with what the object at fault takes. */
+function described(issue, schema, value) {
+	const at = schemaAt(schema, issue.path);
+	switch (issue.code) {
+		case "unrecognized_keys": {
+			const keys = at === void 0 ? [] : keysOf(at);
+			const candidates = keys.length === 0 ? void 0 : keys.includes("el") ? [...keys, ...ELEMENT_KEYS] : keys;
+			const suggestion = issue.keys[0] === void 0 ? void 0 : nearest(issue.keys[0], void 0, candidates);
+			return `${issue.message}${suggestion === void 0 ? "" : `; did you mean ${suggestion}?`}${keys.length === 0 ? "" : `; this object takes ${keys.join(", ")}`}`;
+		}
+		case "invalid_value": {
+			const field = issue.path.at(-1);
+			const values = issue.values.map((v) => String(v)).join(", ");
+			return `${shown(valueAt(value, issue.path))} is not one of ${values}${field === "shape" ? `; ${OWN_KINDS} are keys of their own, beside id` : ""}`;
+		}
+		case "invalid_union": return issue.message === "Invalid input" && at !== void 0 ? `expected ${formOf(at)}, not ${shown(valueAt(value, issue.path))}` : issue.message;
+		case "invalid_type":
+			if (at === void 0) return issue.message;
+			return valueAt(value, issue.path) === void 0 ? `missing; give ${formOf(at)}` : `expected ${formOf(at)}, not ${shown(valueAt(value, issue.path))}`;
+		default: return issue.message;
+	}
+}
 const ELEMENT_KEYS = new Set(Object.keys(elementSchema.shape));
+const ACTION_KEYS = new Set(Object.keys(actionSchema.shape));
 const PLACEMENT_KEYS = new Set(Object.keys(placementShape));
 /** Keys that keep their action meaning on every op. */
 const ACTION_TIMING = /* @__PURE__ */ new Set([
@@ -544,21 +662,187 @@ const DIRECTION = {
 	"bottom-left": "sw",
 	"top-left": "nw"
 };
-/** An element or placement with its alignment and direction words mapped, when it used other ones. */
-function alignNormalized(value) {
-	const { align, dir } = value;
-	const side = typeof align === "string" && Object.hasOwn(ALIGN, align) ? ALIGN[align] : void 0;
-	const toward = typeof dir === "string" && Object.hasOwn(DIRECTION, dir) ? DIRECTION[dir] : void 0;
-	return side === void 0 && toward === void 0 ? value : {
-		...value,
-		...side && { align: side },
-		...toward && { dir: toward }
+const ALIGNS = /* @__PURE__ */ new Set([
+	"start",
+	"center",
+	"end"
+]);
+const DIRS = /* @__PURE__ */ new Set([
+	"n",
+	"ne",
+	"e",
+	"se",
+	"s",
+	"sw",
+	"w",
+	"nw"
+]);
+const ANCHORS = /* @__PURE__ */ new Set([
+	"center",
+	"top",
+	"bottom",
+	"left",
+	"right",
+	"topLeft",
+	"topRight",
+	"bottomLeft",
+	"bottomRight"
+]);
+/** Words for a side of a box, as models write them: "top-left", "upper left", "middle", "end", "NE". */
+const SIDE_WORDS = {
+	top: "top",
+	upper: "top",
+	up: "top",
+	above: "top",
+	north: "top",
+	n: "top",
+	bottom: "bottom",
+	lower: "bottom",
+	down: "bottom",
+	below: "bottom",
+	south: "bottom",
+	s: "bottom",
+	left: "left",
+	west: "left",
+	w: "left",
+	start: "left",
+	right: "right",
+	east: "right",
+	e: "right",
+	end: "right",
+	center: "mid",
+	centre: "mid",
+	middle: "mid",
+	mid: "mid",
+	centered: "mid",
+	centred: "mid"
+};
+/** The vertical and horizontal side a placement word names, or null when it names none or two opposite ones. */
+function sidesOf(word) {
+	const compass = /^(n|s)?(e|w)?$/u.exec(word.toLowerCase());
+	const parts = compass !== null && word.length > 0 ? [compass[1], compass[2]].filter((p) => p !== void 0) : word.replace(/([a-z])([A-Z])/gu, "$1 $2").toLowerCase().match(/top|upper|bottom|lower|left|right|center|centre|middle|mid|north|south|east|west|above|below|start|end|up|down|[a-z]+/gu) ?? [];
+	let v;
+	let h;
+	for (const part of parts) {
+		const side = Object.hasOwn(SIDE_WORDS, part) ? SIDE_WORDS[part] : void 0;
+		if (side === void 0) return null;
+		if (side === "top" || side === "bottom") {
+			if (v !== void 0 && v !== side) return null;
+			v = side;
+		} else if (side === "left" || side === "right") {
+			if (h !== void 0 && h !== side) return null;
+			h = side;
+		}
+	}
+	return parts.length === 0 ? null : {
+		...v === void 0 ? {} : { v },
+		...h === void 0 ? {} : { h }
 	};
 }
+/** A placement word in the form the board takes, or undefined when it means nothing certain there. */
+function placeWord(key, word) {
+	if (key === "align" && Object.hasOwn(ALIGN, word)) return ALIGN[word];
+	if (key === "dir" && Object.hasOwn(DIRECTION, word)) return DIRECTION[word];
+	const sides = sidesOf(word);
+	if (sides === null) return void 0;
+	const { v, h } = sides;
+	if (key === "anchor") return v !== void 0 && h !== void 0 ? `${v}${h === "left" ? "Left" : "Right"}` : v ?? h ?? "center";
+	if (key === "dir") return v === void 0 && h === void 0 ? void 0 : `${v === void 0 ? "" : v === "top" ? "n" : "s"}${h === void 0 ? "" : h === "left" ? "w" : "e"}`;
+	if (v !== void 0 && h !== void 0) return void 0;
+	return h === "left" || v === "top" ? "start" : h === "right" || v === "bottom" ? "end" : "center";
+}
+const SHAPES = new Set(elementSchema.shape.shape.unwrap().options);
+/** Shape names models use for the board's own, by their letters only ("double-arrow", "Rectangle"). */
+const SHAPE_WORDS = {
+	...Object.fromEntries([...SHAPES].map((shape) => [shape.toLowerCase(), shape])),
+	rectangle: "rect",
+	square: "rect",
+	box: "rect",
+	oval: "ellipse",
+	point: "dot",
+	segment: "line",
+	vector: "arrow",
+	triangle: "polygon"
+};
+/** Content keys other than shape, by the names models give them as a shape. */
+const OTHER_CONTENT = {
+	text: "text",
+	math: "math",
+	list: "list",
+	code: "code",
+	table: "table",
+	axes: "axes",
+	axis: "axes",
+	plot: "plot",
+	param: "param",
+	geo: "geo",
+	svg: "svg"
+};
+/**
+* An element or placement with the words models use mapped to the board's: alignment, direction and anchor words
+* ("middle", "top-left", "end"), and a shape name of another spelling; a shape that names the element's other content
+* key (`"shape": "axes"` beside `axes`) says nothing that key does not, so it goes.
+* @returns the value itself when nothing changed.
+*/
+function wordsNormalized(value) {
+	const out = {};
+	const legal = {
+		align: ALIGNS,
+		dir: DIRS,
+		anchor: ANCHORS
+	};
+	for (const key of [
+		"align",
+		"dir",
+		"anchor"
+	]) {
+		const word = value[key];
+		if (typeof word !== "string" || legal[key].has(word)) continue;
+		const mapped = placeWord(key, word);
+		if (mapped !== void 0) out[key] = mapped;
+	}
+	const shape = value["shape"];
+	let dropShape = false;
+	if (typeof shape === "string" && !SHAPES.has(shape)) {
+		const word = shape.toLowerCase().replace(/[\s_-]+/gu, "");
+		const other = Object.hasOwn(OTHER_CONTENT, word) ? OTHER_CONTENT[word] : void 0;
+		const named = Object.hasOwn(SHAPE_WORDS, word) ? SHAPE_WORDS[word] : void 0;
+		if (other !== void 0 && value[other] !== void 0) dropShape = true;
+		else if (named !== void 0 && !Object.values(OTHER_CONTENT).some((key) => value[key] !== void 0)) out["shape"] = named;
+	}
+	if (!dropShape && Object.keys(out).length === 0) return value;
+	const next = {
+		...value,
+		...out
+	};
+	if (dropShape) delete next["shape"];
+	return next;
+}
+/** Keys of an action's timing that models also write inside its element or placement. */
+const TIMING_KEYS = [
+	"at",
+	"with",
+	"speed",
+	"dur"
+];
+/** Content keys written as the op: `{"op": "list", "list": [...]}` is a write. */
+const CONTENT_OPS = {
+	text: "write",
+	math: "write",
+	list: "write",
+	code: "write",
+	table: "write",
+	shape: "draw",
+	axes: "draw",
+	plot: "draw",
+	geo: "draw",
+	svg: "draw"
+};
 /**
 * Models often write element keys beside `el` (`{"op":"write","el":{…},"pos":[x,y],"size":"l"}`) or a move's target
 * placement on the action itself. Each has one meaning, so the keys are moved where they belong before validation. A
-* key given in both places stays, and fails validation if the action does not take it.
+* key given in both places with the same value says it once; with two values it stays, and fails validation if the
+* action does not take it.
 * @param action - one raw action.
 * @returns the action, normalized when anything moved.
 */
@@ -569,6 +853,13 @@ function normalizeAction(action) {
 		...action,
 		bend: Math.sign(action["bend"])
 	});
+	if (typeof op === "string" && Object.hasOwn(CONTENT_OPS, op)) {
+		const el = action["el"];
+		if (action[op] !== void 0 || plainObject(el) && el[op] !== void 0) return normalizeAction({
+			...action,
+			op: CONTENT_OPS[op]
+		});
+	}
 	if (SINGLE_TARGET.has(op) && action["target"] === void 0 && action["targets"] !== void 0) {
 		const targets = action["targets"];
 		const one = Array.isArray(targets) && targets.length === 1 ? targets[0] : typeof targets === "string" && targets !== "all" && !targets.startsWith("region:") ? targets : void 0;
@@ -587,14 +878,28 @@ function normalizeAction(action) {
 			targets: [target]
 		};
 	}
+	const list = action["targets"];
+	if (MANY_TARGETS.has(op) && typeof list === "string" && list !== "all" && list !== "off" && !list.startsWith("region:")) return {
+		...action,
+		targets: [list]
+	};
 	const creates = op === "write" || op === "draw" || op === "show";
 	if (!creates && op !== "move") return action;
 	const into = creates ? "el" : "place";
 	const nested = action[into];
 	if (nested !== void 0 && !plainObject(nested)) return action;
-	if (nested !== void 0 && alignNormalized(nested) !== nested) return normalizeAction({
+	const timing = nested === void 0 ? [] : TIMING_KEYS.filter((key) => Object.hasOwn(nested, key) && !Object.hasOwn(action, key));
+	if (nested !== void 0 && timing.length > 0) {
+		const inner = Object.fromEntries(Object.entries(nested).filter(([key]) => !timing.includes(key)));
+		return normalizeAction({
+			...action,
+			...Object.fromEntries(timing.map((key) => [key, nested[key]])),
+			[into]: inner
+		});
+	}
+	if (nested !== void 0 && wordsNormalized(nested) !== nested) return normalizeAction({
 		...action,
-		[into]: alignNormalized(nested)
+		[into]: wordsNormalized(nested)
 	});
 	const allowed = creates ? ELEMENT_KEYS : PLACEMENT_KEYS;
 	const target = { ...nested };
@@ -603,14 +908,15 @@ function normalizeAction(action) {
 	for (const [key, value] of Object.entries(action)) if (creates && key === "place" && plainObject(value) && Object.keys(value).every((k) => PLACEMENT_KEYS.has(k) && !Object.hasOwn(target, k))) {
 		Object.assign(target, value);
 		moved = true;
-	} else if (ACTION_TIMING.has(key) || !allowed.has(key) || Object.hasOwn(target, key)) rest[key] = value;
+	} else if (Object.hasOwn(target, key) && !ACTION_KEYS.has(key) && JSON.stringify(target[key]) === JSON.stringify(value)) moved = true;
+	else if (ACTION_TIMING.has(key) || !allowed.has(key) || Object.hasOwn(target, key)) rest[key] = value;
 	else {
 		target[key] = value;
 		moved = true;
 	}
 	return moved ? {
 		...rest,
-		[into]: alignNormalized(target)
+		[into]: wordsNormalized(target)
 	} : action;
 }
 /**
@@ -659,12 +965,12 @@ const LEGAL_KEYS = [.../* @__PURE__ */ new Set([
 	...STYLE_KEYS
 ])];
 /** Suggest a close key, but never apply a spelling correction to authored content. */
-function nearest(key, value) {
+function nearest(key, value, candidates = LEGAL_KEYS) {
 	if (key.length < 3 || key.length > 16) return void 0;
 	const source = key.toLowerCase();
 	let best;
 	let score = key.length < 5 ? 2 : 3;
-	for (const candidate of LEGAL_KEYS) {
+	for (const candidate of candidates) {
 		if (Math.abs(key.length - candidate.length) > score) continue;
 		let row = Array.from({ length: key.length + 1 }, (_, i) => i);
 		for (const ch of candidate.toLowerCase()) {
@@ -696,8 +1002,9 @@ function styles(value, schema, warnings) {
 			out["dash"] = true;
 			warnings.push(`stroke:${field} interpreted as dash:true`);
 		} else {
-			const suggestion = ELEMENT_KEYS.has(match) ? match : match === "emphasis" || match === "bold" ? "**bold** in text" : "color or stroke";
-			warnings.push(`ignored style ${key.slice(0, 24)}; use ${suggestion} with a supported value`);
+			const field = elementSchema.shape[match];
+			const suggestion = field !== void 0 ? `${match}: ${formOf(field)}` : match === "emphasis" || match === "bold" ? "**bold** in text" : "color or stroke";
+			warnings.push(`ignored style ${key.slice(0, 24)}; use ${suggestion}`);
 		}
 	}
 	if (schema === actionSchema && out["el"] !== void 0) out["el"] = styles(out["el"], elementSchema, warnings);
@@ -758,25 +1065,15 @@ function normalizeBeat(value, warnings) {
 }
 /** Check one beat's shape. @returns the parsed beat or the first issue. */
 function parseBeat(value, prefix, replay = false, compiled = replay) {
-	if (!compiled && !replay && plainObject(value) && Array.isArray(value["do"]) && value["do"].length > LIMITS.actionsPerBeat) return { issue: {
-		path: `${prefix}.do`,
-		message: `at most ${LIMITS.actionsPerBeat} actions per beat; split it into two beats`
-	} };
 	const warnings = [];
 	const choices = plainObject(value) && plainObject(value["then"]) && plainObject(value["then"]["check"]) ? value["then"]["check"]["choices"] : void 0;
 	if (Array.isArray(choices) && (choices.length < 2 || choices.length > 5)) return { issue: {
 		path: `${prefix}.then.check.choices`,
 		message: `a check takes 2–5 choices, not ${choices.length}; ask the rest in a second check`
 	} };
-	const result = (compiled ? compiledBeat : beatSchema).safeParse(normalizeBeat(value, warnings));
-	const problem = result.error?.issues[0];
-	if (problem?.code === "unrecognized_keys" && problem.keys[0]) {
-		const suggestion = nearest(problem.keys[0]);
-		if (suggestion) return { issue: {
-			path: formatPath(prefix, problem.path),
-			message: `${problem.message}; did you mean ${suggestion}?`
-		} };
-	}
+	const schema = compiled ? compiledBeat : beatSchema;
+	const normalized = normalizeBeat(value, warnings);
+	const result = schema.safeParse(normalized);
 	const then = result.data?.then;
 	if (typeof then === "object" && then.check.choices !== void 0) then.check.choices = unlabelChoices(then.check.choices);
 	if (typeof then === "object" && then.check.answer !== void 0 && then.check.answer >= (then.check.choices?.length ?? 0)) {
@@ -789,18 +1086,32 @@ function parseBeat(value, prefix, replay = false, compiled = replay) {
 	return result.success ? {
 		beat: result.data,
 		warnings
-	} : { issue: firstIssue(prefix, result.error) };
+	} : { issue: firstIssue(prefix, result.error, schema, normalized) };
 }
 /** Check a scene header. */
 function parseScene(value, prefix = "scene", compiled = false) {
-	const result = (compiled ? compiledScene : sceneSchema).safeParse(value);
-	return result.success ? { scene: result.data } : { issue: firstIssue(prefix, result.error) };
+	const schema = compiled ? compiledScene : sceneSchema;
+	const result = schema.safeParse(value);
+	return result.success ? { scene: result.data } : { issue: firstIssue(prefix, result.error, schema, value) };
 }
 /** Check `board_inspect` arguments. */
 function parseInspectArgs(value) {
 	const result = inspectArgsSchema.safeParse(value ?? {});
 	return result.success ? { args: result.data } : { issue: firstIssue("", result.error) };
 }
+
+//#endregion
+//#region ../lecture-engine/src/protocol/guidance.ts
+/**
+* Model-facing text: tool descriptions and the Topic prompt section. Both travel with every model request, so the
+* descriptions state how the tool works and the prompt section holds how to teach with it. Stable wording keeps the
+* provider prefix cache warm; change it deliberately.
+*/
+const BOARD_LECTURE_DESCRIPTION = "Teach on the Citer blackboard. A lecture is a list of beats: what you say (say) and what you write or draw meanwhile (do). The board is 1600x900 units with a 16x9 grid of 100-unit cells A-P, 1-9; prefer in, below, rightOf, near or cells over coordinates. Actions run one after another. This text and the schema are the whole format; no file on this computer describes it better, so never search for one. The result lists accepted beats and warnings.";
+/** The last sentence of every refusal: models that meet one otherwise look for the plugin's source on the disk. */
+const FORMAT_COMPLETE = "This message and the schema are the whole format; no file on this computer describes it better.";
+const BOARD_INSPECT_DESCRIPTION = "Check the blackboard at chosen moments: visible elements with grid cells, overlaps, off-board content, smallest text and crowding. images adds rendered frames only for models that accept images while a board is open; at most two per request.";
+const LECTURE_PROMPT_SECTION = "When a picture, derivation or process helps, teach it with board_lecture instead of a long chat answer. Plan the scene first: what stays on the board, where it goes, and the order of ideas; then send the whole scene in one call. Citer wraps text and warns about overlaps, so do not count characters. Give every element you will point at, mark, move or erase an id. Use 6-15 beats per scene, one idea per beat; say at most two short spoken sentences per beat, formulas in words; write keywords and formulas, not your sentences; yellow for emphasis. Time the writing to the speech: put [[n]] in say where an action should start (at: n), and reveal a result only when you say it, splitting a formula across beats or cues. Build constructions with geo (Citer computes intersections); point, mark, arrow or focus on what you talk about; erase or start a new scene when the board fills. Ask questions with then.check. End with a short recap. Everything you send is part of the lecture the student watches, so never send test or probe beats: when a beat is rejected, resend it and the beats after it without scene, and use replaceFrom to redo accepted beats. In chat, reply with one sentence that names the lecture; do not repeat the narration. Call board_inspect only when warnings mention layout, and do not claim to have seen the board unless it returned an image.";
 
 //#endregion
 //#region ../lecture-engine/src/layout/grid.ts
@@ -4027,6 +4338,8 @@ const AXIS_MARGIN = {
 	top: 30,
 	bottom: 46
 };
+/** Axes that draw nothing: hidden as a whole, or both axes hidden. Their units still place what names them. */
+const axesHidden = (spec) => spec.hidden === true || spec.x.hidden === true && spec.y.hidden === true;
 /**
 * @param fill - placed by cells or a region made of cells: the axes take their whole height too.
 * @param fine - tick labels with the precision of their step, in scientific notation where needed, and only as many as
@@ -4035,7 +4348,9 @@ const AXIS_MARGIN = {
 function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = false, fine = false) {
 	const [x0, x1] = spec.x.range[0] <= spec.x.range[1] ? spec.x.range : [spec.x.range[1], spec.x.range[0]];
 	const [y0, y1] = spec.y.range[0] <= spec.y.range[1] ? spec.y.range : [spec.y.range[1], spec.y.range[0]];
-	const hidden = spec.hidden === true;
+	const hidden = axesHidden(spec);
+	const showX = spec.x.hidden !== true;
+	const showY = spec.y.hidden !== true;
 	const m = hidden ? {
 		left: 0,
 		right: 0,
@@ -4141,7 +4456,7 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 				});
 			};
 			if (spec.grid === true) {
-				for (const v of xt) {
+				if (showX) for (const v of xt) {
 					const [bx] = toB([v, 0]);
 					inks.push(strokeInk([[
 						"M",
@@ -4153,7 +4468,7 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 						ay + ah
 					]], 1.5, "dim"));
 				}
-				for (const v of yt) {
+				if (showY) for (const v of yt) {
 					const [, by] = toB([0, v]);
 					inks.push(strokeInk([[
 						"M",
@@ -4170,7 +4485,7 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 			const [xa1] = toB([x1, xAxisY]);
 			const [yax, yay0] = toB([yAxisX, y0]);
 			const [, yay1] = toB([yAxisX, y1]);
-			inks.push(strokeInk([
+			if (showX) inks.push(strokeInk([
 				[
 					"M",
 					xa0 - 6,
@@ -4183,7 +4498,7 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 				],
 				...arrowheadSegs(xa1 + 18, xay, 0, 14)
 			], stroke, color));
-			inks.push(strokeInk([
+			if (showY) inks.push(strokeInk([
 				[
 					"M",
 					yax,
@@ -4197,7 +4512,8 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 				...arrowheadSegs(yax, yay1 - 18, -Math.PI / 2, 14)
 			], stroke, color));
 			const tick = 7;
-			for (const v of xt) {
+			const origin = showX && showY && xAxisY === 0 && yAxisX === 0;
+			for (const v of showX ? xt : []) {
 				const [bx, by] = toB([v, xAxisY]);
 				inks.push(strokeInk([[
 					"M",
@@ -4208,12 +4524,12 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 					bx,
 					by + tick
 				]], 2, color));
-				if (atZero(v, yAxisX, sx) && yAxisX === 0) continue;
+				if (showY && atZero(v, yAxisX, sx) && yAxisX === 0) continue;
 				if (Math.round(v / sx) % xEvery !== 0) continue;
 				const label = text(v, sx, xSci);
 				labelAt(label, bx - widthOf(label) / 2, by + tick + 2);
 			}
-			for (const v of yt) {
+			for (const v of showY ? yt : []) {
 				const [bx, by] = toB([yAxisX, v]);
 				inks.push(strokeInk([[
 					"M",
@@ -4224,12 +4540,12 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 					bx + tick,
 					by
 				]], 2, color));
-				if (atZero(v, xAxisY, sy) && xAxisY === 0) continue;
+				if (showX && atZero(v, xAxisY, sy) && xAxisY === 0) continue;
 				if (Math.round(v / sy) % yEvery !== 0) continue;
 				const label = text(v, sy, ySci);
 				labelAt(label, bx - tick - 6 - widthOf(label), by - LINE_HEIGHT * labelSizePx / 2);
 			}
-			if (xAxisY === 0 && yAxisX === 0) {
+			if (origin) {
 				const [ox, oy] = toB([0, 0]);
 				const { run, box: origin } = labelRun("O", labelSizePx, "dim", ox - 22, oy + 4, fine);
 				if (fine) {
@@ -4262,11 +4578,11 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 					ms: 40
 				});
 			}
-			if (spec.x.label !== void 0) {
+			if (spec.x.label !== void 0 && showX) {
 				const label = layoutLabel(spec.x.label, labelSizePx + 4, color, math, fine);
 				inks.push(...label.at(xa1 + 18 - label.width, xay - tick - label.height - 4, 45 * spec.x.label.length));
 			}
-			if (spec.y.label !== void 0) {
+			if (spec.y.label !== void 0 && showY) {
 				const label = layoutLabel(spec.y.label, labelSizePx + 4, color, math, fine);
 				inks.push(...label.at(yax + 14, yay1 - 30, 45 * spec.y.label.length));
 			}
@@ -7928,7 +8244,7 @@ function sizerFor(d, el, kind, style, path) {
 			if (x0 === x1 || y0 === y1) throw new BeatError(`${path}.axes`, "axis ranges need two different numbers");
 			return {
 				sizer,
-				natural: () => el.axes.hidden === true ? 0 : 900,
+				natural: () => axesHidden(el.axes) ? 0 : 900,
 				gap: 24,
 				...filled
 			};
@@ -8526,7 +8842,7 @@ function buildElement(d, el, op, path, reading) {
 		Object.assign(extra, { frameMap });
 		role = "frame";
 		const [, , aw, ah] = frameMap.area;
-		if (fine && el.axes.hidden !== true && (aw < 60 || ah < 60)) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`);
+		if (fine && !axesHidden(el.axes) && (el.axes.x.hidden !== true && aw < 60 || el.axes.y.hidden !== true && ah < 60)) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`);
 	}
 	if (spec.near !== void 0) role = "annotation";
 	if (spec.near !== void 0 && typeof spec.near === "string") Object.assign(extra, { target: spec.near.split("#")[0] });
@@ -10154,7 +10470,8 @@ function grouped(warnings) {
 /**
 * Model-visible result text (compact; meta stays out of the model's view). A rejection says how to go on, because the
 * next call depends on it: accepted beats stay, so the rest continues without a header; a call that kept nothing is
-* sent again whole, header included.
+* sent again whole, header included. It also says that the format needs no looking up, because models that meet a
+* refusal otherwise search the disk for the plugin's source, which costs the student minutes.
 * @param header - the call's header field: `scene` on the board, `part` in a code lecture.
 */
 function renderCallResult(outcome, header = "scene") {
@@ -10167,7 +10484,7 @@ function renderCallResult(outcome, header = "scene") {
 		const r = outcome.rejection;
 		lines.push(`${name}${title}: accepted ${outcome.accepted === 0 ? "nothing" : range} of ${outcome.total}.`);
 		const where = r.beat < 0 ? r.path : `${r.beatId ?? `beats[${r.beat}]`} rejected: ${r.path.replace(/^beats\[\d+\]\.?/u, "") || "beat"}`;
-		lines.push(`${where}${r.beat < 0 ? ":" : ""} ${r.message}.`.replace(/\.\.$/u, "."));
+		lines.push(`${`${where}${r.beat < 0 ? ":" : ""} ${r.message}.`.replace(/([.?!])\.$/u, "$1")} ${FORMAT_COMPLETE}`);
 		if (outcome.accepted === 0) lines.push(`Nothing of this call was applied: send the whole call again, corrected, with its ${header} if it had one.`);
 		else if (outcome.total > r.beat + 1) lines.push(`Not applied: beats ${r.beat + 2}-${outcome.total}. Send the rejected beat and the rest again in a new call, corrected and without ${header}, so they continue this ${header}.`);
 		else lines.push(`Send it again in a new call, corrected and without ${header}, so it continues this ${header}.`);
@@ -12514,4 +12831,4 @@ var LectureProjection = class {
 };
 
 //#endregion
-export { pathToD as C, parseInspectArgs as D, parseBeat as E, pathBounds as S, transformPath as T, apply as _, timeScene as a, parsePath as b, acceptCodeCall as c, renderCallResult as d, plainMath as f, IDENTITY as g, cssToToken as h, inspect as i, LiveCall as l, mathTextFace as m, checkMeta as n, sceneModel as o, textMathProvider as p, BeatStreamScanner as r, CodeCall as s, LectureProjection as t, acceptCall as u, arcSegs as v, scale as w, parseTransform as x, multiply as y };
+export { parseInspectArgs as A, pathToD as C, BOARD_LECTURE_DESCRIPTION as D, BOARD_INSPECT_DESCRIPTION as E, LECTURE_PROMPT_SECTION as O, pathBounds as S, transformPath as T, apply as _, timeScene as a, parsePath as b, acceptCodeCall as c, renderCallResult as d, plainMath as f, IDENTITY as g, cssToToken as h, inspect as i, parseBeat as k, LiveCall as l, mathTextFace as m, checkMeta as n, sceneModel as o, textMathProvider as p, BeatStreamScanner as r, CodeCall as s, LectureProjection as t, acceptCall as u, arcSegs as v, scale as w, parseTransform as x, multiply as y };

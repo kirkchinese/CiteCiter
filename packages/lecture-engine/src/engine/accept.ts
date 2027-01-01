@@ -13,7 +13,7 @@ import { BOARD_H, BOARD_W, MARGIN, type RegionDef, insideMargin, panelOf, panelR
 import { type PlaceEnv, PlacementError, dirOf, place } from '../layout/place.ts'
 import { eraOf } from './era.ts'
 import { codeSizer, listSizer, mathSizer, substringRect, tableSizer, textSizer, type Built, type Sizer, type TextStyle } from './build-text.ts'
-import { axesSizer, besideRect, clipToArea, endTangent, fillInk, fitLabel, frameMatrix, frameScale, frameToBoard, geoInks, imageSizer, inkBounds, insetPolygon, layoutLabel, localize, markInks, placeholderBuilt, plotInks, samplePlot, shapePaths, strokeInk, svgSizer, trailOf, type MarkKind } from './build-graphics.ts'
+import { axesHidden, axesSizer, besideRect, clipToArea, endTangent, fillInk, fitLabel, frameMatrix, frameScale, frameToBoard, geoInks, imageSizer, inkBounds, insetPolygon, layoutLabel, localize, markInks, placeholderBuilt, plotInks, samplePlot, shapePaths, strokeInk, svgSizer, trailOf, type MarkKind } from './build-graphics.ts'
 import { FONT_SIZES, fontSize, strokeWidth } from './style.ts'
 import { type GeoEnv, angleDegrees, geoDependencies, geoParams, solveGeo } from '../geometry/geo.ts'
 import { parseSvg } from '../geometry/svg-subset.ts'
@@ -709,7 +709,7 @@ function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle
       const [x0, x1] = el.axes!.x.range
       const [y0, y1] = el.axes!.y.range
       if (x0 === x1 || y0 === y1) throw new BeatError(`${path}.axes`, 'axis ranges need two different numbers')
-      return { sizer, natural: () => el.axes!.hidden === true ? 0 : 900, gap: 24, ...filled }
+      return { sizer, natural: () => axesHidden(el.axes!) ? 0 : 900, gap: 24, ...filled }
     }
     case 'svg': {
       let doc
@@ -1152,7 +1152,8 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
     role = 'frame'
     // Axes squeezed into a cell or two have no room for one readable tick (from engine 0.8).
     const [, , aw, ah] = frameMap.area
-    if (fine && el.axes!.hidden !== true && (aw < 60 || ah < 60)) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`)
+    // Only a drawn axis needs room along itself: a number line may be flat.
+    if (fine && !axesHidden(el.axes!) && ((el.axes!.x.hidden !== true && aw < 60) || (el.axes!.y.hidden !== true && ah < 60))) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`)
   }
   if (spec.near !== undefined) role = 'annotation'
   if (spec.near !== undefined && typeof spec.near === 'string') Object.assign(extra, { target: spec.near.split('#')[0]! })

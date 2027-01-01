@@ -6,6 +6,7 @@
 import type { Id, LectureCallMeta, ResolvedBeat, SceneSpec } from '../protocol/types.ts'
 import { LIMITS } from '../protocol/limits.ts'
 import { parseScene } from '../protocol/schema.ts'
+import { FORMAT_COMPLETE } from '../protocol/guidance.ts'
 import { type BeatAccepted, type BeatOutcome, acceptBeat, startScene, truncateScene } from './accept.ts'
 import type { EngineOptions, LectureState } from './state.ts'
 import { ENGINE_ID } from '../version.ts'
@@ -256,7 +257,8 @@ function grouped(warnings: readonly string[]): string[] {
 /**
  * Model-visible result text (compact; meta stays out of the model's view). A rejection says how to go on, because the
  * next call depends on it: accepted beats stay, so the rest continues without a header; a call that kept nothing is
- * sent again whole, header included.
+ * sent again whole, header included. It also says that the format needs no looking up, because models that meet a
+ * refusal otherwise search the disk for the plugin's source, which costs the student minutes.
  * @param header - the call's header field: `scene` on the board, `part` in a code lecture.
  */
 export function renderCallResult(outcome: CallOutcome, header = 'scene'): string {
@@ -270,7 +272,7 @@ export function renderCallResult(outcome: CallOutcome, header = 'scene'): string
     const r = outcome.rejection
     lines.push(`${name}${title}: accepted ${outcome.accepted === 0 ? 'nothing' : range} of ${outcome.total}.`)
     const where = r.beat < 0 ? r.path : `${r.beatId ?? `beats[${r.beat}]`} rejected: ${r.path.replace(/^beats\[\d+\]\.?/u, '') || 'beat'}`
-    lines.push(`${where}${r.beat < 0 ? ':' : ''} ${r.message}.`.replace(/\.\.$/u, '.'))
+    lines.push(`${`${where}${r.beat < 0 ? ':' : ''} ${r.message}.`.replace(/([.?!])\.$/u, '$1')} ${FORMAT_COMPLETE}`)
     if (outcome.accepted === 0) lines.push(`Nothing of this call was applied: send the whole call again, corrected, with its ${header} if it had one.`)
     else if (outcome.total > r.beat + 1) lines.push(`Not applied: beats ${r.beat + 2}-${outcome.total}. Send the rejected beat and the rest again in a new call, corrected and without ${header}, so they continue this ${header}.`)
     else lines.push(`Send it again in a new call, corrected and without ${header}, so it continues this ${header}.`)
