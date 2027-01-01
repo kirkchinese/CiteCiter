@@ -60,7 +60,7 @@
     "packages/citeciter/THIRD_PARTY_NOTICES.md"
   ],
   "name": "@kirkchinese/dsh-citeciter",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Let DeepSeek teach you: select what you don't understand in an answer, a code change, a paper or a textbook, and it explains on a blackboard, writing as it talks.",
   "keywords": [
     "deepseek-harness",
