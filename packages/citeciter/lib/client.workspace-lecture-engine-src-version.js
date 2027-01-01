@@ -8502,7 +8502,7 @@ function buildElement(d, el, op, path, reading) {
 		role = "frame";
 		const [, , aw, ah] = frameMap.area;
 		const xShown = el.axes.x.hidden !== true;
-		if (fine && !axesHidden(el.axes) && (xShown && (aw < 60 || box[3] < 86) || el.axes.y.hidden !== true && ah < 60)) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`);
+		if (fine && !axesHidden(el.axes) && (xShown && (aw < 60 || box[3] < 82) || el.axes.y.hidden !== true && ah < 60)) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`);
 	}
 	if (spec.near !== void 0) role = "annotation";
 	if (spec.near !== void 0 && typeof spec.near === "string") Object.assign(extra, { target: spec.near.split("#")[0] });

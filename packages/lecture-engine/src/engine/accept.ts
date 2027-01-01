@@ -1150,7 +1150,7 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
     const [, , aw, ah] = frameMap.area
     // Only a drawn axis needs room along itself: a number line may be flat, though not lower than its own numbers.
     const xShown = el.axes!.x.hidden !== true
-    if (fine && !axesHidden(el.axes!) && ((xShown && (aw < 60 || box[3] < 86)) || (el.axes!.y.hidden !== true && ah < 60))) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`)
+    if (fine && !axesHidden(el.axes!) && ((xShown && (aw < 60 || box[3] < 82)) || (el.axes!.y.hidden !== true && ah < 60))) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`)
   }
   if (spec.near !== undefined) role = 'annotation'
   if (spec.near !== undefined && typeof spec.near === 'string') Object.assign(extra, { target: spec.near.split('#')[0]! })

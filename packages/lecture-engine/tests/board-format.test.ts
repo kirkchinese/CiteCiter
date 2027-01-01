@@ -328,6 +328,10 @@ test('a missing cue keeps its place when measured speech retimes the beat', () =
 test('a flat number line lower than its numbers says so; a dot\'s size and a path\'s w still say what they do not do', () => {
   const low = run([{ do: [{ op: 'draw', el: { id: 'g', axes: { x: { range: [0, 10] }, y: { range: [0, 1], hidden: true } }, pos: [100, 300], w: 1200, h: 50 } }] }])
   assert.match(low.warnings.join('; '), /g: its plotting area is only \d+×\d+, too small to read/u)
+  // One row of cells holds a number line: its numbers end inside the box.
+  const row = run([{ do: [{ op: 'draw', el: { id: 'g', axes: { x: { range: [0, 10] }, y: { range: [0, 1], hidden: true } }, cells: 'B3:O3' } }] }])
+  assert.equal(row.accepted, 1, row.rejection?.message)
+  assert.ok(row.warnings.every(w => !w.includes('too small')), row.warnings.join('; '))
   const dot = run([{ do: [{ op: 'draw', el: { id: 'd', shape: 'dot', points: [[300, 300]], size: 'l' } }] }])
   assert.match(dot.warnings.join('; '), /d: size sets only the size of a label; give r for a bigger dot/u)
   const path = run([{ do: [{ op: 'draw', el: { id: 'p', shape: 'path', d: 'M0 0 L100 100', w: 600, h: 400 } }] }])
