@@ -13,12 +13,19 @@ const warned = (actions: object[], pattern: RegExp) => {
   assert.ok(o.warnings.some(w => pattern.test(w)), `${pattern}: ${o.warnings.join('; ')}`)
 }
 
-test('fields a shape or axes ignore are named with what to write instead', () => {
-  warned([{ op: 'draw', el: { id: 'g', axes: { x: { range: [0, 4] }, y: { range: [0, 4] } }, size: 'xl' } }], /g: axes write their ticks and labels at one size/u)
+test('fields whose loss the model would not see are named; sizes an element has no use for pass silently', () => {
   warned([{ op: 'draw', el: { id: 'd', shape: 'dot', cells: 'C3', label: 'A' } }], /d: a dot placed by cells or pos draws no label/u)
   warned([{ op: 'draw', el: { id: 'l', shape: 'line', points: [[100, 100], [300, 100]], from: [100, 200], to: [300, 200] } }], /l: points are not used when from and to are given/u)
-  warned([{ op: 'draw', el: { id: 'c', shape: 'circle', points: [[400, 400]], r: 50, w: 300 } }], /c: w and h are not used when r sizes the circle/u)
-  warned([{ op: 'draw', el: { id: 'e', shape: 'ellipse', points: [[100, 100], [300, 200]], h: 300 } }], /e: w and h are not used for an ellipse drawn between two points/u)
+  for (const el of [
+    { id: 'g', axes: { x: { range: [0, 4] }, y: { range: [0, 4] } }, size: 'xl' },
+    { id: 'c', shape: 'circle', points: [[400, 400]], r: 50, w: 300 },
+    { id: 'e', shape: 'ellipse', points: [[100, 100], [300, 200]], h: 300 },
+    { id: 'p', shape: 'polygon', points: [[100, 500], [300, 500], [200, 650]], r: 20, size: 'l', w: 50 },
+  ]) {
+    const o = run([{ op: 'draw', el }])
+    assert.equal(o.accepted, 1, o.rejection?.message)
+    assert.deepEqual(o.warnings, [], `${el.id}: ${o.warnings.join('; ')}`)
+  }
 })
 
 test('a check with too many choices names the bound', () => {

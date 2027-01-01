@@ -3298,20 +3298,20 @@ let preparing;
 let ready;
 let words;
 let slots;
-let reasoning;
-function setTopicWords(value, own, translate) {
+let remote;
+function setTopicWords(value, own, calls) {
 	words = value;
 	slots = own;
-	reasoning = translate;
+	remote = calls;
 	if (ready !== void 0) start(ready);
 }
 const translate$1 = (module) => words(module.dictionaries);
 const start = (module) => {
 	translate$1(module);
 	module.registerDock(slots);
-	module.registerReasoning(slots, reasoning);
+	module.registerShadows(slots, remote);
 };
-const load = () => preparing ??= require.async("./client.home-tab.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-board.js","./client.client-ui-controls.module.css.js","./client.shared-teacher.js","./client.client-drafts.js","./client.shared-profile.js","./client.client-locale-loader.js","./client.client-topic-title.js","./client.client-lessons.js","./client.client-topic-icons.js","./client.client-home-focus.js","./client.client-settings-choices.js","./client.client-follow-ups.js","./client.client-entries.js","./client.shared-notes.js","./client.client-settings-values.js"] }).then((module) => {
+const load = () => preparing ??= require.async("./client.home-tab.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.workspace-reader-src-model.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-board.js","./client.client-ui-controls.module.css.js","./client.client-voice.js","./client.shared-teacher.js","./client.client-drafts.js","./client.shared-profile.js","./client.client-locale-loader.js","./client.client-topic-title.js","./client.client-lessons.js","./client.client-topic-icons.js","./client.client-home-focus.js","./client.client-settings-choices.js","./client.client-follow-ups.js","./client.client-entries.js","./client.shared-notes.js","./client.client-settings-values.js"] }).then((module) => {
 	start(module);
 	return ready = module;
 }).catch((error) => {
@@ -4675,7 +4675,7 @@ function registerBoard(ctx, host, config, topics, SaveNote) {
 	let modes;
 	const register = require_profile.lazyLocale(ctx, "citeciterBoardPage", BOARD_LOCALE);
 	const Tab = (0, react.lazy)(async () => {
-		const [tab, page] = await Promise.all([require.async("./client.board-tab.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.shared-board.js","./client.client-board-board-placement.js","./client.client-float-place.js"] }), require.async("./client.board-page.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-version.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-board-board-model.js","./client.client-streams.js","./client.workspace-lecture-engine-src-player-feed.js"] }).then((n) => n.board_page_exports)]);
+		const [tab, page] = await Promise.all([require.async("./client.board-tab.js", { deps: ["./client.shared-ids.js","./client.shared-code.js","./client.shared-board.js","./client.client-board-board-placement.js","./client.client-float-place.js"] }), require.async("./client.board-page.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-version.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-board-board-model.js","./client.client-streams.js","./client.client-voice.js","./client.workspace-lecture-engine-src-player-feed.js"] }).then((n) => n.board_page_exports)]);
 		const t = register(page.dictionaries);
 		host.registerCode(page.codeDictionaries);
 		const tCode = ctx.locale.bind("citeciterCode");
@@ -5048,7 +5048,7 @@ const paperRecordSchema = zod.z.strictObject({
 	limit: count$1.optional(),
 	folder: set.shape.folder
 });
-const target = zod.z.union([zod.z.strictObject({ topicId: require_ids.sessionIdSchema }), zod.z.literal("new")]);
+const target$1 = zod.z.union([zod.z.strictObject({ topicId: require_ids.sessionIdSchema }), zod.z.literal("new")]);
 const refusal = zod.z.enum([
 	"running",
 	"no-text",
@@ -5108,7 +5108,7 @@ const PAPER_SCHEMAS = {
 		language: zod.z.enum(["zh", "en"]).optional(),
 		handle: zod.z.uuid(),
 		sourceId: require_ids.sessionIdSchema,
-		target,
+		target: target$1,
 		kind: zod.z.enum(["notes", "code"]),
 		pages: zod.z.tuple([page, page]),
 		selections: zod.z.array(zod.z.uuid()).max(12).optional(),
@@ -5186,6 +5186,47 @@ const PAPER_METHODS = {
 		mode: "unary",
 		input: "PaperRemove",
 		result: "PaperRemoved"
+	}
+};
+
+const target = {
+	sessionId: require_ids.sessionIdSchema,
+	messageId: zod.z.string().min(1).max(200)
+};
+const offset = zod.z.number().int().nonnegative();
+const plan = zod.z.object({
+	seq: offset,
+	segments: zod.z.array(zod.z.object({
+		start: offset,
+		end: offset
+	})),
+	dispatchBelowMs: zod.z.number().nonnegative(),
+	sampleRate: zod.z.number().int().positive(),
+	voice: zod.z.string()
+});
+const segment = zod.z.strictObject({
+	...target,
+	seq: offset,
+	voice: zod.z.string().min(1).max(200),
+	start: offset,
+	end: offset
+});
+const READ_ALOUD_SCHEMAS = {
+	ReadAloudTarget: zod.z.strictObject(target),
+	ReadAloudPlan: plan,
+	ReadAloudSegment: segment,
+	ReadAloudFrame: zod.z.object({ pcm: zod.z.string() })
+};
+const READ_ALOUD_METHODS = {
+	readAloudPlan: {
+		mode: "unary",
+		input: "ReadAloudTarget",
+		result: "ReadAloudPlan"
+	},
+	readAloudSynthesize: {
+		mode: "stream",
+		input: "ReadAloudSegment",
+		result: "ReadAloudFrame"
 	}
 };
 
@@ -5368,7 +5409,8 @@ const SCHEMAS = {
 	...require_code.CODE_SCHEMAS,
 	...PAPER_SCHEMAS,
 	...require_notes.NOTES_SCHEMAS,
-	...REASONING_SCHEMAS
+	...REASONING_SCHEMAS,
+	...READ_ALOUD_SCHEMAS
 };
 const METHODS = {
 	...TOPIC_METHODS,
@@ -5380,7 +5422,8 @@ const METHODS = {
 	...require_code.CODE_METHODS,
 	...PAPER_METHODS,
 	...require_notes.NOTES_METHODS,
-	...REASONING_METHODS
+	...REASONING_METHODS,
+	...READ_ALOUD_METHODS
 };
 const RESERVED_METHOD_NAMES = [
 	"ctx",
@@ -5419,7 +5462,8 @@ assertDisjoint("schema", [
 	require_code.CODE_SCHEMAS,
 	PAPER_SCHEMAS,
 	require_notes.NOTES_SCHEMAS,
-	REASONING_SCHEMAS
+	REASONING_SCHEMAS,
+	READ_ALOUD_SCHEMAS
 ]);
 assertDisjoint("method", [
 	TOPIC_METHODS,
@@ -5431,7 +5475,8 @@ assertDisjoint("method", [
 	require_code.CODE_METHODS,
 	PAPER_METHODS,
 	require_notes.NOTES_METHODS,
-	REASONING_METHODS
+	REASONING_METHODS,
+	READ_ALOUD_METHODS
 ]);
 for (const name of Object.keys(METHODS)) if (RESERVED_METHOD_NAMES.includes(name)) throw new Error(`citeciter: method "${name}" collides with the Remote namespace service`);
 function strictCodec(name) {
@@ -5798,18 +5843,7 @@ function workspaceUi(ctx) {
 function register(ctx, config) {
 	ctx.effect(() => ctx.locale.register(LOCALE_NAMESPACE, DICTIONARIES), "citeciter: dictionary");
 	const t = ctx.locale.bind(LOCALE_NAMESPACE);
-	setTopicWords(require_profile.lazyLocale(ctx, "citeciterTopics"), ctx.slots, async (topicId, request, signal) => {
-		const { text, provider, targetLanguage, sourceLanguage } = request;
-		const result = await ctx.remote.citeciter.translateReasoning({
-			topicId,
-			text,
-			targetLanguage,
-			...provider === void 0 ? {} : { provider },
-			...sourceLanguage === void 0 ? {} : { sourceLanguage }
-		}, signal);
-		if (!result.ok) throw result.error;
-		return result.value.text;
-	});
+	setTopicWords(require_profile.lazyLocale(ctx, "citeciterTopics"), ctx.slots, ctx.remote.citeciter);
 	const drafts = require_drafts.createDraftIndex({
 		getItem: (key) => window.localStorage.getItem(key),
 		setItem: (key, value) => {

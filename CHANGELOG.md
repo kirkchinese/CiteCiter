@@ -1,6 +1,26 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 — 2027-01-01
+
+Targets DSH `>=0.3.0-rc.4 <0.5.0-0`.
+
+Lessons take about half the tokens, and DSH's read-aloud works in Topics. Lectures made by earlier versions keep their pictures, order and timing.
+
+### Changed
+
+- The blackboard tool describes its whole format, so the model has nothing to look up: what the ends of a line or arrow take, how each shape is given, that a path stands at its own coordinates, the full form of a graph's axes, what fills its cells, which corner `pos` names, the sizes of text and the limits of a beat. A refused beat names the keys or values the part at fault takes and says that no file on the computer describes the format better.
+- On the 28 questions that 1.0.0 was measured with, DeepSeek Flash searched the computer for the board's format in none of the lessons instead of 6, three beats were refused instead of nine, and the lessons took 6.4 instead of 13.3 million tokens together. The first spoken line comes about as soon as before (median 121 seconds instead of 131). The tool's description costs about 100 tokens more per request.
+- A beat holds up to 48 actions instead of 12, so a drawing of many small parts fits in one beat; a beat still lasts at most 60 seconds.
+- The README has its banner back, and its text is shorter and starts from typical uses.
+
+### Fixed
+
+- DSH's read-aloud works under the answers of a Topic, with the voice, pacing and notices of the main conversation. Before, every reading there stopped at once with 朗读中断. A reading, a voice audition and board narration no longer speak at the same time in one window: the one started last goes on, and a lecture that gives up its voice pauses.
+- The board takes what the model writes that can only mean one thing, instead of refusing the beat and costing a minute or two: an axis with `hidden`, which keeps its numbers for placing and draws nothing, for a number line; `"shape": "axes"` beside the axes; anchors such as `middle`, `end` or `top-left`; a cue written inside the element; a key written beside the element and in it with the same value; one element id where a list of targets goes; a kind of content written as the action, such as `"op": "list"`; and shape names such as `rectangle` or `double-arrow`.
+- An action whose cue the narration lacks starts after the one before it, and the result names the cue; `at: 0` starts with the beat. Before, the beat was refused; this was the most common refusal left.
+- A width the element does not use, an empty label and the centre of a circle written as one pair no longer cost the beat, and the board no longer warns about sizes an element has no use for.
+- A graph's axes and its curve written as one element are drawn as the axes with the curve in them.
+- The anchors `above` and `below` put the element above or below its point, a `square` with a width or height is a square, and a size outside 24–120 is named with those bounds.
 
 ## 1.0.0 — 2027-01-01
 

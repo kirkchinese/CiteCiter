@@ -153,7 +153,8 @@ test('keys that do nothing say what to write instead', () => {
   ])
   const all = outcome.warnings.join('\n')
   assert.match(all, /cap: "frame" places only pos and \[x, y\] points; give "pos": \[x, y\] in the units of axes "f", or drop frame/u)
-  assert.match(all, /win: size sets only the size of a label here; use stroke/u)
+  // A size the line has no use for passes silently: nothing the model asked for is missing.
+  assert.doesNotMatch(all, /win:/u)
   assert.match(all, /named: label is drawn by shapes, plots and geo only/u)
   assert.match(all, /c: a plot is not filled/u)
   const wrong = acceptCall(EMPTY_LECTURE, lecture([{ op: 'write', id: 'cap', text: 'ε', pos: [1, 1], frame: 'nope' }]), options)

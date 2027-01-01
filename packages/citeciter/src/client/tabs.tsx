@@ -11,7 +11,7 @@ import type { DialogHostProps, TopicDialog } from './menus.tsx'
 import type { TopicConversationProps, TopicTabProps } from './topic/topic-tab.tsx'
 import type { FenceProps } from './topic/follow-ups.tsx'
 import type { TopicWords } from './topic/locale.ts'
-import type { TranslateReasoning } from './topic/reasoning.ts'
+import type { CiteciterRemoteNamespace } from './remote.ts'
 import type { TopicFeed } from './topic-feed.ts'
 import { topicTitle } from './topic/title.ts'
 import { CiterIcon } from './ui/icons.tsx'
@@ -31,19 +31,19 @@ let ready: Workspace | undefined
 // Set by every plugin start before any slot renders.
 let words!: (value: Workspace['dictionaries']) => TopicWords
 let slots!: Context['slots']
-let reasoning!: TranslateReasoning
+let remote!: CiteciterRemoteNamespace
 
 /** Each plugin start hands over its loader and slots; a chunk loaded by an earlier start registers again at once, never during a render. */
-export function setTopicWords(value: (dictionaries: Workspace['dictionaries']) => TopicWords, own: Context['slots'], translate: TranslateReasoning): void {
+export function setTopicWords(value: (dictionaries: Workspace['dictionaries']) => TopicWords, own: Context['slots'], calls: CiteciterRemoteNamespace): void {
   words = value
   slots = own
-  reasoning = translate
+  remote = calls
   if (ready !== undefined) start(ready)
 }
 
 /** Registers the chunk's dictionary on first use, so it is in place before any of its components renders. */
 const translate = (module: Workspace): TopicWords => words(module.dictionaries)
-const start = (module: Workspace): void => { translate(module); module.registerDock(slots); module.registerReasoning(slots, reasoning) }
+const start = (module: Workspace): void => { translate(module); module.registerDock(slots); module.registerShadows(slots, remote) }
 
 const load = (): Promise<Workspace> => preparing ??= import('./home/home-tab.tsx').then(module => {
   start(module)

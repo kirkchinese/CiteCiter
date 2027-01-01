@@ -311,6 +311,9 @@ export function clipToArea(segs: readonly Seg[], area: Rect, closed: boolean): {
 
 const AXIS_MARGIN = { left: 58, right: 30, top: 30, bottom: 46 }
 
+/** Axes that draw nothing: hidden as a whole, or both axes hidden. Their units still place what names them. */
+export const axesHidden = (spec: AxesSpec): boolean => spec.hidden === true || (spec.x.hidden === true && spec.y.hidden === true)
+
 /**
  * @param fill - placed by cells or a region made of cells: the axes take their whole height too.
  * @param fine - tick labels with the precision of their step, in scientific notation where needed, and only as many as
@@ -319,7 +322,10 @@ const AXIS_MARGIN = { left: 58, right: 30, top: 30, bottom: 46 }
 export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, labelSizePx: number, explicit: { readonly w?: number; readonly h?: number }, math: MathProvider, fill = false, fine = false): Sizer & { readonly frameFor: (box: Rect) => FrameMap } {
   const [x0, x1] = spec.x.range[0] <= spec.x.range[1] ? spec.x.range : [spec.x.range[1], spec.x.range[0]]
   const [y0, y1] = spec.y.range[0] <= spec.y.range[1] ? spec.y.range : [spec.y.range[1], spec.y.range[0]]
-  const hidden = spec.hidden === true
+  const hidden = axesHidden(spec)
+  // One hidden axis keeps its range and draws nothing of its own: no line, ticks, numbers, label or grid lines.
+  const showX = spec.x.hidden !== true
+  const showY = spec.y.hidden !== true
   const m = hidden ? { left: 0, right: 0, top: 0, bottom: 0 } : AXIS_MARGIN
   const ratio = (y1 - y0) / Math.max(1e-9, x1 - x0)
   const frameFor = (box: Rect): FrameMap => {
@@ -386,33 +392,35 @@ export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, lab
         if (t.exp !== undefined) inks.push({ t: 'glyphs', run: labelRun(t.exp, expSize, 'dim', x + base.box[2], top - labelSizePx * 0.12, fine).run, ms: 40 })
       }
       if (spec.grid === true) {
-        for (const v of xt) { const [bx] = toB([v, 0]); inks.push(strokeInk([['M', bx, ay], ['L', bx, ay + ah]], 1.5, 'dim')) }
-        for (const v of yt) { const [, by] = toB([0, v]); inks.push(strokeInk([['M', ax, by], ['L', ax + aw, by]], 1.5, 'dim')) }
+        if (showX) for (const v of xt) { const [bx] = toB([v, 0]); inks.push(strokeInk([['M', bx, ay], ['L', bx, ay + ah]], 1.5, 'dim')) }
+        if (showY) for (const v of yt) { const [, by] = toB([0, v]); inks.push(strokeInk([['M', ax, by], ['L', ax + aw, by]], 1.5, 'dim')) }
       }
       const [xa0, xay] = toB([x0, xAxisY])
       const [xa1] = toB([x1, xAxisY])
       const [yax, yay0] = toB([yAxisX, y0])
       const [, yay1] = toB([yAxisX, y1])
-      inks.push(strokeInk([['M', xa0 - 6, xay], ['L', xa1 + 16, xay], ...arrowheadSegs(xa1 + 18, xay, 0, 14)], stroke, color))
-      inks.push(strokeInk([['M', yax, yay0 + 6], ['L', yax, yay1 - 16], ...arrowheadSegs(yax, yay1 - 18, -Math.PI / 2, 14)], stroke, color))
+      if (showX) inks.push(strokeInk([['M', xa0 - 6, xay], ['L', xa1 + 16, xay], ...arrowheadSegs(xa1 + 18, xay, 0, 14)], stroke, color))
+      if (showY) inks.push(strokeInk([['M', yax, yay0 + 6], ['L', yax, yay1 - 16], ...arrowheadSegs(yax, yay1 - 18, -Math.PI / 2, 14)], stroke, color))
       const tick = 7
-      for (const v of xt) {
+      // The origin's O stands where both axes cross at zero; with one of them hidden its 0 is a number again.
+      const origin = showX && showY && xAxisY === 0 && yAxisX === 0
+      for (const v of showX ? xt : []) {
         const [bx, by] = toB([v, xAxisY])
         inks.push(strokeInk([['M', bx, by - tick], ['L', bx, by + tick]], 2, color))
-        if (atZero(v, yAxisX, sx) && yAxisX === 0) continue
+        if (showY && atZero(v, yAxisX, sx) && yAxisX === 0) continue
         if (Math.round(v / sx) % xEvery !== 0) continue
         const label = text(v, sx, xSci)
         labelAt(label, bx - widthOf(label) / 2, by + tick + 2)
       }
-      for (const v of yt) {
+      for (const v of showY ? yt : []) {
         const [bx, by] = toB([yAxisX, v])
         inks.push(strokeInk([['M', bx - tick, by], ['L', bx + tick, by]], 2, color))
-        if (atZero(v, xAxisY, sy) && xAxisY === 0) continue
+        if (showX && atZero(v, xAxisY, sy) && xAxisY === 0) continue
         if (Math.round(v / sy) % yEvery !== 0) continue
         const label = text(v, sy, ySci)
         labelAt(label, bx - tick - 6 - widthOf(label), by - LINE_HEIGHT * labelSizePx / 2)
       }
-      if (xAxisY === 0 && yAxisX === 0) {
+      if (origin) {
         const [ox, oy] = toB([0, 0])
         const { run, box: origin } = labelRun('O', labelSizePx, 'dim', ox - 22, oy + 4, fine)
         // A tick label that would touch the origin's O gives way to it (from engine 0.8).
@@ -443,12 +451,12 @@ export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, lab
         }
         inks.push({ t: 'glyphs', run, ms: 40 })
       }
-      if (spec.x.label !== undefined) {
+      if (spec.x.label !== undefined && showX) {
         // Keep the unit inside the right margin and above the arrow; the last tick sits below it.
         const label = layoutLabel(spec.x.label, labelSizePx + 4, color, math, fine)
         inks.push(...label.at(xa1 + 18 - label.width, xay - tick - label.height - 4, 45 * spec.x.label.length))
       }
-      if (spec.y.label !== undefined) {
+      if (spec.y.label !== undefined && showY) {
         const label = layoutLabel(spec.y.label, labelSizePx + 4, color, math, fine)
         inks.push(...label.at(yax + 14, yay1 - 30, 45 * spec.y.label.length))
       }

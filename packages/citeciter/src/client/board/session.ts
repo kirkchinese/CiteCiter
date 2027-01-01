@@ -133,9 +133,11 @@ export class BoardSession {
       const changed = (voice.state === 'on') !== (this.#view.voice.state === 'on')
       this.#set({ voice })
       if (changed) this.player.narrationChanged()
-    })
+    }, undefined, () => { this.player.pause() })
     this.player = new LecturePlayer({ narration: this.#speech, bufferMs: 10_000 })
     const player = this.player, visible = () => this.#visible
+    // A paused or finished board leaves the window's voice to a reading (`../voice.ts`).
+    player.subscribe(() => { if (!PLAYING.has(player.getSnapshot().state)) this.#speech.quiet() })
     this.#presence = { topicId, get playing() { return PLAYING.has(player.getSnapshot().state) }, get visible() { return visible() } }
   }
 

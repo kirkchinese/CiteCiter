@@ -2,12 +2,12 @@ window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.
 var module = { exports: {} }; var exports = module.exports;
 let zod = require("zod");
 
-const LECTURE_ENGINE_VERSION = "0.8.0";
+const LECTURE_ENGINE_VERSION = "0.8.1";
 const ENGINE_ID = `lecture-engine@${LECTURE_ENGINE_VERSION}`;
 
 const LIMITS = {
 	beatsPerCall: 24,
-	actionsPerBeat: 12,
+	actionsPerBeat: 48,
 	sayChars: 400,
 	textChars: 600,
 	texChars: 1e3,
@@ -203,7 +203,8 @@ const placementSchema = zod.z.object(placementShape).strict();
 const axisSchema = zod.z.object({
 	range: zod.z.tuple([finite, finite]),
 	step: zod.z.number().positive().optional(),
-	label: zod.z.string().max(LIMITS.labelChars).optional()
+	label: zod.z.string().max(LIMITS.labelChars).optional(),
+	hidden: zod.z.boolean().optional()
 }).strict();
 const geoSchema = zod.z.union([
 	zod.z.object({ point: zod.z.tuple([coord, coord]) }).strict(),
@@ -418,7 +419,7 @@ function unlabelChoices(choices) {
 const beatSchema = zod.z.object({
 	id: id.optional(),
 	say: zod.z.string().max(LIMITS.sayChars).optional(),
-	do: zod.z.array(actionSchema).max(48, "at most 48 marks and actions per beat; split it into two beats").optional(),
+	do: zod.z.array(actionSchema).max(LIMITS.actionsPerBeat, `at most ${LIMITS.actionsPerBeat} actions and marks per beat; split it into two beats`).optional(),
 	pause: zod.z.number().int().min(0).max(LIMITS.maxDurMs).optional(),
 	then: zod.z.union([zod.z.enum(["go", "wait"]), zod.z.object({ check: checkSchema }).strict()]).optional(),
 	chapter: zod.z.string().min(1).max(LIMITS.chapterChars).optional()
@@ -443,7 +444,7 @@ const compiledElement = elementSchema.extend({ sheet: sheetSchema.optional() });
 const compiledAction = actionSchema.extend({ el: compiledElement.optional() });
 const compiledBeat = beatSchema.extend({
 	code: shotSchema.optional(),
-	do: zod.z.array(compiledAction).max(48).optional()
+	do: zod.z.array(compiledAction).max(LIMITS.actionsPerBeat).optional()
 });
 const compiledScene = sceneSchema.extend({ code: codeSceneSchema.optional() });
 const compiledArgsSchema = zod.z.strictObject({
@@ -460,18 +461,131 @@ function formatPath(prefix, path) {
 	for (const key of path) out += typeof key === "number" ? `[${key}]` : `${out === "" ? "" : "."}${String(key)}`;
 	return out;
 }
-function firstIssue(prefix, error) {
-	const issue = error.issues[0];
-	if (issue === void 0) return {
+function firstIssue(prefix, error, schema, value) {
+	const first = error.issues[0];
+	if (first === void 0) return {
 		path: prefix,
 		message: "invalid value"
 	};
+	const issue = schema === void 0 ? first : deepest(first);
 	return {
 		path: formatPath(prefix, issue.path),
-		message: issue.message
+		message: schema === void 0 ? issue.message : described(issue, schema, value)
 	};
 }
+function deepest(issue) {
+	if (issue.code !== "invalid_union" || issue.message !== "Invalid input") return issue;
+	for (const branch of issue.errors) {
+		const first = branch[0];
+		if (first === void 0 || first.path.length === 0 && (first.code === "invalid_type" || first.code === "invalid_value")) continue;
+		const inner = branch.find((i) => i.code === "unrecognized_keys") ?? first;
+		return deepest({
+			...inner,
+			path: [...issue.path, ...inner.path]
+		});
+	}
+	return issue;
+}
+const HIDDEN_KEYS = /* @__PURE__ */ new Set([
+	"image",
+	"fit",
+	"uv",
+	"uvRect"
+]);
+const defOf = (schema) => schema._zod.def;
+function bare(schema) {
+	let s = schema;
+	for (let d = defOf(s);; d = defOf(s)) if ((d.type === "optional" || d.type === "nullable" || d.type === "default" || d.type === "readonly") && d.innerType !== void 0) s = d.innerType;
+	else if (d.type === "pipe" && d.in !== void 0) s = d.in;
+	else return s;
+}
+function schemaAt(root, path) {
+	let s = bare(root);
+	for (const key of path) {
+		if (s === void 0) return void 0;
+		let d = defOf(s);
+		if (d.type === "union") {
+			const branch = d.options?.map(bare).find((o) => typeof key === "number" ? defOf(o).type === "array" : defOf(o).shape?.[String(key)] !== void 0);
+			if (branch === void 0) return void 0;
+			d = defOf(branch);
+		}
+		const next = d.type === "object" ? d.shape?.[String(key)] : d.type === "array" ? d.element : d.type === "tuple" && typeof key === "number" ? d.items?.[key] : void 0;
+		s = next === void 0 ? void 0 : bare(next);
+	}
+	return s;
+}
+function keysOf(schema) {
+	const d = defOf(bare(schema));
+	if (d.type === "union") return [...new Set((d.options ?? []).flatMap(keysOf))];
+	return d.type === "object" ? Object.keys(d.shape ?? {}).filter((key) => !HIDDEN_KEYS.has(key)) : [];
+}
+function formOf(schema) {
+	const d = defOf(bare(schema));
+	switch (d.type) {
+		case "object": return `{${keysOf(schema).join(", ")}}`;
+		case "enum": return Object.values(d.entries ?? {}).map((v) => JSON.stringify(v)).join(" | ");
+		case "literal": return (d.values ?? []).map((v) => JSON.stringify(v)).join(" | ");
+		case "tuple": {
+			const items = d.items ?? [];
+			if (items.every((item) => defOf(bare(item)).type === "number")) return items.length === 2 ? "[x, y]" : items.length === 4 ? "[x, y, w, h]" : `[${items.length} numbers]`;
+			return `[${items.map(formOf).join(", ")}]`;
+		}
+		case "array": return d.element === void 0 ? "a list" : `a list of ${formOf(d.element)}`;
+		case "union": return (d.options ?? []).map(formOf).join(" or ");
+		case "string": return "text";
+		case "number": {
+			const checks = (d.checks ?? []).map((c) => c._zod.def);
+			const kind = checks.some((c) => c.format === "safeint" || c.format === "int32") ? "a whole number" : "a number";
+			const min = checks.find((c) => c.check === "greater_than");
+			const max = checks.find((c) => c.check === "less_than");
+			if (min !== void 0 && max !== void 0 && min.inclusive === true && max.inclusive === true) return `${kind} from ${String(min.value)} to ${String(max.value)}`;
+			if (min !== void 0) return `${kind} ${min.inclusive === true ? "of at least" : "above"} ${String(min.value)}`;
+			if (max !== void 0) return `${kind} ${max.inclusive === true ? "up to" : "below"} ${String(max.value)}`;
+			return kind;
+		}
+		case "boolean": return "true or false";
+		default: return d.type;
+	}
+}
+function valueAt(value, path) {
+	let v = value;
+	for (const key of path) v = v !== null && typeof v === "object" ? v[key] : void 0;
+	return v;
+}
+function shown(value) {
+	const text = JSON.stringify(value);
+	if (text !== void 0 && text.length <= 40) return text;
+	return Array.isArray(value) ? "a list" : value === null ? "null" : typeof value === "object" ? "an object" : typeof value;
+}
+const OWN_KINDS = "axes, plot, param, geo, svg, text, math, list, code and table";
+function described(issue, schema, value) {
+	const at = schemaAt(schema, issue.path);
+	switch (issue.code) {
+		case "unrecognized_keys": {
+			const keys = at === void 0 ? [] : keysOf(at);
+			const candidates = keys.length === 0 ? void 0 : keys.includes("el") ? [...keys, ...ELEMENT_KEYS] : keys;
+			const suggestion = issue.keys[0] === void 0 ? void 0 : nearest(issue.keys[0], void 0, candidates);
+			return `${issue.message}${suggestion === void 0 ? "" : `; did you mean ${suggestion}?`}${keys.length === 0 ? "" : `; this object takes ${keys.join(", ")}`}`;
+		}
+		case "invalid_value": {
+			const field = issue.path.at(-1);
+			const values = issue.values.map((v) => String(v)).join(", ");
+			const given = valueAt(value, issue.path);
+			if (given === void 0) return `missing; give one of ${values}`;
+			const square = field === "shape" && typeof given === "string" && given.toLowerCase() === "square" ? "; a square is a rect with w or h" : "";
+			return `${shown(given)} is not one of ${values}${field === "shape" ? `; ${OWN_KINDS} are keys of their own, beside id` : ""}${square}`;
+		}
+		case "invalid_union": return issue.message === "Invalid input" && at !== void 0 ? `expected ${formOf(at)}, not ${shown(valueAt(value, issue.path))}` : issue.message;
+		case "invalid_type":
+			if (at === void 0) return issue.message;
+			return valueAt(value, issue.path) === void 0 ? `missing; give ${formOf(at)}` : `expected ${formOf(at)}, not ${shown(valueAt(value, issue.path))}`;
+		case "too_big":
+		case "too_small": return at !== void 0 && defOf(bare(at)).type === "tuple" ? `expected ${formOf(at)}, not ${shown(valueAt(value, issue.path))}` : issue.message;
+		default: return issue.message;
+	}
+}
 const ELEMENT_KEYS = new Set(Object.keys(elementSchema.shape));
+const ACTION_KEYS = new Set(Object.keys(actionSchema.shape));
 const PLACEMENT_KEYS = new Set(Object.keys(placementShape));
 const ACTION_TIMING = /* @__PURE__ */ new Set([
 	"op",
@@ -513,15 +627,253 @@ const DIRECTION = {
 	"bottom-left": "sw",
 	"top-left": "nw"
 };
-function alignNormalized(value) {
-	const { align, dir } = value;
-	const side = typeof align === "string" && Object.hasOwn(ALIGN, align) ? ALIGN[align] : void 0;
-	const toward = typeof dir === "string" && Object.hasOwn(DIRECTION, dir) ? DIRECTION[dir] : void 0;
-	return side === void 0 && toward === void 0 ? value : {
-		...value,
-		...side && { align: side },
-		...toward && { dir: toward }
+const ALIGNS = /* @__PURE__ */ new Set([
+	"start",
+	"center",
+	"end"
+]);
+const DIRS = /* @__PURE__ */ new Set([
+	"n",
+	"ne",
+	"e",
+	"se",
+	"s",
+	"sw",
+	"w",
+	"nw"
+]);
+const ANCHORS = /* @__PURE__ */ new Set([
+	"center",
+	"top",
+	"bottom",
+	"left",
+	"right",
+	"topLeft",
+	"topRight",
+	"bottomLeft",
+	"bottomRight"
+]);
+const SIDE_WORDS = {
+	top: "top",
+	upper: "top",
+	up: "top",
+	above: "top",
+	north: "top",
+	n: "top",
+	bottom: "bottom",
+	lower: "bottom",
+	down: "bottom",
+	below: "bottom",
+	south: "bottom",
+	s: "bottom",
+	left: "left",
+	west: "left",
+	w: "left",
+	start: "left",
+	right: "right",
+	east: "right",
+	e: "right",
+	end: "right",
+	center: "mid",
+	centre: "mid",
+	middle: "mid",
+	mid: "mid",
+	centered: "mid",
+	centred: "mid"
+};
+function sidesOf(word) {
+	const compass = /^(n|s)?(e|w)?$/u.exec(word.toLowerCase());
+	const parts = compass !== null && word.length > 0 ? [compass[1], compass[2]].filter((p) => p !== void 0) : word.replace(/([a-z])([A-Z])/gu, "$1 $2").toLowerCase().match(/top|upper|bottom|lower|left|right|center|centre|middle|mid|north|south|east|west|above|below|start|end|up|down|[a-z]+/gu) ?? [];
+	let v;
+	let h;
+	for (const part of parts) {
+		const side = Object.hasOwn(SIDE_WORDS, part) ? SIDE_WORDS[part] : void 0;
+		if (side === void 0) return null;
+		if (side === "top" || side === "bottom") {
+			if (v !== void 0 && v !== side) return null;
+			v = side;
+		} else if (side === "left" || side === "right") {
+			if (h !== void 0 && h !== side) return null;
+			h = side;
+		}
+	}
+	return parts.length === 0 ? null : {
+		...v === void 0 ? {} : { v },
+		...h === void 0 ? {} : { h }
 	};
+}
+function placeWord(key, word) {
+	if (key === "align" && Object.hasOwn(ALIGN, word)) return ALIGN[word];
+	if (key === "dir" && Object.hasOwn(DIRECTION, word)) return DIRECTION[word];
+	const going = word.trim().toLowerCase().match(/above|below|up(?!per)|down/gu);
+	if (going !== null && key !== "dir") {
+		if (key === "align" || word.trim().toLowerCase() !== going[0]) return void 0;
+		return going[0] === "above" || going[0] === "up" ? "bottom" : "top";
+	}
+	const sides = sidesOf(word);
+	if (sides === null) return void 0;
+	const { v, h } = sides;
+	if (key === "anchor") return v !== void 0 && h !== void 0 ? `${v}${h === "left" ? "Left" : "Right"}` : v ?? h ?? "center";
+	if (key === "dir") return v === void 0 && h === void 0 ? void 0 : `${v === void 0 ? "" : v === "top" ? "n" : "s"}${h === void 0 ? "" : h === "left" ? "w" : "e"}`;
+	if (v !== void 0 && h !== void 0) return void 0;
+	return h === "left" || v === "top" ? "start" : h === "right" || v === "bottom" ? "end" : "center";
+}
+const SHAPES = new Set(elementSchema.shape.shape.unwrap().options);
+const SHAPE_WORDS = {
+	...Object.fromEntries([...SHAPES].map((shape) => [shape.toLowerCase(), shape])),
+	rectangle: "rect",
+	box: "rect",
+	oval: "ellipse",
+	point: "dot",
+	segment: "line",
+	vector: "arrow",
+	triangle: "polygon"
+};
+const OTHER_CONTENT = {
+	text: "text",
+	math: "math",
+	list: "list",
+	code: "code",
+	table: "table",
+	axes: "axes",
+	axis: "axes",
+	plot: "plot",
+	param: "param",
+	geo: "geo",
+	svg: "svg"
+};
+function wordsNormalized(value) {
+	const out = {};
+	const legal = {
+		align: ALIGNS,
+		dir: DIRS,
+		anchor: ANCHORS
+	};
+	for (const key of [
+		"align",
+		"dir",
+		"anchor"
+	]) {
+		const word = value[key];
+		if (typeof word !== "string" || legal[key].has(word)) continue;
+		const mapped = placeWord(key, word);
+		if (mapped !== void 0) out[key] = mapped;
+	}
+	const shape = value["shape"];
+	let dropShape = false;
+	if (typeof shape === "string" && !SHAPES.has(shape)) {
+		const word = shape.toLowerCase().replace(/[\s_-]+/gu, "");
+		const other = Object.hasOwn(OTHER_CONTENT, word) ? OTHER_CONTENT[word] : void 0;
+		const named = Object.hasOwn(SHAPE_WORDS, word) ? SHAPE_WORDS[word] : void 0;
+		if (other !== void 0 && value[other] !== void 0) dropShape = true;
+		else if (named !== void 0 && !Object.values(OTHER_CONTENT).some((key) => value[key] !== void 0)) out["shape"] = named;
+		else if (word === "square" && [
+			"points",
+			"from",
+			"to",
+			"d"
+		].every((key) => value[key] === void 0) && [value["w"], value["h"]].some((side) => typeof side === "number")) {
+			const side = Math.min(900, ...[value["w"], value["h"]].filter((s) => typeof s === "number"));
+			Object.assign(out, {
+				shape: "rect",
+				w: side,
+				h: side
+			});
+		}
+	}
+	if (!dropShape && Object.keys(out).length === 0) return value;
+	const next = {
+		...value,
+		...out
+	};
+	if (dropShape) delete next["shape"];
+	return next;
+}
+const TIMING_KEYS = [
+	"at",
+	"with",
+	"speed",
+	"dur"
+];
+const CONTENT_OPS = {
+	text: "write",
+	math: "write",
+	list: "write",
+	code: "write",
+	table: "write",
+	shape: "draw",
+	axes: "draw",
+	plot: "draw",
+	geo: "draw",
+	svg: "draw"
+};
+const outOfBounds = (key, value) => typeof value !== "number" || value < 8 || value > (key === "w" ? 12800 : 900);
+function elementCleaned(value) {
+	const out = { ...value };
+	let changed = false;
+	if (typeof out["label"] === "string" && out["label"].trim() === "") {
+		delete out["label"];
+		changed = true;
+	}
+	const points = out["points"];
+	if (Array.isArray(points) && points.length === 2 && points.every((p) => typeof p === "number")) {
+		out["points"] = [points];
+		changed = true;
+	}
+	const shape = out["shape"];
+	if (typeof shape === "string" && shape !== "circle" && shape !== "ellipse" && (out["points"] !== void 0 || out["from"] !== void 0 || out["d"] !== void 0) || out["plot"] !== void 0 || out["param"] !== void 0 || out["geo"] !== void 0) {
+		for (const key of ["w", "h"]) if (out[key] !== void 0 && outOfBounds(key, out[key])) {
+			delete out[key];
+			changed = true;
+		}
+	}
+	return changed ? out : value;
+}
+const elementNormalized = (value) => elementCleaned(wordsNormalized(value));
+const PLOT_PART = /* @__PURE__ */ new Set([
+	"plot",
+	"param",
+	"domain",
+	"color",
+	"stroke",
+	"dash",
+	"fill",
+	"label"
+]);
+const plotIdOf = (axes) => `${axes.slice(0, 27)}-plot`;
+function splitGraph(action, warnings) {
+	if (!plainObject(action) || action["op"] !== "write" && action["op"] !== "draw" && action["op"] !== "show") return [action];
+	const el = action["el"];
+	if (!plainObject(el) || el["axes"] === void 0 || el["plot"] === void 0 && el["param"] === void 0 || typeof el["id"] !== "string" || el["frame"] !== void 0) return [action];
+	if ([
+		"text",
+		"math",
+		"list",
+		"code",
+		"table",
+		"shape",
+		"geo",
+		"svg",
+		"image",
+		"group"
+	].some((key) => el[key] !== void 0)) return [action];
+	const id = plotIdOf(el["id"]);
+	const axes = Object.fromEntries(Object.entries(el).filter(([key]) => !PLOT_PART.has(key)));
+	const plot = {
+		id,
+		...Object.fromEntries(Object.entries(el).filter(([key]) => PLOT_PART.has(key))),
+		frame: el["id"]
+	};
+	const { at: _cue, with: _with, dur: _dur, ...later } = action;
+	warnings.push(`${el["id"]}: axes and their plot are two elements; the curve is "${id}", drawn in the frame of "${el["id"]}"`);
+	return [{
+		...action,
+		el: axes
+	}, {
+		...later,
+		op: "draw",
+		el: plot
+	}];
 }
 function normalizeAction(action) {
 	if (!plainObject(action)) return action;
@@ -530,6 +882,25 @@ function normalizeAction(action) {
 		...action,
 		bend: Math.sign(action["bend"])
 	});
+	if (typeof action["label"] === "string" && action["label"].trim() === "") {
+		const { label: _empty, ...rest } = action;
+		return normalizeAction(rest);
+	}
+	const cue = action["at"];
+	if (typeof cue === "string") {
+		const name = cue.trim().replace(/^\[\[\s*(.*?)\s*\]\]$/u, "$1");
+		if (name !== cue && name !== "") return normalizeAction({
+			...action,
+			at: name
+		});
+	}
+	if (typeof op === "string" && Object.hasOwn(CONTENT_OPS, op)) {
+		const el = action["el"];
+		if (action[op] !== void 0 || plainObject(el) && el[op] !== void 0) return normalizeAction({
+			...action,
+			op: CONTENT_OPS[op]
+		});
+	}
 	if (SINGLE_TARGET.has(op) && action["target"] === void 0 && action["targets"] !== void 0) {
 		const targets = action["targets"];
 		const one = Array.isArray(targets) && targets.length === 1 ? targets[0] : typeof targets === "string" && targets !== "all" && !targets.startsWith("region:") ? targets : void 0;
@@ -548,14 +919,29 @@ function normalizeAction(action) {
 			targets: [target]
 		};
 	}
+	const list = action["targets"];
+	if (MANY_TARGETS.has(op) && typeof list === "string" && list !== "all" && list !== "off" && !list.startsWith("region:")) return {
+		...action,
+		targets: [list]
+	};
 	const creates = op === "write" || op === "draw" || op === "show";
 	if (!creates && op !== "move") return action;
 	const into = creates ? "el" : "place";
 	const nested = action[into];
 	if (nested !== void 0 && !plainObject(nested)) return action;
-	if (nested !== void 0 && alignNormalized(nested) !== nested) return normalizeAction({
+	const timing = nested === void 0 ? [] : TIMING_KEYS.filter((key) => Object.hasOwn(nested, key) && !Object.hasOwn(action, key));
+	if (nested !== void 0 && timing.length > 0) {
+		const inner = Object.fromEntries(Object.entries(nested).filter(([key]) => !timing.includes(key)));
+		return normalizeAction({
+			...action,
+			...Object.fromEntries(timing.map((key) => [key, nested[key]])),
+			[into]: inner
+		});
+	}
+	const normalize = creates ? elementNormalized : wordsNormalized;
+	if (nested !== void 0 && normalize(nested) !== nested) return normalizeAction({
 		...action,
-		[into]: alignNormalized(nested)
+		[into]: normalize(nested)
 	});
 	const allowed = creates ? ELEMENT_KEYS : PLACEMENT_KEYS;
 	const target = { ...nested };
@@ -564,14 +950,15 @@ function normalizeAction(action) {
 	for (const [key, value] of Object.entries(action)) if (creates && key === "place" && plainObject(value) && Object.keys(value).every((k) => PLACEMENT_KEYS.has(k) && !Object.hasOwn(target, k))) {
 		Object.assign(target, value);
 		moved = true;
-	} else if (ACTION_TIMING.has(key) || !allowed.has(key) || Object.hasOwn(target, key)) rest[key] = value;
+	} else if (Object.hasOwn(target, key) && !ACTION_KEYS.has(key) && JSON.stringify(target[key]) === JSON.stringify(value)) moved = true;
+	else if (ACTION_TIMING.has(key) || !allowed.has(key) || Object.hasOwn(target, key)) rest[key] = value;
 	else {
 		target[key] = value;
 		moved = true;
 	}
 	return moved ? {
 		...rest,
-		[into]: alignNormalized(target)
+		[into]: normalize(target)
 	} : action;
 }
 function expandMarks(action) {
@@ -612,12 +999,12 @@ const LEGAL_KEYS = [.../* @__PURE__ */ new Set([
 	"position",
 	...STYLE_KEYS
 ])];
-function nearest(key, value) {
+function nearest(key, value, candidates = LEGAL_KEYS) {
 	if (key.length < 3 || key.length > 16) return void 0;
 	const source = key.toLowerCase();
 	let best;
 	let score = key.length < 5 ? 2 : 3;
-	for (const candidate of LEGAL_KEYS) {
+	for (const candidate of candidates) {
 		if (Math.abs(key.length - candidate.length) > score) continue;
 		let row = Array.from({ length: key.length + 1 }, (_, i) => i);
 		for (const ch of candidate.toLowerCase()) {
@@ -648,8 +1035,9 @@ function styles(value, schema, warnings) {
 			out["dash"] = true;
 			warnings.push(`stroke:${field} interpreted as dash:true`);
 		} else {
-			const suggestion = ELEMENT_KEYS.has(match) ? match : match === "emphasis" || match === "bold" ? "**bold** in text" : "color or stroke";
-			warnings.push(`ignored style ${key.slice(0, 24)}; use ${suggestion} with a supported value`);
+			const field = elementSchema.shape[match];
+			const suggestion = field !== void 0 ? `${match}: ${formOf(field)}` : match === "emphasis" || match === "bold" ? "**bold** in text" : "color or stroke";
+			warnings.push(`ignored style ${key.slice(0, 24)}; use ${suggestion}`);
 		}
 	}
 	if (schema === actionSchema && out["el"] !== void 0) out["el"] = styles(out["el"], elementSchema, warnings);
@@ -687,37 +1075,44 @@ function levelled(beat) {
 	};
 }
 function normalizeBeat(value, warnings) {
-	if (!plainObject(value)) return value;
+	if (!plainObject(value)) return {
+		beat: value,
+		written: []
+	};
 	const beat = dropStray(levelled(value), BEAT_KEYS, (message) => {
 		warnings.push(message);
 	});
-	if (!Array.isArray(beat["do"])) return beat;
-	const normalized = beat["do"].flatMap(expandMarks).map((action) => styles(normalizeAction(action), actionSchema, warnings));
+	if (!Array.isArray(beat["do"])) return {
+		beat,
+		written: []
+	};
+	const actions = beat["do"];
+	const normalized = [];
+	const written = [];
+	actions.forEach((action, i) => {
+		for (const mark of expandMarks(action)) for (const part of splitGraph(styles(normalizeAction(mark), actionSchema, warnings), warnings)) {
+			normalized.push(part);
+			written.push(i);
+		}
+	});
 	return {
-		...beat,
-		do: normalized
+		beat: {
+			...beat,
+			do: normalized
+		},
+		written
 	};
 }
 function parseBeat(value, prefix, replay = false, compiled = replay) {
-	if (!compiled && !replay && plainObject(value) && Array.isArray(value["do"]) && value["do"].length > LIMITS.actionsPerBeat) return { issue: {
-		path: `${prefix}.do`,
-		message: `at most ${LIMITS.actionsPerBeat} actions per beat; split it into two beats`
-	} };
 	const warnings = [];
 	const choices = plainObject(value) && plainObject(value["then"]) && plainObject(value["then"]["check"]) ? value["then"]["check"]["choices"] : void 0;
 	if (Array.isArray(choices) && (choices.length < 2 || choices.length > 5)) return { issue: {
 		path: `${prefix}.then.check.choices`,
 		message: `a check takes 2–5 choices, not ${choices.length}; ask the rest in a second check`
 	} };
-	const result = (compiled ? compiledBeat : beatSchema).safeParse(normalizeBeat(value, warnings));
-	const problem = result.error?.issues[0];
-	if (problem?.code === "unrecognized_keys" && problem.keys[0]) {
-		const suggestion = nearest(problem.keys[0]);
-		if (suggestion) return { issue: {
-			path: formatPath(prefix, problem.path),
-			message: `${problem.message}; did you mean ${suggestion}?`
-		} };
-	}
+	const schema = compiled ? compiledBeat : beatSchema;
+	const { beat: normalized, written } = normalizeBeat(value, warnings);
+	const result = schema.safeParse(normalized);
 	const then = result.data?.then;
 	if (typeof then === "object" && then.check.choices !== void 0) then.check.choices = unlabelChoices(then.check.choices);
 	if (typeof then === "object" && then.check.answer !== void 0 && then.check.answer >= (then.check.choices?.length ?? 0)) {
@@ -727,14 +1122,22 @@ function parseBeat(value, prefix, replay = false, compiled = replay) {
 		} };
 		delete then.check.answer;
 	}
-	return result.success ? {
+	if (result.success) return {
 		beat: result.data,
-		warnings
-	} : { issue: firstIssue(prefix, result.error) };
+		warnings,
+		written
+	};
+	const issue = firstIssue("", result.error, schema, normalized);
+	const path = issue.path.replace(/^do\[(\d+)\]/u, (_all, i) => `do[${written[Number(i)] ?? i}]`);
+	return { issue: {
+		path: `${prefix}${path === "" ? "" : path.startsWith("[") ? path : `.${path}`}`,
+		message: issue.message
+	} };
 }
 function parseScene(value, prefix = "scene", compiled = false) {
-	const result = (compiled ? compiledScene : sceneSchema).safeParse(value);
-	return result.success ? { scene: result.data } : { issue: firstIssue(prefix, result.error) };
+	const schema = compiled ? compiledScene : sceneSchema;
+	const result = schema.safeParse(value);
+	return result.success ? { scene: result.data } : { issue: firstIssue(prefix, result.error, schema, value) };
 }
 
 const BOARD_W = 1600;
@@ -3765,10 +4168,13 @@ const AXIS_MARGIN = {
 	top: 30,
 	bottom: 46
 };
+const axesHidden = (spec) => spec.hidden === true || spec.x.hidden === true && spec.y.hidden === true;
 function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = false, fine = false) {
 	const [x0, x1] = spec.x.range[0] <= spec.x.range[1] ? spec.x.range : [spec.x.range[1], spec.x.range[0]];
 	const [y0, y1] = spec.y.range[0] <= spec.y.range[1] ? spec.y.range : [spec.y.range[1], spec.y.range[0]];
-	const hidden = spec.hidden === true;
+	const hidden = axesHidden(spec);
+	const showX = spec.x.hidden !== true;
+	const showY = spec.y.hidden !== true;
 	const m = hidden ? {
 		left: 0,
 		right: 0,
@@ -3874,7 +4280,7 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 				});
 			};
 			if (spec.grid === true) {
-				for (const v of xt) {
+				if (showX) for (const v of xt) {
 					const [bx] = toB([v, 0]);
 					inks.push(strokeInk([[
 						"M",
@@ -3886,7 +4292,7 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 						ay + ah
 					]], 1.5, "dim"));
 				}
-				for (const v of yt) {
+				if (showY) for (const v of yt) {
 					const [, by] = toB([0, v]);
 					inks.push(strokeInk([[
 						"M",
@@ -3903,7 +4309,7 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 			const [xa1] = toB([x1, xAxisY]);
 			const [yax, yay0] = toB([yAxisX, y0]);
 			const [, yay1] = toB([yAxisX, y1]);
-			inks.push(strokeInk([
+			if (showX) inks.push(strokeInk([
 				[
 					"M",
 					xa0 - 6,
@@ -3916,7 +4322,7 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 				],
 				...arrowheadSegs(xa1 + 18, xay, 0, 14)
 			], stroke, color));
-			inks.push(strokeInk([
+			if (showY) inks.push(strokeInk([
 				[
 					"M",
 					yax,
@@ -3930,7 +4336,8 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 				...arrowheadSegs(yax, yay1 - 18, -Math.PI / 2, 14)
 			], stroke, color));
 			const tick = 7;
-			for (const v of xt) {
+			const origin = showX && showY && xAxisY === 0 && yAxisX === 0;
+			for (const v of showX ? xt : []) {
 				const [bx, by] = toB([v, xAxisY]);
 				inks.push(strokeInk([[
 					"M",
@@ -3941,12 +4348,12 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 					bx,
 					by + tick
 				]], 2, color));
-				if (atZero(v, yAxisX, sx) && yAxisX === 0) continue;
+				if (showY && atZero(v, yAxisX, sx) && yAxisX === 0) continue;
 				if (Math.round(v / sx) % xEvery !== 0) continue;
 				const label = text(v, sx, xSci);
 				labelAt(label, bx - widthOf(label) / 2, by + tick + 2);
 			}
-			for (const v of yt) {
+			for (const v of showY ? yt : []) {
 				const [bx, by] = toB([yAxisX, v]);
 				inks.push(strokeInk([[
 					"M",
@@ -3957,12 +4364,12 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 					bx + tick,
 					by
 				]], 2, color));
-				if (atZero(v, xAxisY, sy) && xAxisY === 0) continue;
+				if (showX && atZero(v, xAxisY, sy) && xAxisY === 0) continue;
 				if (Math.round(v / sy) % yEvery !== 0) continue;
 				const label = text(v, sy, ySci);
 				labelAt(label, bx - tick - 6 - widthOf(label), by - LINE_HEIGHT * labelSizePx / 2);
 			}
-			if (xAxisY === 0 && yAxisX === 0) {
+			if (origin) {
 				const [ox, oy] = toB([0, 0]);
 				const { run, box: origin } = labelRun("O", labelSizePx, "dim", ox - 22, oy + 4, fine);
 				if (fine) {
@@ -3995,11 +4402,11 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 					ms: 40
 				});
 			}
-			if (spec.x.label !== void 0) {
+			if (spec.x.label !== void 0 && showX) {
 				const label = layoutLabel(spec.x.label, labelSizePx + 4, color, math, fine);
 				inks.push(...label.at(xa1 + 18 - label.width, xay - tick - label.height - 4, 45 * spec.x.label.length));
 			}
-			if (spec.y.label !== void 0) {
+			if (spec.y.label !== void 0 && showY) {
 				const label = layoutLabel(spec.y.label, labelSizePx + 4, color, math, fine);
 				inks.push(...label.at(yax + 14, yay1 - 30, 45 * spec.y.label.length));
 			}
@@ -5157,7 +5564,7 @@ function dirOf(dx, dy) {
 	][(Math.round(a / 45) % 8 + 8) % 8];
 }
 
-const CURRENT = Number(/^0\.(\d+)\./u.exec("0.8.0")?.[1] ?? 0);
+const CURRENT = Number(/^0\.(\d+)\./u.exec("0.8.1")?.[1] ?? 0);
 function eraOf(engine) {
 	const m = engine === void 0 ? null : /@0\.(\d+)\./u.exec(engine);
 	const minor = m === null ? CURRENT : Number(m[1]);
@@ -6140,7 +6547,7 @@ function scheduleBeat(items, cues, sayMs, pause) {
 	let last = 0;
 	const actions = [];
 	for (const item of items) {
-		const start = item.at !== void 0 ? cueTime(cues, cueKey(item.at)) ?? prevEnd : item.with === true ? prevStart : prevEnd;
+		const start = item.at !== void 0 ? cueTime(cues, cueKey(item.at)) ?? (cueKey(item.at) === "0" ? 0 : prevEnd) : item.with === true ? prevStart : prevEnd;
 		const end = start + (item.dur ?? Math.round(item.natural * SPEED_FACTOR[item.speed ?? "normal"]));
 		actions.push([Math.round(start), Math.round(end)]);
 		prevStart = start;
@@ -7440,6 +7847,7 @@ function kindOf(el, path) {
 	if (el.param !== void 0 && el.plot === void 0) present.push("plot");
 	if (present.length !== 1) {
 		if (present.length === 0 && el.points !== void 0) throw new BeatError(path, "points need a shape (e.g. \"shape\": \"polygon\") or a frame plot");
+		if (present.length === 2 && present.includes("axes") && present.includes("plot")) throw new BeatError(path, "axes and their plot are two elements: give the axes an id, then draw the plot with \"frame\": that id");
 		throw new BeatError(path, present.length === 0 ? "element needs one of text, math, list, code, table, shape, axes, plot, geo, svg, image, group" : `element has ${present.join(" and ")}; use exactly one content key per element`);
 	}
 	return present[0];
@@ -7539,7 +7947,7 @@ function sizerFor(d, el, kind, style, path) {
 			if (x0 === x1 || y0 === y1) throw new BeatError(`${path}.axes`, "axis ranges need two different numbers");
 			return {
 				sizer,
-				natural: () => el.axes.hidden === true ? 0 : 900,
+				natural: () => axesHidden(el.axes) ? 0 : 900,
 				gap: 24,
 				...filled
 			};
@@ -7851,7 +8259,6 @@ const PLACEMENT_ONLY = [
 const SHAPE_ONLY = [
 	"points",
 	"d",
-	"r",
 	"from",
 	"to"
 ];
@@ -7859,27 +8266,21 @@ function ignoredKeys(el, kind, label, reading) {
 	const out = [];
 	const fixed = kind === "plot" || kind === "geo" || kind === "shape" && drawnFromPoints(el, reading);
 	if (fixed) {
-		const sized = kind === "shape" && (el.shape === "circle" || el.shape === "ellipse");
 		const keys = [
 			...PLACEMENT_ONLY,
 			...centredInFrame(el) ? [] : ["pos"],
-			...sized ? [] : ["w", "h"]
+			...el.shape === "path" ? ["w", "h"] : []
 		].filter((k) => el[k] !== void 0);
 		if (keys.length > 0) out.push(`${label}: ${keys.join(", ")} ${keys.length === 1 ? "does" : "do"} nothing for a ${kind === "shape" ? `${el.shape} drawn from its points` : `${kind} drawn in its frame`}; its coordinates place it`);
 	}
-	const labelled = el.label !== void 0 || el.geo !== void 0 && "angle" in el.geo && el.geo.value === true;
-	if (el.size !== void 0 && kind === "axes") out.push(`${label}: axes write their ticks and labels at one size; leave out size, or write a larger label as its own text`);
-	else if (el.size !== void 0 && !labelled && (kind === "shape" || kind === "plot" || kind === "geo")) out.push(`${label}: size sets only the size of a label here; ${el.shape === "dot" ? "give r for a bigger dot" : el.geo !== void 0 && "point" in el.geo ? "use stroke \"bold\" for a bigger point" : "use stroke (\"thin\", \"normal\" or \"bold\") for the line"}`);
+	if (kind === "shape" && el.shape === "dot" && el.size !== void 0 && el.label === void 0) out.push(`${label}: size sets only the size of a label; give r for a bigger dot`);
 	if (kind === "shape" && el.shape === "dot" && el.label !== void 0 && !fixed) out.push(`${label}: a dot placed by cells or pos draws no label; give it points: [[x, y]] or write the label as its own element with near`);
 	if (kind === "shape" && el.points !== void 0 && el.from !== void 0 && el.to !== void 0) out.push(`${label}: points are not used when from and to are given; give one of them`);
-	if (kind === "shape" && fixed && el.shape === "circle" && el.r !== void 0 && (el.w !== void 0 || el.h !== void 0)) out.push(`${label}: w and h are not used when r sizes the circle`);
-	if (kind === "shape" && fixed && el.shape === "ellipse" && (el.points?.length ?? 0) === 2 && (el.w !== void 0 || el.h !== void 0)) out.push(`${label}: w and h are not used for an ellipse drawn between two points`);
 	if (el.label !== void 0 && kind !== "shape" && kind !== "plot" && kind !== "geo") out.push(`${label}: label is drawn by shapes, plots and geo only; write it as its own element with near`);
 	if (kind !== "shape") {
 		const keys = SHAPE_ONLY.filter((k) => el[k] !== void 0);
 		if (keys.length > 0) out.push(`${label}: ${keys.join(", ")} belong to shapes; a ${kind} does not use ${keys.length === 1 ? "it" : "them"}`);
-	} else if (fixed && el.r !== void 0 && el.shape !== "circle" && el.shape !== "dot") out.push(`${label}: r sizes circles and dots; a ${el.shape} takes its size from its points`);
-	if (kind === "plot" && el.param !== void 0 && el.domain !== void 0) out.push(`${label}: domain is for y(x) plots; a param curve runs over its t range`);
+	}
 	if (kind === "plot" && el.fill !== void 0 && el.fill !== "none") out.push(`${label}: a plot is not filled; shade an area with a polygon shape (points in the frame) and fill`);
 	return out;
 }
@@ -8100,7 +8501,8 @@ function buildElement(d, el, op, path, reading) {
 		Object.assign(extra, { frameMap });
 		role = "frame";
 		const [, , aw, ah] = frameMap.area;
-		if (fine && el.axes.hidden !== true && (aw < 60 || ah < 60)) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`);
+		const xShown = el.axes.x.hidden !== true;
+		if (fine && !axesHidden(el.axes) && (xShown && (aw < 60 || box[3] < 82) || el.axes.y.hidden !== true && ah < 60)) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`);
 	}
 	if (spec.near !== void 0) role = "annotation";
 	if (spec.near !== void 0 && typeof spec.near === "string") Object.assign(extra, { target: spec.near.split("#")[0] });
@@ -9281,6 +9683,7 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 	};
 	const narration = parseNarration(spec.say);
 	const actions = spec.do ?? [];
+	const written = (i) => parsed.written[i] ?? i;
 	const cueNames = /* @__PURE__ */ new Set();
 	for (const cue of narration.cues) {
 		if (!CUE_NAME.test(cue.name) || cue.name in Object.prototype) return {
@@ -9297,14 +9700,10 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 		};
 		cueNames.add(cue.name);
 	}
+	const cueWarnings = [];
 	for (let i = 0; i < actions.length; i += 1) {
 		const at = actions[i].at;
-		if (at !== void 0 && !cueNames.has(cueKey(at))) return {
-			ok: false,
-			path: `${path}.do[${i}].at`,
-			message: `cue [[${cueKey(at)}]] is not in say${cueNames.size > 0 ? ` (cues: ${[...cueNames].map((c) => `[[${c}]]`).join(" ")})` : ""}`,
-			beatId: id
-		};
+		if (at !== void 0 && !cueNames.has(cueKey(at)) && cueKey(at) !== "0") cueWarnings.push(`do[${written(i)}]: cue [[${cueKey(at)}]] is not in say${cueNames.size > 0 ? ` (cues: ${[...cueNames].map((c) => `[[${c}]]`).join(" ")})` : ""}, so it starts after the previous action`);
 	}
 	const draft = new Draft(scene, options, index, pinned);
 	draft.boxCells = actions.flatMap((a) => {
@@ -9316,7 +9715,7 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 	const items = [];
 	for (let i = 0; i < actions.length; i += 1) {
 		const action = actions[i];
-		const actionPath = `${path}.do[${i}]`;
+		const actionPath = `${path}.do[${written(i)}]`;
 		if (index === 0 && names(action, "title")) draft.titleNamed = true;
 		try {
 			const result = runAction(draft, action, i, actionPath);
@@ -9375,7 +9774,11 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 		message: "the scene is longer than 30 minutes; start a new scene",
 		beatId: id
 	};
-	const warnings = [.../* @__PURE__ */ new Set([...parsed.warnings, ...draft.warnings])].map((w) => `${id} ${w}`);
+	const warnings = [.../* @__PURE__ */ new Set([
+		...parsed.warnings,
+		...cueWarnings,
+		...draft.warnings
+	])].map((w) => `${id} ${w}`);
 	const then = resolveThen(spec.then, narration);
 	if (spec.then === "wait" && typeof then === "object") warnings.unshift(`${id} shown as an open question; use check with choices instead of wait for questions`);
 	const resolved = {

@@ -1,7 +1,8 @@
 /** Protocol bounds. The model-visible tool schema states them in descriptions; the validator enforces them. */
 export const LIMITS = {
   beatsPerCall: 24,
-  actionsPerBeat: 12,
+  /** Actions and marks of one beat, counted after a mark of several targets has become one mark per target. */
+  actionsPerBeat: 48,
   sayChars: 400,
   textChars: 600,
   texChars: 1000,

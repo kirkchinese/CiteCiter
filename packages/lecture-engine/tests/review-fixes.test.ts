@@ -186,8 +186,8 @@ test('board points are targets, and target and part mistakes say how to fix them
   assert.match(ok.rejection?.message ?? '', /a shape has no named sides: build it from geo points/u)
   const bad = acceptCall(EMPTY_LECTURE, { scene: { title: 'T' }, beats: [{ do: [{ op: 'draw', el: { shape: 'arrow', from: 5, to: [1, 2] } }] }] }, options)
   assert.match(bad.rejection?.message ?? '', /a target is an element id, "id#part", a board point \[x, y\]/u)
-  const many = acceptCall(EMPTY_LECTURE, { scene: { title: 'T' }, beats: [{ do: Array.from({ length: 13 }, (_, i) => ({ op: 'write', el: { text: String(i) } })) }] }, options)
-  assert.match(many.rejection?.message ?? '', /at most 12 actions per beat; split it into two beats/u)
+  const many = acceptCall(EMPTY_LECTURE, { scene: { title: 'T' }, beats: [{ do: Array.from({ length: 49 }, (_, i) => ({ op: 'write', el: { text: String(i) } })) }] }, options)
+  assert.match(many.rejection?.message ?? '', /at most 48 actions and marks per beat; split it into two beats/u)
 })
 
 test('one target or a list, as the op takes; labels across lines and wider tables are fine', () => {
