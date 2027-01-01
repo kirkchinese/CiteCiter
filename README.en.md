@@ -125,4 +125,6 @@ Citer keeps its data under `$DSH_HOME/citeciter/v1/` on the machine that runs DS
 
 Questions and ideas are also welcome on [GitHub Issues](https://github.com/kirkchinese/CiteCiter/issues), in English or Chinese. Please give your DSH and Citer versions, the steps you took, what you expected and what you saw. Hide keys and private conversations in screenshots.
 
+By the same author: [Self-curation](https://github.com/kirkchinese/dsh-self-curation) lets the model decide what stays when the context fills up.
+
 Developer notes are in [CONTRIBUTING.md](CONTRIBUTING.md). The code is under the MIT license. The icon shows the DeepSeek whale girl: the character 溟月 is by [上善无形](https://space.bilibili.com/4456176), her maid version by [ZipZipPipe](https://space.bilibili.com/4168597). The icon is used under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) and is not covered by the MIT license.

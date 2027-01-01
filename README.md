@@ -125,4 +125,6 @@ Citer 的数据存在运行 DSH 的那台机器上的 `$DSH_HOME/citeciter/v1/`�
 
 问题和建议也可以发到 [GitHub Issues](https://github.com/kirkchinese/CiteCiter/issues)。请写明 DSH 和 Citer 的版本、你做了哪几步、期望看到什么、实际看到什么。截图前请遮住密钥和私人对话。
 
+同作者的[自整理上下文](https://github.com/kirkchinese/dsh-self-curation)：上下文快满时，让模型自己决定留什么。
+
 开发说明见 [CONTRIBUTING.md](CONTRIBUTING.md)。代码用 MIT 许可。图标画的是鲸鱼娘：角色「溟月」的作者是[上善无形](https://space.bilibili.com/4456176)，女仆版的作者是 [ZipZipPipe](https://space.bilibili.com/4168597)。图标按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 使用，不在 MIT 范围内。
