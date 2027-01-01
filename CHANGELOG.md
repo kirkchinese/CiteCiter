@@ -25,9 +25,9 @@ The first stable release of the rebuilt Citer. Coming from 0.9, read the notes o
 - When a column is full, the writing goes on in a second column or on the next panel, and the camera follows. Before, the last lines piled up on one row.
 - The whole board shows again when a question comes and when a scene ends. Before, it could stay dimmed around the line in focus.
 - Graphs write very small and very large numbers as powers of ten, such as 2×10⁻⁵, and tick labels no longer touch.
-- The model no longer searches files and the web for the board's format before a lecture. Its tool reports only what it should repair, so it repeats fewer scenes.
+- The model searches files and the web for the board's format much less often before a lecture. Its tool reports only what it should repair, so it repeats fewer scenes.
 - While an answer is on its way, the first-use card for the teaching style says that a choice counts from the next question.
-- Citer describes itself as a teacher on the plugin page and in the README. The README says what a lesson costs. It also names the authors and the licence of the whale girl on the icon, which the MIT license does not cover.
+- Citer describes itself as a teacher on the plugin page and in the README. The README says what a lesson costs.
 
 ### Fixed
 

@@ -1,10 +1,16 @@
-<img src="packages/citeciter/assets/citeciter-mascot.png" alt="" width="72" align="right" />
+<div align="center">
+
+<img src="assets/hero/citeciter-hero.webp" alt="CiteCiter：选中一句话，让 DeepSeek 讲明白" width="100%" />
 
 # CiteCiter
 
-[English](README.en.md) · [使用指南](docs/guide.zh.md) · [更新记录](CHANGELOG.md) · [QQ 群 1108040435](#交流)
+<h3>让 DeepSeek 给你上网课，哪里不会点哪里</h3>
 
-**让 DeepSeek 给你上网课，哪句没看懂就点哪句。**
+[![npm](https://img.shields.io/npm/v/%40kirkchinese%2Fdsh-citeciter?label=npm&color=2f6feb)](https://www.npmjs.com/package/@kirkchinese/dsh-citeciter) [![DSH](https://img.shields.io/badge/DSH-0.3%20%7C%200.4-0b2a5b)](#安装) [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
+
+**中文** · [English](README.en.md) · [使用指南](docs/guide.zh.md) · [更新记录](CHANGELOG.md) · [QQ 群](#交流)
+
+</div>
 
 CiteCiter（界面里叫 Citer）是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的插件。选中没看懂的那句话，点「上黑板讲」，DeepSeek 就在黑板上边写边讲，讲完考你一题，你随时可以打断。这句话可以是 AI 的回答、它刚改的代码，也可以是论文和课本里的一段。想自己提问，就点「问 Citer」。
 
@@ -127,4 +133,4 @@ Citer 的数据存在运行 DSH 的那台机器上的 `$DSH_HOME/citeciter/v1/`�
 
 同作者的[自整理上下文](https://github.com/kirkchinese/dsh-self-curation)：上下文快满时，让模型自己决定留什么。
 
-开发说明见 [CONTRIBUTING.md](CONTRIBUTING.md)。代码用 MIT 许可。图标画的是鲸鱼娘：角色「溟月」的作者是[上善无形](https://space.bilibili.com/4456176)，女仆版的作者是 [ZipZipPipe](https://space.bilibili.com/4168597)。图标按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 使用，不在 MIT 范围内。
+开发说明见 [CONTRIBUTING.md](CONTRIBUTING.md)。代码用 MIT 许可。

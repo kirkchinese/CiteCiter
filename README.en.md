@@ -1,10 +1,16 @@
-<img src="packages/citeciter/assets/citeciter-mascot.png" alt="" width="72" align="right" />
+<div align="center">
+
+<img src="assets/hero/citeciter-hero.webp" alt="CiteCiter: select a sentence and let DeepSeek explain it" width="100%" />
 
 # CiteCiter
 
-[中文](README.md) · [User guide](docs/guide.en.md) · [Changelog](CHANGELOG.md) · [QQ group 1108040435](#community)
+<h3>Let DeepSeek teach you. Point at whatever you don't get.</h3>
 
-**Let DeepSeek teach you. Didn't get a sentence? Select it.**
+[![npm](https://img.shields.io/npm/v/%40kirkchinese%2Fdsh-citeciter?label=npm&color=2f6feb)](https://www.npmjs.com/package/@kirkchinese/dsh-citeciter) [![DSH](https://img.shields.io/badge/DSH-0.3%20%7C%200.4-0b2a5b)](#install) [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
+
+[中文](README.md) · **English** · [User guide](docs/guide.en.md) · [Changelog](CHANGELOG.md) · [QQ group](#community)
+
+</div>
 
 CiteCiter (called Citer in the interface) is a plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Select the sentence you didn't understand and choose **Teach me**: DeepSeek explains it on the blackboard, writing while it talks, and then asks you a question to see whether you got it. You can interrupt at any moment. The sentence can come from an answer, from code the assistant just changed, from a paper or from a textbook. If you have a question of your own, choose **Ask Citer** instead.
 
@@ -127,4 +133,4 @@ Questions and ideas are also welcome on [GitHub Issues](https://github.com/kirkc
 
 By the same author: [Self-curation](https://github.com/kirkchinese/dsh-self-curation) lets the model decide what stays when the context fills up.
 
-Developer notes are in [CONTRIBUTING.md](CONTRIBUTING.md). The code is under the MIT license. The icon shows the DeepSeek whale girl: the character 溟月 is by [上善无形](https://space.bilibili.com/4456176), her maid version by [ZipZipPipe](https://space.bilibili.com/4168597). The icon is used under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) and is not covered by the MIT license.
+Developer notes are in [CONTRIBUTING.md](CONTRIBUTING.md). The code is under the MIT license.
