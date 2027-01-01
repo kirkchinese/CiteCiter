@@ -59,7 +59,7 @@ export function boardLectureParameters(options: SchemaOptions = {}): DshParamete
       table: { type: 'array', items: { type: 'array', items: str } }, header: bool, shape: str,
       points: { type: 'array', items: vec }, d: str, r: num, from: ref, to: ref, label: str,
       axes: { type: 'json' }, plot: str, param: { type: 'json' }, domain: { type: 'array', items: num }, geo: { type: 'json' },
-      frame: { type: 'string', description: 'Axes id: plot, geo and this element\'s [x, y] (points, from, to, pos, near), r and d are in its units.' }, svg: str,
+      frame: { type: 'string', description: 'Axes id: plot, geo and this element\'s [x, y] (points, from, to, pos, near), r and d are in its units; a dot\'s r stays in board units.' }, svg: str,
       group: { type: 'array', items: str },
       ...placement,
       color, size: { type: 'json', description: 'xs s m l xl or a number.' }, font: str, stroke: str, dash: bool, fill: str,

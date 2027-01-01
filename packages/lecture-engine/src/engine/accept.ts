@@ -23,7 +23,7 @@ import { borderPoint, bottom, center, expand, roundRect, unionAll } from '../uti
 import { narrationTiming, parseNarration, resolveThen } from '../timing/narration.ts'
 import { type ScheduleItem, clampMs, cueKey, scheduleBeat } from '../timing/schedule.ts'
 import { type MathProvider, textMathProvider } from '../math/provider.ts'
-import { type TypesetResult, alignRuns, typeset } from '../text/typeset.ts'
+import { type TypesetResult, alignRuns, tidyTex, typeset } from '../text/typeset.ts'
 import { OVERLAP_LIMIT } from '../layout/place.ts'
 import { overlapRatio } from '../util/rect.ts'
 import { layoutSheet } from './sheet.ts'
@@ -676,9 +676,13 @@ function sizerFor(d: Draft, el: ElementSpec, kind: ElementKind, style: TextStyle
     }
     case 'math': {
       // A formula is TeX already; the delimiters a model writes around it as in prose would be drawn.
-      const tex = d.scene.era.typography ? bareTex(el.math!) : el.math!
+      const tex = d.scene.era.typography ? tidyTex(bareTex(el.math!)) : el.math!
       checkTex(d, tex, `${path}.math`)
       const layout = d.math.layout(tex, true)
+      // Smaller than 60 % of its size the board does not write it: wider than the board even then, half of it is lost.
+      if (d.scene.era.typography && layout.width * style.size * 0.6 > BOARD_W - 2 * d.scene.era.margin) {
+        throw new BeatError(`${path}.math`, `the formula is ${Math.round(layout.width * style.size)} wide, more than the board holds even written smaller; write long words as text, which wraps, with $…$ around the formula parts, or split it`)
+      }
       return { sizer: mathSizer(layout, tex, style), natural: b => clampMs(b.revealMs, 300, 6000), gap: lineGap }
     }
     case 'list': return { sizer: listSizer(el.list!, el.ordered === true, style, d.math), natural: b => clampMs(b.revealMs, 300, 6000), gap: lineGap }
@@ -825,6 +829,9 @@ function withoutWas(el: LiveElement): LiveElement {
 /** Text of a scene made before 0.5 keeps the narrower bold of its engine, so it fits its pinned boxes. */
 const legacyText = (d: Draft): { readonly legacyBold?: true; readonly strict?: true } => ({ ...(d.scene.era.legacyBold ? { legacyBold: true } : {}), ...(d.scene.era.typography ? { strict: true } : {}) })
 
+/** A number as the model wrote it, to six significant digits: 0.00056 stays 0.00056, not the 0 two decimals give. */
+const exact = (v: number): string => String(Number(v.toPrecision(6)))
+
 /** `$…$`, `$$…$$`, `\(…\)` or `\[…\]` around the whole of a formula, taken off once; anything else stays as written. */
 export function bareTex(tex: string): string {
   const t = tex.trim()
@@ -962,9 +969,14 @@ function ignoredKeys(el: ElementSpec, kind: ElementKind, label: string, reading?
     if (keys.length > 0) out.push(`${label}: ${keys.join(', ')} ${keys.length === 1 ? 'does' : 'do'} nothing for a ${kind === 'shape' ? `${el.shape} drawn from its points` : `${kind} drawn in its frame`}; its coordinates place it`)
   }
   const labelled = el.label !== undefined || (el.geo !== undefined && 'angle' in el.geo && el.geo.value === true)
-  if (el.size !== undefined && !labelled && (kind === 'shape' || kind === 'plot' || kind === 'geo' || kind === 'axes')) {
+  if (el.size !== undefined && kind === 'axes') out.push(`${label}: axes write their ticks and labels at one size; leave out size, or write a larger label as its own text`)
+  else if (el.size !== undefined && !labelled && (kind === 'shape' || kind === 'plot' || kind === 'geo')) {
     out.push(`${label}: size sets only the size of a label here; ${el.shape === 'dot' ? 'give r for a bigger dot' : el.geo !== undefined && 'point' in el.geo ? 'use stroke "bold" for a bigger point' : 'use stroke ("thin", "normal" or "bold") for the line'}`)
   }
+  if (kind === 'shape' && el.shape === 'dot' && el.label !== undefined && !fixed) out.push(`${label}: a dot placed by cells or pos draws no label; give it points: [[x, y]] or write the label as its own element with near`)
+  if (kind === 'shape' && el.points !== undefined && el.from !== undefined && el.to !== undefined) out.push(`${label}: points are not used when from and to are given; give one of them`)
+  if (kind === 'shape' && fixed && el.shape === 'circle' && el.r !== undefined && (el.w !== undefined || el.h !== undefined)) out.push(`${label}: w and h are not used when r sizes the circle`)
+  if (kind === 'shape' && fixed && el.shape === 'ellipse' && (el.points?.length ?? 0) === 2 && (el.w !== undefined || el.h !== undefined)) out.push(`${label}: w and h are not used for an ellipse drawn between two points`)
   if (el.label !== undefined && kind !== 'shape' && kind !== 'plot' && kind !== 'geo') out.push(`${label}: label is drawn by shapes, plots and geo only; write it as its own element with near`)
   if (kind !== 'shape') {
     const keys = SHAPE_ONLY.filter(k => el[k] !== undefined)
@@ -1073,7 +1085,7 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
     const { x0, x1, y0, y1 } = frame.map
     const [sx, sy] = [(x1 - x0) * 0.1, (y1 - y0) * 0.1]
     if (at !== undefined && (at[0] < x0 - sx || at[0] > x1 + sx || at[1] < y0 - sy || at[1] > y1 + sy)) {
-      throw new BeatError(`${path}.${spec.pos !== undefined ? 'pos' : 'near'}`, `[${fmt(at[0])}, ${fmt(at[1])}] lies outside axes "${frame.el.id}" (x ${fmt(x0)}..${fmt(x1)}, y ${fmt(y0)}..${fmt(y1)}); give a point within them, or drop frame to place ${label} on the board`)
+      throw new BeatError(`${path}.${spec.pos !== undefined ? 'pos' : 'near'}`, `[${exact(at[0])}, ${exact(at[1])}] lies outside axes "${frame.el.id}" (x ${exact(x0)}..${exact(x1)}, y ${exact(y0)}..${exact(y1)}); give a point within them, or drop frame to place ${label} on the board`)
     }
   }
   if (frame !== undefined && spec.pos !== undefined) spec = { ...spec, pos: frameToBoard(frame.map, spec.pos) }
@@ -1138,6 +1150,9 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
     const frameMap = (sizer as ReturnType<typeof axesSizer>).frameFor(box)
     Object.assign(extra, { frameMap })
     role = 'frame'
+    // Axes squeezed into a cell or two have no room for one readable tick (from engine 0.8).
+    const [, , aw, ah] = frameMap.area
+    if (fine && el.axes!.hidden !== true && (aw < 60 || ah < 60)) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`)
   }
   if (spec.near !== undefined) role = 'annotation'
   if (spec.near !== undefined && typeof spec.near === 'string') Object.assign(extra, { target: spec.near.split('#')[0]! })
@@ -1145,7 +1160,15 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
   // An old scene's text and shapes given by a position were never part of their axes: they stay when the axes go.
   if (frame !== undefined && !d.scene.era.frameByNumbers) Object.assign(extra, { frame: frame.el.id })
   if (kind === 'shape' && el.shape !== undefined) Object.assign(extra, { shape: el.shape })
-  if (fills === true && spec.cells !== undefined) { const c = parseCells(spec.cells); if (c !== null) Object.assign(extra, { cells: c.rect }) }
+  if (fills === true && spec.cells !== undefined) {
+    const c = parseCells(spec.cells)
+    if (c !== null) {
+      Object.assign(extra, { cells: c.rect })
+      // A second box of the same shape on the same cells hides the first or doubles its outline (from engine 0.8).
+      const same = fine ? [...d.live.values()].find(o => o.model.kind === kind && o.model.shape === el.shape && o.model.cells !== undefined && o.model.cells.every((v, i) => Math.abs(v - c.rect[i]!) < 0.5)) : undefined
+      if (same !== undefined) warnings.push(`${label}: stands on the same cells as ${same.id.startsWith('_') ? `another ${el.shape ?? kind}` : same.id}; give it other cells, or erase the other first`)
+    }
+  }
   if (flow !== undefined) d.cursors.set(flow, Math.max(d.cursors.get(flow) ?? 0, bottom(box) + gap))
   const model = baseModel(id, key, kind, role, box, built, reveal, color, extra)
   const ms = op === 'show' ? 300 : natural(built)
@@ -1251,7 +1274,8 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
         // A point moved beyond the axes goes out of sight as a plotted curve does (from engine 0.8).
         const out = geoInks(value, fr, d.scene.era.fitsAxes ? { ...style, clip: true } : style)
         const extraInks = [...out.inks]
-        if (label !== undefined) {
+        // A point out of sight takes its label along (from engine 0.8).
+        if (label !== undefined && (!d.scene.era.fitsAxes || out.inks.length > 0)) {
           const measured = el.label === undefined && value.type === 'angle'
             ? layoutLabel(`${fmt(angleDegrees(value), 0)}°`, labelSizePx, color, d.math, d.scene.era.typography) : undefined
           const b = besideRect(out.anchor, label.dir, measured?.width ?? label.box[2], measured?.height ?? label.box[3], 8)
@@ -1342,7 +1366,7 @@ function createFixed(d: Draft, el: ElementSpec, kind: ElementKind, id: Id, key: 
       const shades = fine && fill !== 'none' && cut?.fill !== undefined
       const outside = cut !== null ? cut.empty && !shades : b[0] > ax + aw + 1 || b[1] > ay + ah + 1 || b[0] + b[2] < ax - 1 || b[1] + b[3] < ay - 1
       if (outside) {
-        const where = `axes "${frame.el.id}" (x ${fmt(map.x0)}..${fmt(map.x1)}, y ${fmt(map.y0)}..${fmt(map.y1)})`
+        const where = `axes "${frame.el.id}" (x ${exact(map.x0)}..${exact(map.x1)}, y ${exact(map.y0)}..${exact(map.y1)})`
         if (d.pinned === undefined) throw new BeatError(path, `${name} lies outside ${where}; with "frame" its points${shape === 'circle' && el.r !== undefined ? ' and r' : ''}${shape === 'path' ? ' and d' : ''} are in the axes' units`)
         // A stored lecture keeps what its engine drew: connector points, path data and a centre in board units.
         warnings.push(`${name} lies outside ${where}`)

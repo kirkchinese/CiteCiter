@@ -763,6 +763,11 @@ function parseBeat(value, prefix, replay = false, compiled = replay) {
 		message: `at most ${LIMITS.actionsPerBeat} actions per beat; split it into two beats`
 	} };
 	const warnings = [];
+	const choices = plainObject(value) && plainObject(value["then"]) && plainObject(value["then"]["check"]) ? value["then"]["check"]["choices"] : void 0;
+	if (Array.isArray(choices) && (choices.length < 2 || choices.length > 5)) return { issue: {
+		path: `${prefix}.then.check.choices`,
+		message: `a check takes 2–5 choices, not ${choices.length}; ask the rest in a second check`
+	} };
 	const result = (compiled ? compiledBeat : beatSchema).safeParse(normalizeBeat(value, warnings));
 	const problem = result.error?.issues[0];
 	if (problem?.code === "unrecognized_keys" && problem.keys[0]) {
@@ -3212,7 +3217,7 @@ function atomsOf(segments, opts) {
 	const em = opts.size;
 	for (const seg of segments) {
 		if (seg.t === "math") {
-			const layout = opts.math.layout(seg.tex, false);
+			const layout = opts.math.layout(opts.strict === true ? tidyTex(seg.tex) : seg.tex, false);
 			atoms.push({
 				kind: "math",
 				width: layout.width * em,
@@ -3291,6 +3296,13 @@ function atomsOf(segments, opts) {
 		flushWord();
 	}
 	return atoms;
+}
+/**
+* TeX as MathJax reads it: the text argument of `\colorbox` and `\fcolorbox` is text already, so a `\text{…}` in it
+* would be written out literally (scenes from engine 0.8).
+*/
+function tidyTex(tex) {
+	return tex.replace(/\\(colorbox\{[^{}]*\}|fcolorbox\{[^{}]*\}\{[^{}]*\})\{\\text\{([^{}]*)\}\}/gu, (_all, box, text) => `\\${box}{${text}}`);
 }
 /** Split an atom that is wider than the line into character chunks. */
 function splitAtom(atom, maxWidth) {
@@ -3809,8 +3821,27 @@ function niceStep(span) {
 	const m = raw / p;
 	return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p;
 }
-const whole = (x) => Math.abs(x - Math.round(x)) < 1e-9;
 const trimZeros = (s) => s.includes(".") ? s.replace(/0+$/u, "").replace(/\.$/u, "") : s;
+/** Decimals that write `x` exactly (0.125 → 3), at most 12. */
+const decimalsOf = (x) => {
+	if (x === 0) return 0;
+	for (let d = 0; d <= 12; d += 1) {
+		const y = Math.abs(x) * 10 ** d;
+		const r = Math.round(y);
+		if (r !== 0 && Math.abs(y - r) <= 1e-9 * y) return d;
+	}
+	return 12;
+};
+/**
+* Whether an axis writes its ticks as powers of ten: all its numbers below a thousandth with more than three
+* decimals, or reaching a million with a mantissa of at most three decimals; an axis of 10⁸ … 10⁸ + 8 keeps its digits.
+*/
+function tickSci(lo, hi, step) {
+	const big = Math.max(Math.abs(lo), Math.abs(hi));
+	if (big === 0) return false;
+	if (big < .001) return decimalsOf(step) > 3;
+	return big >= 1e6 && decimalsOf(step / 10 ** Math.floor(Math.log10(big) + 1e-9)) <= 3;
+}
 /**
 * A tick value with the precision its step needs: 0.25 steps get two decimals, 10⁻⁵ steps no row of zeros. With
 * `sci`, for axes whose numbers reach a million or whose step is below a thousandth, the value is a mantissa times a
@@ -3819,17 +3850,16 @@ const trimZeros = (s) => s.includes(".") ? s.replace(/0+$/u, "").replace(/\.$/u,
 function tickText(v, step, sci) {
 	const s = Math.abs(step);
 	if (Math.abs(v) < s * 1e-6) return { text: "0" };
-	const e = Math.floor(Math.log10(s) + 1e-9);
-	const extra = whole(s / 10 ** e) ? 0 : 1;
-	if (!sci) return { text: trimZeros(v.toFixed(Math.max(0, Math.min(12, extra - e)))) };
+	if (!sci) return { text: trimZeros(v.toFixed(decimalsOf(s))) };
 	let exp = Math.floor(Math.log10(Math.abs(v)) + 1e-9);
-	let mantissa = Number((v / 10 ** exp).toFixed(Math.max(0, Math.min(6, exp - e + extra))));
+	const digits = decimalsOf(s / 10 ** exp);
+	let mantissa = Number((v / 10 ** exp).toFixed(digits));
 	if (Math.abs(mantissa) >= 10) {
 		mantissa /= 10;
 		exp += 1;
 	}
 	return {
-		text: `${trimZeros(mantissa.toFixed(Math.max(0, Math.min(6, exp - e + extra))))}×10`,
+		text: `${trimZeros(mantissa.toFixed(digits))}×10`,
 		exp: String(exp)
 	};
 }
@@ -4068,15 +4098,21 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 			const sy = spec.y.step ?? niceStep(y1 - y0);
 			const ticks = (lo, hi, step) => {
 				const out = [];
+				if (fine) {
+					const first = Math.ceil(lo / step - 1e-6);
+					const last = Math.floor(hi / step + 1e-6);
+					for (let k = first; k <= last && out.length < 60; k += 1) out.push(k * step);
+					return out;
+				}
 				const first = Math.ceil(lo / step - 1e-9) * step;
 				for (let v = first, k = 0; v <= hi + 1e-9 && k < 60; v += step, k += 1) out.push(Math.round(v / step) * step);
 				return out;
 			};
 			const xt = ticks(x0, x1, sx);
 			const yt = ticks(y0, y1, sy);
-			const sci = (lo, hi, step) => Math.max(Math.abs(lo), Math.abs(hi)) >= 1e6 || Math.abs(step) < .001;
-			const xSci = sci(x0, x1, sx);
-			const ySci = sci(y0, y1, sy);
+			const xSci = tickSci(x0, x1, sx);
+			const ySci = tickSci(y0, y1, sy);
+			const atZero = (v, zero, step) => fine ? Math.abs(v - zero) < Math.abs(step) * 1e-6 : Math.abs(v - zero) < 1e-9;
 			const text = (v, step, useSci) => fine ? tickText(v, step, useSci) : { text: fmt(v) };
 			const expSize = labelSizePx * .62;
 			const widthOf = (t) => labelSize(t.text, labelSizePx, fine)[0] + (t.exp === void 0 ? 0 : labelSize(t.exp, expSize, fine)[0]);
@@ -4172,7 +4208,7 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 					bx,
 					by + tick
 				]], 2, color));
-				if (Math.abs(v - yAxisX) < 1e-9 && yAxisX === 0) continue;
+				if (atZero(v, yAxisX, sx) && yAxisX === 0) continue;
 				if (Math.round(v / sx) % xEvery !== 0) continue;
 				const label = text(v, sx, xSci);
 				labelAt(label, bx - widthOf(label) / 2, by + tick + 2);
@@ -4188,14 +4224,38 @@ function axesSizer(spec, color, stroke, labelSizePx, explicit, math, fill = fals
 					bx + tick,
 					by
 				]], 2, color));
-				if (Math.abs(v - xAxisY) < 1e-9 && xAxisY === 0) continue;
+				if (atZero(v, xAxisY, sy) && xAxisY === 0) continue;
 				if (Math.round(v / sy) % yEvery !== 0) continue;
 				const label = text(v, sy, ySci);
 				labelAt(label, bx - tick - 6 - widthOf(label), by - LINE_HEIGHT * labelSizePx / 2);
 			}
 			if (xAxisY === 0 && yAxisX === 0) {
 				const [ox, oy] = toB([0, 0]);
-				const { run } = labelRun("O", labelSizePx, "dim", ox - 22, oy + 4, fine);
+				const { run, box: origin } = labelRun("O", labelSizePx, "dim", ox - 22, oy + 4, fine);
+				if (fine) {
+					const touches = (ink) => {
+						if (ink.t !== "glyphs" || ink.run.size !== labelSizePx) return false;
+						const last = ink.run.glyphs[ink.run.glyphs.length - 1];
+						if (last === void 0) return false;
+						const x0 = ink.run.x;
+						const x1 = ink.run.x + last.x + last.w;
+						const y1 = ink.run.y + .2 * labelSizePx;
+						const y0 = ink.run.y - .9 * labelSizePx;
+						return x0 < origin[0] + origin[2] + 2 && x1 > origin[0] - 2 && y0 < origin[1] + origin[3] - .15 * labelSizePx + 2 && y1 > origin[1] + .1 * labelSizePx - 2;
+					};
+					const ends = [];
+					for (let i = inks.length - 1; i >= 0; i -= 1) {
+						const ink = inks[i];
+						if (!touches(ink) || ink.t !== "glyphs") continue;
+						const last = ink.run.glyphs[ink.run.glyphs.length - 1];
+						ends.push(ink.run.x + last.x + last.w);
+						inks.splice(i, 1);
+					}
+					for (let i = inks.length - 1; i >= 0; i -= 1) {
+						const ink = inks[i];
+						if (ink.t === "glyphs" && ink.run.size < labelSizePx && ends.some((end) => Math.abs(ink.run.x - end) < .5)) inks.splice(i, 1);
+					}
+				}
 				inks.push({
 					t: "glyphs",
 					run,
@@ -7822,9 +7882,10 @@ function sizerFor(d, el, kind, style, path) {
 				gap: lineGap
 			};
 		case "math": {
-			const tex = d.scene.era.typography ? bareTex(el.math) : el.math;
+			const tex = d.scene.era.typography ? tidyTex(bareTex(el.math)) : el.math;
 			checkTex(d, tex, `${path}.math`);
 			const layout = d.math.layout(tex, true);
+			if (d.scene.era.typography && layout.width * style.size * .6 > 1600 - 2 * d.scene.era.margin) throw new BeatError(`${path}.math`, `the formula is ${Math.round(layout.width * style.size)} wide, more than the board holds even written smaller; write long words as text, which wraps, with $…$ around the formula parts, or split it`);
 			return {
 				sizer: mathSizer(layout, tex, style),
 				natural: (b) => clampMs(b.revealMs, 300, 6e3),
@@ -8074,6 +8135,8 @@ const legacyText = (d) => ({
 	...d.scene.era.legacyBold ? { legacyBold: true } : {},
 	...d.scene.era.typography ? { strict: true } : {}
 });
+/** A number as the model wrote it, to six significant digits: 0.00056 stays 0.00056, not the 0 two decimals give. */
+const exact = (v) => String(Number(v.toPrecision(6)));
 /** `$…$`, `$$…$$`, `\(…\)` or `\[…\]` around the whole of a formula, taken off once; anything else stays as written. */
 function bareTex(tex) {
 	const t = tex.trim();
@@ -8226,7 +8289,12 @@ function ignoredKeys(el, kind, label, reading) {
 		if (keys.length > 0) out.push(`${label}: ${keys.join(", ")} ${keys.length === 1 ? "does" : "do"} nothing for a ${kind === "shape" ? `${el.shape} drawn from its points` : `${kind} drawn in its frame`}; its coordinates place it`);
 	}
 	const labelled = el.label !== void 0 || el.geo !== void 0 && "angle" in el.geo && el.geo.value === true;
-	if (el.size !== void 0 && !labelled && (kind === "shape" || kind === "plot" || kind === "geo" || kind === "axes")) out.push(`${label}: size sets only the size of a label here; ${el.shape === "dot" ? "give r for a bigger dot" : el.geo !== void 0 && "point" in el.geo ? "use stroke \"bold\" for a bigger point" : "use stroke (\"thin\", \"normal\" or \"bold\") for the line"}`);
+	if (el.size !== void 0 && kind === "axes") out.push(`${label}: axes write their ticks and labels at one size; leave out size, or write a larger label as its own text`);
+	else if (el.size !== void 0 && !labelled && (kind === "shape" || kind === "plot" || kind === "geo")) out.push(`${label}: size sets only the size of a label here; ${el.shape === "dot" ? "give r for a bigger dot" : el.geo !== void 0 && "point" in el.geo ? "use stroke \"bold\" for a bigger point" : "use stroke (\"thin\", \"normal\" or \"bold\") for the line"}`);
+	if (kind === "shape" && el.shape === "dot" && el.label !== void 0 && !fixed) out.push(`${label}: a dot placed by cells or pos draws no label; give it points: [[x, y]] or write the label as its own element with near`);
+	if (kind === "shape" && el.points !== void 0 && el.from !== void 0 && el.to !== void 0) out.push(`${label}: points are not used when from and to are given; give one of them`);
+	if (kind === "shape" && fixed && el.shape === "circle" && el.r !== void 0 && (el.w !== void 0 || el.h !== void 0)) out.push(`${label}: w and h are not used when r sizes the circle`);
+	if (kind === "shape" && fixed && el.shape === "ellipse" && (el.points?.length ?? 0) === 2 && (el.w !== void 0 || el.h !== void 0)) out.push(`${label}: w and h are not used for an ellipse drawn between two points`);
 	if (el.label !== void 0 && kind !== "shape" && kind !== "plot" && kind !== "geo") out.push(`${label}: label is drawn by shapes, plots and geo only; write it as its own element with near`);
 	if (kind !== "shape") {
 		const keys = SHAPE_ONLY.filter((k) => el[k] !== void 0);
@@ -8367,7 +8435,7 @@ function buildElement(d, el, op, path, reading) {
 		const at = spec.pos ?? (nearPoint && typeof spec.near === "object" ? spec.near.xy : void 0);
 		const { x0, x1, y0, y1 } = frame.map;
 		const [sx, sy] = [(x1 - x0) * .1, (y1 - y0) * .1];
-		if (at !== void 0 && (at[0] < x0 - sx || at[0] > x1 + sx || at[1] < y0 - sy || at[1] > y1 + sy)) throw new BeatError(`${path}.${spec.pos !== void 0 ? "pos" : "near"}`, `[${fmt(at[0])}, ${fmt(at[1])}] lies outside axes "${frame.el.id}" (x ${fmt(x0)}..${fmt(x1)}, y ${fmt(y0)}..${fmt(y1)}); give a point within them, or drop frame to place ${label} on the board`);
+		if (at !== void 0 && (at[0] < x0 - sx || at[0] > x1 + sx || at[1] < y0 - sy || at[1] > y1 + sy)) throw new BeatError(`${path}.${spec.pos !== void 0 ? "pos" : "near"}`, `[${exact(at[0])}, ${exact(at[1])}] lies outside axes "${frame.el.id}" (x ${exact(x0)}..${exact(x1)}, y ${exact(y0)}..${exact(y1)}); give a point within them, or drop frame to place ${label} on the board`);
 	}
 	if (frame !== void 0 && spec.pos !== void 0) spec = {
 		...spec,
@@ -8457,6 +8525,8 @@ function buildElement(d, el, op, path, reading) {
 		const frameMap = sizer.frameFor(box);
 		Object.assign(extra, { frameMap });
 		role = "frame";
+		const [, , aw, ah] = frameMap.area;
+		if (fine && el.axes.hidden !== true && (aw < 60 || ah < 60)) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`);
 	}
 	if (spec.near !== void 0) role = "annotation";
 	if (spec.near !== void 0 && typeof spec.near === "string") Object.assign(extra, { target: spec.near.split("#")[0] });
@@ -8465,7 +8535,11 @@ function buildElement(d, el, op, path, reading) {
 	if (kind === "shape" && el.shape !== void 0) Object.assign(extra, { shape: el.shape });
 	if (fills === true && spec.cells !== void 0) {
 		const c = parseCells(spec.cells);
-		if (c !== null) Object.assign(extra, { cells: c.rect });
+		if (c !== null) {
+			Object.assign(extra, { cells: c.rect });
+			const same = fine ? [...d.live.values()].find((o) => o.model.kind === kind && o.model.shape === el.shape && o.model.cells !== void 0 && o.model.cells.every((v, i) => Math.abs(v - c.rect[i]) < .5)) : void 0;
+			if (same !== void 0) warnings.push(`${label}: stands on the same cells as ${same.id.startsWith("_") ? `another ${el.shape ?? kind}` : same.id}; give it other cells, or erase the other first`);
+		}
 	}
 	if (flow !== void 0) d.cursors.set(flow, Math.max(d.cursors.get(flow) ?? 0, bottom(box) + gap));
 	const model = baseModel(id, key, kind, role, box, built, reveal, color, extra);
@@ -8643,7 +8717,7 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 					clip: true
 				} : style);
 				const extraInks = [...out.inks];
-				if (label !== void 0) {
+				if (label !== void 0 && (!d.scene.era.fitsAxes || out.inks.length > 0)) {
 					const measured = el.label === void 0 && value.type === "angle" ? layoutLabel(`${fmt(angleDegrees(value), 0)}°`, labelSizePx, color, d.math, d.scene.era.typography) : void 0;
 					const b = besideRect(out.anchor, label.dir, measured?.width ?? label.box[2], measured?.height ?? label.box[3], 8);
 					extraInks.push(...(measured ?? label).at(b[0], b[1]));
@@ -8733,7 +8807,7 @@ function createFixed(d, el, kind, id, key, color, reveal, sw, fill, path, pinned
 			const [ax, ay, aw, ah] = map.area;
 			const shades = fine && fill !== "none" && cut?.fill !== void 0;
 			if (cut !== null ? cut.empty && !shades : b[0] > ax + aw + 1 || b[1] > ay + ah + 1 || b[0] + b[2] < ax - 1 || b[1] + b[3] < ay - 1) {
-				const where = `axes "${frame.el.id}" (x ${fmt(map.x0)}..${fmt(map.x1)}, y ${fmt(map.y0)}..${fmt(map.y1)})`;
+				const where = `axes "${frame.el.id}" (x ${exact(map.x0)}..${exact(map.x1)}, y ${exact(map.y0)}..${exact(map.y1)})`;
 				if (d.pinned === void 0) throw new BeatError(path, `${name} lies outside ${where}; with "frame" its points${shape === "circle" && el.r !== void 0 ? " and r" : ""}${shape === "path" ? " and d" : ""} are in the axes' units`);
 				warnings.push(`${name} lies outside ${where}`);
 				({points, segs} = geometry(false));
@@ -11100,7 +11174,7 @@ function focusAt(timed, t, motion) {
 		since
 	};
 	const left = focusRelease(timed, since) - t;
-	if (left <= 0) return {
+	if (left <= 1) return {
 		keys: null,
 		amount: 0,
 		since

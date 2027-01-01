@@ -81,8 +81,10 @@ function focusAt(timed: TimedScene, t: number, motion: Motion): { readonly keys:
     else { keys = new Set(track.keys); amount = p; since = track.start }
   }
   if (keys === null || timed.model.endsFocus !== true) return { keys, amount, since }
+  // The player holds a question 1 ms before the end of its beat, so the next beat's instant answer stays hidden:
+  // the board is whole by then.
   const left = focusRelease(timed, since) - t
-  if (left <= 0) return { keys: null, amount: 0, since }
+  if (left <= 1) return { keys: null, amount: 0, since }
   return { keys, amount: left < FOCUS_RELEASE_MS && motion !== 'reduced' ? amount * left / FOCUS_RELEASE_MS : amount, since }
 }
 

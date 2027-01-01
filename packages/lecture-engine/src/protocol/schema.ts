@@ -434,6 +434,11 @@ export function parseBeat(value: unknown, prefix: string, replay = false, compil
     return { issue: { path: `${prefix}.do`, message: `at most ${LIMITS.actionsPerBeat} actions per beat; split it into two beats` } }
   }
   const warnings: string[] = []
+  // A union of then values reports only "Invalid input" for a check with too few or too many choices.
+  const choices = plainObject(value) && plainObject(value['then']) && plainObject(value['then']['check']) ? value['then']['check']['choices'] : undefined
+  if (Array.isArray(choices) && (choices.length < 2 || choices.length > 5)) {
+    return { issue: { path: `${prefix}.then.check.choices`, message: `a check takes 2–5 choices, not ${choices.length}; ask the rest in a second check` } }
+  }
   const result = (compiled ? compiledBeat : beatSchema).safeParse(normalizeBeat(value, warnings))
   const problem = result.error?.issues[0]
   if (problem?.code === 'unrecognized_keys' && problem.keys[0]) {

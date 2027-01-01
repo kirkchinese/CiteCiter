@@ -143,8 +143,28 @@ function niceStep(span: number): number {
 /** A tick's label: plain digits, or a mantissa with "×10" and its exponent, written smaller and raised. */
 export interface TickText { readonly text: string; readonly exp?: string }
 
-const whole = (x: number) => Math.abs(x - Math.round(x)) < 1e-9
 const trimZeros = (s: string) => s.includes('.') ? s.replace(/0+$/u, '').replace(/\.$/u, '') : s
+/** Decimals that write `x` exactly (0.125 → 3), at most 12. */
+const decimalsOf = (x: number) => {
+  if (x === 0) return 0
+  for (let d = 0; d <= 12; d += 1) {
+    const y = Math.abs(x) * 10 ** d
+    const r = Math.round(y)
+    if (r !== 0 && Math.abs(y - r) <= 1e-9 * y) return d
+  }
+  return 12
+}
+
+/**
+ * Whether an axis writes its ticks as powers of ten: all its numbers below a thousandth with more than three
+ * decimals, or reaching a million with a mantissa of at most three decimals; an axis of 10⁸ … 10⁸ + 8 keeps its digits.
+ */
+export function tickSci(lo: number, hi: number, step: number): boolean {
+  const big = Math.max(Math.abs(lo), Math.abs(hi))
+  if (big === 0) return false
+  if (big < 1e-3) return decimalsOf(step) > 3
+  return big >= 1e6 && decimalsOf(step / 10 ** Math.floor(Math.log10(big) + 1e-9)) <= 3
+}
 
 /**
  * A tick value with the precision its step needs: 0.25 steps get two decimals, 10⁻⁵ steps no row of zeros. With
@@ -154,13 +174,12 @@ const trimZeros = (s: string) => s.includes('.') ? s.replace(/0+$/u, '').replace
 export function tickText(v: number, step: number, sci: boolean): TickText {
   const s = Math.abs(step)
   if (Math.abs(v) < s * 1e-6) return { text: '0' }
-  const e = Math.floor(Math.log10(s) + 1e-9)
-  const extra = whole(s / 10 ** e) ? 0 : 1
-  if (!sci) return { text: trimZeros(v.toFixed(Math.max(0, Math.min(12, extra - e)))) }
+  if (!sci) return { text: trimZeros(v.toFixed(decimalsOf(s))) }
   let exp = Math.floor(Math.log10(Math.abs(v)) + 1e-9)
-  let mantissa = Number((v / 10 ** exp).toFixed(Math.max(0, Math.min(6, exp - e + extra))))
+  const digits = decimalsOf(s / 10 ** exp)
+  let mantissa = Number((v / 10 ** exp).toFixed(digits))
   if (Math.abs(mantissa) >= 10) { mantissa /= 10; exp += 1 }
-  return { text: `${trimZeros(mantissa.toFixed(Math.max(0, Math.min(6, exp - e + extra))))}×10`, exp: String(exp) }
+  return { text: `${trimZeros(mantissa.toFixed(digits))}×10`, exp: String(exp) }
 }
 
 export function frameToBoard(map: FrameMap, p: Vec2): [number, number] {
@@ -337,6 +356,13 @@ export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, lab
       const sy = spec.y.step ?? niceStep(y1 - y0)
       const ticks = (lo: number, hi: number, step: number) => {
         const out: number[] = []
+        if (fine) {
+          // By tick index, so the step's size decides what counts as the last tick, not a fixed 10⁻⁹.
+          const first = Math.ceil(lo / step - 1e-6)
+          const last = Math.floor(hi / step + 1e-6)
+          for (let k = first; k <= last && out.length < 60; k += 1) out.push(k * step)
+          return out
+        }
         const first = Math.ceil(lo / step - 1e-9) * step
         for (let v = first, k = 0; v <= hi + 1e-9 && k < 60; v += step, k += 1) out.push(Math.round(v / step) * step)
         return out
@@ -344,9 +370,10 @@ export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, lab
       const xt = ticks(x0, x1, sx)
       const yt = ticks(y0, y1, sy)
       // Labels: the old two decimals, or the step's precision with every k-th tick labelled, so labels never touch.
-      const sci = (lo: number, hi: number, step: number) => Math.max(Math.abs(lo), Math.abs(hi)) >= 1e6 || Math.abs(step) < 1e-3
-      const xSci = sci(x0, x1, sx)
-      const ySci = sci(y0, y1, sy)
+      const xSci = tickSci(x0, x1, sx)
+      const ySci = tickSci(y0, y1, sy)
+      // The tick on the other axis is left unlabelled: within a millionth of a step of it, not of 10⁻⁹.
+      const atZero = (v: number, zero: number, step: number) => fine ? Math.abs(v - zero) < Math.abs(step) * 1e-6 : Math.abs(v - zero) < 1e-9
       const text = (v: number, step: number, useSci: boolean): TickText => fine ? tickText(v, step, useSci) : { text: fmt(v) }
       const expSize = labelSizePx * 0.62
       const widthOf = (t: TickText) => labelSize(t.text, labelSizePx, fine)[0] + (t.exp === undefined ? 0 : labelSize(t.exp, expSize, fine)[0])
@@ -372,7 +399,7 @@ export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, lab
       for (const v of xt) {
         const [bx, by] = toB([v, xAxisY])
         inks.push(strokeInk([['M', bx, by - tick], ['L', bx, by + tick]], 2, color))
-        if (Math.abs(v - yAxisX) < 1e-9 && yAxisX === 0) continue
+        if (atZero(v, yAxisX, sx) && yAxisX === 0) continue
         if (Math.round(v / sx) % xEvery !== 0) continue
         const label = text(v, sx, xSci)
         labelAt(label, bx - widthOf(label) / 2, by + tick + 2)
@@ -380,14 +407,40 @@ export function axesSizer(spec: AxesSpec, color: ColorToken, stroke: number, lab
       for (const v of yt) {
         const [bx, by] = toB([yAxisX, v])
         inks.push(strokeInk([['M', bx - tick, by], ['L', bx + tick, by]], 2, color))
-        if (Math.abs(v - xAxisY) < 1e-9 && xAxisY === 0) continue
+        if (atZero(v, xAxisY, sy) && xAxisY === 0) continue
         if (Math.round(v / sy) % yEvery !== 0) continue
         const label = text(v, sy, ySci)
         labelAt(label, bx - tick - 6 - widthOf(label), by - LINE_HEIGHT * labelSizePx / 2)
       }
       if (xAxisY === 0 && yAxisX === 0) {
         const [ox, oy] = toB([0, 0])
-        const { run } = labelRun('O', labelSizePx, 'dim', ox - 22, oy + 4, fine)
+        const { run, box: origin } = labelRun('O', labelSizePx, 'dim', ox - 22, oy + 4, fine)
+        // A tick label that would touch the origin's O gives way to it (from engine 0.8).
+        if (fine) {
+          const touches = (ink: Ink) => {
+            if (ink.t !== 'glyphs' || ink.run.size !== labelSizePx) return false
+            const last = ink.run.glyphs[ink.run.glyphs.length - 1]
+            if (last === undefined) return false
+            const x0 = ink.run.x
+            const x1 = ink.run.x + last.x + last.w
+            const y1 = ink.run.y + 0.2 * labelSizePx
+            const y0 = ink.run.y - 0.9 * labelSizePx
+            return x0 < origin[0] + origin[2] + 2 && x1 > origin[0] - 2 && y0 < origin[1] + origin[3] - 0.15 * labelSizePx + 2 && y1 > origin[1] + 0.1 * labelSizePx - 2
+          }
+          const ends: number[] = []
+          for (let i = inks.length - 1; i >= 0; i -= 1) {
+            const ink = inks[i]!
+            if (!touches(ink) || ink.t !== 'glyphs') continue
+            const last = ink.run.glyphs[ink.run.glyphs.length - 1]!
+            ends.push(ink.run.x + last.x + last.w)
+            inks.splice(i, 1)
+          }
+          // With its exponent, raised after it.
+          for (let i = inks.length - 1; i >= 0; i -= 1) {
+            const ink = inks[i]!
+            if (ink.t === 'glyphs' && ink.run.size < labelSizePx && ends.some(end => Math.abs(ink.run.x - end) < 0.5)) inks.splice(i, 1)
+          }
+        }
         inks.push({ t: 'glyphs', run, ms: 40 })
       }
       if (spec.x.label !== undefined) {

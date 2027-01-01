@@ -134,7 +134,7 @@ function atomsOf(segments: readonly RichSegment[], opts: TypesetOptions): Atom[]
   const em = opts.size
   for (const seg of segments) {
     if (seg.t === 'math') {
-      const layout = opts.math.layout(seg.tex, false)
+      const layout = opts.math.layout(opts.strict === true ? tidyTex(seg.tex) : seg.tex, false)
       atoms.push({ kind: 'math', width: layout.width * em, bold: false, math: layout, o: seg.o, tex: seg.tex })
       continue
     }
@@ -176,6 +176,14 @@ function atomsOf(segments: readonly RichSegment[], opts: TypesetOptions): Atom[]
     flushWord()
   }
   return atoms
+}
+
+/**
+ * TeX as MathJax reads it: the text argument of `\colorbox` and `\fcolorbox` is text already, so a `\text{…}` in it
+ * would be written out literally (scenes from engine 0.8).
+ */
+export function tidyTex(tex: string): string {
+  return tex.replace(/\\(colorbox\{[^{}]*\}|fcolorbox\{[^{}]*\}\{[^{}]*\})\{\\text\{([^{}]*)\}\}/gu, (_all, box: string, text: string) => `\\${box}{${text}}`)
 }
 
 /** Split an atom that is wider than the line into character chunks. */

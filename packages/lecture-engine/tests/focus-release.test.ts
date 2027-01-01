@@ -17,15 +17,19 @@ const timed = (beats: object[]) => {
   assert.equal(outcome.accepted, beats.length, outcome.rejection?.message)
   return { t: timeScene(sceneModel(outcome.state.scenes[0]!)), outcome }
 }
-const dimmed = (t: ReturnType<typeof timed>['t'], at: number) => frameAt(t, at).items.some(i => i.key.startsWith('b:') && i.opacity < 0.99)
+const dimmed = (t: ReturnType<typeof timed>['t'], at: number, motion: 'full' | 'reduced' = 'full') => frameAt(t, at, { motion }).items.some(i => i.key.startsWith('b:') && i.opacity < 0.999) || frameAt(t, at, { motion }).focus !== null
 
 test('a focus that the scene leaves standing fades out in its last 300 ms, without changing its timing', () => {
   const { t } = timed([write, focus])
   const end = t.duration
   assert.equal(dimmed(t, end - 400), true)
   assert.equal(frameAt(t, end - 150).focus !== null, true)
-  assert.equal(dimmed(t, end), false)
-  assert.equal(frameAt(t, end).focus, null)
+  for (const motion of ['full', 'reduced'] as const) {
+    assert.equal(dimmed(t, end - 400, motion), true, motion)
+    // The player holds 1 ms before the end.
+    assert.equal(dimmed(t, end - 1, motion), false, motion)
+    assert.equal(dimmed(t, end, motion), false, motion)
+  }
 })
 
 test('a focus ends with the beat that asks a question or waits, and a later focus works again', () => {
@@ -33,7 +37,7 @@ test('a focus ends with the beat that asks a question or waits, and a later focu
     const { t } = timed([write, { ...focus, then }, { say: '再看第一行。', do: [{ op: 'focus', targets: ['a'] }] }, { say: '结束了，这一句要说得长一点。' }])
     const askEnd = t.beatStart[1]! + t.timings[1]!.ms
     assert.equal(dimmed(t, askEnd - 400), true)
-    assert.equal(dimmed(t, askEnd), false, `${JSON.stringify(then)}: the question shows the whole board`)
+    for (const motion of ['full', 'reduced'] as const) assert.equal(dimmed(t, askEnd - 1, motion), false, `${JSON.stringify(then)} ${motion}: the question shows the whole board`)
     // The third beat focuses again; the scene's end releases it.
     assert.equal(dimmed(t, t.beatStart[2]! + t.timings[2]!.ms - 1), true)
     assert.equal(dimmed(t, t.duration), false)

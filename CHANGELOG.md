@@ -22,6 +22,8 @@
 - A focus fades out at the end of a beat that asks a question or waits and at the end of the scene, so the question, the finished board and its note show the whole board instead of a dimmed one.
 - A graph takes only ranges it can draw, refusing a span too large or lost in its numbers with the reason instead of failing to paint; its tick labels carry the precision of their step, write very small and very large numbers as powers of ten such as 2×10⁻⁵, and leave out labels that would touch.
 - In a graph, a filled shape may shade all of it, each part of a path closes only itself, arrowheads and moving points are cut at the graph's edge like curves, and writing placed in the graph's units far outside it is refused with its ranges while writing at its edge moves inside; an element given both cells and a position is told that its cells decide.
+- The blackboard tool names the fields it did not use and what to write instead (a size on axes, a label on a dot placed by cells, points beside from and to, w and h beside a circle's r), gives the 2–5 choices a check takes, and points out two boxes of one shape on the same cells and a graph too small to read.
+- A formula too wide for the board even written smaller is refused with the advice to write long words as text, and a `\colorbox` around `\text{…}` writes its text instead of the command.
 
 ### Fixed
 

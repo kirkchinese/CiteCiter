@@ -106,6 +106,33 @@ test('axes refuse spans they cannot draw and label ticks with the precision of t
   }
 })
 
+test('ticks end with the axis however small its numbers, and labels write the step exactly', () => {
+  const axes = (x: object, extra: object = {}) => {
+    const o = acceptCall(EMPTY_LECTURE, { scene, beats: [{ do: [{ op: 'draw', el: { id: 'g', axes: { x, y: { range: [0, 10] }, ...extra }, pos: [100, 100], w: 600, h: 400 } }] }] }, options)
+    assert.equal(o.accepted, 1, o.rejection?.message)
+    return el(o, 'g')
+  }
+  for (const range of [[0, 1e-9], [0, 1e-10]]) {
+    const g = axes({ range }, { grid: true })
+    const b = inkBounds(g.model.inks)!
+    assert.ok(b[0] + b[2] <= g.box[2] + 1, `${range}: ink ends at ${b[0] + b[2]} of ${g.box[2]}`)
+    assert.ok(xLabels(g.model.inks).length >= 2, `${range}: ${xLabels(g.model.inks).map(l => l.text).join(' ')}`)
+  }
+  assert.deepEqual(xLabels(axes({ range: [0, 1], step: 0.125 }).model.inks).map(l => l.text).slice(0, 3), ['0.125', '0.25', '0.375'])
+  assert.deepEqual(xLabels(axes({ range: [0, 5], step: 1.25 }).model.inks).map(l => l.text), ['1.25', '2.5', '3.75', '5'])
+  const offset = xLabels(axes({ range: [1e8, 1e8 + 8] }).model.inks).map(l => l.text)
+  assert.ok(new Set(offset).size === offset.length && offset.includes('100000002'), offset.join(' '))
+})
+
+test('a point that goes out of sight takes its label along', () => {
+  const o = run([{ op: 'draw', el: { id: 'p', frame: 'f', geo: { point: ['k', 3] }, label: 'P' } }], [{ do: [{ op: 'set', param: 'k', value: 12 }] }, { do: [{ op: 'set', param: 'k', value: 6 }] }], { k: 5 })
+  assert.equal(o.accepted, 3, o.rejection?.message)
+  const t = timeScene(sceneModel(o.state.scenes[0]!))
+  const inks = (at: number) => frameAt(t, at).items.find(i => i.key.startsWith('p:'))?.inks
+  assert.equal(inks(t.beatStart[2]! - 1)?.length ?? 0, 0, 'out of sight, label too')
+  assert.ok((inks(t.duration)?.length ?? 0) >= 2, 'back inside with its label')
+})
+
 test('scenes of earlier engines keep their axes, clipping and placements', () => {
   const args = { scene, beats: [{ do: [{ op: 'draw', el: { id: 'g', axes: { x: { range: [0.00001, 0.0001] }, y: { range: [0, 10] } }, pos: [100, 100], w: 800, h: 500 } }] }] }
   const fresh = acceptCall(EMPTY_LECTURE, args, options)
