@@ -7,6 +7,7 @@
 - The blackboard tool describes its whole format, so the model has nothing to look up: what the ends of a line or arrow take, how each shape is given, that a path stands at its own coordinates, the full form of a graph's axes, what fills its cells, which corner `pos` names, the sizes of text and the limits of a beat. A refused beat names the keys or values the part at fault takes and says that no file on the computer describes the format better.
 - On the 28 questions that 1.0.0 was measured with, DeepSeek Flash searched the computer for the board's format in none of the lessons instead of 6, three beats were refused instead of nine, and the lessons took 6.4 instead of 13.3 million tokens together. The first spoken line comes about as soon as before (median 121 seconds instead of 131). The tool's description costs about 100 tokens more per request.
 - A beat holds up to 48 actions instead of 12, so a drawing of many small parts fits in one beat; a beat still lasts at most 60 seconds.
+- The README has its banner back and follows the usual order: features, install, usage, documentation. What a lesson costs is in the user guide.
 
 ### Fixed
 
@@ -42,7 +43,7 @@ The first stable release of the rebuilt Citer. Coming from 0.9, read the notes o
 - Graphs write very small and very large numbers as powers of ten, such as 2×10⁻⁵, and tick labels no longer touch.
 - The model searches files and the web for the board's format much less often before a lecture. Its tool reports only what it should repair, so it repeats fewer scenes.
 - While an answer is on its way, the first-use card for the teaching style says that a choice counts from the next question.
-- Citer describes itself as a teacher on the plugin page and in the README. The README says what a lesson costs. It also names the authors and the licence of the whale girl on the icon, which the MIT license does not cover.
+- Citer describes itself as a teacher on the plugin page and in the README. The README says what a lesson costs.
 
 ### Fixed
 
