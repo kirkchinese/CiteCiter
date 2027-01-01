@@ -1,0 +1,266 @@
+/* The page "Citer": DSH's centre column, below the window chrome on Desktop. Widths follow the page box, not the window. */
+.page {
+  --line: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l2);
+  --chat: 460px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding-top: var(--dsh-frame-top-clearance, 0px);
+  container: citer-page / inline-size;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 16px 0 20px;
+  border-bottom: var(--line);
+}
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 15px;
+}
+
+.crumb {
+  flex: none;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.crumb:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.crumb:focus-visible, .from:focus-visible, .link:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
+.sep { flex: none; color: var(--dsw-alias-label-tertiary); }
+.here { flex: none; padding: 4px 6px; font-weight: 600; white-space: nowrap; }
+
+.note,
+.from {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.note { margin-left: 10px; }
+
+.from {
+  flex: 0 1 auto;
+  margin-left: 8px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.from:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
+
+/* The Topic switcher of the side tab, at the size of a crumb. */
+.title { display: flex; min-width: 0; font-weight: 600; }
+.title > button { max-width: 420px; height: 30px; font-size: 15px; font-weight: 600; }
+.menu { display: flex; flex: none; }
+.grow { flex: 1; }
+
+.view { flex: 1; min-height: 0; }
+
+.loading {
+  margin: 0;
+  padding: 24px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
+}
+
+/* Topic view: the stage and the conversation side by side; the open card is the stage's business. */
+.body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--chat);
+}
+
+.body[data-folded="true"] { grid-template-columns: minmax(0, 1fr) 44px; }
+
+.body[data-stage="none"] {
+  grid-template-columns: minmax(0, 880px);
+  justify-content: center;
+}
+
+.stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  border-right: var(--line);
+}
+
+.slot {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.slot[hidden] { display: none; }
+.fill { flex: 1; min-height: 0; }
+
+.bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 12px 0 16px;
+  border-bottom: var(--line);
+}
+
+.chat .bar { justify-content: space-between; }
+.chat .bar strong { font-weight: 600; }
+
+.seg {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.seg button,
+.panes button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.seg button[aria-pressed="true"],
+.panes button[aria-pressed="true"] {
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+  box-shadow: 0 1px 2px #0002;
+}
+
+:global(body[data-ds-dark-theme]) .seg button[aria-pressed="true"],
+:global(body[data-ds-dark-theme]) .panes button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent);
+}
+
+.seg button:focus-visible,
+.panes button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+
+/* The reader's bar asks for the icons alone when it has no room for the words. */
+[data-icons] .seg button { padding: 0 9px; }
+[data-icons] .seg button > span { display: none; }
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The side tab's conversation box: the embedded conversation and the Topic's container queries read it. */
+.talk {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container: topic / size;
+}
+
+.talk > * { min-height: 0; }
+
+.empty {
+  flex: none;
+  padding: 20px 20px 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+
+.empty p { margin: 0 0 6px; }
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dsw-alias-state-business-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--dsw-alias-state-business-primary);
+}
+
+.panes {
+  display: none;
+  flex: none;
+  gap: 2px;
+  margin: 8px 16px 0;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.panes button { flex: 1; justify-content: center; }
+
+@container citer-page (max-width: 1499px) {
+  .page { --chat: 400px; }
+}
+
+/* A narrow page shows the stage or the conversation, with a switch at the top. */
+@container citer-page (max-width: 899px) {
+  .panes { display: flex; }
+  .body, .body[data-folded="true"] { grid-template-columns: minmax(0, 1fr); }
+  /* Both panes share one cell and the hidden one keeps its size, so the reader keeps its page and scroll. A hidden stage
+     also skips drawing: a playing board would otherwise go on painting. */
+  .body > * { grid-area: 1 / 1; }
+  .body[data-pane="stage"] > :not(.stage), .body[data-pane="chat"] > .stage { visibility: hidden; }
+  .body[data-pane="chat"] > .stage { content-visibility: hidden; }
+  /* The switch at the top names the conversation and folding has no meaning here. */
+  .chat > .bar { display: none; }
+  .stage { border-right: 0; }
+  .note, .from { display: none; }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@citeciter/lab",
+  "version": "0.0.0",
+  "private": true,
+  "description": "pnpm lab walk: uses Citer like a person in a throw-away DSH home with a scripted model, and reports with pictures.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "lab": "node src/cli.ts"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "typescript": "6.0.3"
+  }
+}

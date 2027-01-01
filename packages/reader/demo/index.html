@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Reader · Field notes</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body { margin: 0; color: #23252a; font: 14px/1.5 system-ui; }
+      #demo { height: 100dvh; display: grid; grid-template-rows: auto 1fr auto; }
+      nav, footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; }
+      nav strong { margin-right: auto; }
+      button, input, select { font: inherit; color: inherit; background: transparent; border: 1px solid #0003; border-radius: 6px; padding: 3px 8px; }
+      button { cursor: pointer; }
+      button:hover, button[aria-pressed=true] { background: #0001; }
+      button:disabled { opacity: 0.45; }
+      main { min-height: 0; }
+      footer output { max-width: 66vw; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+      footer img { max-height: 100px; max-width: 40vw; border: 1px solid #888; }
+    </style>
+  </head>
+  <body><div id="demo"></div><script type="module" src="./main.tsx"></script></body>
+</html>

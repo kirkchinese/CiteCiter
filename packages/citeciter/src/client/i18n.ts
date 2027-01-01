@@ -1,94 +1,147 @@
-/**
- * Citer's interface text through DSH's locale service. The `citeciter` namespace carries the
- * built-in Chinese and English dictionaries; language packs from other plugins may register more
- * locales for it, and DSH's fallback chain applies. Text follows DSH's language setting live.
- *
- * Components call {@link useLocale} once so they re-render on a language switch, then read text
- * with {@link t}; controllers call {@link t} when they produce a message.
- */
-import { useSyncExternalStore } from 'react'
-import type { Context } from '@deepseek-ai/cordis'
-import { en, zh, type CiterKey } from './locales/index.ts'
+/** Citer's initial dictionary: only what menus, tab titles, shortcuts, the session panel, entry buttons and notices need before any chunk loads. Each lazy chunk registers its own dictionary, because every string here weighs on the start of DSH. */
+import type {} from '@deepseek-ai/dsh-client-locale/client'
 
-export type { CiterKey } from './locales/index.ts'
+/** Dictionary namespace of every Citer string. */
+export const LOCALE_NAMESPACE = 'citeciter'
 
-/** DSH locale namespace that holds Citer's dictionaries. */
-export const CITER_LOCALE_NAMESPACE = 'citeciter'
+const en = {
+  'home.title': 'Citer',
+  'home.guide': 'Topics of this conversation',
+  'topic.context': 'Context statistics',
+  'topic.chat': 'Back to chat',
+  'home.library': 'Library',
+  'topic.untitled': 'New Topic',
+  'source.answer': 'You quoted this answer',
+  'source.question': 'You quoted this message',
+  'source.reason': 'Reason for this change',
+  'changes.explain': 'Explain these changes',
+  'menu.open': 'Open',
+  'menu.separate': 'Open in new tab',
+  'menu.rename': 'Rename',
+  'menu.archive': 'Archive',
+  'menu.restore': 'Restore',
+  'menu.delete': 'Delete…',
+  'menu.board': 'Open board',
+  'notes.save': 'Save to Obsidian',
+  'ask.button': 'Ask Citer',
+  'ask.more': 'More ways to ask Citer',
+  'ask.newTopic': 'Ask in new Topic',
+  'teach.button': 'Teach me',
+  'teach.tip': 'Sends now for a board lecture',
+  'explain.action': 'Explain in Citer',
+  'sendBack.action': 'Send to main conversation',
+  'sendBack.button': 'Send to main',
+  'header.open': 'Citer',
+  'reader.open': 'Read with Citer',
+  'reader.title': 'Reader',
+  'panel.title': 'Citer Topics',
+  'shortcut.open': 'Open Citer',
+  'shortcut.ask': 'Ask Citer in the active Topic',
+  'notice.prepareFailed': 'Citer could not prepare the Topic: {message}',
+  'notice.unavailable': 'The Topic could not be opened.',
+  'notice.refused': 'The Topic is sending a message; try again when it finishes.',
+  'notice.noReply': 'This reply is not loaded; scroll to it and try again.',
+  'notice.quoteCut': 'Only the first 20,000 characters of this text are quoted.',
+  'notice.sentBack': 'Added to the main conversation’s input.',
+  'notice.sendBackFailed': 'The main conversation’s input is busy.',
+  'notice.noSource': 'The main conversation of this Topic is not open.',
+  'notice.sourceArchived': 'That conversation is archived. Restore it on the left first.',
+  'notice.sourceClosed': 'That conversation cannot be opened from here. Find it on the left.',
+  'notice.missingMessage': 'The quoted message is unavailable. Open Chat in the main conversation and try again.',
+  'notice.archived': 'Topic archived.',
+  'notice.restored': 'Topic restored.',
+  'notice.undo': 'Undo',
+  'notice.deleted': 'Topic deleted.',
+  'notice.deletePending': 'Deletion is incomplete. Retry from the Topic list.',
+  'notice.deleteIntact': 'Deletion could not start. The Topic and its files are unchanged.',
+  'notice.actionFailed': 'Citer could not finish: {message}',
+  'notice.unreachable': 'the connection to DSH is down. Try again once it is back.',
+  'notice.deliverRefused': 'Citer did not send: the Topic is busy or its model is unavailable.',
+  'settings.title': 'Citer',
+  'preset.explain': 'Explain',
+  'preset.explainPrompt': 'Explain this passage.',
+  'preset.example': 'Give an example',
+  'preset.examplePrompt': 'Give a concrete example of this.',
+  'preset.check': 'Check it',
+  'preset.checkPrompt': 'Is this correct? Check it against the conversation.',
+  'profile.title': 'My profile',
+  'profile.loadError': 'Could not open your profile.',
+  'profile.retry': 'Retry',
+} as const
 
-/** The slice of DSH's `locale` service Citer uses; its package is not a Citer dependency. */
-interface LocaleService {
-  getLocale(): { readonly active: string }
-  subscribe(listener: () => void): () => void
-  register(namespace: string, locale: string, dictionary: Readonly<Record<string, string>>): () => void
-  bind(namespace: string): (key: string, params?: Record<string, unknown>) => string
+/** Key of a Citer string. */
+export type CiteciterKey = keyof typeof en
+
+const zh: Record<CiteciterKey, string> = {
+  'home.title': 'Citer',
+  'home.guide': '当前对话的 Topic',
+  'topic.context': '上下文统计',
+  'topic.chat': '返回对话',
+  'home.library': '文库',
+  'topic.untitled': '新 Topic',
+  'source.answer': '你引用的回答',
+  'source.question': '你引用的提问',
+  'source.reason': '这次改动的原因',
+  'changes.explain': '讲讲这次改动',
+  'menu.open': '打开',
+  'menu.separate': '在新标签页中打开',
+  'menu.rename': '重命名',
+  'menu.archive': '归档',
+  'menu.restore': '恢复',
+  'menu.delete': '删除…',
+  'menu.board': '打开黑板',
+  'notes.save': '存进 Obsidian',
+  'ask.button': '问 Citer',
+  'ask.more': '更多提问方式',
+  'ask.newTopic': '在新 Topic 中提问',
+  'teach.button': '上黑板讲',
+  'teach.tip': '直接发送，用黑板讲',
+  'explain.action': '在 Citer 中讲解',
+  'sendBack.action': '回传主对话',
+  'sendBack.button': '回传主对话',
+  'header.open': 'Citer',
+  'reader.open': '用 Citer 阅读',
+  'reader.title': '阅读器',
+  'panel.title': 'Citer Topic',
+  'shortcut.open': '打开 Citer',
+  'shortcut.ask': '在当前 Topic 中问 Citer',
+  'notice.prepareFailed': 'Citer 无法准备 Topic：{message}',
+  'notice.unavailable': '无法打开这个 Topic。',
+  'notice.refused': 'Topic 正在发送消息，请在完成后再试。',
+  'notice.noReply': '这条回答尚未加载，请滚动到它再试。',
+  'notice.quoteCut': '这段文字超过 2 万字，只引用了前 2 万字。',
+  'notice.sentBack': '已放入主对话的输入框。',
+  'notice.sendBackFailed': '主对话的输入框正忙。',
+  'notice.noSource': '这个 Topic 的主对话没有打开。',
+  'notice.sourceArchived': '那个对话已归档，先在左侧恢复它。',
+  'notice.sourceClosed': '那个对话从这里打不开，请在左侧找到它。',
+  'notice.missingMessage': '未能定位这条引用，请在主对话中打开聊天视图后重试。',
+  'notice.archived': 'Topic 已归档。',
+  'notice.restored': 'Topic 已恢复。',
+  'notice.undo': '撤销',
+  'notice.deleted': 'Topic 已删除。',
+  'notice.deletePending': '删除未完成，请在 Topic 列表中重试。',
+  'notice.deleteIntact': '未能开始删除，Topic 和文件均保持原样。',
+  'notice.actionFailed': 'Citer 未能完成操作：{message}',
+  'notice.unreachable': '和 DSH 的连接断了，连上后再试一次。',
+  'notice.deliverRefused': 'Citer 没有发送：Topic 正忙，或其模型不可用。',
+  'settings.title': 'Citer',
+  'preset.explain': '讲解',
+  'preset.explainPrompt': '请讲解这段内容。',
+  'preset.example': '举个例子',
+  'preset.examplePrompt': '请为这段内容举一个具体的例子。',
+  'preset.check': '帮我核对',
+  'preset.checkPrompt': '这段内容对吗？请对照对话核对。',
+  'profile.title': '我的档案',
+  'profile.loadError': '无法打开档案。',
+  'profile.retry': '重试',
 }
 
-let translate: ((key: string, params?: Record<string, unknown>) => string) | undefined
-let activeLocale = 'zh'
-let revision = 0
-const listeners = new Set<() => void>()
+/** Dictionaries passed to `ctx.locale.register`. */
+export const DICTIONARIES = { en, zh }
 
-function notify(): void {
-  revision += 1
-  for (const listener of listeners) listener()
-}
-
-/** Fill `{name}` placeholders, as DSH's own dictionaries do. */
-export function formatText(template: string, params?: Record<string, unknown>): string {
-  if (params === undefined) return template
-  return template.replace(/\{(\w+)\}/gu, (whole, name: string) => name in params ? String(params[name]) : whole)
-}
-
-/**
- * Translate one Citer key in the active DSH language.
- * @param key - dictionary key.
- * @param params - `{name}` placeholder values.
- */
-export function t(key: CiterKey, params?: Record<string, unknown>): string {
-  if (translate !== undefined) return translate(key, params)
-  return formatText(zh[key], params)
-}
-
-/** Whether DSH currently shows Chinese; picks localized defaults such as preset action prompts. */
-export function isChinese(): boolean {
-  return activeLocale === 'zh' || activeLocale.startsWith('zh-')
-}
-
-/** Re-render on DSH language changes; returns a revision usable as a memo dependency. */
-export function useLocale(): number {
-  return useSyncExternalStore(subscribeLocale, readRevision, readRevision)
-}
-
-function subscribeLocale(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => { listeners.delete(listener) }
-}
-
-function readRevision(): number {
-  return revision
-}
-
-/**
- * Register Citer's dictionaries and follow the active language for the lifetime of `ctx`.
- * Without DSH's locale service, text stays Chinese.
- * @param ctx - Client root context.
- */
-export function installLocale(ctx: Context): void {
-  ctx.inject(['locale'], (localeCtx) => {
-    const locale = (localeCtx as unknown as { readonly locale: LocaleService }).locale
-    localeCtx.effect(() => locale.register(CITER_LOCALE_NAMESPACE, 'zh', zh), 'citeciter: Chinese dictionary')
-    localeCtx.effect(() => locale.register(CITER_LOCALE_NAMESPACE, 'en', en), 'citeciter: English dictionary')
-    translate = locale.bind(CITER_LOCALE_NAMESPACE)
-    activeLocale = locale.getLocale().active
-    notify()
-    localeCtx.effect(() => locale.subscribe(() => {
-      activeLocale = locale.getLocale().active
-      notify()
-    }), 'citeciter: locale changes')
-    localeCtx.effect(() => () => {
-      translate = undefined
-      activeLocale = 'zh'
-      notify()
-    }, 'citeciter: locale binding')
-  })
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface LocaleNamespaceMap {
+    citeciter: CiteciterKey
+  }
 }

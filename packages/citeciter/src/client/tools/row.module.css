@@ -1,0 +1,49 @@
+/* The parts of DSH's ToolRow (dsh-client-ui-tool 0.3.0-rc.4) that a Citer row uses; the 24px row itself is DSH's DisclosureRow. */
+.root { display: flex; flex-direction: column; }
+.leading { flex-shrink: 0; }
+/* The sentence is longer than DSH's titles: it gives way first, the link beside the row keeps its width. */
+.title { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.sep {
+  flex: none; width: 2px; height: 2px; margin: 0 8px; border-radius: 1px;
+  background: var(--dsw-alias-label-caption);
+}
+.summary, .link {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+}
+/* A failure takes what the sentence leaves, so the sentence stays readable on a narrow column. */
+.summary { flex: 1 1 0; }
+/* DSH's header puts 8px between the row and its accessory; the dot keeps the same 8px on its other side. */
+.accessory { flex: none; display: flex; align-items: center; height: calc(24px + var(--dsh-content-font-delta, 0px)); }
+.accessory .sep { margin: 0 8px 0 0; }
+.link {
+  flex: none; margin: 0; padding: 0; border: none; background: none;
+  font: inherit; font-size: var(--dsh-content-font-size-secondary, 13px); line-height: calc(24px + var(--dsh-content-font-delta, 0px));
+  color: var(--dsw-alias-label-tertiary); text-align: left; cursor: pointer;
+  text-decoration: underline 1px dotted; text-underline-offset: 3px;
+  transition: color 100ms ease;
+}
+@media (hover: hover) { .link:hover { color: var(--dsw-alias-label-secondary); } }
+.link:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px; border-radius: 2px;
+}
+@media (prefers-reduced-motion: reduce) { .link { transition: none; } }
+.error { color: var(--dsw-alias-state-error-primary); }
+.stopped { color: var(--dsw-alias-state-warn-label); }
+.body { display: flex; flex-direction: column; }
+.io {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 14px; margin: 4px 0 4px 4px;
+  border: .5px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-markdown-code-block); font: var(--dsw-font-markdown-code-block-small);
+}
+.section {
+  display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline;
+  max-height: 150px; padding: 12px 16px; overflow-y: auto;
+}
+.label { position: sticky; top: 0; align-self: start; color: var(--dsw-alias-label-caption); }
+.divider { grid-column: 1 / -1; height: .5px; background: var(--dsw-alias-border-l2); }
+.text { min-width: 0; white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-secondary); }
+.text[data-error] { color: var(--dsw-alias-state-error-primary); }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

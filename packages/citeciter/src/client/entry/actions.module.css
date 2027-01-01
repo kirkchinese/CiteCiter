@@ -1,0 +1,74 @@
+/* Selection pill entries copy the host Quote action (dsh-message-quotes QuoteSelection.module.css). */
+.pillAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-13);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pillChevron {
+  padding: 5px 8px 5px 2px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.pillChevron > svg {
+  width: 14px;
+  height: 14px;
+}
+
+.replyAnchor {
+  position: relative;
+  display: inline-flex;
+  border-radius: var(--dsw-radius-sm);
+}
+
+/* In the host's preview toolbar: the file path gives way first, never the words of the button. */
+.read {
+  flex: none;
+  white-space: nowrap;
+}
+
+.userAnchor {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  pointer-events: none;
+  border-radius: var(--dsw-radius-sm);
+}
+
+.jumpLabel {
+  position: absolute;
+  z-index: 1;
+  left: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  white-space: nowrap;
+  font: 12px/18px var(--dsw-font-family);
+  color: var(--dsw-alias-label-primary);
+  border-radius: var(--dsw-radius-sm);
+}
+
+.userAnchor .jumpLabel { left: auto; right: 100%; }
+.jumpLabel:not(:empty) {
+  padding: 4px 8px;
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: var(--dsw-elevation-soft);
+}
+
+.pillAction:focus-visible {
+  background: var(--dsw-alias-button-floating-hover);
+}
+
+@media (hover: hover) {
+  .pillAction:hover {
+    background: var(--dsw-alias-button-floating-hover);
+  }
+}

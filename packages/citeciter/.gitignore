@@ -1,0 +1,2 @@
+# Intermediate tsc output consumed by the bundler (scripts/build.ts).
+/.build/

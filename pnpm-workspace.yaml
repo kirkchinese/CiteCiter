@@ -1,13 +1,15 @@
 packages:
   - packages/*
 allowBuilds:
+  esbuild: true
   koffi: true
-# CiteCiter tracks DSH prereleases on their release day, before the default
-# minimum release age has passed. Only packages published from deepseek-ai are exempt.
+# Citer tracks DSH prereleases on their release day, before the default minimum release age
+# has passed. Only packages published by deepseek-ai are exempt.
 minimumReleaseAgeExclude:
   - '@deepseek-ai/*'
   - 'node-addon-native-custom-loader'
   - 'node-addon-require-builtin*'
-# Match the Typert registry on both DSH 0.3.0 baselines. The host supplies zod at runtime.
+# DSH pins zod 4.6.6 in its Typert registry. Citer types its schemas with the same zod;
+# at runtime the host provides zod.
 overrides:
   zod: 4.6.6

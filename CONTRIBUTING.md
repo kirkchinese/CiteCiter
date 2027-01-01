@@ -1,104 +1,74 @@
 # Contributing to CiteCiter
 
-[简体中文](CONTRIBUTING.zh.md)
-
-CiteCiter is an external [DSH](https://github.com/deepseek-ai/deepseek-harness) plugin. It follows the DSH [architecture](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md) and [plugin conventions](https://github.com/deepseek-ai/deepseek-harness/blob/master/AGENTS.md); check them against the DSH version you build for. The product rules are in [docs/product.zh.md](docs/product.zh.md).
+Citer is an external DeepSeek Harness (DSH) plugin. Start with the [architecture](docs/architecture.md), [design rules](CLAUDE.md) and [product rules](docs/product.zh.md). Check host APIs against the installed DSH release, since upstream development can target a different SDK.
 
 ## Setup and checks
 
-Use Node.js `^24.22.3 || >=26.13.1` and pnpm `11.21.0`.
+Use Node.js 24 and pnpm 11.21.0, as in [CI](.github/workflows/ci.yml). Run from the repository root:
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm check:git-entry     # root Git-install manifest matches the package manifest
-pnpm check:readme        # package READMEs match the repository READMEs
 pnpm peers check
-pnpm typecheck           # Host and Client against the main SDK
-pnpm typecheck:desktop   # the same sources against the Desktop compatibility SDK
-pnpm test                # unit tests (compiles first)
-pnpm build               # rebuilds the committed lib/
+pnpm typecheck
+pnpm test
+pnpm build
 ```
 
-CI runs the same commands on Ubuntu and Windows. `pnpm --dir packages/citeciter dev` rebuilds on change; it does not start DSH.
+The build runs `pnpm check:git-entry` and `pnpm check:readme` before bundling. Commit the rebuilt `packages/citeciter/lib/`, including assets and the offline PDF.js files, because Git installs run without a build step.
+
+CI then checks the committed tree on Ubuntu and Windows. In a local Bash shell, set `RUNNER_TEMP` to a writable temporary directory first.
+
+```sh
+git status --porcelain -- packages/citeciter/lib
+git diff --exit-code -- packages/citeciter/lib
+test -z "$(git status --porcelain -- packages/citeciter/lib)"
+pnpm --dir packages/citeciter pack --pack-destination "$RUNNER_TEMP/pack"
+git diff --check
+```
+
+## DSH versions
+
+Only the newest DSH is maintained, because nobody was found on older ones. The repository's dev packages are that version, so `pnpm typecheck` and `pnpm test` check it. `engines.dsh` may admit older versions as long as they keep working by themselves; host differences are probed at run time, never read from a version number. `pnpm test:compat` runs the type check and the tests against the version npm calls `latest`, or against the versions and dist-tags you name, such as `pnpm test:compat 0.3.0-rc.5 alpha`, and prints one table. Each run uses a private copy outside the repository, so the shared `node_modules` stays untouched. [DSH next](.github/workflows/dsh-next.yml) does that daily for `latest` and `alpha`.
+
+When DSH publishes a version, run `pnpm test:compat`, fix what breaks, and move the dev packages to it. For a new minor line, raise the upper bound of `engines.dsh` to the next minor's `-0` floor. When keeping an old version alive costs code, raise the lower bound and delete that code. The `@deepseek-ai/dsh-*` peers stay `*`, because DSH reads only `engines.dsh` and one range is easier to keep right.
 
 ## Repository layout
 
-| Path | Contents |
+| Package | Responsibility |
 | --- | --- |
-| `packages/citeciter/` | The plugin: `src/` (Host files at the top level, browser code in `client/`), `tests/`, `scripts/`, and the committed build output `lib/` |
-| `packages/citeciter-compat-desktop/` | A private, compile-only manifest pinning the Desktop compatibility SDK for `typecheck:desktop` |
-| `package.json` (root) | The Git-install entry; generated from the package manifest |
-| `docs/product.zh.md` | Product rules |
+| [citeciter](packages/citeciter/) | Published plugin: `src/host`, `src/client`, `src/shared`, tests and build scripts. |
+| [lecture-engine](packages/lecture-engine/) | Lecture protocol, layout, timing, rendering and playback. |
+| [reader](packages/reader/) | Document extraction, anchors, search and viewers. |
+| [lab](packages/lab/) | Private Windows harness: `pnpm lab walk`, its scripted model and fixture. |
 
-## Two SDK baselines
+Use `pnpm --dir packages/citeciter` for package commands because the root Git entry has the same package name.
 
-The package's `devDependencies` pin the main SDK (currently DSH `0.3.0-rc.1`). `citeciter-compat-desktop` pins the oldest supported SDK (`0.3.0-alpha.1`), and `scripts/check-desktop.mjs` compiles the same Host and Client sources against it. Host and Client are separate TypeScript programs (`tsconfig.host.json`, `tsconfig.client.json`) because both faces declare services with the same names.
+## Verify in DSH
 
-## Declared DSH support
+`pnpm lab walk` uses Citer the way a person does and costs no tokens. Run it before a release, on the newest DSH, with the tarball you will publish; a change in between needs it only when you want to see a flow end to end, because a walk takes a few minutes. Without `--package` it runs `pnpm run build` in `packages/citeciter` and packs the result, so it rewrites the tracked `lib/`. It makes a throw-away DSH home below `CITER_LAB_DIR` (default `E:\dsh-citer-lab`) on its own port in 56481–56489, installs the plugin and a [scripted model](packages/lab/script-model/), and drives headless Edge through a local proxy that can cut the page's sockets or delay what the page sends. Computer use is off in that home, and its default workspace and DSH's `TEMP` lie inside its folder, so DSH writes nothing outside it. Keep manual lab hosts off 56481–56489: a walk refuses a taken port, and it stops only the host it started itself. When it ends, it stops that host and deletes the home; a walk that died without cleaning up (a closed terminal, a killed process) is cleaned up by the next walk.
 
-DSH checks `engines.dsh` at installation and startup. This field and all DSH peers declare `>=0.3.0-alpha.1 <0.3.1-0`. The `-0` upper bound excludes prereleases of the next line. Compiling against both SDKs does not replace verification in a real host.
+```sh
+pnpm lab walk
+pnpm lab walk --only quote,tidy --keep
+pnpm lab walk --dsh <path to dsh.cmd> --package <plugin.tgz>
+```
 
-The scheduled workflow `DSH compatibility` checks DSH's `latest`, `next` and `alpha` tags daily. It skips versions below the minimum, which may lack the required SDK packages. For other versions `scripts/use-sdk.mjs` swaps the SDK for the probe. An install or check failure inside the declared range opens an issue; results above the range appear only in the run summary as an early warning.
+- The [steps](packages/lab/src/steps.ts) cover a first visit on a slow connection, before DSH has made its first session, asking, a PDF with page links, marks, code comparison, a lecture, quotes from the conversation and from Citer, sending back, dropping pictures on either side, branching, a lecture from one click in a conversation and in the reader, a code lecture, a long message, typing after a model switch in a Topic open in two places, a lost connection, a host restart, renaming to deleting, a Topic reading a very long conversation in full, and 30 idle seconds. `--only` runs the named steps and the steps they build on.
+- The report is `packages/lab/.artifacts/walk/<time>/index.html`: one line per step with a picture, then page errors, host warnings and idle traffic. The same list prints in the terminal, and the exit code is 1 when a step failed.
+- `--dsh` walks on another DSH, such as a 0.4 CLI installed with npm; the default is `CITER_LAB_DSH`, else the Desktop app's CLI. The steps accept both versions' words and markup, with no version check. `--package` installs a ready tarball instead of building; the tarball's `engines.dsh` must admit that DSH.
+- `--keep` leaves the host running and prints its folder; its address with the token is in the folder's `web.log`, and the host's process id in `walk.json`. Later walks leave a kept folder alone, so delete it yourself. `--dark` walks in the dark scheme.
+- Install the tarball under test nowhere else while a walk runs: pnpm shares its files between homes, so DSH takes that for a new build, reloads the plugin and the idle step fails.
+- From DSH 0.4.1 on, `CITER_LAB_DIR` must be a folder your Windows account has full control of, because the default preset runs every tool of a conversation in DSH's sandbox, which sets permissions there.
 
-To extend support to a new line: run `node packages/citeciter/scripts/use-sdk.mjs <version>`, update `engines.dsh` and all DSH peer ranges, run `pnpm sync:git-entry` and `pnpm install --no-frozen-lockfile`, fix incompatibilities, then run all checks and verify in a real host. `@deepseek-ai/cordis`, `@deepseek-ai/schemastery` and the `cordis-plugin-*` packages have their own version lines; extend those peers and pins when a release moves them. Remove a peer only when nothing in `src/` imports it.
+The walk does not judge what a real model writes, how lectures and marks read, voice, other window widths and seats, the English interface, conversion of older data, or system dialogs such as adding a workspace. Look at those yourself in an isolated home after changing them, with a model you are allowed to spend on.
 
-## Committed build output and Git installs
+## Prepare a release
 
-`lib/*.js` and `lib/types/**/*.d.ts` are released files and are committed, because Git installs use them without building. Rebuild before committing a source change. The intermediate `lib/types/**/*.js` that `tsc` emits for the bundler is ignored.
-
-pnpm's Git fetcher reads the repository root and ignores `publishConfig.directory`, so the root `package.json` mirrors the package manifest with paths into `packages/citeciter/`. Edit only `packages/citeciter/package.json` and run `pnpm sync:git-entry`. Root scripts use `pnpm --dir packages/citeciter`; both manifests share one name, so do not select the package with `--filter`.
-
-Edit only the repository READMEs. `pnpm sync:readme` generates `packages/citeciter/README.md` (English, shown on npm) and `README.zh.md`, rewriting relative links and images, in Markdown and in HTML tags, to the release tag. README images live in `assets/`: WebP screenshots taken from a real DSH at device scale 2, one per language (`*.zh.webp`, `*.en.webp`).
-
-## Architecture
-
-Behavior lives in plugin contributions and documented DSH services; the host Agent Loop is never patched. Each Topic is a native DSH Session stored under its source session's `citeciter/` directory and never appears in the host's session list.
-
-| Area | Modules |
-| --- | --- |
-| Host entry and Remote API | `index.ts`, `service.ts`, `typert.*.ts`, `host-settings-adapter.ts` |
-| Topic use cases | `topic-runtime.ts` (creation, admission queue, questions, deletion, model routing) |
-| Native sessions | `host-session-adapter.ts`, `citer-session-world.ts`, `citer-session-store.ts`, `citer-agent-registry.ts`, `host-agent-modules.ts` |
-| Storage | `source-storage.ts`, `topic-index.ts`, `topic-deletion-receipts.ts`, `owned-session-cleanup.ts`, `legacy-migration.ts`, `session-migration.ts`, `session-format-guard.ts` |
-| Log projections | `topic-log.ts`, `topic-history.ts`, `tool-events.ts`, `tool-approval-projection.ts`, `message-projection.ts`, `topic-stream.ts` |
-| Evidence and sources | `observer.ts`, `citation-mapping.ts`, `evidence-text.ts`, `source-session.ts`, `source-read-tool.ts`, `documents.ts`, `document-tools.ts`, `document-access.ts` |
-| Drafts and questions | `draft-*.ts`, `question-draft-*.ts`, `topic-questions.ts`, `topic-question-bridge.ts`, `blocking-question-recovery.ts`, `question-reply.ts` |
-| Board and learning | `board.ts`, `blackboard-tool.ts`, `board-capture*.ts`, `learning*.ts` |
-| Client | `client/index.ts` assembles controllers; `client/components/` holds React views that receive snapshots and callbacks and never look up Cordis services |
-
-Three host adaptations are deliberate and isolated; do not spread them:
-
-- `citer-session-access.ts` wraps the host's `sessions.flush` for the plugin's lifetime so Citer-owned sessions are flushed to their own store, and checkpoints them before each model request through the public `llm/stream` event. It also wraps `sessions.get`: inside a Topic Agent's own `agent/request` waterfall (marked with `AsyncLocalStorage` by a prepended, Agent-scoped listener) the host store answers for that Topic, because plugins such as dsh-codex-connect check there that a live Agent's Session is the host store's. Everywhere else, including the model call itself, `get` and `list` answer as before, so Topics never reach the session list, the host title service or session-log upload. Both originals are restored on teardown.
-- `host-agent-modules.ts` loads the host's AgentLoop, SessionStore, title service, first-prompt title provider and scope factory through the profile resolver, so Desktop and symlinked CLIs share one module instance. Each Topic world mounts the title provider with the same policy `dsh-base` uses for host sessions.
-- `client/host-dock.ts` and its CSS reserve layout space for the panel and restore the host's styles on close.
-
-Startup must not grow with the user's Session count. The Host service has no init step, so DSH never waits for Citer before it opens; the Topic runtime starts in the background and every request waits for it. `SourceStorage.discover()` lists the JSONL root once and probes each Session directory for `citeciter/owner.json`; it never calls the backend's per-Session `resolveCurrentLog`, which scans every project directory for each id. A source that fails its checks is skipped with a warning.
-
-`TopicIndex` remembers locations, not metadata. Reads still check ownership and deletion before serving a Topic. `TopicHistory` uses DSH's immutable event snapshot and settled stream aliases to identify reusable history. A matching `get` sends current controls, questions and the live tail. A direct append on the same live Session can replace a suffix of the durable rows; the client verifies the base revision and row count before attaching the live tail. Ambiguous cross-turn edits, skipped revisions and restarts use a full snapshot. The revision is process-local, never persisted or used for authorization.
-
-`client/companion-poll.ts` owns the shared visibility leases and refresh timer. Transcript paging limits mounted rows after grouping tool children and filtering context. It never truncates the snapshot or changes which history the model sees.
-
-Other rules: registrations are effects (`ctx.effect()`, `ctx.on()`) released with their owner; waterfall listeners call `next()` unless they deliberately claim the request; validate data at file, wire and configuration boundaries and trust typed same-process calls; model-visible input must be reconstructable from the Topic log; read persisted settings field by field so keys from other versions are ignored.
-
-## Testing
-
-Unit tests in `packages/citeciter/tests/` use `node:test` against the compiled `lib/types/` output; `pnpm test` compiles first. Test pure logic (citation mapping, log projections, draft merging, settings and metadata parsing) and keep tests free of fake model providers.
-
-Static checks and unit tests do not establish that a feature works. Verify user-visible changes in a real DSH with a real model: install the packed or Git build into a profile, exercise the flow in the actual UI, and check the Topic files it writes. Never run two host processes on the same DSH home.
-
-For sidebar layout changes, open a saved Topic with a citation, a numbered list and token usage in an isolated DSH Web profile. Once the reply is idle, call `await checkTabLayout(page)` from [the browser regression check](packages/citeciter/tests/browser/tab-layout.mjs) with the Playwright Chromium page. It checks both sides of the compact height boundary and samples native layout and main-thread time, without sending a message.
-
-On the same settled Web page, `await checkIdleRefresh(page)` checks history reuse and queue and capture traffic. On a newly opened Topic with over 120 visible text messages, `await checkEarlierMessages(page)` checks selection and scroll anchoring while loading the previous page. Run `CITER_INDEX_BENCH=1 pnpm test` to include the optional multi-source index benchmark. Timings are diagnostic, not pass thresholds.
-
-## Releasing
-
-1. Update `version` in `packages/citeciter/package.json`, then run `pnpm sync:git-entry` and `pnpm sync:readme`.
-2. Move the `Unreleased` notes in `CHANGELOG.md` under the version and date.
-3. Run all checks, `pnpm build`, and `pnpm --dir packages/citeciter pack`.
-4. Verify the packed build in a real DSH.
-5. Publish with an explicit registry and tag: `npm publish <tarball> --registry=https://registry.npmjs.org --tag <tag>`.
-6. Merge to `main`, tag `v<version>`, and create the GitHub Release with the same tarball.
-
-Do not commit credentials, `.env`, `.npmrc`, sessions, screenshots or tarballs.
-
-MIT License.
+1. Set `version` in [the plugin manifest](packages/citeciter/package.json) only. Check that `pnpm test:compat` passes.
+2. Run `pnpm sync:git-entry` to regenerate the root installation metadata. Refresh the lockfile with `pnpm install` if dependencies changed.
+3. Update the [Chinese](README.md) and [English](README.en.md) pages together. Run `pnpm sync:readme` after every version or README change.
+4. Check the package READMEs: English becomes `README.md` on npm and Chinese becomes `README.zh.md`. The [generator](packages/citeciter/scripts/sync-readme.mjs) points repository links and images at `v<version>`.
+5. Keep prerelease notes under [Unreleased](CHANGELOG.md#unreleased). For a stable release, move those notes under the version and date, then start a new Unreleased section.
+6. Run the checks above. Verify the packed plugin in the lab and retain the verified tarball outside Git. Keep credentials, session data and lab artifacts private.
+7. With owner approval, merge to `main`, push the release commit and tag `v<version>`. Publish the verified tarball with `npm publish <tarball> --registry=https://registry.npmjs.org --tag latest`. Attach that tarball to the GitHub release.
+8. Announce a release at least one day after publishing it. pnpm, with which DSH installs plugins, passes over versions younger than a day, so until then people still get the version before.

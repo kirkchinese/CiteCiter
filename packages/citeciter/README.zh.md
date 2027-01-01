@@ -1,247 +1,128 @@
-<div align="center">
-
-<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.17/assets/hero/citeciter-hero.png" alt="CiteCiter" width="100%" />
+<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/packages/citeciter/assets/citeciter-mascot.png" alt="" width="72" align="right" />
 
 # CiteCiter
 
-**AI 已经完成了任务，我还想弄明白它是怎么做的。**<br /><sub><i>Your agent finished the job. Now understand how it did it.</i></sub>
+[English](README.md) · [使用指南](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/docs/guide.zh.md) · [更新记录](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/CHANGELOG.md) · [QQ 群 1108040435](#交流)
 
-[![npm](https://img.shields.io/npm/v/%40kirkchinese%2Fdsh-citeciter?label=npm&color=2f6feb)](https://www.npmjs.com/package/@kirkchinese/dsh-citeciter) [![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.1-0b2a5b)](#安装-install) [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.17/LICENSE)
+**让 DeepSeek 给你上网课，哪句没看懂就点哪句。**
 
-**中文** · [English](README.md) · [更新记录 <sub>Changelog</sub>](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.17/CHANGELOG.md) · [问题反馈 <sub>Issues</sub>](https://github.com/kirkchinese/CiteCiter/issues)
+CiteCiter（界面里叫 Citer）是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的插件。选中没看懂的那句话，点「上黑板讲」，DeepSeek 就在黑板上边写边讲，讲完考你一题，你随时可以打断。这句话可以是 AI 的回答、它刚改的代码，也可以是论文和课本里的一段。想自己提问，就点「问 Citer」。
 
-</div>
+上课在右侧栏单独的一段对话里，Citer 叫它 Topic，不会打乱主对话。Topic 记得你引用的话出自哪里；讲代码时，代码行由 Citer 从改动里取出来；读论文时，回答里的页码点一下就回到原文。
 
-CiteCiter 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 的插件，帮你从 Agent 的真实工作中学习：选中对话、命令或文档里的一段，在保留来源的独立 Topic 里追问，用小黑板看懂关键关系，再回到原来的工作。主对话不会被改动。
+![在主对话里选中极限的 ε-δ 定义，点「上黑板讲」。黑板自己打开，写出定义，画出曲线、黄色的 ε 误差带和蓝色的 δ 窗口，最后出一道选择题，选对以后给出讲解](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/assets/docs/demo.zh.gif)
 
-<sub>A DSH plugin for learning from your agent's real work: select a passage in the conversation, a command or a document, ask about it in a separate Topic that keeps its source, see the key relations on a blackboard, then get back to work. The main conversation is never changed.</sub>
+<sub>这节课是 DeepSeek Flash 讲的。两分多钟的备课和两分钟的讲解，在这里压成了十几秒。</sub>
 
-## 演示视频 <sub>Demo videos</sub>
+## 安装
+
+需要 DSH 0.3.0-rc.4 及以上、0.5 以前的版本，以及一个能用的模型。请尽量用最新版 DSH，Citer 只在最新版上维护。
+
+**桌面版**：在 DSH 插件页安装 `@kirkchinese/dsh-citeciter`。
+
+**Web 版**：下面的命令只装进 Web 配置，桌面版里看不到。
+
+```sh
+dsh plugin --profile web add @kirkchinese/dsh-citeciter
+```
+
+新版发布后的头一天，这样装到的还是上一版。想马上用新版，就在名字后面加上 `@` 和版本号。
+
+按 DSH 的提示重启（Web 版再刷新一下页面）。装好后有两个入口：左侧导航的「Citer」打开大界面，对话页右侧栏的「Citer」在对话旁边开 Topic。
+
+主对话还空着时，先在主输入框选好模型，再打开「右侧栏 → Citer → 新 Topic」直接提问。第一次打开时，Citer 会先问你想怎么讲：「工程」先给结论，「学习」从头讲，跳过就是「均衡」。
+
+从旧版升级的话，Topic 列表里会提示转换旧数据。转换是复制，原文件不动。
+
+不用了，就在 DSH 插件页移除它。Citer 的数据留在 `$DSH_HOME/citeciter/v1/`，删掉这个文件夹才会消失。
+
+## 什么时候用
+
+### 有个东西一直没弄懂
+
+新建一个 Topic 直接问，例如：「ε-δ 到底在说什么？画给我看，讲完考我一题。」课本有 PDF 的话，用 Citer 打开，选中那一段再问。
+
+问题发出去以后，DeepSeek 先备课，一般要一到三分钟，难的题更久，然后一边讲一边在黑板上写。没跟上就暂停，或者拖回去重看。点「就此刻提问」，眼前这一步会放进输入框，补上问题再发。题目直接出在黑板上，点一个选项，答完告诉你为什么。
+
+点「上课模式」全屏看。想听它念出来，点播放栏的扬声器，语音按字数另外计费。
+
+### 助手的解释，你不太信
+
+选中那句话，点「问 Citer」。右侧栏打开你最近用的 Topic（没有就新建一个），你选的那句话已经作为引用放进输入框，带着它在主对话里的位置。补上你的问题，例如：「你说请求丢了，哪条日志能证明？」
+
+Topic 不出现在会话列表里，其余和普通 DSH 对话一样。工具、技能和项目指令都和主对话一样，它能读文件、跑命令，权限也沿用主对话。
+
+想看过程，就选中那句话，点「上黑板讲」，不用打字。
+
+弄清楚以后，点「回传主对话」。结论作为引用放进主对话的输入框，发不发由你决定。
+
+### 助手改了代码，你没跟上
+
+助手改了文件的那一轮回答下面，DSH 会列出改过的文件，清单下有「讲讲这次改动」。点下去会新开一个 Topic。模型说讲哪个文件的哪几行，Citer 从这一轮的改动里把代码取出来，显示在黑板或编辑器里。
+
+讲解里有两个入口。「为什么这么改」跳回主对话里说这件事的原话，只在能核对原话时出现。「会影响到」列出可能也要跟着改的调用位置，模型逐个标「要确认」或「不用改」。行号和原话由 Citer 核对，解释和判断仍然是模型的。
+
+改动少于 12 个文件、增删不到 800 行时，点下去就开讲，代码会发给模型并消耗 token。想先看范围和模型，点旁边的「选择文件」。
+
+![黑板圈出修自动保存那次改动里的三行代码，旁边写着「版本相等才写回」](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/assets/docs/change-board.zh.webp)
+
+### 要读一篇论文
+
+在 Citer 的文库（Topic 列表里，或大界面的主页上）导入 PDF，或者在文件预览里点「用 Citer 阅读」。选中一句话或框出一块区域，点「问 Citer」。回答里的页码是链接，点一下就回到原文那一处。
+
+「看重点」把方法、结论和限制标在原页上，卡片排在旁边。「对照代码」把公式和实现它的代码行并排放。点按钮时，两者都先告诉你范围和模型，你点「开始」才运行。在 Topic 里直接说「把前三页的重点标出来」也行。
+
+![左侧导航打开的 Citer 页面：左边是论文原页和重点卡片，右边的对话讲同一页，句末带着页码链接](https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/assets/docs/page.zh.webp)
+
+<sub>图中论文：Kross 等（2013），[*Facebook Use Predicts Declines in Subjective Well-Being in Young Adults*](https://doi.org/10.1371/journal.pone.0069841)，PLOS ONE，CC BY。</sub>
+
+### 还有这些
+
+- 模型会把你的背景和哪里还没弄懂记进一份学习档案，所有 Topic 共用。你能改、能删，也能关掉模型的更新。
+- 连上 Obsidian 笔记库后，模型先查你的笔记再回答。一次黑板讲解和其中的问答能存成一篇笔记，不调用模型。
+- DSH 装在你自己电脑上时，黑板还能在浏览器里打开，拖到第二块屏幕上看。
+- 教师模式（默认关闭）在本地标出主对话里「命令先失败后成功」这类值得回头看的时刻，不调用模型。你点「复盘」看过以后，再决定问不问。
+
+每一项怎么用，见[使用指南](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/docs/guide.zh.md)。
+
+## 花费
+
+模型在你动手时才运行：发送消息、点「上黑板讲」（一点就发送）、点「讲讲这次改动」、点「看重点」或「对照代码」面板里的「开始」，或者用你在设置里改成直接发送的选区动作（默认只放进输入框）。你在 Topic 里设的目标和定时任务，按你定的时间运行。
+
+费用按你的模型服务计，和普通对话一样，重复的部分大多命中模型服务的缓存。我们测过的几次：
+
+- 用 DeepSeek Flash 上一节课，提问、几页黑板、考一道题：大多在 15 万到 50 万 token 之间，输入的九成左右命中缓存。按 DeepSeek [2027 年 1 月的 API 价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing)，空闲时段一节课约一毛五，高峰时段约三毛。
+- 用 DeepSeek-V4.1-Flash 讲一次 4 个文件、增 49 行删 1 行的改动：约 25 万 token，九成命中缓存，36 秒后讲解的材料就齐了。
+- 用 DeepSeek-V4-Pro 给一篇论文的 4 页标重点：约 18.6 万 token，用时 3 分 18 秒。运行时阅读器会显示已用的 token，旁边有「停止」。
+
+语音旁白另按字数计费。建议追问（回答末尾给两三个可以接着问的问题）会多用一些 token。两者都默认关闭。存进 Obsidian 和教师模式的标记不调用模型。
+
+## 数据和权限
+
+模型服务会收到你的问题、引用，以及模型为回答读到的对话、文件和工具结果。新 Topic 的第一条消息还带着主对话的工作目录、分支和最近改过的文件。你的学习背景和相关的档案条目会随问题发过去。连了 Obsidian 时，还有库路径和读到的笔记。
+
+默认每次发送还会附上仓库里变动文件的清单，只有文件名和增删行数，不带代码。这个功能叫「代码库感知」。仓库里有敏感内容时，请在第一次发送前[把它关掉](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/docs/guide.zh.md#控制代码库感知范围)。
+
+即使把 Topic 设成只读，它能读到的也和主对话一样多，因为 DSH 的只读只限制改文件。详见[数据与权限](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/docs/guide.zh.md#了解数据与权限)。
+
+Citer 的数据存在运行 DSH 的那台机器上的 `$DSH_HOME/citeciter/v1/`，远程 DSH 就在远程机器上。Citer 从不写进你的主对话。Topic 打开期间，输入 `@` 时可能看到它。
+
+## 已知限制
+
+- 扫描页没有文字层，要框选区域提问，并用能看图的模型。
+- PDF 的文字层有时会把负号、小数点认错，重要数字请对照原页。
+- DSH 重启后，「讲讲这次改动」要从对话记录里重建改动，助手用命令行改的文件不在里面。
+- Citer 核对过的引文和位置都能对上原页，但模型的解释会错。抽查里，Flash 标的重点约每十条有一条不够准，比如把相关说成因果。
+
+## 交流
 
 <table>
 <tr>
-<td width="50%"><a href="https://www.bilibili.com/video/BV1H7no6SEjE/"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.17/assets/docs/video.zh.webp" alt="中文演示视频：AI 干完活，你看懂了吗？" /></a></td>
-<td width="50%"><a href="https://www.bilibili.com/video/BV1Epno6jESr/"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.17/assets/docs/video.en.webp" alt="English demo video: Your agent finished. Did you follow?" /></a></td>
-</tr>
-<tr>
-<td align="center"><b>中文版</b> · 56 秒 · <a href="https://www.bilibili.com/video/BV1H7no6SEjE/">在 B 站观看</a></td>
-<td align="center"><b>English</b> · 58 s · <a href="https://www.bilibili.com/video/BV1Epno6jESr/">Watch on Bilibili</a></td>
+<td width="236"><img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v1.0.0/assets/docs/qq-group.png" alt="QQ 群 DSH-Citeciter 交流群的二维码" width="220" /></td>
+<td>QQ 群：DSH-Citeciter 交流群<br />群号：1108040435<br /><br />在手机上看这一页时扫不了自己的屏幕，在 QQ 里搜群号就能找到。</td>
 </tr>
 </table>
 
-## 三步上手 <sub>How it works</sub>
+问题和建议也可以发到 [GitHub Issues](https://github.com/kirkchinese/CiteCiter/issues)。请写明 DSH 和 Citer 的版本、你做了哪几步、期望看到什么、实际看到什么。截图前请遮住密钥和私人对话。
 
-### ① 选中，提问 <sub>Select and ask</sub>
-
-在主对话的回答、你自己的消息、工具结果、命令卡片或文档里选中一段，旁边就会出现 Citer 工具条。带 ↗ 的动作会直接发送；“问 Citer”让你先写下自己的问题。“引用”不会发送消息：主对话中的选段放进主对话输入框，文档或 Topic 中的选段放进 Topic 输入框。
-
-<sub>Select text in an answer, your own message, a tool result, a command card or a document to open the Citer toolbar. Actions marked ↗ send immediately. Ask Citer lets you write your own question. Quote never sends a message. It adds text from the main conversation to the main draft and text from a document or Topic to the Topic draft.</sub>
-
-<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.17/assets/docs/select.zh.webp" alt="在主对话中选中一句话，旁边出现 Citer 工具条" />
-
-### ② 在 Topic 里弄懂 <sub>Understand it in a Topic</sub>
-
-Citer 在右侧栏打开一个 Topic。它知道这段话出自哪个主对话，需要时自己去读来源，在小黑板上画图、推导或做动画，你可以一直追问。Topic 默认只读，追问不会写进主对话。
-
-<sub>Citer opens a Topic in the right sidebar. It knows which conversation the passage came from and reads it when needed, draws diagrams, derivations and animations on the blackboard, and takes as many follow-ups as you like. Topics are read-only by default and never write to the main conversation.</sub>
-
-在右侧栏打开 Citer 阅读工作台，可以新建 Topic、打开文档库或继续最近的 Topic。忘了标题？在 Topic 列表里也能用引文搜索。点“添加到草稿”下的示例问题只会填入草稿，不会自动发送。
-
-长对话先显示最近 60 条可见消息。滚动到顶部，点“加载更早消息”逐段回看；还有多页时也可以“展开全部消息”。这只影响显示，不会删减记录或改变模型收到的上下文。
-
-<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.17/assets/docs/topic.zh.webp" alt="Citer 在右侧栏作答，小黑板上是两次保存请求的时间线动画" />
-
-### ③ 教师模式提醒你 <sub>Teacher mode nudges you</sub>
-
-开启后，主对话每完成一轮，Citer 会用你选的便宜模型看一眼这一轮；有值得停下来理解的知识点时，桌宠旁会出现提醒。点“讲讲”才会开 Topic 讲解，点“忽略”就收起。默认关闭。
-
-<sub>When on, Citer has a cheap model of your choice look at each completed turn of the main conversation. If there is a point worth stopping for, a note appears beside the desktop pet: Explain opens a Topic that teaches it, Dismiss puts it away. Off by default.</sub>
-
-<img src="https://raw.githubusercontent.com/kirkchinese/CiteCiter/v0.9.0-beta.17/assets/docs/teacher.zh.webp" alt="教师模式在桌宠旁提醒一个值得注意的知识点" />
-
-> 解释和板书仍可能出错。它们帮助你理解和检查，不代替事实证据。<br /><sub>Explanations and boards can still be wrong; they help you understand and check, not replace evidence.</sub>
-
-## 功能 <sub>Features</sub>
-
-| 你想做什么 <sub>You want to</sub> | CiteCiter 提供什么 <sub>What CiteCiter gives you</sub> |
-| --- | --- |
-| **理解一段回答、代码、命令或工具结果**<br /><sub>Understand an answer, code, a command or a tool result</sub> | 带来源引用的独立 Topic，追问不会写入主对话<br /><sub>A separate Topic that cites its source; follow-ups stay out of the main conversation</sub> |
-| **看懂关系与过程**<br /><sub>See relations and processes</sub> | 小黑板支持 Markdown、公式、表格、SVG、图片和隔离 HTML；支持视觉的模型会查看渲染结果并自行修正；元素可以按关键帧、路径或公式动起来，能播放、暂停、拖动和按步骤跳转<br /><sub>A blackboard with Markdown, math, tables, SVG, images and sandboxed HTML; vision models check the rendered board and fix it; elements animate along keyframes, paths or formulas, with play, pause, scrub and steps</sub> |
-| **留下可回看的理解**<br /><sub>Keep what you learned</sub> | 可导出、可修订的学习卡，文字与代码示例分开展示<br /><sub>Learning cards you can export and revise, prose and code shown apart</sub> |
-| **围绕真实文件讨论**<br /><sub>Discuss real files</sub> | 文件与图片附件；在右侧栏用“Citer 阅读”打开文档和工作区文件，选中即可提问，引用带行号并能回到原文<br /><sub>File and image attachments; read documents and workspace files with Citer Reading, select to ask, with line-numbered citations that lead back to the source</sub> |
-| **及时发现值得学的点**<br /><sub>Catch what is worth learning</sub> | 教师模式在每轮结束后提醒，你点了才讲<br /><sub>Teacher mode offers a point after each turn and teaches only when you ask</sub> |
-| **从理解继续动手**<br /><sub>Act on what you understood</sub> | 复用 DSH 的模型、工具、审批、权限、排队和插话；新 Topic 默认只读<br /><sub>DSH's models, tools, approvals, permissions, queueing and steering; new Topics are read-only</sub> |
-| **暂停后继续**<br /><sub>Pick up where you left off</sub> | 草稿（文字、引用、附件）和未提交的问答自动保存，切换、刷新或重启后恢复，不会自动发送<br /><sub>Drafts and unsubmitted answers are saved and restored after a switch, refresh or restart, never sent on their own</sub> |
-
-## 安装 <sub>Install</sub>
-
-CiteCiter 需要 DSH 和一个可用的模型。用 `dsh --version` 查看宿主版本，再按下表安装对应的精确版本。以下示例以 DSH `0.3.0-rc.1` 为例。
-
-<sub>CiteCiter needs DSH and a working model. Check the host version with `dsh --version` and choose the exact plugin version below. The examples use DSH `0.3.0-rc.1`.</sub>
-
-| DSH 版本 <sub>DSH version</sub> | 插件版本 <sub>Plugin</sub> |
-| --- | --- |
-| `>=0.3.0-alpha.1 <0.3.1-0` | `0.9.0-beta.17` |
-| `>=0.2.0-rc.2 <0.2.3-0` | `0.9.0-beta.14` |
-
-**官方桌面版** <sub>Desktop app</sub>　在插件页从 npm 安装 `@kirkchinese/dsh-citeciter@0.9.0-beta.17`。使用表中的旧版宿主时，把版本号换成 `0.9.0-beta.14`。<br /><sub>On the Plugins page, install `@kirkchinese/dsh-citeciter@0.9.0-beta.17` from npm. For an older host in the table, replace the version with `0.9.0-beta.14`.</sub>
-
-**命令行与 Web** <sub>CLI and Web</sub>
-
-```sh
-dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.17
-```
-
-使用 Git 安装时，请先在[标签列表](https://github.com/kirkchinese/CiteCiter/tags)确认对应的 `v` 前缀标签已发布。没有对应标签时，请用上面的 npm 命令。<br /><sub>For Git installs, check the [tags](https://github.com/kirkchinese/CiteCiter/tags) for the matching `v`-prefixed version first. If it is missing, use the npm command above.</sub>
-
-安装或升级后重启 DSH 并刷新页面。不要用 `dsh plugin allow-version` 强行加载与宿主版本不匹配的插件；同一个 DSH 主目录不要同时运行两个宿主进程。<br /><sub>Restart DSH and reload the page after installing or upgrading. Do not force a mismatched plugin with `allow-version`, and do not run two hosts on one DSH home.</sub>
-
-## 使用说明 <sub>Guide</sub>
-
-<sub>The full guide in English is in the [English README](README.md).</sub>
-
-<details>
-<summary><b>工具条与动作</b> <sub>Toolbar and actions</sub></summary>
-
-<br />
-
-选中文字后，工具条依次是第一个动作（默认“问 Citer”）、“引用”和其余前三个动作，剩下的动作和“在新 Topic 中提问”在“⋯”里。动作默认加入当前打开的 Topic，没有或已归档时新建。
-
-- **引用**：在主对话中选文，引用胶囊会追加到主对话输入框，已有的文字和附件都保留。发送时主 Agent 会收到原文和出处（它的回复、你的消息或工具结果）。在文档中选文，引用会加入当前 Topic 的草稿；没有可用的 Topic 时会新建一个。
-- **问 Citer**：打开输入框让你写问题。带 ↗ 的预设动作会直接发送，不改动已有草稿；在设置中切换为“放进输入框”后，箭头消失，预设动作也只会填入草稿。
-- **命令卡片**：工具卡片里的命令和参数也能选中提问，Citer 会知道这是工具调用的输入。
-- **Citer 自己的回答**：同样能选中，动作在这个 Topic 中继续，“引用”把选段加到这个 Topic 的输入框。
-- **自定义**：动作的名称、提示词和顺序都可以在设置中修改。喜欢手势的话，可以开启轮盘：选中文字后按住右键（或设定的键）移向动作，松开即执行。
-
-</details>
-
-<details>
-<summary><b>右侧栏与桌宠</b> <sub>Right sidebar and desktop pet</sub></summary>
-
-<br />
-
-Citer 是 DSH 右侧栏里的一个标签页，可以从侧栏的指引页、桌宠或工具条打开，和文件、终端、其他插件的标签并排、分屏、悬浮或全屏，关闭标签即收起。更喜欢独立面板的话，在设置 → Citer → 面板中打开“不使用 DSH 右侧栏”。界面语言跟随 DSH（中文或英文），默认动作的名称和提示词也随之切换，你改过的动作保持原样。Topic 在输入框下方显示自己的用量：token 数、缓存命中率和上下文占用。
-
-Citer 收起时，桌宠会扒在窗口边缘探头；鼠标靠近时她会站起来，点一下就打开 Citer。可以把她拖到左边或右边的任意高度，位置会被记住。有回答完成、有问题在等你回答，或教师模式有提醒时，她旁边会出现一个小圆点。不想看到她时，点她站起来后头顶的「×」即可隐藏；在设置 → Citer → 面板中打开「显示桌宠」可以让她回来。隐藏后教师模式的提醒仍会在原来的位置出现。
-
-</details>
-
-<details>
-<summary><b>文档与文件阅读</b> <sub>Documents and files</sub></summary>
-
-<br />
-
-在 Citer 阅读工作台首页点“打开文档”，或在 Topic 列表的“文档”页导入 `.md` / `.txt` 文件，文档会在右侧栏的标签页里打开：Markdown 正常排版（标题、列表、代码块、公式），文本和代码带行号，长文档边滚动边显示。选中文字就会出现同样的工具条。从文档提问的 Topic 在引用旁显示“文档名 · 第 N 行”，点“打开原文”回到那一段并短暂高亮。
-
-工作区里的文件（包括按绝对路径打开的文件，以及常见的代码、配置、数据和 ROS 文件）用 DSH 自己的文件预览打开，在视图菜单中选“Citer 阅读”即可同样选文提问，提问时会把文件快照存入 Citer 的文档。选中公式时，引用的是它的 Markdown 原文。文档列表可以搜索和删除；删除只移除文档本身，相关 Topic 的对话保留。
-
-</details>
-
-<details>
-<summary><b>教师模式</b> <sub>Teacher mode</sub></summary>
-
-<br />
-
-在设置 → Citer → 学习中开启，默认关闭。开启后，你正在看的主对话每完成一轮，Citer 会用“教师模式判断用的模型”（未设置时依次使用 Citer 的模型和主对话的模型）看一眼这一轮，判断有没有值得停下来理解的知识点；常规的读文件、跑命令不算。有的话，桌宠旁会出现“值得注意”的提醒（Citer 打开时显示在顶部）。点“讲讲”才会新建 Topic，读取主对话这一轮并用板书讲解；点“忽略”就收起。
-
-每轮只判断一次，会多一次小的模型请求，可以为它单独选一个便宜快速的模型。这是 Citer 唯一会在你没有点击时调用模型的功能；关闭后不会再发任何判断请求。
-
-</details>
-
-<details>
-<summary><b>输入与草稿</b> <sub>Composer and drafts</sub></summary>
-
-<br />
-
-输入框依次提供附件、权限模式、模型与思考强度、发送。Enter 发送，Shift + Enter 换行，输入法组词时 Enter 不会发送。生成过程中 Enter 跟随 DSH 的排队／插话设置，Ctrl + Enter 临时使用另一种方式。可以从附件菜单选择文件、粘贴图片，或把文件拖到 Citer 面板上。
-
-草稿在后台静默保存。多个窗口编辑同一个 Topic 时，各自的修改会自动合并；同一处有冲突时，以正在输入的窗口为准。发送成功后只清除已发送的部分，发送期间新写的内容会保留。
-
-</details>
-
-<details>
-<summary><b>来源、代码库与上下文</b> <sub>Source, codebase and context</sub></summary>
-
-<br />
-
-每个 Topic 都知道自己属于哪个主对话，即使没有引用任何内容，Citer 也能随时读取它（只能读这个主对话）。看到的是带位置标记的对话记录：用户与助手的消息、工具调用和结果；过长的工具输出先缩短，需要时再读全文。在设置中开启“自动附上来源摘录”后，每轮开头会附上来源最近的新内容，默认关闭。
-
-“代码库变化感知”在每轮开头列出上一轮以来 git 工作区（含未提交的改动）改了哪些文件，Citer 需要时再用工具读取逐行改动；也可以在设置中改为直接附上 diff，或者关闭。快照存在 Topic 自己的目录里，不会写入你的仓库。
-
-Topic 默认列出模型收到的全部上下文（来源摘录、代码库变化、时间等），展开即是原文，可以在 Topic 菜单中改为“只显示上下文通知”。DSH 的运行环境说明在 Topic 里只保留工作目录，且只在变化时发送；DSH 的技能目录不发给 Topic。模型请求失败重试时，Topic 和主对话一样显示重试进度和失败原因。工具调用也使用 DSH 的样式：读取文件带行号，编辑显示为 diff，命令显示输出和退出码。
-
-</details>
-
-<details>
-<summary><b>学习路线与学习卡</b> <sub>Learning route and cards</sub></summary>
-
-<br />
-
-学习路线默认关闭，可以在 Topic 菜单（⋯）中开启；开启后，模型会根据问题用 DSH 待办安排讲解步骤。学习卡可以随时单独请求，生成前模型会核对结论、条件和计算，但自查不能保证正确。主动回忆默认关闭，开启后学习卡先显示自测问题。
-
-</details>
-
-<details>
-<summary><b>Codex Connect</b> <sub>Image generation</sub></summary>
-
-<br />
-
-CiteCiter 适配了社区插件 [Codex Connect](https://github.com/franksong2702/dsh-codex-connect)（`dsh-codex-connect`）。在同一个 Profile 中安装并开启它之后，Topic 可以使用它接入的 ChatGPT / Codex 模型和 GPT Image 图片工具，生成的图片直接显示在工具卡下方。图片工具需要在 Codex Connect 的设置中单独开启；它的安装、登录和支持的 DSH 版本请见该插件的说明。
-
-</details>
-
-## 权限与数据 <sub>Permissions and data</sub>
-
-- **默认只读** <sub>Read-only by default</sub>　新 Topic 默认只读，即使来源会话拥有更高权限。只有你在输入框中选择其他权限模式，或修改新 Topic 的默认权限后，Topic 才能修改工作区；DSH 的审批和沙箱规则照常生效。
-- **不打扰会话列表** <sub>Out of the session list</sub>　Topic 只出现在 Citer 的列表里。新 Topic 先以摘录或问题为标题，第一次回答时由 DSH 的标题服务生成摘要标题；双击标题、按 F2 或在 Topic 菜单中重命名后不再自动修改；归档的 Topic 在你再次发送消息后自动恢复。永久删除需要输入完整的 Session ID，只删除这个 Topic 自己的记录、草稿、附件和代码库快照。
-- **模型** <sub>Models</sub>　新 Topic 使用设置中“新 Topic 的模型”，未设置时沿用来源对话当前选择的模型。如果这个模型在当前 DSH 中确实不存在，Topic 照常创建，引用和草稿都保留，Citer 会提示你换一个可用的模型，不会自动换模型或发送；网络或超时导致暂时查不到模型时，不会要求换模型。
-
-<details>
-<summary>数据保存位置 <sub>Where data lives</sub></summary>
-
-<br />
-
-CiteCiter 的数据保存在每个来源会话的目录中：
-
-```text
-.dsh/sessions/<workspace>/<sourceSession>/
-├── session.v4.jsonl[.zstd]   DSH 管理的主会话（Citer 不会改动）
-└── citeciter/
-    ├── owner.json            目录归属
-    ├── <topicNumber>/
-    │   ├── topic.json        Topic 信息
-    │   ├── draft/            未发送的文字、引用和附件
-    │   ├── question-drafts/  未提交的问答
-    │   ├── workspace/        代码库变化感知的快照（独立的 git 对象）
-    │   └── sessions/         Topic 自己的会话日志
-    └── deleted/              删除记录（只含身份，不含内容）
-```
-
-0.8 之前版本创建的 Topic 会在启动时自动迁移到这个目录，原始日志保留不动。
-
-</details>
-
-## 已知问题 <sub>Known issues</sub>
-
-- Windows 上，只读模式下的 PowerShell 可能报语言模式错误或输出中文乱码。这是 DSH 执行器在只读沙箱中的限制，CiteCiter 不会为此放宽权限。
-- 官方桌面版重启后，仍连接着旧后台的其他浏览器标签页可能白屏，刷新即可恢复；停用 CiteCiter 时同样会出现。
-- 在同一个浏览器地址上先后使用不同版本的 DSH，宿主自己保存的草稿格式可能不兼容，导致主对话无法显示；不同版本请使用不同的地址或端口。
-- 插件主要在 Windows 上测试；Linux 与 macOS 未经系统测试，遇到问题欢迎反馈。
-
-## 为什么做 CiteCiter <sub>Why CiteCiter</sub>
-
-实践通常同时产生两样东西：成果和能力。我们通过尝试、犯错、比较方案和验证，逐渐形成判断。AI 可以接手越来越多的执行，却不会自动把相应的理解交给使用者，任务完成与人的成长可能因此分离。
-
-CiteCiter 尝试把真实的 AI 工作过程变成可引用、可追问、可检验的学习材料。从眼前的一个疑问出发，理解原理、查看证据，再带着新的认识继续工作。即使把执行交给 Agent，人仍需要提出目标、理解关键条件、判断结果是否适用，并在出现异常时接管。
-
-<sub>AI can take over more and more of the work, but it does not hand you the understanding that comes with doing it. CiteCiter turns real agent work into material you can cite, question and check, so finishing a task and growing your own judgment stay together.</sub>
-
-## 反馈 <sub>Feedback</sub>
-
-欢迎带着“Agent 已经完成了，但我还讲不清”的任务来[反馈](https://github.com/kirkchinese/CiteCiter/issues)。请写明 DSH 和插件版本，以及卡在安装、引用追问还是理解回答。贴材料前请移除密钥和私人内容。
-
-开发说明见 [CONTRIBUTING.zh.md](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.17/CONTRIBUTING.zh.md)，产品规则见 [docs/product.zh.md](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.17/docs/product.zh.md)。同作者的 [Claude2DSH](https://github.com/kirkchinese/claude2dsh) 用于在 Claude Code 与 DSH 之间迁移会话和资产。
-
-<sub>Issues and ideas are welcome in English or Chinese. Developer notes: [CONTRIBUTING.md](https://github.com/kirkchinese/CiteCiter/blob/v0.9.0-beta.17/CONTRIBUTING.md).</sub>
-
-MIT License.
+开发说明见 [CONTRIBUTING.md](https://github.com/kirkchinese/CiteCiter/blob/v1.0.0/CONTRIBUTING.md)。代码用 MIT 许可。图标画的是鲸鱼娘：角色「溟月」的作者是[上善无形](https://space.bilibili.com/4456176)，女仆版的作者是 [ZipZipPipe](https://space.bilibili.com/4168597)。图标按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 使用，不在 MIT 范围内。

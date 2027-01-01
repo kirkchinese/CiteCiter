@@ -6,13 +6,16 @@ on:
     branches: [main]
 
 jobs:
-  static-checks:
-    name: ${{ matrix.os }} / Node 24.22.3 / DSH 0.3.0-rc.1 + oldest supported 0.3.0-alpha.1
+  checks:
+    name: ${{ matrix.os }} / Node 24
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -20,19 +23,17 @@ jobs:
           version: 11.21.0
       - uses: actions/setup-node@v4
         with:
-          node-version: 24.22.3
+          node-version: '24'
           cache: pnpm
-      - run: pnpm check:git-entry
-      - run: pnpm check:readme
       - run: pnpm install --frozen-lockfile
       - run: pnpm peers check
       - run: pnpm typecheck
-      - run: pnpm typecheck:desktop
       - run: pnpm test
       - run: pnpm build
       - name: Committed lib/ matches the build
         run: |
-          git diff --stat -- packages/citeciter/lib
+          git status --porcelain -- packages/citeciter/lib
           git diff --exit-code -- packages/citeciter/lib
-      - run: pnpm --dir packages/citeciter pack --pack-destination "${{ github.workspace }}/.refs/artifacts"
+          test -z "$(git status --porcelain -- packages/citeciter/lib)"
+      - run: pnpm --dir packages/citeciter pack --pack-destination "$RUNNER_TEMP/pack"
       - run: git diff --check

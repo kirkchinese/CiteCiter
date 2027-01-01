@@ -1,231 +1,128 @@
-<div align="center">
-
-<img src="assets/hero/citeciter-hero.png" alt="CiteCiter" width="100%" />
+<img src="packages/citeciter/assets/citeciter-mascot.png" alt="" width="72" align="right" />
 
 # CiteCiter
 
-**Your agent finished the job. Now understand how it did it.**
+[中文](README.md) · [User guide](docs/guide.en.md) · [Changelog](CHANGELOG.md) · [QQ group 1108040435](#community)
 
-[![npm](https://img.shields.io/npm/v/%40kirkchinese%2Fdsh-citeciter?label=npm&color=2f6feb)](https://www.npmjs.com/package/@kirkchinese/dsh-citeciter) [![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.1-0b2a5b)](#install) [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
+**Let DeepSeek teach you. Didn't get a sentence? Select it.**
 
-[中文](README.md) · **English** · [Changelog](CHANGELOG.md) · [Issues](https://github.com/kirkchinese/CiteCiter/issues)
+CiteCiter (called Citer in the interface) is a plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Select the sentence you didn't understand and choose **Teach me**: DeepSeek explains it on the blackboard, writing while it talks, and then asks you a question to see whether you got it. You can interrupt at any moment. The sentence can come from an answer, from code the assistant just changed, from a paper or from a textbook. If you have a question of your own, choose **Ask Citer** instead.
 
-</div>
+The lesson happens in a conversation of its own in the right sidebar, which Citer calls a Topic, so it never disturbs the main conversation. The Topic knows where your quote came from; in a code lecture, Citer takes the lines from the change itself; when you read a paper, each page number in an answer takes you back to the source.
 
-CiteCiter is a [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) plugin for learning from your agent's real work. Select a passage in the conversation, a command or a document, ask about it in a separate Topic that keeps its source, see the key relations on a blackboard, then get back to work. The main conversation is never changed.
+![Selecting the ε-δ definition of a limit in the main conversation and choosing Teach me. The Blackboard opens by itself, writes the definition, draws a graph with an ε band and a δ window, asks a multiple-choice question and explains the right answer](assets/docs/demo.en.gif)
 
-## Demo videos
-
-<table>
-<tr>
-<td width="50%"><a href="https://www.bilibili.com/video/BV1Epno6jESr/"><img src="assets/docs/video.en.webp" alt="English demo video: Your agent finished. Did you follow?" /></a></td>
-<td width="50%"><a href="https://www.bilibili.com/video/BV1H7no6SEjE/"><img src="assets/docs/video.zh.webp" alt="Chinese demo video" /></a></td>
-</tr>
-<tr>
-<td align="center"><b>English</b> · 58 s · <a href="https://www.bilibili.com/video/BV1Epno6jESr/">Watch on Bilibili</a></td>
-<td align="center"><b>中文</b> · 56 s · <a href="https://www.bilibili.com/video/BV1H7no6SEjE/">Watch on Bilibili</a></td>
-</tr>
-</table>
-
-## How it works
-
-### ① Select and ask
-
-Select text in an answer, your own message, a tool result, a command card or a document to open the Citer toolbar. Actions marked ↗ send immediately. Ask Citer lets you write your own question. Quote never sends a message. It adds text from the main conversation to the main draft and text from a document or Topic to the Topic draft.
-
-<img src="assets/docs/select.en.webp" alt="Selecting a sentence in the main conversation shows the Citer toolbar" />
-
-### ② Understand it in a Topic
-
-Citer opens a Topic in the right sidebar. It knows which conversation the passage came from and reads it when needed, draws diagrams, derivations and animations on the blackboard, and takes as many follow-ups as you like. Topics are read-only by default and never write to the main conversation.
-
-Open Citer in the right sidebar to start a Topic, browse the Library or resume a recent Topic. If you forget a title, search the Topic list by quoted text. The prompts under “Add to draft” fill the composer without sending.
-
-Long Topics open at the latest 60 visible messages. Scroll to the top and choose “Load earlier messages” to read back a page at a time, or “Show all messages” when several pages remain. This only affects the display, not the saved history or the model's context.
-
-<img src="assets/docs/topic.en.webp" alt="Citer answers in the right sidebar while the blackboard animates a timeline of two save requests" />
-
-### ③ Teacher mode nudges you
-
-When on, Citer has a cheap model of your choice look at each completed turn of the main conversation. If there is a point worth stopping for, a note appears beside the desktop pet: Explain opens a Topic that teaches it, Dismiss puts it away. Off by default.
-
-<img src="assets/docs/teacher.en.webp" alt="Teacher mode offers a point worth noticing beside the desktop pet" />
-
-> Explanations and boards can still be wrong. They help you understand and check; they do not replace evidence.
-
-## Features
-
-| You want to | What CiteCiter gives you |
-| --- | --- |
-| **Understand an answer, code, a command or a tool result** | A separate Topic that cites its source; follow-ups stay out of the main conversation |
-| **See relations and processes** | A blackboard with Markdown, math, tables, SVG, images and sandboxed HTML; vision models check the rendered board and fix it; elements animate along keyframes, paths or formulas, with play, pause, scrub and steps |
-| **Keep what you learned** | Learning cards you can export and revise, with prose and code examples shown apart |
-| **Discuss real files** | File and image attachments; read documents and workspace files with Citer Reading in the right sidebar, select to ask, with line-numbered citations that lead back to the source |
-| **Catch what is worth learning** | Teacher mode offers a point after each turn and teaches only when you ask |
-| **Act on what you understood** | DSH's models, tools, approvals, permissions, queueing and steering; new Topics are read-only by default |
-| **Pick up where you left off** | Drafts (text, references, attachments) and unsubmitted answers are saved and restored after a switch, refresh or restart, never sent on their own |
+<sub>DeepSeek Flash taught this lesson. Its 83 seconds of preparation and 102 seconds of teaching are cut to a few seconds here.</sub>
 
 ## Install
 
-CiteCiter needs DSH and a working model. Check the host version with `dsh --version` and choose the exact plugin version below. The examples use DSH `0.3.0-rc.1`.
+You need DSH 0.3.0-rc.4 or later, before 0.5, and a working model. Use the newest DSH if you can: Citer is maintained for that version only.
 
-| DSH version | CiteCiter version |
-| --- | --- |
-| `>=0.3.0-alpha.1 <0.3.1-0` | `0.9.0-beta.17` |
-| `>=0.2.0-rc.2 <0.2.3-0` | `0.9.0-beta.14` |
+**Desktop:** install `@kirkchinese/dsh-citeciter` from the DSH Plugins page.
 
-**Desktop app.** On the Plugins page, install `@kirkchinese/dsh-citeciter@0.9.0-beta.17` from npm. For an older host in the table, replace the version with `0.9.0-beta.14`.
-
-**CLI and Web.**
+**Web:** this command installs Citer into the Web profile only; Desktop does not see it.
 
 ```sh
-dsh plugin --profile web add @kirkchinese/dsh-citeciter@0.9.0-beta.17
+dsh plugin --profile web add @kirkchinese/dsh-citeciter
 ```
 
-For Git installs, check the [tags](https://github.com/kirkchinese/CiteCiter/tags) for the matching `v`-prefixed version first. If it is missing, use the npm command above.
+For the first day after a release, this still installs the version before it. To get the new one at once, add `@` and its version number to the name.
 
-Restart DSH and reload the page after installing or upgrading. Do not use `dsh plugin allow-version` to force a plugin that does not match your host version, and do not run two host processes on the same DSH home.
+Restart when DSH asks you to (on Web, also refresh the page). Citer then has two entrances: **Citer** in the left navigation opens the large page, and **Citer** in a conversation's right sidebar opens Topics beside it.
 
-## Guide
+While the main conversation is still empty, choose a model in its composer first, then open **Right sidebar → Citer → New Topic** and ask. The first time, Citer asks how it should explain: **Engineering** gives the conclusion first, **Learning** starts from the beginning, and skipping picks **Balanced**.
 
-<details>
-<summary><b>Toolbar and actions</b></summary>
+If you upgrade from an earlier Citer, the Topic list offers to convert its data. Conversion copies; the originals stay as they are.
 
-<br />
+To stop using it, remove it on the DSH Plugins page. Citer's data stays in `$DSH_HOME/citeciter/v1/` until you delete that folder.
 
-After you select text, the toolbar shows the first action (Ask Citer by default), then Quote, then the next three actions; the rest plus "Ask in a new Topic" are under "⋯". Actions go to the open Topic by default, or create one when there is none or it is archived.
+## When to use it
 
-- **Quote** in the main conversation appends a quote chip to the main composer, keeping your text and attachments. When you send, the main agent receives the exact passage and who said it (its reply, your message or a tool result). In a document, Quote adds the passage to the open Topic's draft or starts a new Topic if none is available.
-- **Ask Citer** opens the composer for your question. Presets marked ↗ send immediately without changing your existing draft. Choose “Place in composer” in Settings to remove the arrows and draft instead of sending.
-- **Command cards**: the command and arguments on a tool card can be selected too, and Citer knows they are the tool call's input.
-- **Citer's own answers** show the toolbar as well; the action continues that Topic, and Quote adds the passage to that Topic's composer.
-- **Customizing**: action names, prompts and order are configurable in Settings. If you prefer gestures, turn on the wheel: hold the right mouse button (or the chosen key) after selecting text, move to an action and release.
+### There is something you never quite got
 
-</details>
+Open a new Topic and ask, for example: “What is ε-δ really about? Draw it for me, then test me.” If you have the textbook as a PDF, open it with Citer, select the passage and ask from there.
 
-<details>
-<summary><b>Right sidebar and desktop pet</b></summary>
+After you send the question, DeepSeek prepares the lesson, usually for one to three minutes, longer for a hard one. Then it explains while the Blackboard writes. Pause when you lose track, or drag back to see it again. **Ask about this moment** puts the current step into the composer for you to add your question. The test question appears on the board itself: pick an answer and it tells you why.
 
-<br />
+**Class mode** fills the screen. To hear the lesson, click the speaker in the playback bar; voice is billed per character on top.
 
-Citer is a tab in DSH's right sidebar. Open it from the sidebar's guide page, the desktop pet or the toolbar; it sits beside files, terminals and other plugins' tabs, and can be split, floated or made fullscreen like them; closing the tab closes Citer. If you prefer a standalone panel, turn on "Don't use DSH's right sidebar" under Settings → Citer → Panel. The interface follows DSH's language (Chinese or English), and so do the names and prompts of the default actions; actions you changed stay as you wrote them. Each Topic shows its own usage under the composer: tokens, cache hit rate and context occupancy.
+### You don't quite believe an explanation
 
-While Citer is closed, its mascot peeks over the window edge; she stands up when the pointer comes near, and a click opens Citer. Drag her to either side at any height and the place is remembered. A small dot appears next to her when an answer finishes, a question waits for you or teacher mode has a point for you. To put her away, click the × above her head while she stands; turn on "Show the desktop pet" under Settings → Citer → Panel to bring her back. Teacher mode notes still appear in her place while she is hidden.
+Select the sentence and choose **Ask Citer**. The right sidebar opens the Topic you used last (or a new one), with your sentence already in the composer as a quote that remembers its place in the main conversation. Add your question, such as “You said a request got lost. Which log entry shows that?”
 
-</details>
+A Topic stays out of the session list; otherwise it is an ordinary DSH conversation. It has the same tools, skills and project instructions as the main conversation, so it can read files and run commands, with the same permission.
 
-<details>
-<summary><b>Documents and files</b></summary>
+To see how it happens, select the sentence and choose **Teach me**; no typing needed.
 
-<br />
+Once it is clear, choose **Send to main conversation**. The conclusion goes into the main composer as a quote, and you decide whether to send it.
 
-Choose "Open document" on the Citer reading home page, or import a `.md` / `.txt` file from the Documents page of the Topic list; the document opens as a tab in the right sidebar. Markdown is typeset (headings, lists, code blocks, math), text and code show line numbers, and long documents render as you scroll. Selecting text shows the same toolbar. A Topic asked from a document shows "document · line N" beside its quote; "Open source" returns to that passage and briefly highlights it.
+### The assistant changed code and you lost track
 
-Workspace files (including files opened by an absolute path, and common code, configuration, data and ROS files) open in DSH's own file preview; choose "Citer Reading" in its view menu to select and ask the same way, and asking saves a snapshot of the file to Citer's documents. Selecting a formula quotes its Markdown source. The Documents page searches and deletes documents; deleting removes only the document, and the Topics about it keep their conversations.
+Below a reply that edited files, DSH lists the changed files, and under that list is **Explain these changes**. It opens a new Topic. The model names the file and lines to explain, and Citer takes the code from that turn's change and shows it on the Blackboard or in the Editor.
 
-</details>
+The lecture has two links. **Why this change?** jumps to the words in the main conversation that explain it, and appears only when Citer can verify them. **Affected code** lists callers that may need to change too, each marked **Check** or **No change needed** by the model. Citer checks the line numbers and the quoted words; the explanation and the judgement are still the model's.
 
-<details>
-<summary><b>Teacher mode</b></summary>
+With fewer than 12 files and fewer than 800 lines added and deleted, the lecture starts at once, which sends code to the model and uses tokens. To check the scope and the model first, choose **Select files** next to it.
 
-<br />
+![The Blackboard strikes out the old autosave check and points at the new line that only the newest save passes](assets/docs/change-board.en.webp)
 
-Turn it on under Settings → Citer → Learning; it is off by default. When on, each time the main conversation you are looking at completes a turn, Citer has the teacher-mode check model (when unset, the Citer model, then the main conversation's) look at that turn for a point worth stopping to understand; routine file reads and commands do not count. When it finds one, a "Worth noticing" note appears beside the pet (at the top of Citer when it is open). Explain opens a Topic that reads that turn and teaches the point on the blackboard; Dismiss puts it away.
+### You need to read a paper
 
-Each turn is checked once and costs one small extra model request, so a cheap, fast model can be chosen for it. It is the only Citer feature that calls a model without a click; once it is off, no checks are sent.
+Import a PDF into Citer's **Library** (in the Topic list, or on the large page), or choose **Read with Citer** in a file preview. Select a sentence or draw a box around an area and choose **Ask Citer**. Page numbers in the answer are links back to that place in the paper.
 
-</details>
+**Key points** marks methods, results and limits on the original pages, with cards beside them. **Compare code** puts formulas next to the lines that implement them. From their buttons, both show the range and the model first and run only when you choose **Start**. You can also just say in the Topic, “Mark the key points of the first three pages.”
 
-<details>
-<summary><b>Composer and drafts</b></summary>
+![The page that Citer in the left navigation opens: a paper with cards for its key points on the left, and a conversation about the same page with page links on the right](assets/docs/page.en.webp)
 
-<br />
+<sub>Paper shown: Kross et al. (2013), [*Facebook Use Predicts Declines in Subjective Well-Being in Young Adults*](https://doi.org/10.1371/journal.pone.0069841), PLOS ONE, CC BY.</sub>
 
-The composer offers attachments, permission mode, model and reasoning effort, and Send. Enter sends, Shift + Enter adds a line, and Enter never sends during IME composition. While a reply is generating, Enter follows DSH's queue/steer preference and Ctrl + Enter uses the other one. Add files from the attachment menu, paste images, or drop files onto the Citer panel.
+### And also
 
-Drafts save silently in the background. Edits to the same Topic from several windows merge automatically; where they overlap, the window you are typing in wins. After a successful send, only what was sent is cleared, and anything written meanwhile is kept.
+- The model records your background and what is still unclear to you in one learning profile that all Topics share. You can edit it, delete entries or stop the model from updating it.
+- With an Obsidian vault connected, the model looks in your notes before it answers. A Blackboard lecture with its questions and answers can be saved as a note, without a model call.
+- When DSH runs on your own computer, the Blackboard can open in a browser that you drag to a second screen.
+- Teacher mode (off by default) marks moments in the main conversation worth a second look, such as a command that failed and then worked. It does this on your computer, without a model. After **Review** you decide whether to ask about them.
 
-</details>
+The [user guide](docs/guide.en.md) explains each of them.
 
-<details>
-<summary><b>Source, codebase and context</b></summary>
+## Cost
 
-<br />
+The model runs when you act: sending a message, choosing **Teach me** (one click sends), choosing **Explain these changes**, choosing **Start** in the panel of **Key points** or **Compare code**, or using a selection action you set to send directly (by default it only fills the composer). Goals and scheduled tasks you set in a Topic run when you scheduled them.
 
-Every Topic knows which main conversation it belongs to, so Citer can read it at any time, even in a Topic that quotes nothing (and only that conversation). It reads a transcript of user and assistant messages, tool calls and results, each marked with its position; long tool output is shortened first and read in full only when needed. Turn on the automatic source excerpt in Settings to add the source's newest records at the start of each turn; it is off by default.
+Your model provider bills it like any conversation, and repeated parts mostly hit the provider's cache. Some runs we measured:
 
-Codebase change awareness lists, at the start of each turn, the files that changed in the git working tree since Citer's previous turn, uncommitted changes included; Citer reads line-level diffs with a tool when they matter. Settings can attach the diffs directly or turn the notice off. Snapshots live in the Topic's own directory; your repository is never written.
+- A lesson with DeepSeek Flash, from your question through a few boards to a test question: mostly 150,000 to 500,000 tokens, about 90 % of the input from the cache. At DeepSeek's [API prices of January 2027](https://api-docs.deepseek.com/quick_start/pricing), a lesson costs about 2 US cents off-peak and 4 cents at peak hours.
+- A lecture on a change of 4 files, 49 lines added and 1 deleted, with DeepSeek-V4.1-Flash: about 250,000 tokens, 90 % from the cache, with the material ready after 36 seconds.
+- Key points on 4 pages of a paper with DeepSeek-V4-Pro: about 186,000 tokens in 3 minutes 18 seconds. While it runs, the Reader shows the tokens used next to **Stop**.
 
-A Topic lists all the context its model received (source excerpts, codebase changes, time and so on) by default, each row expanding to the exact text; the Topic menu can narrow the list to context notices. Of DSH's runtime facts a Topic keeps only the working directory, sent when it changes, and DSH's skill catalog is not sent to Topics. When a model request is retried, a Topic shows the retries and the failure reason as DSH's main conversation does. Tool calls use DSH's views too: file reads with line numbers, edits as diffs, commands with their output and exit code.
+Voice narration is billed per character on top. Suggested follow-ups (two or three questions at the end of an answer) use a few more tokens. Both are off by default. Saving to Obsidian and the marks of Teacher mode call no model.
 
-</details>
+## Data and permissions
 
-<details>
-<summary><b>Learning route and cards</b></summary>
+The model provider receives your questions, your quotes, and the conversation, files and tool results the model reads to answer. The first message of a new Topic also carries the working folders, branch and last changed files of the main conversation. Your learning background and matching profile entries go along with your questions. With Obsidian connected, it also gets the vault path and the notes read.
 
-<br />
+By default each message also carries the list of changed files in your repository: names and line counts, no code. This is called codebase change reports. If the repository holds sensitive material, [turn it off](docs/guide.en.md#control-codebase-change-reports) before you send the first message.
 
-The learning route is off by default and can be turned on in the Topic menu (⋯); when on, the model plans its explanation with DSH todos. You can ask for learning cards at any time; the model checks conclusions, conditions and calculations first, but self-checking does not guarantee correctness. Active recall is off by default; when on, cards show their self-test question first.
+Even a read-only Topic can read as much as the main conversation, because DSH's read-only mode only stops changes. See [data and permissions](docs/guide.en.md#understand-data-and-permissions).
 
-</details>
+Citer keeps its data under `$DSH_HOME/citeciter/v1/` on the machine that runs DSH, which is the remote machine for a remote DSH. Citer never writes into your main conversation. While a Topic is open, it may show up when you type `@`.
 
-<details>
-<summary><b>Codex Connect</b></summary>
+## Known limits
 
-<br />
+- Scanned pages have no text layer: draw a box to ask, and use a model that accepts images.
+- A PDF's text layer sometimes gets minus signs or decimal points wrong, so check important numbers against the page.
+- After a DSH restart, **Explain these changes** rebuilds the change from the conversation log, which misses files the assistant changed with shell commands.
+- The quotes and places Citer checked matched the page, but the model's explanations can be wrong. In a sample, about one in ten key points by Flash was imprecise, for example mistaking correlation for causation.
 
-CiteCiter is adapted to the community plugin [Codex Connect](https://github.com/franksong2702/dsh-codex-connect) (`dsh-codex-connect`). With it installed and enabled in the same profile, Topics can use its ChatGPT / Codex models and GPT Image tools, and generated images appear under the tool card. Its image tools are enabled separately in Codex Connect's settings; see its documentation for installation, sign-in and supported DSH versions.
+## Community
 
-</details>
+<table>
+<tr>
+<td width="236"><img src="assets/docs/qq-group.png" alt="QR code of the QQ group DSH-Citeciter 交流群" width="220" /></td>
+<td>QQ group: DSH-Citeciter 交流群<br />Group number: 1108040435<br /><br />On a phone you can't scan your own screen; search for the number in QQ instead.</td>
+</tr>
+</table>
 
-## Permissions and data
+Questions and ideas are also welcome on [GitHub Issues](https://github.com/kirkchinese/CiteCiter/issues), in English or Chinese. Please give your DSH and Citer versions, the steps you took, what you expected and what you saw. Hide keys and private conversations in screenshots.
 
-- **Read-only by default.** New Topics are read-only, even when the source session has more permissions. A Topic can change the workspace only after you choose another permission mode in the composer or change the default for new Topics; DSH approvals and sandboxing still apply.
-- **Out of the session list.** Topics appear only in the Citer list. A new Topic starts with the excerpt or question as its title, and DSH's title service summarizes it on the first answer; once you rename it (double-click the title, press F2 or use the Topic menu) it no longer changes on its own; an archived Topic returns when you send to it again. Permanent deletion asks for the full Session ID and removes only that Topic's records, drafts, attachments and codebase snapshots.
-- **Models.** New Topics use the model for new Topics set in Settings, or, when it is unset, the model selected in the source conversation. If that model does not exist in this DSH, the Topic is still created with its references and draft, and Citer asks you to pick an available model; it never switches models or sends on its own. A model that only cannot be reached for now, because of the network or a timeout, does not ask you to switch.
-
-<details>
-<summary>Where data lives</summary>
-
-<br />
-
-CiteCiter stores its data in each source session's directory:
-
-```text
-.dsh/sessions/<workspace>/<sourceSession>/
-├── session.v4.jsonl[.zstd]   main session managed by DSH (never modified by Citer)
-└── citeciter/
-    ├── owner.json            directory ownership
-    ├── <topicNumber>/
-    │   ├── topic.json        Topic information
-    │   ├── draft/            unsent text, references and attachments
-    │   ├── question-drafts/  unsubmitted question answers
-    │   ├── workspace/        codebase snapshots for change awareness (separate git objects)
-    │   └── sessions/         the Topic's own session log
-    └── deleted/              deletion records (identity only, no content)
-```
-
-Topics created before 0.8 are migrated into this layout at startup; their original logs are kept.
-
-</details>
-
-## Known issues
-
-- On Windows, PowerShell in read-only mode may report a language-mode error or print garbled Chinese. This is a limitation of the DSH executor inside the read-only sandbox; CiteCiter does not loosen permissions to work around it.
-- After the official Desktop restarts, other browser tabs still connected to the old backend may go blank; refreshing restores them. This also happens with CiteCiter disabled.
-- Using different DSH versions one after another at the same browser address can leave the host's own draft data in an incompatible format so the main conversation does not render; use a different address or port per version.
-- The plugin is mainly tested on Windows; Linux and macOS have not been systematically tested, and reports are welcome.
-
-## Why CiteCiter
-
-Practice usually produces two things: a result and a skill. We form judgment by trying, making mistakes, comparing approaches and verifying. AI can take over more and more of the execution, but it does not automatically hand the matching understanding to its user, so finishing a task and growing as a person can come apart.
-
-CiteCiter turns real AI work into material you can cite, question and check. Start from the question in front of you, understand the principle, look at the evidence, and continue with a better understanding. Even when an agent does the work, people still need to set goals, understand the key conditions, judge whether a result applies, and take over when something goes wrong.
-
-## Feedback
-
-Bring a task where "the agent finished, but I still can't explain it" to the [issue tracker](https://github.com/kirkchinese/CiteCiter/issues), in English or Chinese. Include your DSH and plugin versions and whether you got stuck installing, citing and asking, or understanding the answer. Remove keys and private content before pasting material.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development and [docs/product.zh.md](docs/product.zh.md) (Chinese) for the product rules. [Claude2DSH](https://github.com/kirkchinese/claude2dsh), by the same author, migrates sessions and assets between Claude Code and DSH.
-
-MIT License.
+Developer notes are in [CONTRIBUTING.md](CONTRIBUTING.md). The code is under the MIT license. The icon shows the DeepSeek whale girl: the character 溟月 is by [上善无形](https://space.bilibili.com/4456176), her maid version by [ZipZipPipe](https://space.bilibili.com/4168597). The icon is used under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) and is not covered by the MIT license.

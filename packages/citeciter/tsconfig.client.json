@@ -1,4 +1,7 @@
 {
-  "extends": "./tsconfig.json",
-  "include": ["src/client", "src/typert.remote-client.ts", "src/css-modules.d.ts"]
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": []
+  },
+  "include": ["src/client", "src/shared", "src/assets.d.ts", "tests/client"]
 }

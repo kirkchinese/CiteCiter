@@ -1,0 +1,51 @@
+{
+  "name": "@citeciter/lecture-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Time-driven blackboard lecture engine: protocol, validation, layout, timing, rendering and playback. No DSH dependency.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./math": "./src/math/mathjax.ts",
+    "./render-svg": "./src/render-svg/index.ts",
+    "./render-canvas": "./src/render-canvas/index.ts",
+    "./worker": "./src/worker/client.ts",
+    "./worker-bundle": "./dist/lecture-worker.js",
+    "./player": "./src/player/index.ts",
+    "./react": "./src/react/index.tsx",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "build:worker": "node scripts/build-worker.ts",
+    "build:fonts": "node scripts/build-font-data.ts",
+    "demo": "vite --config demo/vite.config.ts",
+    "demo:build": "vite build --config demo/vite.config.ts"
+  },
+  "dependencies": {
+    "@mathjax/mathjax-tex-font": "4.1.3",
+    "@mathjax/src": "4.1.3",
+    "zod": "4.6.6"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@fontsource/arimo": "5.3.1",
+    "@fontsource/patrick-hand": "5.3.1",
+    "@types/node": "^24.10.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "^6.0.3",
+    "vite": "8.4.3"
+  }
+}
