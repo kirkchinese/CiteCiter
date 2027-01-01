@@ -32,7 +32,7 @@ const badWidths = (text: string, strict: boolean) => {
 }
 
 test('closing punctuation stays with a number or word before it, opening punctuation with what follows, also across bold', () => {
-  for (const text of ['税多 2,310.10；速算扣除数补不回来', '我们把它叫（挑战者）的游戏', '他说「随便」。以后再说', '一二三四五（六七八九十）', '先看（**重点**）。然后呢', 'ε-δ）；下一步', '**加粗**，普通的字接着写']) {
+  for (const text of ['税多 2,310.10；速算扣除数补不回来', '我们把它叫（挑战者）的游戏', '他说「随便」。以后再说', '一二三四五（六七八九十）', '先看（**重点**）。然后呢', 'ε-δ）；下一步', '**加粗**，普通的字接着写', '你好吗（ hello ）然后呢我们继续']) {
     assert.deepEqual(badWidths(text, true), [], text)
   }
   // Scenes of earlier engines keep their lines: the old rule broke there.
@@ -56,7 +56,7 @@ test('symbols the hand face lacks take the width they are drawn with', () => {
 })
 
 test('a formula written with its own delimiters is drawn without them', () => {
-  for (const [given, tex] of [['$Q_H = Q_C + W$', 'Q_H = Q_C + W'], ['$$x^2$$', 'x^2'], ['\\(a+b\\)', 'a+b'], ['\\[\\frac{1}{2}\\]', '\\frac{1}{2}'], [' $x$ ', 'x'], ['$a$ = $b$', '$a$ = $b$'], ['x', 'x'], ['$', '$'], ['$5\\$$', '5\\$']] as const) {
+  for (const [given, tex] of [['$Q_H = Q_C + W$', 'Q_H = Q_C + W'], ['$$x^2$$', 'x^2'], ['\\(a+b\\)', 'a+b'], ['\\[\\frac{1}{2}\\]', '\\frac{1}{2}'], [' $x$ ', 'x'], ['$a$ = $b$', '$a$ = $b$'], ['x', 'x'], ['$', '$'], ['$5\\$$', '5\\$'], ['$5\\$', '$5\\$'], ['$ $', '$ $'], [' $\\text{速度 $x$}$ ', '\\text{速度 $x$}']] as const) {
     assert.equal(bareTex(given), tex, given)
   }
   const outcome = acceptCall(EMPTY_LECTURE, { scene: { title: 'T', layout: 'full' }, beats: [{ do: [{ op: 'write', id: 'f', math: '$Q_H = Q_C + W$' }] }] }, options)

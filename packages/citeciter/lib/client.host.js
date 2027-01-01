@@ -76,7 +76,12 @@ var RenderHost = class {
 	#drawnAtStart = "";
 	#publishScenes() {
 		const timed = this.timed();
-		const drawn = this.state.scenes.map((scene, i) => scene.era.writesTitle && require_src.displayList(timed[i], require_src.frameAt(timed[i], 0)).elements.some((e) => e.alpha > 0 && e.ops.length > 0));
+		const drawn = this.state.scenes.map((scene, i) => {
+			if (!scene.era.writesTitle) return false;
+			const list = require_src.displayList(timed[i], require_src.frameAt(timed[i], 0));
+			const [cx, cy, cw, ch] = list.camera;
+			return list.elements.some((e) => e.alpha > 0 && e.ops.length > 0 && e.box[0] < cx + cw && e.box[0] + e.box[2] > cx && e.box[1] < cy + ch && e.box[1] + e.box[3] > cy);
+		});
 		const key = drawn.flatMap((d, i) => d ? [i] : []).join(",");
 		if (key === this.#drawnAtStart) return;
 		this.#drawnAtStart = key;

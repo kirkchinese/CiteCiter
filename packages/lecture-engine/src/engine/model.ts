@@ -195,6 +195,8 @@ export interface SceneModel {
   readonly initial: { readonly camera: Rect; readonly params: Readonly<Record<string, number>>; readonly kept: readonly string[] }
   /** Converted v4 board (read-only, no narration). */
   readonly legacy?: boolean
+  /** A focus ends at a question, a wait and the scene's end (Era.endsFocus). */
+  readonly endsFocus?: true
   /** Some beats were recomputed because their pinned meta was missing or invalid. */
   readonly recomputed?: boolean
 }

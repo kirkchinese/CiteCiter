@@ -19,6 +19,7 @@
 - A formula the model wrote with its own `$…$`, `$$…$$`, `\(…\)` or `\[…\]` around it is drawn without them.
 - Lines on the board no longer start with closing punctuation such as 「；」 after a number or a Latin word, nor end with an opening bracket such as 「（」, also where bold and plain text meet.
 - Arrows, relations and other symbols the handwriting lacks take the width they are drawn with, so `x→1` no longer looks struck through.
+- A focus fades out at the end of a beat that asks a question or waits and at the end of the scene, so the question, the finished board and its note show the whole board instead of a dimmed one.
 
 ### Fixed
 

@@ -50,6 +50,23 @@ export function cameraAt(timed: TimedScene, t: number, motion: Motion = 'full'):
   return camera
 }
 
+/** Fade of a focus that ends by itself, ms before the end of its beat or scene. */
+const FOCUS_RELEASE_MS = 300
+
+/**
+ * When a focus that began at `since` ends by itself: at the end of the first beat from then on that asks a question
+ * or waits, else at the end of the scene, so the question, the finished board and its note show all of the board.
+ */
+function focusRelease(timed: TimedScene, since: number): number {
+  for (let i = 0; i < timed.timings.length; i += 1) {
+    const end = timed.beatStart[i]! + timed.timings[i]!.ms
+    if (end <= since) continue
+    const then = timed.model.beats[i]?.then
+    if (then === 'wait' || (typeof then === 'object' && then !== null)) return end
+  }
+  return timed.duration
+}
+
 function focusAt(timed: TimedScene, t: number, motion: Motion): { readonly keys: ReadonlySet<string> | null; readonly amount: number; readonly since: number } {
   let keys: ReadonlySet<string> | null = null
   let amount = 0
@@ -63,7 +80,10 @@ function focusAt(timed: TimedScene, t: number, motion: Motion): { readonly keys:
     if (track.keys === null) { keys = previous; amount = 1 - p; if (p >= 1) { keys = null; amount = 0 } }
     else { keys = new Set(track.keys); amount = p; since = track.start }
   }
-  return { keys, amount, since }
+  if (keys === null || timed.model.endsFocus !== true) return { keys, amount, since }
+  const left = focusRelease(timed, since) - t
+  if (left <= 0) return { keys: null, amount: 0, since }
+  return { keys, amount: left < FOCUS_RELEASE_MS && motion !== 'reduced' ? amount * left / FOCUS_RELEASE_MS : amount, since }
 }
 
 interface PointerState { readonly at: Vec2; readonly tap: number; readonly alpha: number; readonly writing: boolean }

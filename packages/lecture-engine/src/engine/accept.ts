@@ -818,12 +818,27 @@ export function bareTex(tex: string): string {
   const t = tex.trim()
   for (const [open, close] of [['$$', '$$'], ['\\[', '\\]'], ['\\(', '\\)'], ['$', '$']] as const) {
     if (t.length <= open.length + close.length || !t.startsWith(open) || !t.endsWith(close)) continue
+    // An escaped dollar at the end is the formula's own: `$5\$`.
+    if (close.startsWith('$') && t[t.length - close.length - 1] === '\\') continue
     const inner = t.slice(open.length, t.length - close.length)
-    // `$a$ = $b$` is two formulas of prose, not one in delimiters.
-    if ((open === '$' || open === '$$') && inner.replace(/\\\$/gu, '').includes('$')) return tex
-    return inner.trim()
+    // `$a$ = $b$` is two formulas of prose, not one in delimiters; a `$` inside braces belongs to \text{…}.
+    if (open.startsWith('$') && dollarOutsideBraces(inner)) return tex
+    return inner.trim() === '' ? tex : inner.trim()
   }
   return tex
+}
+
+/** Whether an unescaped `$` stands outside every brace group of `tex`. */
+function dollarOutsideBraces(tex: string): boolean {
+  let depth = 0
+  for (let i = 0; i < tex.length; i += 1) {
+    const ch = tex[i]
+    if (ch === '\\') { i += 1; continue }
+    if (ch === '{') depth += 1
+    else if (ch === '}') depth = Math.max(0, depth - 1)
+    else if (ch === '$' && depth === 0) return true
+  }
+  return false
 }
 
 /**

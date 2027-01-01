@@ -33,6 +33,11 @@ export interface Era {
    * `$…$` around it are dropped.
    */
   readonly typography: boolean
+  /**
+   * From 0.8 a focus ends where the board must show all of itself: at the end of a beat that asks a question or
+   * waits, and at the end of the scene (see focusAt in frame.ts).
+   */
+  readonly endsFocus: boolean
 }
 
 const CURRENT = Number(/^0\.(\d+)\./u.exec(LECTURE_ENGINE_VERSION)?.[1] ?? 0)
@@ -41,5 +46,5 @@ const CURRENT = Number(/^0\.(\d+)\./u.exec(LECTURE_ENGINE_VERSION)?.[1] ?? 0)
 export function eraOf(engine: string | undefined): Era {
   const m = engine === undefined ? null : /@0\.(\d+)\./u.exec(engine)
   const minor = m === null ? CURRENT : Number(m[1])
-  return { engine: m === null ? ENGINE_ID : engine!, minor, frameByNumbers: minor < 4, margin: minor < 5 ? EDGE : MARGIN, legacyBold: minor < 5, fillCells: minor >= 6, writesTitle: minor >= 7, typography: minor >= 8 }
+  return { engine: m === null ? ENGINE_ID : engine!, minor, frameByNumbers: minor < 4, margin: minor < 5 ? EDGE : MARGIN, legacyBold: minor < 5, fillCells: minor >= 6, writesTitle: minor >= 7, typography: minor >= 8, endsFocus: minor >= 8 }
 }

@@ -96,7 +96,13 @@ export class RenderHost {
     // What the board shows at the scene's first moment, ink and all: a kept axes without lines or an instant erase
     // leaves it empty, an instant first beat does not. Scenes of earlier engines keep their cover as it was.
     const timed = this.timed()
-    const drawn = this.state.scenes.map((scene, i) => scene.era.writesTitle && displayList(timed[i]!, frameAt(timed[i]!, 0)).elements.some(e => e.alpha > 0 && e.ops.length > 0))
+    // Only what the camera shows counts: writing on another panel leaves the view empty.
+    const drawn = this.state.scenes.map((scene, i) => {
+      if (!scene.era.writesTitle) return false
+      const list = displayList(timed[i]!, frameAt(timed[i]!, 0))
+      const [cx, cy, cw, ch] = list.camera
+      return list.elements.some(e => e.alpha > 0 && e.ops.length > 0 && e.box[0] < cx + cw && e.box[0] + e.box[2] > cx && e.box[1] < cy + ch && e.box[1] + e.box[3] > cy)
+    })
     const key = drawn.flatMap((d, i) => d ? [i] : []).join(',')
     if (key === this.#drawnAtStart) return
     this.#drawnAtStart = key

@@ -79,6 +79,7 @@ export function sceneModel(scene: SceneState): SceneModel {
     tracks: scene.tracks,
     initial: scene.initial,
     ...(scene.legacy === true ? { legacy: true } : {}),
+    ...(scene.era.endsFocus ? { endsFocus: true } : {}),
     ...(scene.recomputed ? { recomputed: true } : {}),
   }
 }

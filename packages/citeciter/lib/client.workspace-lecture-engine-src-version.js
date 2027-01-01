@@ -3122,6 +3122,17 @@ function glued(a, b, strict) {
 	if (strict && a.kind === "chars" && b.kind === "chars") return NO_START.has(b.chars[0].ch) || NO_END.has(a.chars.at(-1).ch);
 	return false;
 }
+function gluedAt(atoms, i, strict) {
+	if (glued(atoms[i - 1], atoms[i], strict)) return true;
+	if (!strict || atoms[i - 1].kind !== "space" && atoms[i].kind !== "space") return false;
+	let l = i - 1;
+	while (l >= 0 && atoms[l].kind === "space") l -= 1;
+	let r = i;
+	while (r < atoms.length && atoms[r].kind === "space") r += 1;
+	const left = atoms[l];
+	const right = atoms[r];
+	return left?.kind === "chars" && NO_END.has(left.chars.at(-1).ch) || right?.kind === "chars" && NO_START.has(right.chars[0].ch);
+}
 function typeset(source, opts) {
 	const { lines: richLines, plain } = parseRich(source);
 	const em = opts.size;
@@ -3137,7 +3148,7 @@ function typeset(source, opts) {
 		const atoms = atomsOf(segments, opts).flatMap((a) => a.width > opts.maxWidth ? splitAtom(a, opts.maxWidth) : [a]);
 		const groups = [];
 		atoms.forEach((atom, i) => {
-			if (i > 0 && glued(atoms[i - 1], atom, opts.strict === true)) groups.at(-1).push(atom);
+			if (i > 0 && gluedAt(atoms, i, opts.strict === true)) groups.at(-1).push(atom);
 			else groups.push([atom]);
 		});
 		for (let g = groups.length - 1; g >= 0; g--) if (groups[g].length > 1 && groups[g].reduce((sum, atom) => sum + atom.width, 0) > opts.maxWidth + .01) groups.splice(g, 1, ...groups[g].map((atom) => [atom]));
@@ -5057,7 +5068,8 @@ function eraOf(engine) {
 		legacyBold: minor < 5,
 		fillCells: minor >= 6,
 		writesTitle: minor >= 7,
-		typography: minor >= 8
+		typography: minor >= 8,
+		endsFocus: minor >= 8
 	};
 }
 
@@ -7630,11 +7642,26 @@ function bareTex(tex) {
 		["$", "$"]
 	]) {
 		if (t.length <= open.length + close.length || !t.startsWith(open) || !t.endsWith(close)) continue;
+		if (close.startsWith("$") && t[t.length - close.length - 1] === "\\") continue;
 		const inner = t.slice(open.length, t.length - close.length);
-		if ((open === "$" || open === "$$") && inner.replace(/\\\$/gu, "").includes("$")) return tex;
-		return inner.trim();
+		if (open.startsWith("$") && dollarOutsideBraces(inner)) return tex;
+		return inner.trim() === "" ? tex : inner.trim();
 	}
 	return tex;
+}
+function dollarOutsideBraces(tex) {
+	let depth = 0;
+	for (let i = 0; i < tex.length; i += 1) {
+		const ch = tex[i];
+		if (ch === "\\") {
+			i += 1;
+			continue;
+		}
+		if (ch === "{") depth += 1;
+		else if (ch === "}") depth = Math.max(0, depth - 1);
+		else if (ch === "$" && depth === 0) return true;
+	}
+	return false;
 }
 function unnamed(kind, text) {
 	const one = text.replace(/\s+/gu, " ").trim();
@@ -9552,6 +9579,7 @@ function sceneModel(scene) {
 		tracks: scene.tracks,
 		initial: scene.initial,
 		...scene.legacy === true ? { legacy: true } : {},
+		...scene.era.endsFocus ? { endsFocus: true } : {},
 		...scene.recomputed ? { recomputed: true } : {}
 	};
 }
@@ -9944,6 +9972,16 @@ function cameraAt(timed, t, motion = "full") {
 	}
 	return camera;
 }
+const FOCUS_RELEASE_MS = 300;
+function focusRelease(timed, since) {
+	for (let i = 0; i < timed.timings.length; i += 1) {
+		const end = timed.beatStart[i] + timed.timings[i].ms;
+		if (end <= since) continue;
+		const then = timed.model.beats[i]?.then;
+		if (then === "wait" || typeof then === "object" && then !== null) return end;
+	}
+	return timed.duration;
+}
 function focusAt(timed, t, motion) {
 	let keys = null;
 	let amount = 0;
@@ -9967,9 +10005,20 @@ function focusAt(timed, t, motion) {
 			since = track.start;
 		}
 	}
-	return {
+	if (keys === null || timed.model.endsFocus !== true) return {
 		keys,
 		amount,
+		since
+	};
+	const left = focusRelease(timed, since) - t;
+	if (left <= 0) return {
+		keys: null,
+		amount: 0,
+		since
+	};
+	return {
+		keys,
+		amount: left < FOCUS_RELEASE_MS && motion !== "reduced" ? amount * left / FOCUS_RELEASE_MS : amount,
 		since
 	};
 }

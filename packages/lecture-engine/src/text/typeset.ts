@@ -209,6 +209,22 @@ function glued(a: Atom, b: Atom, strict: boolean): boolean {
   return false
 }
 
+/**
+ * Whether the line may not break between atoms `i - 1` and `i`: see glued; with `strict` also across spaces next to
+ * the punctuation, so 「（ hello ）」 neither ends a line with its bracket nor starts one with the other.
+ */
+function gluedAt(atoms: readonly Atom[], i: number, strict: boolean): boolean {
+  if (glued(atoms[i - 1]!, atoms[i]!, strict)) return true
+  if (!strict || (atoms[i - 1]!.kind !== 'space' && atoms[i]!.kind !== 'space')) return false
+  let l = i - 1
+  while (l >= 0 && atoms[l]!.kind === 'space') l -= 1
+  let r = i
+  while (r < atoms.length && atoms[r]!.kind === 'space') r += 1
+  const left = atoms[l]
+  const right = atoms[r]
+  return (left?.kind === 'chars' && NO_END.has(left.chars!.at(-1)!.ch)) || (right?.kind === 'chars' && NO_START.has(right.chars![0]!.ch))
+}
+
 /** Lay out rich text. @throws for invalid inline TeX (the message starts with "TeX:"). */
 export function typeset(source: string, opts: TypesetOptions): TypesetResult {
   const { lines: richLines, plain } = parseRich(source)
@@ -224,7 +240,7 @@ export function typeset(source: string, opts: TypesetOptions): TypesetResult {
   for (const segments of richLines) {
     const atoms = atomsOf(segments, opts).flatMap(a => a.width > opts.maxWidth ? splitAtom(a, opts.maxWidth) : [a])
     const groups: Atom[][] = []
-    atoms.forEach((atom, i) => { if (i > 0 && glued(atoms[i - 1]!, atom, opts.strict === true)) groups.at(-1)!.push(atom); else groups.push([atom]) })
+    atoms.forEach((atom, i) => { if (i > 0 && gluedAt(atoms, i, opts.strict === true)) groups.at(-1)!.push(atom); else groups.push([atom]) })
     // A group wider than a line breaks inside after all, as its atoms did alone.
     for (let g = groups.length - 1; g >= 0; g--) {
       if (groups[g]!.length > 1 && groups[g]!.reduce((sum, atom) => sum + atom.width, 0) > opts.maxWidth + 0.01) groups.splice(g, 1, ...groups[g]!.map(atom => [atom]))
