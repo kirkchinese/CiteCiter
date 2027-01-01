@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- The README has its banner back and is shorter. What was measured about cost is in the user guide now.
+- The README no longer credits the icon to others; that note was a mistake.
+
 ## 1.0.0 — 2027-01-01
 
 Targets DSH `>=0.3.0-rc.4 <0.5.0-0`.
@@ -27,7 +32,7 @@ The first stable release of the rebuilt Citer. Coming from 0.9, read the notes o
 - Graphs write very small and very large numbers as powers of ten, such as 2×10⁻⁵, and tick labels no longer touch.
 - The model no longer searches files and the web for the board's format before a lecture. Its tool reports only what it should repair, so it repeats fewer scenes.
 - While an answer is on its way, the first-use card for the teaching style says that a choice counts from the next question.
-- Citer describes itself as a teacher on the plugin page and in the README. The README says what a lesson costs. It also names the authors and the licence of the whale girl on the icon, which the MIT license does not cover.
+- Citer describes itself as a teacher on the plugin page and in the README. The README says what a lesson costs.
 
 ### Fixed
 
