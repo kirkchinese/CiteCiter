@@ -241,8 +241,8 @@
   gap: 6px;
 }
 
-/* Sentences to choose from stand in one or two equal columns: at their own widths each would take a row. */
-.choices[data-long] { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 22em), (100% - 6px) / 2), 1fr)); }
+/* Choices that fill more than one row stand in equal columns (`fitChoices` decides by measuring): two in the narrowest floating board, one in a docked sidebar. */
+.choices[data-columns] { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 18em), (100% - 6px) / 2), 1fr)); }
 
 .readChoice {
   padding: 4px 10px;
@@ -270,7 +270,7 @@
 }
 
 .choices > .hint { align-self: center; }
-.choices[data-long] > .hint { grid-column: 1 / -1; }
+.choices[data-columns] > .hint { grid-column: 1 / -1; }
 
 .seatActions {
   display: flex;

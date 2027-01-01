@@ -14,8 +14,9 @@ import { Button, IconButton, TextInput, Tooltip, type Portal } from '../ui/contr
 import { CLOSING, OPENING, touching } from '../ui/glue.ts'
 import type { BoardClient } from './board-client.ts'
 import type { PlayRequest } from './index.tsx'
-import { BOARD_SPEEDS, clock, longChoices, readingTime, sceneNames, sceneTitle } from './board-model.ts'
+import { BOARD_SPEEDS, clock, readingTime, sceneNames, sceneTitle } from './board-model.ts'
 import type { BoardSettings } from './board-settings.ts'
+import { fitChoices } from './choices.ts'
 import css from './board-page.module.css'
 import { BoardSession, type BoardView } from './session.ts'
 export { dictionaries } from './page-locale.ts'
@@ -590,6 +591,19 @@ function Caption({ snapshot }: { readonly snapshot: PlayerSnapshot }) {
   )
 }
 
+/** The row of choices, fitted to the card before it shows, when the card gets another width and when a formula in a choice is set. */
+function Choices({ children }: { readonly children: ReactNode }) {
+  const row = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = row.current!
+    fitChoices(el)
+    const observer = new ResizeObserver(() => { fitChoices(el) })
+    for (const part of [el, ...el.children]) observer.observe(part)
+    return () => { observer.disconnect() }
+  }, [])
+  return <div className={css.choices} ref={row}>{children}</div>
+}
+
 /**
  * One countdown per hold. Preserve the remaining fraction of a second while the student reads or types. The hint often
  * gives the answer away, so it shows only when asked for; reading it holds the countdown like any other focus in the card.
@@ -645,14 +659,14 @@ function QuestionSeat({ check, done, t, seconds, hidden, viewer }: {
       {check !== null && <>
         {hinted && check.hint !== undefined && <p ref={hint} tabIndex={-1} className={css.hint}><Rich text={t('hint', { hint: check.hint })} /></p>}
         {check.choices !== undefined ? (
-          <div className={css.choices} data-long={longChoices(check.choices.map(plain)) || undefined}>
+          <Choices>
             {check.choices.map((choice, i) => (
               viewer ? <span key={i} className={css.readChoice}><Rich text={choice} /></span> :
                 <Button key={i} variant="outline" size="sm" className={css.choice}
                   onClick={() => { done(choice, check.answer === undefined ? undefined : check.answer === i) }}><Rich text={choice} /></Button>
             ))}
             {viewer && <span className={css.hint}>{t('answerInDSH')}</span>}
-          </div>
+          </Choices>
         ) : viewer ? <p className={css.hint}>{t('answerInDSH')}</p> : <TextInput aria-label={t('answerLabel')} placeholder={t('answerPlaceholder')} value={answer} maxLength={500}
           onChange={event => { setAnswer(event.currentTarget.value) }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) submit() }} />}
       </>}

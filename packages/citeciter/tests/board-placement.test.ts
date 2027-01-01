@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { fitChoices } from '../src/client/board/choices.ts'
 import { READABLE_BOARD_WIDTH, readableFloatRect } from '../src/client/board/board-placement.ts'
-import { longChoices, readingTime, sceneNames, sceneTitle } from '../src/client/board/board-model.ts'
+import { readingTime, sceneNames, sceneTitle } from '../src/client/board/board-model.ts'
 
 test('an implicit scene leaves the tab free to fall back to the Topic title and uses a localized outline name', () => {
   for (const title of [undefined, '', '  ', 'Lecture']) {
@@ -18,12 +19,50 @@ test('only multiple unnamed scenes need numbering in outlines and moment quotes'
   assert.deepEqual(sceneNames(scenes.slice(0, 2), 'Board'), ['Board', '例题'])
 })
 
-test('sentences to choose from get equal columns; words, numbers and short phrases keep their own width', () => {
-  assert.equal(longChoices(['2', '4', '6', '8']), false)
-  assert.equal(longChoices(['δ 取 0.005：ε 换了，δ 可以跟着换', '找不到这样的 δ，所以极限不是 6']), false)
-  assert.equal(longChoices(['δ = 0.005: ε changed, so δ can change too', 'δ must equal ε, so take 0.01']), false)
-  assert.equal(longChoices(['做得到', '每来一个 ε，都能重新找一个 δ 作为回应；找得到就算过关，δ 可以一起变']), true)
-  assert.equal(longChoices(['Every ε gets a δ of its own, which may shrink together with it']), true)
+/** A row as the browser lays it out: 28-px lines, 6-px gaps, and equal columns of at least 288 px. */
+function choiceRow(width: number, texts: readonly number[]) {
+  const layout = (columns: boolean): number[][] => {
+    if (!columns) {
+      let x = 0, top = 0, height = 0
+      return texts.map((text) => {
+        const w = Math.min(width, text), h = 28 * Math.ceil(text / width)
+        if (x > 0 && x + w > width) { top += height + 6; x = 0; height = 0 }
+        x += w + 6; height = Math.max(height, h)
+        return [top, h]
+      })
+    }
+    const count = width >= 582 ? 2 : 1, column = (width - 6 * (count - 1)) / count
+    let top = 0
+    return texts.map((_, i) => {
+      const line = texts.slice(i - i % count, i - i % count + count), h = 28 * Math.max(...line.map(text => Math.ceil(text / column)))
+      const at = [top, h]
+      if (i % count === count - 1) top += h + 6
+      return at
+    })
+  }
+  const dataset: Record<string, string | undefined> = {}
+  const boxes = () => layout('columns' in dataset)
+  const row = {
+    dataset,
+    get offsetHeight() { return Math.max(...boxes().map(([top, h]) => top! + h!)) },
+    get children() { return boxes().map(([offsetTop, offsetHeight]) => ({ offsetTop, offsetHeight })) },
+  }
+  return { row, columns: () => 'columns' in dataset }
+}
+
+test('choices of more than one row share equal columns when those are no taller, at the width the card has', () => {
+  const fits = (width: number, texts: readonly number[]): [boolean, number] => {
+    const { row, columns } = choiceRow(width, texts)
+    fitChoices(row)
+    fitChoices(row)
+    return [columns(), row.offsetHeight]
+  }
+  assert.deepEqual(fits(623, [60, 60, 90, 80]), [false, 28], 'short answers stay in one row')
+  assert.deepEqual(fits(623, [290, 300, 305, 280]), [true, 62], 'four that are a little too wide to share a row: two rows, not four')
+  assert.deepEqual(fits(1100, [290, 300, 305, 180]), [false, 28], 'the same in a wide card fit one row')
+  assert.deepEqual(fits(623, [500, 480]), [true, 56], 'two sentences side by side on two lines are lower than one below the other')
+  assert.deepEqual(fits(334, [290, 300, 305, 280]), [true, 130], 'one column in a docked sidebar')
+  assert.deepEqual(fits(623, [80, 90, 900]), [false, 90], 'never the taller of the two')
 })
 
 test('an explanation stays long enough to be read, never less than five seconds', () => {
