@@ -1,7 +1,8 @@
 /**
  * Action scheduling inside a beat (Manim chaining + bookmark cues):
  * start = cue time if `at`, the previous start if `with`, else the previous end; duration = `dur` or natural × speed;
- * beat length = max(narration, last action end) + pause (default 400). Waits and checks add no canonical time.
+ * beat length = max(narration, last action end) + pause (default 400). Waits and checks add no canonical time. A cue
+ * the narration does not have is the beat's start for `at: 0`, and otherwise the previous end.
  */
 import type { CueRef, Speed } from '../protocol/types.ts'
 
@@ -42,7 +43,7 @@ export function scheduleBeat(items: readonly ScheduleItem[], cues: Readonly<Reco
   let last = 0
   const actions: [number, number][] = []
   for (const item of items) {
-    const start = item.at !== undefined ? (cueTime(cues, cueKey(item.at)) ?? prevEnd) : item.with === true ? prevStart : prevEnd
+    const start = item.at !== undefined ? (cueTime(cues, cueKey(item.at)) ?? (cueKey(item.at) === '0' ? 0 : prevEnd)) : item.with === true ? prevStart : prevEnd
     const dur = item.dur ?? Math.round(item.natural * SPEED_FACTOR[item.speed ?? 'normal'])
     const end = start + dur
     actions.push([Math.round(start), Math.round(end)])

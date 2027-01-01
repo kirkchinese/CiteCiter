@@ -202,11 +202,11 @@ test('a scene counts as drawn at its start by the ink there, not by what it keep
 
 test('the same warning about several elements is said once', () => {
   const outcome = acceptCall(EMPTY_LECTURE, { scene: { title: 'T', layout: 'full' }, beats: [{ do: [
-    { op: 'draw', el: { id: 'segS', shape: 'line', points: [[100, 300], [400, 300]], size: 'l' } },
-    { op: 'draw', el: { id: 'segL', shape: 'line', points: [[100, 400], [600, 400]], size: 'l' } },
+    { op: 'draw', el: { id: 'segS', shape: 'line', points: [[100, 300], [400, 300]], cells: 'B3:D3' } },
+    { op: 'draw', el: { id: 'segL', shape: 'line', points: [[100, 400], [600, 400]], cells: 'B3:D3' } },
   ] }] }, options)
   assert.equal(outcome.warnings.length, 2)
   const text = renderCallResult(outcome)
-  assert.match(text, /Warnings: b1 segS, segL: size sets only the size of a label here; use stroke/u)
-  assert.equal(text.match(/size sets only/gu)?.length, 1)
+  assert.match(text, /Warnings: b1 segS, segL: cells does nothing for a line drawn from its points/u)
+  assert.equal(text.match(/cells does nothing/gu)?.length, 1)
 })

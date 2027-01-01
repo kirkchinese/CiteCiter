@@ -484,6 +484,51 @@ const TIMING_KEYS = ['at', 'with', 'speed', 'dur'] as const
 /** Content keys written as the op: `{"op": "list", "list": [...]}` is a write. */
 const CONTENT_OPS: Readonly<Record<string, 'write' | 'draw'>> = { text: 'write', math: 'write', list: 'write', code: 'write', table: 'write', shape: 'draw', axes: 'draw', plot: 'draw', geo: 'draw', svg: 'draw' }
 
+/** Whether a size field would be refused: anything but a number within the placement bounds. */
+const outOfBounds = (key: 'w' | 'h', value: unknown) => typeof value !== 'number' || value < 8 || value > (key === 'w' ? 12_800 : 900)
+
+/**
+ * An element with what says nothing taken out, so it cannot cost the beat: an empty label is no label, a lone [x, y]
+ * is the one point of `points`, and a w or h the element does not use (a shape drawn from its points other than a
+ * circle or ellipse, a plot, a geo construction) goes when it would be refused.
+ * @returns the value itself when nothing changed.
+ */
+function elementCleaned(value: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...value }
+  let changed = false
+  if (typeof out['label'] === 'string' && out['label'].trim() === '') { delete out['label']; changed = true }
+  const points = out['points']
+  if (Array.isArray(points) && points.length === 2 && points.every(p => typeof p === 'number')) { out['points'] = [points]; changed = true }
+  const shape = out['shape']
+  const fromCoordinates = typeof shape === 'string' && shape !== 'circle' && shape !== 'ellipse' && (out['points'] !== undefined || out['from'] !== undefined || out['d'] !== undefined)
+  if (fromCoordinates || out['plot'] !== undefined || out['param'] !== undefined || out['geo'] !== undefined) {
+    for (const key of ['w', 'h'] as const) if (out[key] !== undefined && outOfBounds(key, out[key])) { delete out[key]; changed = true }
+  }
+  return changed ? out : value
+}
+
+/** An element as models write it, with its words and the parts that say nothing normalized ({@link wordsNormalized}). */
+const elementNormalized = (value: Record<string, unknown>): Record<string, unknown> => elementCleaned(wordsNormalized(value))
+
+/** What of an element with axes and a plot belongs to the plot; everything else is the axes'. */
+const PLOT_PART: ReadonlySet<string> = new Set(['plot', 'param', 'domain', 'color', 'stroke', 'dash', 'label'])
+
+/**
+ * Axes and their curve written as one element with an id (`{"id":"g","axes":{…},"plot":"2*x"}`) are the axes, then
+ * the plot in their frame: the axes keep the id, the placement and the cue, the plot takes the curve and its style.
+ * @returns the actions it stands for.
+ */
+function splitGraph(action: unknown): unknown[] {
+  if (!plainObject(action) || (action['op'] !== 'write' && action['op'] !== 'draw' && action['op'] !== 'show')) return [action]
+  const el = action['el']
+  if (!plainObject(el) || el['axes'] === undefined || (el['plot'] === undefined && el['param'] === undefined) || typeof el['id'] !== 'string' || el['frame'] !== undefined) return [action]
+  if (['text', 'math', 'list', 'code', 'table', 'shape', 'geo', 'svg', 'image', 'group'].some(key => el[key] !== undefined)) return [action]
+  const axes = Object.fromEntries(Object.entries(el).filter(([key]) => !PLOT_PART.has(key)))
+  const plot = { ...Object.fromEntries(Object.entries(el).filter(([key]) => PLOT_PART.has(key))), frame: el['id'] }
+  const { at: _cue, with: _with, ...later } = action
+  return [{ ...action, el: axes }, { ...later, op: 'draw', el: plot }]
+}
+
 /**
  * Models often write element keys beside `el` (`{"op":"write","el":{…},"pos":[x,y],"size":"l"}`) or a move's target
  * placement on the action itself. Each has one meaning, so the keys are moved where they belong before validation. A
@@ -496,6 +541,11 @@ function normalizeAction(action: unknown): unknown {
   if (!plainObject(action)) return action
   const op = action['op']
   if (typeof action['bend'] === 'number' && Math.abs(action['bend']) > 1) return normalizeAction({ ...action, bend: Math.sign(action['bend']) })
+  // An empty label of an arrow, a mark or a pointer is no label.
+  if (typeof action['label'] === 'string' && action['label'].trim() === '') {
+    const { label: _empty, ...rest } = action
+    return normalizeAction(rest)
+  }
   // A content key written as the op names what is written or drawn: `{"op":"list","list":[…]}`.
   if (typeof op === 'string' && Object.hasOwn(CONTENT_OPS, op)) {
     const el = action['el']
@@ -528,7 +578,8 @@ function normalizeAction(action: unknown): unknown {
     const inner = Object.fromEntries(Object.entries(nested).filter(([key]) => !(timing as readonly string[]).includes(key)))
     return normalizeAction({ ...action, ...Object.fromEntries(timing.map(key => [key, nested[key]])), [into]: inner })
   }
-  if (nested !== undefined && wordsNormalized(nested) !== nested) return normalizeAction({ ...action, [into]: wordsNormalized(nested) })
+  const normalize = creates ? elementNormalized : wordsNormalized
+  if (nested !== undefined && normalize(nested) !== nested) return normalizeAction({ ...action, [into]: normalize(nested) })
   const allowed = creates ? ELEMENT_KEYS : PLACEMENT_KEYS
   const target: Record<string, unknown> = { ...nested }
   const rest: Record<string, unknown> = {}
@@ -542,7 +593,7 @@ function normalizeAction(action: unknown): unknown {
     else if (ACTION_TIMING.has(key) || !allowed.has(key) || Object.hasOwn(target, key)) rest[key] = value
     else { target[key] = value; moved = true }
   }
-  return moved ? { ...rest, [into]: wordsNormalized(target) } : action
+  return moved ? { ...rest, [into]: normalize(target) } : action
 }
 
 /**
@@ -657,7 +708,7 @@ function normalizeBeat(value: unknown, warnings: string[]): unknown {
   const beat = dropStray(levelled(value), BEAT_KEYS, message => { warnings.push(message) })
   if (!Array.isArray(beat['do'])) return beat
   const actions = beat['do'] as unknown[]
-  const normalized = actions.flatMap(expandMarks).map(action => styles(normalizeAction(action), actionSchema, warnings))
+  const normalized = actions.flatMap(expandMarks).map(action => styles(normalizeAction(action), actionSchema, warnings)).flatMap(splitGraph)
   return { ...beat, do: normalized }
 }
 

@@ -50,7 +50,6 @@ test('the result names every visible element and every warning, and a refusal li
 
 test('checks cues, content keys, duplicate ids, TeX and geometry', () => {
   const cases: [unknown, RegExp][] = [
-    [{ say: 'no cue here', do: [{ op: 'write', el: { text: 'x' }, at: 1 }] }, /cue \[\[1\]\] is not in say/u],
     [{ do: [{ op: 'write', el: { text: 'x', math: 'y' } }] }, /use exactly one content key/u],
     [{ do: [{ op: 'write', el: { id: 'a', text: 'x' } }, { op: 'write', el: { id: 'a', text: 'y' } }] }, /"a" is already on the board/u],
     [{ do: [{ op: 'write', el: { math: '\\frac{1}{' } }] }, /^TeX:/u],

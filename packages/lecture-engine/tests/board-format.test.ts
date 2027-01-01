@@ -171,7 +171,7 @@ test('a refusal names what the object at fault takes and that nothing else descr
   assert.doesNotMatch(element.rejection!.message, /\bimage\b|\bfit\b/u)
   const shape = run([{ do: [{ op: 'draw', el: { shape: 'axes', points: [[1, 1]] } }] }])
   assert.match(shape.rejection!.message, /"axes" is not one of line, arrow, doubleArrow, rect, circle, ellipse, polygon, polyline, path, brace, dot; axes, plot/u)
-  const point = run([{ do: [{ op: 'draw', el: { shape: 'circle', points: [3, 6], r: 1 } }] }])
+  const point = run([{ do: [{ op: 'draw', el: { shape: 'polygon', points: [[100, 100], 3, [200, 200]] } }] }])
   assert.match(point.rejection!.message, /expected \[x, y\], not 3/u)
   const then = run([{ say: '问。', then: { ask: '?' } }])
   assert.equal(then.rejection!.path, 'beats[0].then')
@@ -184,4 +184,62 @@ test('a refusal names what the object at fault takes and that nothing else descr
     assert.ok(line.endsWith(FORMAT_COMPLETE), line)
     assert.doesNotMatch(line, /\.\. |\?\. /u)
   }
+})
+
+test('a cue that say lacks starts the action after the previous one, and cue 0 is the start of the beat', () => {
+  // Lesson e1-6: at 4 where say has [[1]] and [[3]]; e3-8: at 0 where say has [[1]].
+  const o = run([{ say: '真手抖靠神经回路：[[1]]刺激进来，[[3]]固定回路接手。', do: [
+    { op: 'write', el: { id: 'L1', text: '刺激' }, at: 1 },
+    { op: 'write', el: { id: 'L2', text: '回路', below: 'L1' }, at: 3 },
+    { op: 'arrow', from: 'L1', to: 'L2', at: 4 },
+    { op: 'write', el: { id: 'L0', text: '开头', rightOf: 'L1' }, at: 0 },
+  ] }])
+  assert.equal(o.accepted, 1, o.rejection?.message)
+  const [first, second, arrow, start] = o.meta.beats[0]!.actions
+  assert.equal(arrow![0], second![1], 'the missing cue starts after the previous action')
+  assert.equal(start![0], 0, 'cue 0 is the start of the beat')
+  assert.ok(first![0] > 0)
+  assert.match(o.warnings.join('; '), /b1 do\[2\]: cue \[\[4\]\] is not in say \(cues: \[\[1\]\] \[\[3\]\]\), so it starts after the previous action/u)
+  assert.ok(!o.warnings.some(w => w.includes('[[0]]')), o.warnings.join('; '))
+  // The same when the narration has no cue at all (lesson e1-4).
+  const none = run([{ say: '对象换了，手不换。', do: [{ op: 'write', el: { id: 'k', text: '对象换了，手不换' }, at: 1 }] }])
+  assert.equal(none.accepted, 1, none.rejection?.message)
+  assert.match(none.warnings.join('; '), /cue \[\[1\]\] is not in say, so it starts after the previous action/u)
+})
+
+test('what an element has no use for costs nothing: w of a path, an empty label, a lone point', () => {
+  const o = run([{ do: [
+    // Lesson e2-5: "w": 6 on a dashed path, meaning a thin stroke.
+    { op: 'draw', el: { id: 'hLocks', shape: 'path', d: 'M180 360 L180 450 M300 360 L300 450', dash: true, color: 'pink', w: 6 } },
+    // Lesson e3-3: an arrow with an empty label.
+    { op: 'arrow', id: 'aDry', from: [350, 365], to: [470, 365], label: '' },
+    { op: 'draw', el: { id: 'box', shape: 'rect', points: [[600, 300], [800, 400]], label: ' ' } },
+    // An older lesson: the centre of a circle as a flat pair.
+    { op: 'draw', el: { id: 'dotA', shape: 'circle', points: [1000, 600], r: 30 } },
+  ] }])
+  assert.equal(o.accepted, 1, o.rejection?.message)
+  assert.deepEqual(o.warnings, [])
+  const circle = live(o, 'dotA').box
+  assert.ok(Math.abs(circle[0] + circle[2] / 2 - 1000) < 2 && Math.abs(circle[1] + circle[3] / 2 - 600) < 2, `${circle}`)
+  // A w the element uses is still held to its bounds, and cells off the grid stay wrong.
+  assert.equal(run([{ do: [{ op: 'write', el: { text: 'x', w: 6 } }] }]).accepted, 0)
+  assert.match(run([{ do: [{ op: 'write', el: { text: 'x', cells: 'A10:H11' } }] }]).rejection!.message, /cells look like/u)
+})
+
+test('axes and their plot in one element are the axes, then the plot in their frame', () => {
+  // Lesson e1-6 of the first run, then its point at a value of the graph.
+  const chart = { id: 'chart', cells: 'A2:J8', plot: '2*x', domain: [0, 25], axes: { x: { range: [0, 25], step: 5, label: '抖回比例 x（%）' }, y: { range: [0, 50], step: 10, label: '少掉的肉（g）' } }, color: 'yellow' }
+  const o = run([
+    { say: '每抖回 1%，少 2g。', do: [{ op: 'write', el: chart }] },
+    { say: '抖回一成，少 20g。', do: [{ op: 'point', target: { el: 'chart', xy: [10, 20] }, label: '10% → 20g', color: 'yellow' }] },
+  ])
+  assert.equal(o.accepted, 2, o.rejection?.message)
+  const scene = o.state.scenes[0]!
+  assert.equal(scene.live.get('chart')!.model.kind, 'axes')
+  const plot = [...scene.live.values()].find(e => e.model.kind === 'plot')!
+  assert.equal(plot.model.frame, 'chart')
+  assert.equal(plot.model.color, 'yellow')
+  // Without an id the plot has no frame to name: the refusal says how it is written.
+  const bare = run([{ do: [{ op: 'draw', el: { plot: '2*x', axes: { x: { range: [0, 1] }, y: { range: [0, 1] } } } }] }])
+  assert.match(bare.rejection!.message, /axes and their plot are two elements: give the axes an id, then draw the plot with "frame": that id/u)
 })

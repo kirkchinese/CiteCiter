@@ -619,6 +619,7 @@ function kindOf(el: ElementSpec, path: string): ElementKind {
   if (el.param !== undefined && el.plot === undefined) present.push('plot')
   if (present.length !== 1) {
     if (present.length === 0 && el.points !== undefined) throw new BeatError(path, 'points need a shape (e.g. "shape": "polygon") or a frame plot')
+    if (present.length === 2 && present.includes('axes') && present.includes('plot')) throw new BeatError(path, 'axes and their plot are two elements: give the axes an id, then draw the plot with "frame": that id')
     throw new BeatError(path, present.length === 0 ? 'element needs one of text, math, list, code, table, shape, axes, plot, geo, svg, image, group' : `element has ${present.join(' and ')}; use exactly one content key per element`)
   }
   return present[0] as ElementKind
@@ -953,36 +954,29 @@ function frameOfElement(d: Draft, el: ElementSpec, path: string, label: string, 
 }
 
 const PLACEMENT_ONLY = ['in', 'cells', 'below', 'above', 'rightOf', 'leftOf', 'near', 'align', 'anchor', 'gap'] as const
-const SHAPE_ONLY = ['points', 'd', 'r', 'from', 'to'] as const
+/** What only a shape draws: on another element the model expected something the board does not show. */
+const SHAPE_ONLY = ['points', 'd', 'from', 'to'] as const
 
 /**
  * Keys an element accepts but does nothing with, each with what to write instead: the model must never believe that
- * something it asked for is on the board when it is not.
+ * something it asked for is on the board when it is not. A size the element has no use for (w, h, size, r, a param
+ * curve's domain) passes silently: nothing it asked for is missing, and a warning would only cost it attention.
  * @returns warnings naming the element by `label`.
  */
 function ignoredKeys(el: ElementSpec, kind: ElementKind, label: string, reading?: LegacyReading): string[] {
   const out: string[] = []
   const fixed = kind === 'plot' || kind === 'geo' || (kind === 'shape' && drawnFromPoints(el, reading))
   if (fixed) {
-    const sized = kind === 'shape' && (el.shape === 'circle' || el.shape === 'ellipse')
-    const keys = [...PLACEMENT_ONLY, ...(centredInFrame(el) ? [] : ['pos'] as const), ...(sized ? [] : ['w', 'h'] as const)].filter(k => el[k] !== undefined)
+    const keys = [...PLACEMENT_ONLY, ...(centredInFrame(el) ? [] : ['pos'] as const)].filter(k => el[k] !== undefined)
     if (keys.length > 0) out.push(`${label}: ${keys.join(', ')} ${keys.length === 1 ? 'does' : 'do'} nothing for a ${kind === 'shape' ? `${el.shape} drawn from its points` : `${kind} drawn in its frame`}; its coordinates place it`)
-  }
-  const labelled = el.label !== undefined || (el.geo !== undefined && 'angle' in el.geo && el.geo.value === true)
-  if (el.size !== undefined && kind === 'axes') out.push(`${label}: axes write their ticks and labels at one size; leave out size, or write a larger label as its own text`)
-  else if (el.size !== undefined && !labelled && (kind === 'shape' || kind === 'plot' || kind === 'geo')) {
-    out.push(`${label}: size sets only the size of a label here; ${el.shape === 'dot' ? 'give r for a bigger dot' : el.geo !== undefined && 'point' in el.geo ? 'use stroke "bold" for a bigger point' : 'use stroke ("thin", "normal" or "bold") for the line'}`)
   }
   if (kind === 'shape' && el.shape === 'dot' && el.label !== undefined && !fixed) out.push(`${label}: a dot placed by cells or pos draws no label; give it points: [[x, y]] or write the label as its own element with near`)
   if (kind === 'shape' && el.points !== undefined && el.from !== undefined && el.to !== undefined) out.push(`${label}: points are not used when from and to are given; give one of them`)
-  if (kind === 'shape' && fixed && el.shape === 'circle' && el.r !== undefined && (el.w !== undefined || el.h !== undefined)) out.push(`${label}: w and h are not used when r sizes the circle`)
-  if (kind === 'shape' && fixed && el.shape === 'ellipse' && (el.points?.length ?? 0) === 2 && (el.w !== undefined || el.h !== undefined)) out.push(`${label}: w and h are not used for an ellipse drawn between two points`)
   if (el.label !== undefined && kind !== 'shape' && kind !== 'plot' && kind !== 'geo') out.push(`${label}: label is drawn by shapes, plots and geo only; write it as its own element with near`)
   if (kind !== 'shape') {
     const keys = SHAPE_ONLY.filter(k => el[k] !== undefined)
     if (keys.length > 0) out.push(`${label}: ${keys.join(', ')} belong to shapes; a ${kind} does not use ${keys.length === 1 ? 'it' : 'them'}`)
-  } else if (fixed && el.r !== undefined && el.shape !== 'circle' && el.shape !== 'dot') out.push(`${label}: r sizes circles and dots; a ${el.shape} takes its size from its points`)
-  if (kind === 'plot' && el.param !== undefined && el.domain !== undefined) out.push(`${label}: domain is for y(x) plots; a param curve runs over its t range`)
+  }
   if (kind === 'plot' && el.fill !== undefined && el.fill !== 'none') out.push(`${label}: a plot is not filled; shade an area with a polygon shape (points in the frame) and fill`)
   return out
 }
@@ -2012,10 +2006,12 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
     if (cueNames.has(cue.name)) return { ok: false, path: `${path}.say`, message: `cue [[${cue.name}]] appears twice; give each cue its own name`, beatId: id }
     cueNames.add(cue.name)
   }
+  // A cue the narration lacks starts the action after the previous one (at: 0, the beat's start), and says so.
+  const cueWarnings: string[] = []
   for (let i = 0; i < actions.length; i += 1) {
     const at = actions[i]!.at
-    if (at !== undefined && !cueNames.has(cueKey(at))) {
-      return { ok: false, path: `${path}.do[${i}].at`, message: `cue [[${cueKey(at)}]] is not in say${cueNames.size > 0 ? ` (cues: ${[...cueNames].map(c => `[[${c}]]`).join(' ')})` : ''}`, beatId: id }
+    if (at !== undefined && !cueNames.has(cueKey(at)) && cueKey(at) !== '0') {
+      cueWarnings.push(`do[${i}]: cue [[${cueKey(at)}]] is not in say${cueNames.size > 0 ? ` (cues: ${[...cueNames].map(c => `[[${c}]]`).join(' ')})` : ''}, so it starts after the previous action`)
     }
   }
   const draft = new Draft(scene, options, index, pinned)
@@ -2055,7 +2051,7 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
   }
   if (schedule.ms > LIMITS.beatMs) return { ok: false, path, message: `beat lasts ${(schedule.ms / 1000).toFixed(1)} s; split it (at most ${LIMITS.beatMs / 1000} s)`, beatId: id }
   if (scene.endMs + schedule.ms > LIMITS.sceneMs) return { ok: false, path, message: 'the scene is longer than 30 minutes; start a new scene', beatId: id }
-  const warnings = [...new Set([...parsed.warnings, ...draft.warnings])].map(w => `${id} ${w}`)
+  const warnings = [...new Set([...parsed.warnings, ...cueWarnings, ...draft.warnings])].map(w => `${id} ${w}`)
   const then = resolveThen(spec.then, narration)
   if (spec.then === 'wait' && typeof then === 'object') warnings.unshift(`${id} shown as an open question; use check with choices instead of wait for questions`)
   const resolved: ResolvedBeat = {

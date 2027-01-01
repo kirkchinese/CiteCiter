@@ -838,6 +838,83 @@ const CONTENT_OPS = {
 	geo: "draw",
 	svg: "draw"
 };
+/** Whether a size field would be refused: anything but a number within the placement bounds. */
+const outOfBounds = (key, value) => typeof value !== "number" || value < 8 || value > (key === "w" ? 12800 : 900);
+/**
+* An element with what says nothing taken out, so it cannot cost the beat: an empty label is no label, a lone [x, y]
+* is the one point of `points`, and a w or h the element does not use (a shape drawn from its points other than a
+* circle or ellipse, a plot, a geo construction) goes when it would be refused.
+* @returns the value itself when nothing changed.
+*/
+function elementCleaned(value) {
+	const out = { ...value };
+	let changed = false;
+	if (typeof out["label"] === "string" && out["label"].trim() === "") {
+		delete out["label"];
+		changed = true;
+	}
+	const points = out["points"];
+	if (Array.isArray(points) && points.length === 2 && points.every((p) => typeof p === "number")) {
+		out["points"] = [points];
+		changed = true;
+	}
+	const shape = out["shape"];
+	if (typeof shape === "string" && shape !== "circle" && shape !== "ellipse" && (out["points"] !== void 0 || out["from"] !== void 0 || out["d"] !== void 0) || out["plot"] !== void 0 || out["param"] !== void 0 || out["geo"] !== void 0) {
+		for (const key of ["w", "h"]) if (out[key] !== void 0 && outOfBounds(key, out[key])) {
+			delete out[key];
+			changed = true;
+		}
+	}
+	return changed ? out : value;
+}
+/** An element as models write it, with its words and the parts that say nothing normalized ({@link wordsNormalized}). */
+const elementNormalized = (value) => elementCleaned(wordsNormalized(value));
+/** What of an element with axes and a plot belongs to the plot; everything else is the axes'. */
+const PLOT_PART = /* @__PURE__ */ new Set([
+	"plot",
+	"param",
+	"domain",
+	"color",
+	"stroke",
+	"dash",
+	"label"
+]);
+/**
+* Axes and their curve written as one element with an id (`{"id":"g","axes":{…},"plot":"2*x"}`) are the axes, then
+* the plot in their frame: the axes keep the id, the placement and the cue, the plot takes the curve and its style.
+* @returns the actions it stands for.
+*/
+function splitGraph(action) {
+	if (!plainObject(action) || action["op"] !== "write" && action["op"] !== "draw" && action["op"] !== "show") return [action];
+	const el = action["el"];
+	if (!plainObject(el) || el["axes"] === void 0 || el["plot"] === void 0 && el["param"] === void 0 || typeof el["id"] !== "string" || el["frame"] !== void 0) return [action];
+	if ([
+		"text",
+		"math",
+		"list",
+		"code",
+		"table",
+		"shape",
+		"geo",
+		"svg",
+		"image",
+		"group"
+	].some((key) => el[key] !== void 0)) return [action];
+	const axes = Object.fromEntries(Object.entries(el).filter(([key]) => !PLOT_PART.has(key)));
+	const plot = {
+		...Object.fromEntries(Object.entries(el).filter(([key]) => PLOT_PART.has(key))),
+		frame: el["id"]
+	};
+	const { at: _cue, with: _with, ...later } = action;
+	return [{
+		...action,
+		el: axes
+	}, {
+		...later,
+		op: "draw",
+		el: plot
+	}];
+}
 /**
 * Models often write element keys beside `el` (`{"op":"write","el":{…},"pos":[x,y],"size":"l"}`) or a move's target
 * placement on the action itself. Each has one meaning, so the keys are moved where they belong before validation. A
@@ -853,6 +930,10 @@ function normalizeAction(action) {
 		...action,
 		bend: Math.sign(action["bend"])
 	});
+	if (typeof action["label"] === "string" && action["label"].trim() === "") {
+		const { label: _empty, ...rest } = action;
+		return normalizeAction(rest);
+	}
 	if (typeof op === "string" && Object.hasOwn(CONTENT_OPS, op)) {
 		const el = action["el"];
 		if (action[op] !== void 0 || plainObject(el) && el[op] !== void 0) return normalizeAction({
@@ -897,9 +978,10 @@ function normalizeAction(action) {
 			[into]: inner
 		});
 	}
-	if (nested !== void 0 && wordsNormalized(nested) !== nested) return normalizeAction({
+	const normalize = creates ? elementNormalized : wordsNormalized;
+	if (nested !== void 0 && normalize(nested) !== nested) return normalizeAction({
 		...action,
-		[into]: wordsNormalized(nested)
+		[into]: normalize(nested)
 	});
 	const allowed = creates ? ELEMENT_KEYS : PLACEMENT_KEYS;
 	const target = { ...nested };
@@ -916,7 +998,7 @@ function normalizeAction(action) {
 	}
 	return moved ? {
 		...rest,
-		[into]: wordsNormalized(target)
+		[into]: normalize(target)
 	} : action;
 }
 /**
@@ -1057,7 +1139,7 @@ function normalizeBeat(value, warnings) {
 		warnings.push(message);
 	});
 	if (!Array.isArray(beat["do"])) return beat;
-	const normalized = beat["do"].flatMap(expandMarks).map((action) => styles(normalizeAction(action), actionSchema, warnings));
+	const normalized = beat["do"].flatMap(expandMarks).map((action) => styles(normalizeAction(action), actionSchema, warnings)).flatMap(splitGraph);
 	return {
 		...beat,
 		do: normalized
@@ -6771,7 +6853,7 @@ function scheduleBeat(items, cues, sayMs, pause) {
 	let last = 0;
 	const actions = [];
 	for (const item of items) {
-		const start = item.at !== void 0 ? cueTime(cues, cueKey(item.at)) ?? prevEnd : item.with === true ? prevStart : prevEnd;
+		const start = item.at !== void 0 ? cueTime(cues, cueKey(item.at)) ?? (cueKey(item.at) === "0" ? 0 : prevEnd) : item.with === true ? prevStart : prevEnd;
 		const end = start + (item.dur ?? Math.round(item.natural * SPEED_FACTOR[item.speed ?? "normal"]));
 		actions.push([Math.round(start), Math.round(end)]);
 		prevStart = start;
@@ -8140,6 +8222,7 @@ function kindOf(el, path) {
 	if (el.param !== void 0 && el.plot === void 0) present.push("plot");
 	if (present.length !== 1) {
 		if (present.length === 0 && el.points !== void 0) throw new BeatError(path, "points need a shape (e.g. \"shape\": \"polygon\") or a frame plot");
+		if (present.length === 2 && present.includes("axes") && present.includes("plot")) throw new BeatError(path, "axes and their plot are two elements: give the axes an id, then draw the plot with \"frame\": that id");
 		throw new BeatError(path, present.length === 0 ? "element needs one of text, math, list, code, table, shape, axes, plot, geo, svg, image, group" : `element has ${present.join(" and ")}; use exactly one content key per element`);
 	}
 	return present[0];
@@ -8580,43 +8663,33 @@ const PLACEMENT_ONLY = [
 	"anchor",
 	"gap"
 ];
+/** What only a shape draws: on another element the model expected something the board does not show. */
 const SHAPE_ONLY = [
 	"points",
 	"d",
-	"r",
 	"from",
 	"to"
 ];
 /**
 * Keys an element accepts but does nothing with, each with what to write instead: the model must never believe that
-* something it asked for is on the board when it is not.
+* something it asked for is on the board when it is not. A size the element has no use for (w, h, size, r, a param
+* curve's domain) passes silently: nothing it asked for is missing, and a warning would only cost it attention.
 * @returns warnings naming the element by `label`.
 */
 function ignoredKeys(el, kind, label, reading) {
 	const out = [];
 	const fixed = kind === "plot" || kind === "geo" || kind === "shape" && drawnFromPoints(el, reading);
 	if (fixed) {
-		const sized = kind === "shape" && (el.shape === "circle" || el.shape === "ellipse");
-		const keys = [
-			...PLACEMENT_ONLY,
-			...centredInFrame(el) ? [] : ["pos"],
-			...sized ? [] : ["w", "h"]
-		].filter((k) => el[k] !== void 0);
+		const keys = [...PLACEMENT_ONLY, ...centredInFrame(el) ? [] : ["pos"]].filter((k) => el[k] !== void 0);
 		if (keys.length > 0) out.push(`${label}: ${keys.join(", ")} ${keys.length === 1 ? "does" : "do"} nothing for a ${kind === "shape" ? `${el.shape} drawn from its points` : `${kind} drawn in its frame`}; its coordinates place it`);
 	}
-	const labelled = el.label !== void 0 || el.geo !== void 0 && "angle" in el.geo && el.geo.value === true;
-	if (el.size !== void 0 && kind === "axes") out.push(`${label}: axes write their ticks and labels at one size; leave out size, or write a larger label as its own text`);
-	else if (el.size !== void 0 && !labelled && (kind === "shape" || kind === "plot" || kind === "geo")) out.push(`${label}: size sets only the size of a label here; ${el.shape === "dot" ? "give r for a bigger dot" : el.geo !== void 0 && "point" in el.geo ? "use stroke \"bold\" for a bigger point" : "use stroke (\"thin\", \"normal\" or \"bold\") for the line"}`);
 	if (kind === "shape" && el.shape === "dot" && el.label !== void 0 && !fixed) out.push(`${label}: a dot placed by cells or pos draws no label; give it points: [[x, y]] or write the label as its own element with near`);
 	if (kind === "shape" && el.points !== void 0 && el.from !== void 0 && el.to !== void 0) out.push(`${label}: points are not used when from and to are given; give one of them`);
-	if (kind === "shape" && fixed && el.shape === "circle" && el.r !== void 0 && (el.w !== void 0 || el.h !== void 0)) out.push(`${label}: w and h are not used when r sizes the circle`);
-	if (kind === "shape" && fixed && el.shape === "ellipse" && (el.points?.length ?? 0) === 2 && (el.w !== void 0 || el.h !== void 0)) out.push(`${label}: w and h are not used for an ellipse drawn between two points`);
 	if (el.label !== void 0 && kind !== "shape" && kind !== "plot" && kind !== "geo") out.push(`${label}: label is drawn by shapes, plots and geo only; write it as its own element with near`);
 	if (kind !== "shape") {
 		const keys = SHAPE_ONLY.filter((k) => el[k] !== void 0);
 		if (keys.length > 0) out.push(`${label}: ${keys.join(", ")} belong to shapes; a ${kind} does not use ${keys.length === 1 ? "it" : "them"}`);
-	} else if (fixed && el.r !== void 0 && el.shape !== "circle" && el.shape !== "dot") out.push(`${label}: r sizes circles and dots; a ${el.shape} takes its size from its points`);
-	if (kind === "plot" && el.param !== void 0 && el.domain !== void 0) out.push(`${label}: domain is for y(x) plots; a param curve runs over its t range`);
+	}
 	if (kind === "plot" && el.fill !== void 0 && el.fill !== "none") out.push(`${label}: a plot is not filled; shade an area with a polygon shape (points in the frame) and fill`);
 	return out;
 }
@@ -10079,14 +10152,10 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 		};
 		cueNames.add(cue.name);
 	}
+	const cueWarnings = [];
 	for (let i = 0; i < actions.length; i += 1) {
 		const at = actions[i].at;
-		if (at !== void 0 && !cueNames.has(cueKey(at))) return {
-			ok: false,
-			path: `${path}.do[${i}].at`,
-			message: `cue [[${cueKey(at)}]] is not in say${cueNames.size > 0 ? ` (cues: ${[...cueNames].map((c) => `[[${c}]]`).join(" ")})` : ""}`,
-			beatId: id
-		};
+		if (at !== void 0 && !cueNames.has(cueKey(at)) && cueKey(at) !== "0") cueWarnings.push(`do[${i}]: cue [[${cueKey(at)}]] is not in say${cueNames.size > 0 ? ` (cues: ${[...cueNames].map((c) => `[[${c}]]`).join(" ")})` : ""}, so it starts after the previous action`);
 	}
 	const draft = new Draft(scene, options, index, pinned);
 	draft.boxCells = actions.flatMap((a) => {
@@ -10157,7 +10226,11 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 		message: "the scene is longer than 30 minutes; start a new scene",
 		beatId: id
 	};
-	const warnings = [.../* @__PURE__ */ new Set([...parsed.warnings, ...draft.warnings])].map((w) => `${id} ${w}`);
+	const warnings = [.../* @__PURE__ */ new Set([
+		...parsed.warnings,
+		...cueWarnings,
+		...draft.warnings
+	])].map((w) => `${id} ${w}`);
 	const then = resolveThen(spec.then, narration);
 	if (spec.then === "wait" && typeof then === "object") warnings.unshift(`${id} shown as an open question; use check with choices instead of wait for questions`);
 	const resolved = {

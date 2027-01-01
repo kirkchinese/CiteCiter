@@ -11,6 +11,9 @@
 ### Fixed
 
 - The board takes what the model writes that can only mean one thing, instead of refusing the beat and costing a minute or two: an axis with `hidden`, which keeps its numbers for placing and draws nothing, for a number line; `"shape": "axes"` beside the axes; anchors such as `middle`, `end` or `top-left`; a cue written inside the element; a key written beside the element and in it with the same value; one element id where a list of targets goes; a kind of content written as the action, such as `"op": "list"`; and shape names such as `rectangle` or `double-arrow`.
+- An action whose cue the narration lacks starts after the one before it, and the result names the cue; `at: 0` starts with the beat. Before, the beat was refused; this was the most common refusal left.
+- A width the element does not use, an empty label and the centre of a circle written as one pair no longer cost the beat, and the board no longer warns about sizes an element has no use for.
+- A graph's axes and its curve written as one element are drawn as the axes with the curve in them.
 
 ## 1.0.0 — 2027-01-01
 
