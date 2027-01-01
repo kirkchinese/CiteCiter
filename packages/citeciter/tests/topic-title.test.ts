@@ -41,6 +41,25 @@ test('local titles skip ids, paths, URLs, commands and code, and cut at a senten
   assert.deepEqual(['Hash maps', '2024', '讲讲第 3 轮改动'].map(poorTitle), [false, false, false])
 })
 
+test('a local title drops Markdown markup and keeps every sign of a formula or of code', () => {
+  for (const [quote, title] of [
+    ['对任意 ε>0，总存在 δ>0，只要 0<|x−a|<δ，就有 |f(x)−L|<ε。', '对任意 ε>0，总存在 δ>0，只要 0<|x−a|<δ，就有…'],
+    ['|f(x)−L|<ε 对所有这样的 x 成立', '|f(x)−L|<ε 对所有这样的 x 成立'],
+    ['>0 的 δ 总是存在', '>0 的 δ 总是存在'],
+    ['n! grows faster than 2**n', 'n! grows faster than 2**n'],
+    ['x_1 != x_2 and a * b * c < 1', 'x_1 != x_2 and a * b * c < 1'],
+    ['a[0] is a List<String>', 'a[0] is a List<String>'],
+    ['`__init__` and `a < b` run first', '__init__ and a < b run first'],
+    ['## **Hash** maps, _also_ *called* ~~old~~ <b>tables</b><br>', 'Hash maps, also called old tables'],
+    ['这是**重点**，也是*关键*', '这是重点，也是关键'],
+    ['memory** trade for [`speed`](https://a.b/c "t")', 'memory trade for speed'],
+    ['| ε > 0 | **given** |', 'ε > 0 given'],
+    ['![figure](a.png) of a wave', 'figure of a wave'],
+    ['It works! Now the rest', 'It works!'],
+  ] as const) assert.equal(excerptTitle(quote), title)
+  assert.equal(messageTitle('> 对任意 ε>0 成立\n\n为什么'), '对任意 ε>0 成立')
+})
+
 test('a row mends an empty or poor local title of an older record from its stored quote, without a log', () => {
   const base: TopicRecord = { version: 1, topicId: 'session-a', sourceId: 'session-s', sourceCwd: 'C:\\w', createdAt: 1, updatedAt: 1, archivedAt: null,
     title: { text: '', source: 'excerpt' } }

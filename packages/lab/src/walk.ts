@@ -89,7 +89,11 @@ async function runSteps(w: Walk, steps: readonly Step[], out: string, rows: Row[
       await w.user.closeNotices()
       let timer: NodeJS.Timeout | undefined
       seen = await Promise.race([step.run(w), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Seen(`这一步超过 ${String(STEP_MS / 1000)} 秒`)), STEP_MS) })])
-        .finally(() => clearTimeout(timer))
+        .finally(() => {
+          clearTimeout(timer)
+          // Only the first step runs with late calls, also when it failed before it could end them.
+          w.proxy.slow(0)
+        })
     } catch (error: unknown) {
       result = 'fail'
       const clean = (text: string): string => hideToken(text).replace(/\x1b\[[0-9;]*m/gu, '').split('\n').filter(line => line.trim() && !/^Call log/u.test(line)).slice(0, 2).map(line => line.trim()).join(' ')

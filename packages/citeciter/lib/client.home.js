@@ -311,6 +311,13 @@ function Ask({ t, origin, ask, importDocument, conversations }) {
 	const listed = (id) => id !== void 0 && conversations.some((c) => c.id === id) ? id : void 0;
 	const source = chosen === "" ? "" : listed(chosen) ?? listed(origin) ?? "";
 	const current = conversations.find((c) => c.id === source);
+	const write = (text) => {
+		const { failure: _told, ...rest } = asking.getSnapshot();
+		asking.set({
+			...rest,
+			text
+		});
+	};
 	const send = async () => {
 		const body = text.trim();
 		if (asking.getSnapshot().busy || body === "") return;
@@ -367,10 +374,7 @@ function Ask({ t, origin, ask, importDocument, conversations }) {
 				placeholder: t("home.askPlaceholder"),
 				maxLength: 2e4,
 				onChange: (event) => {
-					asking.set({
-						...asking.getSnapshot(),
-						text: event.target.value
-					});
+					write(event.target.value);
 				},
 				onKeyDown: keys
 			}),

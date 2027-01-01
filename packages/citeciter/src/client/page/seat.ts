@@ -55,8 +55,9 @@ function loaded(deps: SeatDeps, workspaces: SeatWorkspaces, signal: AbortSignal)
 /** `work`, or the signal's rejection when that comes first: DSH's own calls here take no signal. */
 function within<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
-    signal.addEventListener('abort', () => { reject(signal.reason as Error) }, { once: true })
-    work.then(resolve, reject)
+    const gaveUp = (): void => { reject(signal.reason as Error) }
+    signal.addEventListener('abort', gaveUp, { once: true })
+    void work.then(resolve, reject).finally(() => { signal.removeEventListener('abort', gaveUp) })
   })
 }
 
@@ -71,7 +72,8 @@ export function createSeat(deps: SeatDeps, waitMs = WAIT_MS): () => Promise<Seat
   const make = async (): Promise<Seat> => {
     const workspaces = deps.workspaces(), navigation = deps.navigation()
     if (workspaces === undefined || navigation === undefined) return { missing: 'folder' }
-    const signal = AbortSignal.timeout(waitMs)
+    const wait = new AbortController(), { signal } = wait
+    const timer = setTimeout(() => { wait.abort() }, waitMs)
     try {
       await loaded(deps, workspaces, signal)
       const found = deps.find()
@@ -83,6 +85,8 @@ export function createSeat(deps: SeatDeps, waitMs = WAIT_MS): () => Promise<Seat
     } catch (error: unknown) {
       if (signal.aborted) return { missing: 'loading' }
       throw error
+    } finally {
+      clearTimeout(timer)
     }
   }
   return () => {

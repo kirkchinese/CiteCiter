@@ -28,7 +28,8 @@
 ### Fixed
 
 - The first question on Citer's page is sent in a new DSH home. Opening Citer while DSH still made its first session cancelled that session, and Citer then ignored every question and document. Citer now asks DSH for the session it needs.
-- A question the page cannot send stays in its field with the reason below it, instead of a notice that goes after four seconds.
+- A question the page cannot send stays in its field with the reason below it, until you change it, instead of a notice that goes after four seconds. One that only lacks a model waits in the new Topic's message box, and the page says to choose one.
+- A new Topic's first title keeps the signs of a formula or of code, so a quoted `ε>0` no longer reads `ε0`.
 - Chinese, Japanese and Korean inside board formulas are written in the board's chalk hand at their true width and on their own baseline, also in scripts, fractions and table cells, instead of squeezed sans text with a gap before the closing bracket.
 - Question choices that letter themselves ("A. …", "B. …") show each letter once, while choices such as "1．5米" and "2．5米" keep their numbers and never come out alike.
 - Lines, arrows, circles, paths and text placed in a graph's axes are drawn at the axes' coordinates and cut off at their edges like curves, instead of as a speck in the board's corner; old lectures show them in place.

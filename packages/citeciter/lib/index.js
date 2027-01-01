@@ -25185,7 +25185,7 @@ function bodyOf(record) {
 	return record.anchor.parts.map((p) => p.quote?.exact ?? "Selected region").join("\n").replace(/\r\n?/gu, "\n");
 }
 /** Whitespace does not count when a quote is matched: a drag often ends with the space after a word, and quoting drops it. */
-const plain = (text) => text.replace(/\s+/gu, " ").trim();
+const plain$1 = (text) => text.replace(/\s+/gu, " ").trim();
 /** The quote of older drafts: id and alias in its first line. Still claimed, never drafted again. */
 function legacyQuote(record) {
 	const body = record.anchor.parts.map((p) => p.quote?.exact ?? "Selected region").join("\n");
@@ -25201,7 +25201,7 @@ function labelOf(label, record) {
 * whitespace.
 */
 function quoteId(kind, topicId, text) {
-	return `C${createHash("sha256").update(`${kind}\n${topicId}\n${plain(text)}`).digest("base64url").slice(0, 16)}`;
+	return `C${createHash("sha256").update(`${kind}\n${topicId}\n${plain$1(text)}`).digest("base64url").slice(0, 16)}`;
 }
 function citeId() {
 	return `C${randomBytes(12).toString("base64url")}`;
@@ -25469,13 +25469,13 @@ var ReaderEvidence = class {
 				const old = /^\[cite:(C[A-Za-z0-9_-]{16})\] /u.exec(text)?.[1];
 				if (old) {
 					const receipt = await this.#get(topicId, old).catch((_missing) => void 0);
-					return receipt && receipt.kind !== "tool" && plain(legacyQuote(receipt)) === plain(text) ? receipt : void 0;
+					return receipt && receipt.kind !== "tool" && plain$1(legacyQuote(receipt)) === plain$1(text) ? receipt : void 0;
 				}
 				const cut = text.indexOf("\n");
 				if (cut < 1) return void 0;
 				for (const kind of ["ask", "quote"]) {
 					const receipt = await this.#get(topicId, quoteId(kind, topicId, text)).catch((_missing) => void 0);
-					if (receipt?.kind === kind && plain(bodyOf(receipt)) === plain(text.slice(cut + 1))) return receipt;
+					if (receipt?.kind === kind && plain$1(bodyOf(receipt)) === plain$1(text.slice(cut + 1))) return receipt;
 				}
 			};
 			for (let i = 0; i < quotes.length && found.length < 8; i++) {
@@ -31828,6 +31828,22 @@ function columns(text) {
 	for (const char of text) width += WIDE.test(char) ? 2 : 1;
 	return width;
 }
+/** HTML a model or a page writes into Markdown; any other word in angle brackets, such as `List<String>`, is text. */
+const TAG = /<\/?(?:a|b|br|code|del|details|div|em|font|h[1-6]|hr|i|img|kbd|li|mark|ol|p|small|span|strong|sub|summary|sup|table|td|th|tr|u|ul)(?:\s+[\w-]+="[^"]*")*\s*\/?>/gu;
+/** Emphasis and HTML of a line outside its code spans. */
+function unmarked(text) {
+	return text.replace(TAG, "").replace(/<(https?:\/\/[^\s<>]+)>/gu, "$1").replace(/(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1/gu, "$2").replace(/(?<![\w)*])\*(?=[^\s*])([^*]*[^\s*])\*(?![\w(*])/gu, "$1").replace(/(?<![\p{L}\p{N}_])_(?=\S)([^_]*[^\s_])_(?![\p{L}\p{N}_])/gu, "$1").replace(/(?<![\w)])\*\*|\*\*(?![\w(])/gu, "");
+}
+/**
+* A line of Markdown as a reader sees it. Only what is markup goes: the signs of formulas and code stay, because
+* "ε0" for "ε>0" or "n = 1" for "n != 1" says something else. `project()` drops them all, which is right for finding
+* a quote and wrong for showing it.
+*/
+function plain(raw) {
+	let line = raw.replace(/^[ \t]*(?:#{1,6}[ \t]+|>(?![\d=])[ \t]?|[-*+][ \t]+|\d{1,9}[.)][ \t]+)+/u, "").replace(/!?\[([^\]]*)\]\([^)\s]*(?:\s+"[^"]*")?\)/gu, "$1");
+	if (/^\s*\|\s.*\s\|\s*$/u.test(line)) line = line.trim().slice(1, -1).replace(/\s\|(?=\s)/gu, " ");
+	return line.split(/(`+[^`]+`+)/u).map((part, i) => i % 2 === 1 ? part.replaceAll("`", "") : unmarked(part)).join("").replace(/\s+/gu, " ").trim();
+}
 /** The prefix of `text` that fits in `limit` columns. */
 function fit(text, limit) {
 	let width = 0;
@@ -31841,7 +31857,7 @@ function fit(text, limit) {
 }
 /** Cut a line at its first sentence, then at a clause or word break, so the title reads as a phrase. */
 function cut$1(line) {
-	const sentence = /[。！？!?；;]|\.(?=\s|$)/u.exec(line);
+	const sentence = /[。！？?；;]|(?<=\p{L}{2})!|\.(?=\s|$)/u.exec(line);
 	let text = line;
 	if (sentence !== null && columns(line.slice(0, sentence.index)) >= 4) text = line.slice(0, sentence.index + (/[!?！？]/u.test(sentence[0]) ? 1 : 0));
 	text = text.trim();
@@ -31885,10 +31901,10 @@ function excerptTitle(text) {
 		}
 		if (fenced || raw.trim() === "") continue;
 		if (CITATION.test(raw)) {
-			cited ??= project$1(raw.replace(CITATION, "")).text;
+			cited ??= plain(raw.replace(CITATION, ""));
 			continue;
 		}
-		const line = project$1(raw).text;
+		const line = plain(raw);
 		if (COMMAND.test(line.trimStart())) {
 			command ??= line.trim();
 			continue;

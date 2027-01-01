@@ -307,10 +307,13 @@ function loaded(deps, workspaces, signal) {
 }
 function within(work, signal) {
 	return new Promise((resolve, reject) => {
-		signal.addEventListener("abort", () => {
+		const gaveUp = () => {
 			reject(signal.reason);
-		}, { once: true });
-		work.then(resolve, reject);
+		};
+		signal.addEventListener("abort", gaveUp, { once: true });
+		work.then(resolve, reject).finally(() => {
+			signal.removeEventListener("abort", gaveUp);
+		});
 	});
 }
 function createSeat(deps, waitMs = WAIT_MS) {
@@ -318,7 +321,10 @@ function createSeat(deps, waitMs = WAIT_MS) {
 	const make = async () => {
 		const workspaces = deps.workspaces(), navigation = deps.navigation();
 		if (workspaces === void 0 || navigation === void 0) return { missing: "folder" };
-		const signal = AbortSignal.timeout(waitMs);
+		const wait = new AbortController(), { signal } = wait;
+		const timer = setTimeout(() => {
+			wait.abort();
+		}, waitMs);
 		try {
 			await loaded(deps, workspaces, signal);
 			const found = deps.find();
@@ -328,6 +334,8 @@ function createSeat(deps, waitMs = WAIT_MS) {
 		} catch (error) {
 			if (signal.aborted) return { missing: "loading" };
 			throw error;
+		} finally {
+			clearTimeout(timer);
 		}
 	};
 	return () => {

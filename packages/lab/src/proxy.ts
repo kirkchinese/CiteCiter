@@ -23,7 +23,7 @@ export async function startProxy(listen: number, target: number): Promise<PagePr
   const open = new Set<net.Socket>()
   let downUntil = 0
   let late = 0
-  const server = net.createServer((client) => {
+  const server = net.createServer({ allowHalfOpen: true }, (client) => {
     if (Date.now() < downUntil) {
       client.destroy()
       return
@@ -35,16 +35,35 @@ export async function startProxy(listen: number, target: number): Promise<PagePr
       // A reset on either side ends the pair; the page reconnects by itself.
       socket.on('error', (_reset: Error) => { client.destroy(); upstream.destroy() })
     }
-    let webSocket = false, due = 0
+    let webSocket = false, due = 0, timer: NodeJS.Timeout | undefined
+    // What the page sent and when it is due; `undefined` is the page's end, which waits for its turn like the rest.
+    const queue: { readonly at: number; readonly data: Buffer | undefined }[] = []
+    const pump = (): void => {
+      timer = undefined
+      while (!upstream.destroyed && queue[0] !== undefined) {
+        const wait = queue[0].at - Date.now()
+        if (wait > 0) {
+          timer = setTimeout(pump, wait)
+          return
+        }
+        const { data } = queue.shift()!
+        if (data === undefined) upstream.end()
+        else if (!upstream.write(data)) client.pause()
+      }
+    }
+    const pass = (data: Buffer | undefined): void => {
+      queue.push({ at: due, data })
+      if (timer === undefined) pump()
+    }
+    upstream.on('drain', () => { client.resume() })
+    upstream.on('close', () => { clearTimeout(timer) })
     client.on('data', (data: Buffer) => {
       webSocket ||= /^upgrade: websocket/imu.test(data.toString('latin1'))
       // Never before what was sent earlier, also after `slow(0)`.
       due = Math.max(due, webSocket ? Date.now() + late : 0)
-      const wait = due - Date.now()
-      if (wait > 0) setTimeout(() => { if (!upstream.destroyed) upstream.write(data) }, wait)
-      else upstream.write(data)
+      pass(data)
     })
-    client.on('end', () => { upstream.end() })
+    client.on('end', () => { pass(undefined) })
     upstream.pipe(client)
   })
   await new Promise<void>((resolve, reject) => {

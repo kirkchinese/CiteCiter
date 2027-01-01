@@ -74,6 +74,11 @@ function Ask({ t, origin, ask, importDocument, conversations }: Props & { conver
   const listed = (id: string | undefined): string | undefined => id !== undefined && conversations.some(c => c.id === id) ? id : undefined
   const source = chosen === ALONE ? ALONE : listed(chosen) ?? listed(origin) ?? ALONE
   const current = conversations.find(c => c.id === source)
+  // The reason belongs to the text that was not sent; it goes with the first change to it.
+  const write = (text: string): void => {
+    const { failure: _told, ...rest } = asking.getSnapshot()
+    asking.set({ ...rest, text })
+  }
   const send = async (): Promise<void> => {
     const body = text.trim()
     if (asking.getSnapshot().busy || body === '') return
@@ -100,7 +105,7 @@ function Ask({ t, origin, ask, importDocument, conversations }: Props & { conver
       void open(event.dataTransfer.files[0])
     }}>
     <textarea value={text} rows={1} aria-label={t('home.askLabel')} placeholder={t('home.askPlaceholder')} maxLength={20_000}
-      onChange={event => { asking.set({ ...asking.getSnapshot(), text: event.target.value }) }} onKeyDown={keys} />
+      onChange={event => { write(event.target.value) }} onKeyDown={keys} />
     {failure !== undefined && <p className={css.unsent} role="alert" data-citeciter-unsent="">{t('home.unsent', { reason: failure })}</p>}
     <div className={css.askBar}>
       <button type="button" className={css.chip} onClick={() => { picker.current?.click() }}><FileIcon />{t('home.openDocument')}</button>
