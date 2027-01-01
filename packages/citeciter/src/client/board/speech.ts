@@ -5,6 +5,7 @@
  */
 import type { NarrationSource, PlayerBeatInfo, PreparedNarration } from '@citeciter/lecture-engine/player'
 import type { SpeakFrame, SpeakInput } from '../../shared/board.ts'
+import { claimVoice, releaseVoice } from '../voice.ts'
 
 interface SpeechClient { speak(input: SpeakInput, signal: AbortSignal): AsyncIterable<SpeakFrame> }
 
@@ -30,6 +31,7 @@ export class SpeechNarration implements NarrationSource {
   readonly #topicId: string
   readonly #changed: (status: VoiceStatus) => void
   readonly #create: () => AudioContext
+  readonly #interrupted: () => void
   #enabled = false
   #status: VoiceStatus = { state: 'off' }
   #audio: AudioContext | null = null
@@ -38,12 +40,15 @@ export class SpeechNarration implements NarrationSource {
    * @param client - board calls.
    * @param topicId - the Topic whose narration is spoken.
    * @param changed - report transitions even when the browser suspends audio after playback began.
+   * @param create - opens the audio output.
+   * @param interrupted - another voice of the window started after this one (`../voice.ts`); the board pauses.
    */
-  constructor(client: SpeechClient, topicId: string, changed: (status: VoiceStatus) => void, create = () => new AudioContext()) {
+  constructor(client: SpeechClient, topicId: string, changed: (status: VoiceStatus) => void, create = () => new AudioContext(), interrupted = () => {}) {
     this.#client = client
     this.#topicId = topicId
     this.#changed = changed
     this.#create = create
+    this.#interrupted = interrupted
   }
 
   get status(): VoiceStatus { return this.#status }
@@ -146,6 +151,7 @@ export class SpeechNarration implements NarrationSource {
       source: 'tts',
       start: (offsetMs, rate) => {
         stop()
+        claimVoice(this, this.#interrupted)
         try {
           node = audio.createBufferSource()
           node.buffer = buffer
@@ -158,9 +164,13 @@ export class SpeechNarration implements NarrationSource {
     }
   }
 
+  /** The board stopped playing, so its narration no longer holds the window's voice. */
+  quiet(): void { releaseVoice(this) }
+
   /** Release the audio context. */
   dispose(): void {
     this.#enabled = false
+    releaseVoice(this)
     if (this.#audio !== null) this.#audio.onstatechange = null
     void this.#audio?.close().catch((_closed: unknown) => undefined)
     this.#audio = null

@@ -441,7 +441,7 @@ function wantedView(current, want) {
 
 function boardStage(ctx, parts, host, loading) {
 	const Body = (0, react.lazy)(async () => {
-		const page = await require.async("./client.board-page.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-version.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-board-board-model.js","./client.client-streams.js","./client.workspace-lecture-engine-src-player-feed.js"] }).then((n) => n.board_page_exports);
+		const page = await require.async("./client.board-page.js", { deps: ["./client.client-ui-buttons.module.css.js","./client.workspace-lecture-engine-src-version.js","./client.client-ui-controls.module.css.js","./client.client-ui-glue.js","./client.client-board-board-model.js","./client.client-streams.js","./client.client-voice.js","./client.workspace-lecture-engine-src-player-feed.js"] }).then((n) => n.board_page_exports);
 		const t = parts.register(page.dictionaries);
 		host.registerCode(page.codeDictionaries);
 		const tCode = ctx.locale.bind("citeciterCode");

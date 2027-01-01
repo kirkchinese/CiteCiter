@@ -2627,12 +2627,12 @@ var BoardHost = class {
 //#endregion
 //#region .build/host/host/board/remote.js
 /** Board methods of the `citeciter` namespace, added to the Topic core as a mixin. */
-var __runInitializers$7 = void 0 && (void 0).__runInitializers || function(thisArg, initializers, value) {
+var __runInitializers$8 = void 0 && (void 0).__runInitializers || function(thisArg, initializers, value) {
 	var useValue = arguments.length > 2;
 	for (var i = 0; i < initializers.length; i++) value = useValue ? initializers[i].call(thisArg, value) : initializers[i].call(thisArg);
 	return useValue ? value : void 0;
 };
-var __esDecorate$7 = void 0 && (void 0).__esDecorate || function(ctor, descriptorIn, decorators, contextIn, initializers, extraInitializers) {
+var __esDecorate$8 = void 0 && (void 0).__esDecorate || function(ctor, descriptorIn, decorators, contextIn, initializers, extraInitializers) {
 	function accept(f) {
 		if (f !== void 0 && typeof f !== "function") throw new TypeError("Function expected");
 		return f;
@@ -2693,7 +2693,7 @@ function withBoard(Base) {
 					mode: "stream"
 				})];
 				_speechInfo_decorators = [Remote("speechInfo")];
-				__esDecorate$7(this, null, _lecture_decorators, {
+				__esDecorate$8(this, null, _lecture_decorators, {
 					kind: "method",
 					name: "lecture",
 					static: false,
@@ -2704,7 +2704,7 @@ function withBoard(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$7(this, null, _claimVoice_decorators, {
+				__esDecorate$8(this, null, _claimVoice_decorators, {
 					kind: "method",
 					name: "claimVoice",
 					static: false,
@@ -2715,7 +2715,7 @@ function withBoard(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$7(this, null, _boardScreen_decorators, {
+				__esDecorate$8(this, null, _boardScreen_decorators, {
 					kind: "method",
 					name: "boardScreen",
 					static: false,
@@ -2726,7 +2726,7 @@ function withBoard(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$7(this, null, _captureReply_decorators, {
+				__esDecorate$8(this, null, _captureReply_decorators, {
 					kind: "method",
 					name: "captureReply",
 					static: false,
@@ -2737,7 +2737,7 @@ function withBoard(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$7(this, null, _speak_decorators, {
+				__esDecorate$8(this, null, _speak_decorators, {
 					kind: "method",
 					name: "speak",
 					static: false,
@@ -2748,7 +2748,7 @@ function withBoard(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$7(this, null, _speechInfo_decorators, {
+				__esDecorate$8(this, null, _speechInfo_decorators, {
 					kind: "method",
 					name: "speechInfo",
 					static: false,
@@ -2766,7 +2766,7 @@ function withBoard(Base) {
 					value: _metadata
 				});
 			}
-			board = (__runInitializers$7(this, _instanceExtraInitializers), new BoardHost({
+			board = (__runInitializers$8(this, _instanceExtraInitializers), new BoardHost({
 				ctx: this.ctx,
 				topicHost: this.topicHost,
 				voiceEnabled: () => this.config.boardVoice.get() === true
@@ -22678,12 +22678,12 @@ var Migration = class {
 
 //#endregion
 //#region .build/host/host/migration/remote.js
-var __runInitializers$6 = void 0 && (void 0).__runInitializers || function(thisArg, initializers, value) {
+var __runInitializers$7 = void 0 && (void 0).__runInitializers || function(thisArg, initializers, value) {
 	var useValue = arguments.length > 2;
 	for (var i = 0; i < initializers.length; i++) value = useValue ? initializers[i].call(thisArg, value) : initializers[i].call(thisArg);
 	return useValue ? value : void 0;
 };
-var __esDecorate$6 = void 0 && (void 0).__esDecorate || function(ctor, descriptorIn, decorators, contextIn, initializers, extraInitializers) {
+var __esDecorate$7 = void 0 && (void 0).__esDecorate || function(ctor, descriptorIn, decorators, contextIn, initializers, extraInitializers) {
 	function accept(f) {
 		if (f !== void 0 && typeof f !== "function") throw new TypeError("Function expected");
 		return f;
@@ -22739,7 +22739,7 @@ function withMigration(Base) {
 					mode: "stream"
 				})];
 				_migrationDetails_decorators = [Remote("migrationDetails")];
-				__esDecorate$6(this, null, _migrationStatus_decorators, {
+				__esDecorate$7(this, null, _migrationStatus_decorators, {
 					kind: "method",
 					name: "migrationStatus",
 					static: false,
@@ -22750,7 +22750,7 @@ function withMigration(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$6(this, null, _migrationDismiss_decorators, {
+				__esDecorate$7(this, null, _migrationDismiss_decorators, {
 					kind: "method",
 					name: "migrationDismiss",
 					static: false,
@@ -22761,7 +22761,7 @@ function withMigration(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$6(this, null, _migrationIssues_decorators, {
+				__esDecorate$7(this, null, _migrationIssues_decorators, {
 					kind: "method",
 					name: "migrationIssues",
 					static: false,
@@ -22772,7 +22772,7 @@ function withMigration(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$6(this, null, _migration_decorators, {
+				__esDecorate$7(this, null, _migration_decorators, {
 					kind: "method",
 					name: "migration",
 					static: false,
@@ -22783,7 +22783,7 @@ function withMigration(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$6(this, null, _migrationDetails_decorators, {
+				__esDecorate$7(this, null, _migrationDetails_decorators, {
 					kind: "method",
 					name: "migrationDetails",
 					static: false,
@@ -22801,7 +22801,7 @@ function withMigration(Base) {
 					value: _metadata
 				});
 			}
-			importer = (__runInitializers$6(this, _instanceExtraInitializers), new Migration(this.ctx, this.topicHost, this.reader.library));
+			importer = (__runInitializers$7(this, _instanceExtraInitializers), new Migration(this.ctx, this.topicHost, this.reader.library));
 			constructor(...args) {
 				super(...args);
 				this.ctx.effect(() => () => this.importer.close(), "citeciter: migration");
@@ -23091,12 +23091,12 @@ function profileFeature(store, vault, updates = () => true) {
 
 //#endregion
 //#region .build/host/host/profile/remote.js
-var __runInitializers$5 = void 0 && (void 0).__runInitializers || function(thisArg, initializers, value) {
+var __runInitializers$6 = void 0 && (void 0).__runInitializers || function(thisArg, initializers, value) {
 	var useValue = arguments.length > 2;
 	for (var i = 0; i < initializers.length; i++) value = useValue ? initializers[i].call(thisArg, value) : initializers[i].call(thisArg);
 	return useValue ? value : void 0;
 };
-var __esDecorate$5 = void 0 && (void 0).__esDecorate || function(ctor, descriptorIn, decorators, contextIn, initializers, extraInitializers) {
+var __esDecorate$6 = void 0 && (void 0).__esDecorate || function(ctor, descriptorIn, decorators, contextIn, initializers, extraInitializers) {
 	function accept(f) {
 		if (f !== void 0 && typeof f !== "function") throw new TypeError("Function expected");
 		return f;
@@ -23151,7 +23151,7 @@ function withProfile(Base) {
 				_profileRead_decorators = [Remote("profileRead")];
 				_profileSave_decorators = [Remote("profileSave")];
 				_profileAnswer_decorators = [Remote("profileAnswer")];
-				__esDecorate$5(this, null, _profileList_decorators, {
+				__esDecorate$6(this, null, _profileList_decorators, {
 					kind: "method",
 					name: "profileList",
 					static: false,
@@ -23162,7 +23162,7 @@ function withProfile(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$5(this, null, _profileVaults_decorators, {
+				__esDecorate$6(this, null, _profileVaults_decorators, {
 					kind: "method",
 					name: "profileVaults",
 					static: false,
@@ -23173,7 +23173,7 @@ function withProfile(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$5(this, null, _profileValidateVault_decorators, {
+				__esDecorate$6(this, null, _profileValidateVault_decorators, {
 					kind: "method",
 					name: "profileValidateVault",
 					static: false,
@@ -23184,7 +23184,7 @@ function withProfile(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$5(this, null, _profileRead_decorators, {
+				__esDecorate$6(this, null, _profileRead_decorators, {
 					kind: "method",
 					name: "profileRead",
 					static: false,
@@ -23195,7 +23195,7 @@ function withProfile(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$5(this, null, _profileSave_decorators, {
+				__esDecorate$6(this, null, _profileSave_decorators, {
 					kind: "method",
 					name: "profileSave",
 					static: false,
@@ -23206,7 +23206,7 @@ function withProfile(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$5(this, null, _profileAnswer_decorators, {
+				__esDecorate$6(this, null, _profileAnswer_decorators, {
 					kind: "method",
 					name: "profileAnswer",
 					static: false,
@@ -23224,7 +23224,7 @@ function withProfile(Base) {
 					value: _metadata
 				});
 			}
-			profiles = (__runInitializers$5(this, _instanceExtraInitializers), new ProfileStore(this.config.root));
+			profiles = (__runInitializers$6(this, _instanceExtraInitializers), new ProfileStore(this.config.root));
 			constructor(...args) {
 				super(...args);
 				this.feature(profileFeature(this.profiles, () => this.config.obsidianVault.get(), () => this.config.profileUpdates.get()));
@@ -23786,12 +23786,12 @@ var NoteSaves = class {
 
 //#endregion
 //#region .build/host/host/notes/remote.js
-var __runInitializers$4 = void 0 && (void 0).__runInitializers || function(thisArg, initializers, value) {
+var __runInitializers$5 = void 0 && (void 0).__runInitializers || function(thisArg, initializers, value) {
 	var useValue = arguments.length > 2;
 	for (var i = 0; i < initializers.length; i++) value = useValue ? initializers[i].call(thisArg, value) : initializers[i].call(thisArg);
 	return useValue ? value : void 0;
 };
-var __esDecorate$4 = void 0 && (void 0).__esDecorate || function(ctor, descriptorIn, decorators, contextIn, initializers, extraInitializers) {
+var __esDecorate$5 = void 0 && (void 0).__esDecorate || function(ctor, descriptorIn, decorators, contextIn, initializers, extraInitializers) {
 	function accept(f) {
 		if (f !== void 0 && typeof f !== "function") throw new TypeError("Function expected");
 		return f;
@@ -23840,7 +23840,7 @@ function withNotes(Base) {
 				_notesBegin_decorators = [Remote("notesBegin")];
 				_notesPicture_decorators = [Remote("notesPicture")];
 				_notesFinish_decorators = [Remote("notesFinish")];
-				__esDecorate$4(this, null, _notesBegin_decorators, {
+				__esDecorate$5(this, null, _notesBegin_decorators, {
 					kind: "method",
 					name: "notesBegin",
 					static: false,
@@ -23851,7 +23851,7 @@ function withNotes(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$4(this, null, _notesPicture_decorators, {
+				__esDecorate$5(this, null, _notesPicture_decorators, {
 					kind: "method",
 					name: "notesPicture",
 					static: false,
@@ -23862,7 +23862,7 @@ function withNotes(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$4(this, null, _notesFinish_decorators, {
+				__esDecorate$5(this, null, _notesFinish_decorators, {
 					kind: "method",
 					name: "notesFinish",
 					static: false,
@@ -23880,7 +23880,7 @@ function withNotes(Base) {
 					value: _metadata
 				});
 			}
-			notes = __runInitializers$4(this, _instanceExtraInitializers);
+			notes = __runInitializers$5(this, _instanceExtraInitializers);
 			constructor(...args) {
 				super(...args);
 				const fold = new NoteLog();
@@ -29134,12 +29134,12 @@ var PaperService = class {
 
 //#endregion
 //#region .build/host/host/reader/remote.js
-var __runInitializers$3 = void 0 && (void 0).__runInitializers || function(thisArg, initializers, value) {
+var __runInitializers$4 = void 0 && (void 0).__runInitializers || function(thisArg, initializers, value) {
 	var useValue = arguments.length > 2;
 	for (var i = 0; i < initializers.length; i++) value = useValue ? initializers[i].call(thisArg, value) : initializers[i].call(thisArg);
 	return useValue ? value : void 0;
 };
-var __esDecorate$3 = void 0 && (void 0).__esDecorate || function(ctor, descriptorIn, decorators, contextIn, initializers, extraInitializers) {
+var __esDecorate$4 = void 0 && (void 0).__esDecorate || function(ctor, descriptorIn, decorators, contextIn, initializers, extraInitializers) {
 	function accept(f) {
 		if (f !== void 0 && typeof f !== "function") throw new TypeError("Function expected");
 		return f;
@@ -29245,7 +29245,7 @@ function withReader(Base) {
 				_readerCover_decorators = [Remote("readerCover")];
 				_readerCoverPut_decorators = [Remote("readerCoverPut")];
 				_readerClose_decorators = [Remote("readerClose")];
-				__esDecorate$3(this, null, _paperFollow_decorators, {
+				__esDecorate$4(this, null, _paperFollow_decorators, {
 					kind: "method",
 					name: "paperFollow",
 					static: false,
@@ -29256,7 +29256,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _paperFolders_decorators, {
+				__esDecorate$4(this, null, _paperFolders_decorators, {
 					kind: "method",
 					name: "paperFolders",
 					static: false,
@@ -29267,7 +29267,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _paperPlan_decorators, {
+				__esDecorate$4(this, null, _paperPlan_decorators, {
 					kind: "method",
 					name: "paperPlan",
 					static: false,
@@ -29278,7 +29278,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _paperStart_decorators, {
+				__esDecorate$4(this, null, _paperStart_decorators, {
 					kind: "method",
 					name: "paperStart",
 					static: false,
@@ -29289,7 +29289,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _paperStop_decorators, {
+				__esDecorate$4(this, null, _paperStop_decorators, {
 					kind: "method",
 					name: "paperStop",
 					static: false,
@@ -29300,7 +29300,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _paperRemove_decorators, {
+				__esDecorate$4(this, null, _paperRemove_decorators, {
 					kind: "method",
 					name: "paperRemove",
 					static: false,
@@ -29311,7 +29311,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _library_decorators, {
+				__esDecorate$4(this, null, _library_decorators, {
 					kind: "method",
 					name: "library",
 					static: false,
@@ -29322,7 +29322,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _importBegin_decorators, {
+				__esDecorate$4(this, null, _importBegin_decorators, {
 					kind: "method",
 					name: "importBegin",
 					static: false,
@@ -29333,7 +29333,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _importPut_decorators, {
+				__esDecorate$4(this, null, _importPut_decorators, {
 					kind: "method",
 					name: "importPut",
 					static: false,
@@ -29344,7 +29344,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _importFinish_decorators, {
+				__esDecorate$4(this, null, _importFinish_decorators, {
 					kind: "method",
 					name: "importFinish",
 					static: false,
@@ -29355,7 +29355,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _importCancel_decorators, {
+				__esDecorate$4(this, null, _importCancel_decorators, {
 					kind: "method",
 					name: "importCancel",
 					static: false,
@@ -29366,7 +29366,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerOpen_decorators, {
+				__esDecorate$4(this, null, _readerOpen_decorators, {
 					kind: "method",
 					name: "readerOpen",
 					static: false,
@@ -29377,7 +29377,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerSave_decorators, {
+				__esDecorate$4(this, null, _readerSave_decorators, {
 					kind: "method",
 					name: "readerSave",
 					static: false,
@@ -29388,7 +29388,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerDelete_decorators, {
+				__esDecorate$4(this, null, _readerDelete_decorators, {
 					kind: "method",
 					name: "readerDelete",
 					static: false,
@@ -29399,7 +29399,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerBytes_decorators, {
+				__esDecorate$4(this, null, _readerBytes_decorators, {
 					kind: "method",
 					name: "readerBytes",
 					static: false,
@@ -29410,7 +29410,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerAsset_decorators, {
+				__esDecorate$4(this, null, _readerAsset_decorators, {
 					kind: "method",
 					name: "readerAsset",
 					static: false,
@@ -29421,7 +29421,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerOutline_decorators, {
+				__esDecorate$4(this, null, _readerOutline_decorators, {
 					kind: "method",
 					name: "readerOutline",
 					static: false,
@@ -29432,7 +29432,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerFind_decorators, {
+				__esDecorate$4(this, null, _readerFind_decorators, {
 					kind: "method",
 					name: "readerFind",
 					static: false,
@@ -29443,7 +29443,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerValidate_decorators, {
+				__esDecorate$4(this, null, _readerValidate_decorators, {
 					kind: "method",
 					name: "readerValidate",
 					static: false,
@@ -29454,7 +29454,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerPlace_decorators, {
+				__esDecorate$4(this, null, _readerPlace_decorators, {
 					kind: "method",
 					name: "readerPlace",
 					static: false,
@@ -29465,7 +29465,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerNote_decorators, {
+				__esDecorate$4(this, null, _readerNote_decorators, {
 					kind: "method",
 					name: "readerNote",
 					static: false,
@@ -29476,7 +29476,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerCitations_decorators, {
+				__esDecorate$4(this, null, _readerCitations_decorators, {
 					kind: "method",
 					name: "readerCitations",
 					static: false,
@@ -29487,7 +29487,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerFollow_decorators, {
+				__esDecorate$4(this, null, _readerFollow_decorators, {
 					kind: "method",
 					name: "readerFollow",
 					static: false,
@@ -29498,7 +29498,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerCrop_decorators, {
+				__esDecorate$4(this, null, _readerCrop_decorators, {
 					kind: "method",
 					name: "readerCrop",
 					static: false,
@@ -29509,7 +29509,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerCover_decorators, {
+				__esDecorate$4(this, null, _readerCover_decorators, {
 					kind: "method",
 					name: "readerCover",
 					static: false,
@@ -29520,7 +29520,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerCoverPut_decorators, {
+				__esDecorate$4(this, null, _readerCoverPut_decorators, {
 					kind: "method",
 					name: "readerCoverPut",
 					static: false,
@@ -29531,7 +29531,7 @@ function withReader(Base) {
 					},
 					metadata: _metadata
 				}, null, _instanceExtraInitializers);
-				__esDecorate$3(this, null, _readerClose_decorators, {
+				__esDecorate$4(this, null, _readerClose_decorators, {
 					kind: "method",
 					name: "readerClose",
 					static: false,
@@ -29549,7 +29549,7 @@ function withReader(Base) {
 					value: _metadata
 				});
 			}
-			reader = (__runInitializers$3(this, _instanceExtraInitializers), new ReaderViews(this.config.root));
+			reader = (__runInitializers$4(this, _instanceExtraInitializers), new ReaderViews(this.config.root));
 			readerEvidence = new ReaderEvidence(this.topicHost, this.reader);
 			paper = new PaperService(this.ctx, this.topicHost, this.reader, this.readerEvidence);
 			constructor(...args) {
@@ -29702,21 +29702,9 @@ function withReader(Base) {
 }
 
 //#endregion
-//#region .build/host/host/reasoning/mirror.js
-/** Host package of the translator and the package of its reasoning consumer, whose row holds the reader's choices. */
-const TRANSLATOR_PACKAGE = "@deepseek-ai/dsh-experimental-translator";
-const CONSUMER_PACKAGE = "@deepseek-ai/dsh-experimental-client-ui-cot-translation";
+//#region .build/host/host/plugin-mirror.js
 /** `FiberState.ACTIVE` of Cordis, a `const enum` that erasable TypeScript cannot read. */
 const ACTIVE = 2;
-/** Raised for every refusal and failure; like the bundle's own method it never names the text or the provider's answer. */
-var ReasoningTranslationError = class extends Error {
-	reason;
-	constructor(reason, options) {
-		super(`Reasoning translation ${reason}`, options);
-		this.name = "ReasoningTranslationError";
-		this.reason = reason;
-	}
-};
 function loaderOf(ctx) {
 	const loader = ctx.get("loader");
 	return typeof loader?.entries === "function" && typeof loader.unwrapExports === "function" ? loader : void 0;
@@ -29725,26 +29713,29 @@ function activeEntry(loader, name) {
 	if (loader === void 0) return void 0;
 	for (const entry of loader.entries()) if (entry.options.name === name && entry.fiber?.state === ACTIVE) return entry;
 }
-/** A `Volatile<string>` of the consumer's configuration, read field by field. */
-function volatileString(config, key) {
-	const field = typeof config === "object" && config !== null ? config[key] : void 0;
-	const get = typeof field === "object" && field !== null ? field.get : void 0;
-	if (typeof get !== "function") return void 0;
-	const value = get.call(field);
-	return typeof value === "string" ? value : void 0;
+/**
+* The configuration of the host's active row of a package.
+* @param ctx - any context of the host.
+* @param name - package of the row.
+* @returns the row's effective configuration, or `undefined` while no such row is active.
+*/
+function activeConfig(ctx, name) {
+	return activeEntry(loaderOf(ctx), name)?.fiber?.effectiveConfig;
 }
 /**
-* Follow the host's translator row and keep Citer's instance in step with it.
+* Follow the host's row of a package and keep Citer's instance of it in step.
 * @param ctx - context inside Citer's persistence domain; Citer's instance and its listener are released with it.
-* @returns the Topic-side translation.
+* @param name - package of the host's row.
+* @param service - name of the service the plugin provides; it gets a realm of its own.
+* @returns Citer's instance.
 */
-function mountReasoningTranslation(ctx) {
-	const domain = ctx.isolate("translator");
+function mirrorPlugin(ctx, name, service) {
+	const domain = ctx.isolate(service);
 	let mirrored;
 	let queued = false;
 	let steps = Promise.resolve();
 	const step = async () => {
-		const entry = activeEntry(loaderOf(ctx), TRANSLATOR_PACKAGE);
+		const entry = activeEntry(loaderOf(ctx), name);
 		const source = entry?.fiber;
 		if (mirrored !== void 0 && (mirrored.source !== source || mirrored.config !== source?.effectiveConfig)) {
 			const old = mirrored;
@@ -29765,11 +29756,11 @@ function mountReasoningTranslation(ctx) {
 	const sync = () => {
 		queued = false;
 		return steps = steps.then(step).catch((error) => {
-			ctx.logger.warn("citeciter: could not mirror the reasoning translator: %s", String(error));
+			ctx.logger.warn("citeciter: could not mirror %s: %s", name, String(error));
 		});
 	};
 	ctx.on("internal/status", (fiber) => {
-		if (fiber.entry?.options.name !== "@deepseek-ai/dsh-experimental-translator" || queued) return;
+		if (fiber.entry?.options.name !== name || queued) return;
 		queued = true;
 		queueMicrotask(() => {
 			sync();
@@ -29778,16 +29769,191 @@ function mountReasoningTranslation(ctx) {
 	sync();
 	return {
 		get running() {
-			return mirrored !== void 0 && domain.get("translator") !== void 0;
+			return mirrored !== void 0 && domain.get(service) !== void 0;
+		},
+		sync,
+		service: () => mirrored === void 0 ? void 0 : domain.get(service)
+	};
+}
+
+//#endregion
+//#region .build/host/host/read-aloud/speech.js
+/** Host package of the bundle's controller. */
+const READ_ALOUD_PACKAGE = "@deepseek-ai/dsh-read-aloud";
+/**
+* Follow the host's read-aloud row and keep Citer's instance in step with it.
+* @param ctx - context inside Citer's persistence domain; Citer's instance is released with it.
+* @returns the Topic-side reading.
+*/
+function mountReadAloud(ctx) {
+	const mirror = mirrorPlugin(ctx, READ_ALOUD_PACKAGE, "readAloud");
+	const controller = async (signal) => {
+		signal.throwIfAborted();
+		await mirror.sync();
+		signal.throwIfAborted();
+		const found = mirror.service();
+		if (typeof found?.plan !== "function" || typeof found.synthesize !== "function") throw new Error("Read aloud is not available");
+		return found;
+	};
+	return {
+		get running() {
+			return mirror.running;
+		},
+		plan: async (target, signal) => (await controller(signal)).plan(target, signal),
+		async *synthesize(request, signal) {
+			yield* (await controller(signal)).synthesize(request, signal);
+		}
+	};
+}
+
+//#endregion
+//#region .build/host/host/read-aloud/remote.js
+var __runInitializers$3 = void 0 && (void 0).__runInitializers || function(thisArg, initializers, value) {
+	var useValue = arguments.length > 2;
+	for (var i = 0; i < initializers.length; i++) value = useValue ? initializers[i].call(thisArg, value) : initializers[i].call(thisArg);
+	return useValue ? value : void 0;
+};
+var __esDecorate$3 = void 0 && (void 0).__esDecorate || function(ctor, descriptorIn, decorators, contextIn, initializers, extraInitializers) {
+	function accept(f) {
+		if (f !== void 0 && typeof f !== "function") throw new TypeError("Function expected");
+		return f;
+	}
+	var kind = contextIn.kind, key = kind === "getter" ? "get" : kind === "setter" ? "set" : "value";
+	var target = !descriptorIn && ctor ? contextIn["static"] ? ctor : ctor.prototype : null;
+	var descriptor = descriptorIn || (target ? Object.getOwnPropertyDescriptor(target, contextIn.name) : {});
+	var _, done = false;
+	for (var i = decorators.length - 1; i >= 0; i--) {
+		var context = {};
+		for (var p in contextIn) context[p] = p === "access" ? {} : contextIn[p];
+		for (var p in contextIn.access) context.access[p] = contextIn.access[p];
+		context.addInitializer = function(f) {
+			if (done) throw new TypeError("Cannot add initializers after decoration has completed");
+			extraInitializers.push(accept(f || null));
+		};
+		var result = (0, decorators[i])(kind === "accessor" ? {
+			get: descriptor.get,
+			set: descriptor.set
+		} : descriptor[key], context);
+		if (kind === "accessor") {
+			if (result === void 0) continue;
+			if (result === null || typeof result !== "object") throw new TypeError("Object expected");
+			if (_ = accept(result.get)) descriptor.get = _;
+			if (_ = accept(result.set)) descriptor.set = _;
+			if (_ = accept(result.init)) initializers.unshift(_);
+		} else if (_ = accept(result)) {
+			if (kind === "field") initializers.unshift(_);
+			else descriptor[key] = _;
+		}
+	}
+	if (target) Object.defineProperty(target, contextIn.name, descriptor);
+	done = true;
+};
+/** Only a Topic, open or not: the bundle's own method serves every other conversation. */
+function topicOnly(host, sessionId) {
+	if (host.topic(sessionId) === void 0) throw new Error("Not a Topic");
+}
+/** DSH's read-aloud for Topics, through Citer's instance of the host's controller. */
+function withReadAloud(Base) {
+	return (() => {
+		let _classSuper = Base;
+		let _instanceExtraInitializers = [];
+		let _readAloudPlan_decorators;
+		let _readAloudSynthesize_decorators;
+		return class ReadAloudRemote extends _classSuper {
+			static {
+				const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+				_readAloudPlan_decorators = [Remote("readAloudPlan")];
+				_readAloudSynthesize_decorators = [Remote({
+					name: "readAloudSynthesize",
+					mode: "stream"
+				})];
+				__esDecorate$3(this, null, _readAloudPlan_decorators, {
+					kind: "method",
+					name: "readAloudPlan",
+					static: false,
+					private: false,
+					access: {
+						has: (obj) => "readAloudPlan" in obj,
+						get: (obj) => obj.readAloudPlan
+					},
+					metadata: _metadata
+				}, null, _instanceExtraInitializers);
+				__esDecorate$3(this, null, _readAloudSynthesize_decorators, {
+					kind: "method",
+					name: "readAloudSynthesize",
+					static: false,
+					private: false,
+					access: {
+						has: (obj) => "readAloudSynthesize" in obj,
+						get: (obj) => obj.readAloudSynthesize
+					},
+					metadata: _metadata
+				}, null, _instanceExtraInitializers);
+				if (_metadata) Object.defineProperty(this, Symbol.metadata, {
+					enumerable: true,
+					configurable: true,
+					writable: true,
+					value: _metadata
+				});
+			}
+			readAloud = __runInitializers$3(this, _instanceExtraInitializers);
+			constructor(...args) {
+				super(...args);
+				this.readAloud = mountReadAloud(this.ctx);
+			}
+			async readAloudPlan(input, signal) {
+				topicOnly(this.topicHost, input.sessionId);
+				return await this.readAloud.plan(input, signal);
+			}
+			async *readAloudSynthesize(input, signal) {
+				topicOnly(this.topicHost, input.sessionId);
+				yield* this.readAloud.synthesize(input, signal);
+			}
+		};
+	})();
+}
+
+//#endregion
+//#region .build/host/host/reasoning/mirror.js
+/** Host package of the translator and the package of its reasoning consumer, whose row holds the reader's choices. */
+const TRANSLATOR_PACKAGE = "@deepseek-ai/dsh-experimental-translator";
+const CONSUMER_PACKAGE = "@deepseek-ai/dsh-experimental-client-ui-cot-translation";
+/** Raised for every refusal and failure; like the bundle's own method it never names the text or the provider's answer. */
+var ReasoningTranslationError = class extends Error {
+	reason;
+	constructor(reason, options) {
+		super(`Reasoning translation ${reason}`, options);
+		this.name = "ReasoningTranslationError";
+		this.reason = reason;
+	}
+};
+/** A `Volatile<string>` of the consumer's configuration, read field by field. */
+function volatileString(config, key) {
+	const field = typeof config === "object" && config !== null ? config[key] : void 0;
+	const get = typeof field === "object" && field !== null ? field.get : void 0;
+	if (typeof get !== "function") return void 0;
+	const value = get.call(field);
+	return typeof value === "string" ? value : void 0;
+}
+/**
+* Follow the host's translator row and keep Citer's instance in step with it.
+* @param ctx - context inside Citer's persistence domain; Citer's instance and its listener are released with it.
+* @returns the Topic-side translation.
+*/
+function mountReasoningTranslation(ctx) {
+	const mirror = mirrorPlugin(ctx, TRANSLATOR_PACKAGE, "translator");
+	return {
+		get running() {
+			return mirror.running;
 		},
 		async translate(input, signal) {
 			signal.throwIfAborted();
-			await sync();
+			await mirror.sync();
 			signal.throwIfAborted();
-			const translator = domain.get("translator");
-			const consumer = activeEntry(loaderOf(ctx), CONSUMER_PACKAGE)?.fiber?.effectiveConfig;
+			const translator = mirror.service();
+			const consumer = activeConfig(ctx, CONSUMER_PACKAGE);
 			const provider = volatileString(consumer, "provider"), targetLanguage = volatileString(consumer, "targetLanguage");
-			if (mirrored === void 0 || translator === void 0 || provider === void 0 || targetLanguage === void 0) throw new ReasoningTranslationError("unavailable");
+			if (translator === void 0 || provider === void 0 || targetLanguage === void 0) throw new ReasoningTranslationError("unavailable");
 			if ((input.provider ?? provider) !== provider || targetLanguage !== "auto" && input.targetLanguage !== targetLanguage) throw new ReasoningTranslationError("preferences");
 			try {
 				const spec = translator.resolve({
@@ -34765,7 +34931,7 @@ let TopicRemote = (() => {
 	};
 })();
 /** The served class: the Topic core plus one mixin per feature. */
-const CiteciterRemote = withReasoning(withNotes(withProfile(withTeacher(withBoard(withMigration(withReader(TopicRemote)))))));
+const CiteciterRemote = withReadAloud(withReasoning(withNotes(withProfile(withTeacher(withBoard(withMigration(withReader(TopicRemote))))))));
 
 //#endregion
 //#region .build/host/host/index.js

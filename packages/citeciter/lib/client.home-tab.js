@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.home-tab.js", deps: ["./client.shared-code.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-board.js","./client.client-ui-controls.module.css.js","./client.client-home-focus.js","./client.client-settings-choices.js","./client.client-settings-values.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.home-tab.js", deps: ["./client.shared-code.js","./client.workspace-reader-src-search.js","./client.client-ui-icons.js","./client.client-ui-buttons.module.css.js","./client.shared-board.js","./client.client-ui-controls.module.css.js","./client.client-voice.js","./client.client-home-focus.js","./client.client-settings-choices.js","./client.client-settings-values.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_code = require('./client.shared-code.js');
 const require_reader = require('./client.workspace-reader-src-search.js');
@@ -6,11 +6,73 @@ const require_icons = require('./client.client-ui-icons.js');
 const require_buttons = require('./client.client-ui-buttons.module.css.js');
 const require_board = require('./client.shared-board.js');
 const require_controls = require('./client.client-ui-controls.module.css.js');
+const require_voice = require('./client.client-voice.js');
 const require_topic_tab = require('./client.client-home-focus.js');
 const require_choices = require('./client.client-settings-choices.js');
 const require_values = require('./client.client-settings-values.js');
 let react = require("react");
 let react_jsx_runtime = require("react/jsx-runtime");
+
+function shadowable(entry) {
+	return typeof entry.inject === "function" && (typeof entry.component === "function" || typeof entry.component === "object" && entry.component !== null);
+}
+function shadowEntry(typed, slot, match, wrap, changed) {
+	const slots = typed;
+	slots.inject(slot, () => {
+		let mine;
+		let syncing = false, again = false;
+		const drop = () => {
+			const dispose = mine?.dispose;
+			mine = void 0;
+			dispose?.();
+			changed?.(void 0);
+		};
+		const sync = () => {
+			if (syncing) {
+				again = true;
+				return;
+			}
+			syncing = true;
+			let passes = 0;
+			try {
+				do {
+					again = false;
+					const entries = slots.entries(slot);
+					const source = entries.find((entry) => shadowable(entry) && match(entry));
+					if (mine !== void 0 && (mine.source !== source || !entries.some((entry) => entry.component === mine?.component))) drop();
+					if (mine !== void 0 || source === void 0) continue;
+					const component = wrap(source);
+					const { id, key, order, label, priority } = source.options;
+					try {
+						mine = {
+							source,
+							component,
+							dispose: slots.register({
+								name: slot,
+								priority: (priority ?? 0) - 1,
+								inject: source.inject,
+								...id === void 0 ? {} : { id },
+								...key === void 0 ? {} : { key },
+								...order === void 0 ? {} : { order },
+								...label === void 0 ? {} : { label },
+								...source.locale === void 0 ? {} : { locale: source.locale }
+							}, component)
+						};
+						changed?.(source);
+					} catch (_occupied) {}
+				} while (again && ++passes < 4);
+			} finally {
+				syncing = false;
+			}
+		};
+		const unsubscribe = slots.subscribe(slot, sync);
+		sync();
+		return () => {
+			unsubscribe();
+			drop();
+		};
+	});
+}
 
 const SLOT = "conversation.chat.reasoning.body";
 const TRANSLATION_MODULE = "@deepseek-ai/dsh-experimental-client-ui-cot-translation";
@@ -25,56 +87,344 @@ function topicBody(Original, translate, topic) {
 		});
 	};
 }
-function translationEntry(entries) {
-	return entries.find((entry) => entry.module === "@deepseek-ai/dsh-experimental-client-ui-cot-translation" && typeof entry.inject === "function" && (typeof entry.component === "function" || typeof entry.component === "object" && entry.component !== null));
+function registerReasoning(slots, translate, topic) {
+	shadowEntry(slots, SLOT, (entry) => entry.module === TRANSLATION_MODULE, (source) => topicBody(source.component, translate, topic));
 }
-function registerReasoning$1(slots, translate, topic) {
-	slots.inject(SLOT, () => {
-		let mine;
-		let syncing = false, again = false;
-		const drop = () => {
-			const dispose = mine?.dispose;
-			mine = void 0;
-			dispose?.();
+
+function store(initial) {
+	let state = initial;
+	const listeners = /* @__PURE__ */ new Set();
+	return {
+		getSnapshot: () => state,
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+		set(next) {
+			state = next;
+			for (const listener of [...listeners]) listener();
+		}
+	};
+}
+const PASSING = /* @__PURE__ */ new Set([
+	"rate-limited",
+	"service-unavailable",
+	"timeout",
+	"service-error"
+]);
+const SLACK_MS = 20;
+const same = (a, b) => a.sessionId === b.sessionId && a.messageId === b.messageId;
+function failureOf(error) {
+	const failure = typeof error === "object" && error !== null && error.isDSHRemoteError === true ? error : void 0;
+	if (failure === void 0 || typeof failure.code !== "string") return {
+		kind: "failed",
+		passing: true
+	};
+	if (failure.code !== "readAloud/synthesis-failed") return {
+		kind: "failed",
+		passing: false
+	};
+	const code = failure.details?.code;
+	return typeof code !== "string" ? {
+		kind: "failed",
+		passing: true
+	} : {
+		kind: code,
+		passing: PASSING.has(code)
+	};
+}
+function samples(base64) {
+	const binary = atob(base64);
+	const bytes = new Uint8Array(binary.length);
+	for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+	return bytes;
+}
+function createPcmPlayer(context = new AudioContext()) {
+	const playing = /* @__PURE__ */ new Set();
+	let end = 0;
+	return {
+		enqueue(pcm, sampleRate) {
+			const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+			const buffer = context.createBuffer(1, pcm.byteLength >> 1, sampleRate);
+			const channel = buffer.getChannelData(0);
+			for (let index = 0; index < channel.length; index++) channel[index] = view.getInt16(index * 2, true) / 32768;
+			const source = context.createBufferSource();
+			source.buffer = buffer;
+			source.connect(context.destination);
+			const start = Math.max(end, context.currentTime + .03);
+			source.start(start);
+			end = start + buffer.duration;
+			playing.add(source);
+			source.addEventListener("ended", () => {
+				playing.delete(source);
+			}, { once: true });
+		},
+		bufferedSeconds: () => Math.max(0, end - context.currentTime),
+		close() {
+			for (const source of playing) source.stop();
+			playing.clear();
+			context.close();
+		}
+	};
+}
+var TopicReader = class {
+	state = store({
+		reading: null,
+		notice: null,
+		sample: null,
+		sampleNotice: null
+	});
+	use = (select) => (0, react.useSyncExternalStore)(this.state.subscribe, () => select(this.state.getSnapshot()));
+	current;
+	kept;
+	notices = 0;
+	ports;
+	constructor(ports) {
+		this.ports = ports;
+	}
+	toggle(target) {
+		const active = this.current?.target;
+		this.stop();
+		if (active !== void 0 && same(active, target)) return;
+		const kept = this.kept !== void 0 && same(this.kept.target, target) ? this.kept : void 0;
+		this.kept = void 0;
+		const run = {
+			target,
+			abort: new AbortController(),
+			player: this.ports.createPlayer()
 		};
-		const sync = () => {
-			if (syncing) {
-				again = true;
-				return;
+		this.current = run;
+		this.state.set({
+			...this.state.getSnapshot(),
+			reading: {
+				...target,
+				phase: "loading"
+			},
+			notice: null
+		});
+		this.ports.speaking(true);
+		this.read(run, kept);
+	}
+	leave(sessionId) {
+		if (this.current?.target.sessionId === sessionId) this.stop();
+		if (this.kept?.target.sessionId === sessionId) this.kept = void 0;
+		const state = this.state.getSnapshot();
+		if (state.notice?.sessionId === sessionId) this.state.set({
+			...state,
+			notice: null
+		});
+	}
+	dismissNotice(seq) {
+		const state = this.state.getSnapshot();
+		if (state.notice?.seq === seq) this.state.set({
+			...state,
+			notice: null
+		});
+	}
+	stop() {
+		const run = this.current;
+		if (run === void 0) return;
+		this.release(run);
+		this.state.set({
+			...this.state.getSnapshot(),
+			reading: null
+		});
+	}
+	dispose() {
+		this.stop();
+		this.kept = void 0;
+	}
+	release(run) {
+		this.current = void 0;
+		run.abort.abort();
+		clearTimeout(run.drain);
+		run.player.close();
+		this.ports.speaking(false);
+	}
+	async read(run, kept) {
+		let plan = kept?.plan;
+		let next = kept?.next ?? 0;
+		let failure;
+		try {
+			plan ??= await this.ports.plan(run.target, run.abort.signal);
+			if (plan.segments.length === 0) failure = "no-text";
+			for (const segment of plan.segments.slice(next)) {
+				await this.playedDownTo(run, plan.dispatchBelowMs);
+				if (run !== this.current) return;
+				const request = {
+					...run.target,
+					seq: plan.seq,
+					voice: plan.voice,
+					...segment
+				};
+				for await (const frame of this.ports.synthesize(request, run.abort.signal)) {
+					if (run !== this.current) return;
+					run.player.enqueue(samples(frame.pcm), plan.sampleRate);
+					this.audible(run);
+				}
+				next++;
 			}
-			syncing = true;
-			let passes = 0;
-			try {
-				do {
-					again = false;
-					const entries = slots.entries(SLOT);
-					const source = translationEntry(entries);
-					if (mine !== void 0 && (mine.source !== source || !entries.some((entry) => entry.component === mine?.component))) drop();
-					if (mine !== void 0 || source === void 0) continue;
-					const component = topicBody(source.component, translate, topic);
-					try {
-						mine = {
-							source,
-							component,
-							dispose: slots.register({
-								name: SLOT,
-								priority: (source.options.priority ?? 0) - 1,
-								inject: source.inject,
-								...source.locale === void 0 ? {} : { locale: source.locale }
-							}, component)
-						};
-					} catch (_occupied) {}
-				} while (again && ++passes < 4);
-			} finally {
-				syncing = false;
+		} catch (error) {
+			if (run !== this.current) return;
+			const { kind, passing } = failureOf(error);
+			failure = kind;
+			if (plan !== void 0 && passing) this.kept = {
+				target: run.target,
+				plan,
+				next
+			};
+		}
+		run.closing = true;
+		await this.playedDownTo(run, 0);
+		if (run !== this.current) return;
+		this.release(run);
+		this.state.set({
+			...this.state.getSnapshot(),
+			reading: null,
+			notice: failure === void 0 ? null : {
+				...run.target,
+				seq: ++this.notices,
+				kind: failure
 			}
+		});
+	}
+	async playedDownTo(run, ms) {
+		for (;;) {
+			const excess = run.player.bufferedSeconds() * 1e3 - ms;
+			if (run !== this.current || excess <= 0) return;
+			await new Promise((resolve) => {
+				const wake = () => {
+					clearTimeout(timer);
+					run.abort.signal.removeEventListener("abort", wake);
+					resolve();
+				};
+				const timer = setTimeout(wake, excess + SLACK_MS);
+				run.abort.signal.addEventListener("abort", wake, { once: true });
+			});
+		}
+	}
+	audible(run) {
+		this.phase(run, "playing");
+		clearTimeout(run.drain);
+		const check = () => {
+			if (run !== this.current || run.closing === true) return;
+			const left = run.player.bufferedSeconds() * 1e3;
+			if (left <= 0) this.phase(run, "loading");
+			else run.drain = setTimeout(check, left + SLACK_MS);
 		};
-		const unsubscribe = slots.subscribe(SLOT, sync);
-		sync();
-		return () => {
-			unsubscribe();
-			drop();
-		};
+		run.drain = setTimeout(check, run.player.bufferedSeconds() * 1e3 + SLACK_MS);
+	}
+	phase(run, phase) {
+		const state = this.state.getSnapshot();
+		if (state.reading?.phase !== phase) this.state.set({
+			...state,
+			reading: {
+				...run.target,
+				phase
+			}
+		});
+	}
+};
+
+const READ_ALOUD_MODULE = "@deepseek-ai/dsh-client-ui-read-aloud";
+const BUNDLE = "@deepseek-ai/dsh-read-aloud-bundle";
+const ACTIONS = "conversation.chat.assistant-actions";
+const OVERLAY = "conversation.input.overlay";
+const SETTINGS = "plugins.bundle.config";
+const isFunction = (value) => typeof value === "function";
+function topicShadow(Original, topic, face, own) {
+	return function TopicReadAloud(props) {
+		const view = (0, react.useContext)(topic);
+		if (view === null || view.topicId !== props.sessionId) return (0, react.createElement)(Original, props);
+		if (!face.every((name) => isFunction(props[name]))) return null;
+		const values = own(view.topicId), replaced = {};
+		for (const name of face) if (name in values) replaced[name] = values[name];
+		return (0, react.createElement)(Original, {
+			...props,
+			...replaced,
+			key: "citer-topic"
+		});
+	};
+}
+function registerReadAloud(slots, ports, topic) {
+	const reader = new TopicReader({
+		...ports,
+		createPlayer: () => createPcmPlayer(),
+		speaking: (on) => {
+			if (on) require_voice.claimVoice(reader, () => {
+				reader.stop();
+			});
+			else require_voice.releaseVoice(reader);
+		}
+	});
+	const verbs = /* @__PURE__ */ new Map();
+	const of = (topicId) => {
+		let found = verbs.get(topicId);
+		if (found === void 0) {
+			found = {
+				useReader: reader.use,
+				toggle: (messageId) => {
+					reader.toggle({
+						sessionId: topicId,
+						messageId
+					});
+				},
+				leave: () => {
+					reader.leave(topicId);
+				},
+				dismissNotice: (seq) => {
+					reader.dismissNotice(seq);
+				}
+			};
+			verbs.set(topicId, found);
+		}
+		return found;
+	};
+	let action, notice;
+	const outside = () => {
+		if (action === void 0 || notice === void 0) {
+			require_voice.setOutsideVoice(void 0);
+			reader.dispose();
+			return;
+		}
+		const verbsOf = (entry, ...args) => entry.inject(...args);
+		const store = verbsOf(action, "").hooks?.reader;
+		if (typeof store?.getSnapshot !== "function" || typeof store.subscribe !== "function") {
+			require_voice.setOutsideVoice(void 0);
+			return;
+		}
+		const noticeOf = notice;
+		require_voice.setOutsideVoice({
+			silence() {
+				const { reading, sample } = store.getSnapshot();
+				const sessionId = reading?.sessionId;
+				if (typeof sessionId === "string") verbsOf(noticeOf, sessionId).leave?.();
+				const settings = slots.entries(SETTINGS).find((entry) => entry.options.key === BUNDLE && entry.module === "@deepseek-ai/dsh-client-ui-read-aloud" && shadowable(entry));
+				if (sample != null && settings !== void 0) verbsOf(settings).stopSample?.();
+			},
+			follow: (started) => store.subscribe(() => {
+				const { reading, sample } = store.getSnapshot();
+				if (reading != null || sample != null) started();
+			})
+		});
+	};
+	shadowEntry(slots, ACTIONS, (entry) => entry.module === "@deepseek-ai/dsh-client-ui-read-aloud" && entry.options.id === "read-aloud", (source) => topicShadow(source.component, topic, [
+		"useReader",
+		"useReadAloudStatus",
+		"toggle"
+	], of), (source) => {
+		action = source;
+		outside();
+	});
+	shadowEntry(slots, OVERLAY, (entry) => entry.module === "@deepseek-ai/dsh-client-ui-read-aloud" && entry.options.id === "read-aloud-notice", (source) => topicShadow(source.component, topic, [
+		"useReader",
+		"leave",
+		"dismissNotice"
+	], of), (source) => {
+		notice = source;
+		outside();
 	});
 }
 
@@ -719,9 +1069,27 @@ function newCallWatch(tools, found) {
 	} };
 }
 
-const registerReasoning = (slots, translate) => {
-	registerReasoning$1(slots, translate, require_topic_tab.TopicContext);
-};
+function registerShadows(slots, remote) {
+	registerReasoning(slots, async (topicId, { text, provider, targetLanguage, sourceLanguage }, signal) => {
+		const result = await remote.translateReasoning({
+			topicId,
+			text,
+			targetLanguage,
+			...provider === void 0 ? {} : { provider },
+			...sourceLanguage === void 0 ? {} : { sourceLanguage }
+		}, signal);
+		if (!result.ok) throw result.error;
+		return result.value.text;
+	}, require_topic_tab.TopicContext);
+	registerReadAloud(slots, {
+		plan: async (target, signal) => {
+			const result = await remote.readAloudPlan(target, signal);
+			if (!result.ok) throw result.error;
+			return result.value;
+		},
+		synthesize: (request, signal) => remote.readAloudSynthesize(request, signal)
+	}, require_topic_tab.TopicContext);
+}
 function HomeTab(props) {
 	const topicId = props.useSelection((value) => value);
 	const { tab } = props.useTabInfo();
@@ -780,7 +1148,7 @@ exports.citerCallWatch = citerCallWatch;
 exports.dictionaries = dictionaries;
 exports.optionActions = optionActions;
 exports.registerDock = require_topic_tab.registerDock;
-exports.registerReasoning = registerReasoning;
+exports.registerShadows = registerShadows;
 return module.exports; },
 meta: () => ({ stylesheets: {
   "src/client/home/home-page.module.css": { text: (context) => `._3TrgJG_frame{--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);width:100%;height:100%;min-height:0;overflow:auto;container-type:inline-size}._3TrgJG_page{box-sizing:border-box;max-width:760px;min-height:100%;color:var(--dsw-alias-label-primary);flex-direction:column;gap:16px;margin:0 auto;padding:20px;font-size:14px;display:flex}._3TrgJG_header{align-items:center;gap:4px;display:flex}._3TrgJG_header h2{flex:1;margin:0;font-size:18px;font-weight:500;line-height:28px}._3TrgJG_usage{color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;margin-top:-8px;font-size:12px;line-height:18px}._3TrgJG_status{color:var(--dsw-alias-label-tertiary);margin:0;font-size:13px;line-height:20px}._3TrgJG_list{flex-direction:column;gap:2px;margin:-8px -8px 0;padding:0;list-style:none;display:flex}._3TrgJG_row{border-radius:var(--dsw-radius-sm);align-items:center;gap:12px;min-width:0;padding-right:12px;display:flex}._3TrgJG_row:focus-within{background:var(--dsw-alias-interactive-bg-hover)}@media (hover:hover){._3TrgJG_row:hover{background:var(--dsw-alias-interactive-bg-hover)}}._3TrgJG_rowMain{border-radius:var(--dsw-radius-md);min-width:0;color:inherit;font:inherit;text-align:start;cursor:pointer;background:0 0;border:0;flex-direction:column;flex:1;gap:3px;padding:10px 0 10px 8px;display:flex}._3TrgJG_rowMain:focus-visible{outline-offset:-2px}._3TrgJG_pending{flex-direction:column;flex:1;gap:3px;min-width:0;padding:10px 0 10px 8px;display:flex}._3TrgJG_pending>span:last-child{color:var(--dsw-alias-state-warn-primary);font-size:12px;line-height:18px}._3TrgJG_rowTitle,._3TrgJG_excerpt{text-overflow:ellipsis;white-space:nowrap;min-width:0;line-height:20px;overflow:hidden}._3TrgJG_rowTitle{font-size:14px;font-weight:500}._3TrgJG_draft{color:var(--dsw-alias-state-business-primary);margin-right:8px;font-size:12px}._3TrgJG_excerpt{border-left:2px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(20px + var(--dsh-content-font-delta,0px));padding-left:8px}._3TrgJG_renaming{flex:1;margin:8px}._3TrgJG_empty{text-align:center;flex-direction:column;flex:1;justify-content:center;align-items:center;gap:8px;padding:24px 0 15%;display:flex}._3TrgJG_empty h3{margin:4px 0 0;font-size:15px;font-weight:500;line-height:22px}._3TrgJG_empty p{max-width:280px;color:var(--dsw-alias-label-secondary);text-wrap:balance;margin:0;font-size:13px;line-height:20px}@container (width<=400px){._3TrgJG_page{gap:12px;padding:16px 12px}}@container (width<=270px){._3TrgJG_header{flex-wrap:wrap}._3TrgJG_header h2{flex-basis:100%;font-size:16px}._3TrgJG_header button{padding-inline:6px}}` },

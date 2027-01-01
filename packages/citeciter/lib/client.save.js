@@ -147,7 +147,7 @@ function createNotes(ctx, t, enabled) {
 				});
 				progress(1);
 				try {
-					const { pictures } = await require.async("./client.pictures.js", { deps: ["./client.shared-ids.js","./client.shared-notes.js","./client.workspace-lecture-engine-src-version.js","./client.client-streams.js","./client.workspace-lecture-engine-src-player-feed.js"] });
+					const { pictures } = await require.async("./client.pictures.js", { deps: ["./client.shared-ids.js","./client.shared-notes.js","./client.workspace-lecture-engine-src-version.js","./client.client-streams.js","./client.client-voice.js","./client.workspace-lecture-engine-src-player-feed.js"] });
 					for await (const { scene, png, index } of pictures(remote, topicId, scenes, signal)) {
 						if (index) progress(index + 1);
 						const sent = await remote.notesPicture({

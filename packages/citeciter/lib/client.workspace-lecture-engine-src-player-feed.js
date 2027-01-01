@@ -1,7 +1,8 @@
-window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.workspace-lecture-engine-src-player-feed.js", deps: ["./client.client-streams.js","./client.workspace-lecture-engine-src-version.js"], factory: (require) => {
+window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.workspace-lecture-engine-src-player-feed.js", deps: ["./client.client-streams.js","./client.workspace-lecture-engine-src-version.js","./client.client-voice.js"], factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 const require_streams = require('./client.client-streams.js');
 const require_src = require('./client.workspace-lecture-engine-src-version.js');
+const require_voice = require('./client.client-voice.js');
 
 function beatModel(b, index) {
 	return {
@@ -1179,14 +1180,16 @@ var SpeechNarration = class {
 	#topicId;
 	#changed;
 	#create;
+	#interrupted;
 	#enabled = false;
 	#status = { state: "off" };
 	#audio = null;
-	constructor(client, topicId, changed, create = () => new AudioContext()) {
+	constructor(client, topicId, changed, create = () => new AudioContext(), interrupted = () => {}) {
 		this.#client = client;
 		this.#topicId = topicId;
 		this.#changed = changed;
 		this.#create = create;
+		this.#interrupted = interrupted;
 	}
 	get status() {
 		return this.#status;
@@ -1288,6 +1291,7 @@ var SpeechNarration = class {
 			source: "tts",
 			start: (offsetMs, rate) => {
 				stop();
+				require_voice.claimVoice(this, this.#interrupted);
 				try {
 					node = audio.createBufferSource();
 					node.buffer = buffer;
@@ -1302,8 +1306,12 @@ var SpeechNarration = class {
 			stop
 		};
 	}
+	quiet() {
+		require_voice.releaseVoice(this);
+	}
 	dispose() {
 		this.#enabled = false;
+		require_voice.releaseVoice(this);
 		if (this.#audio !== null) this.#audio.onstatechange = null;
 		this.#audio?.close().catch((_closed) => void 0);
 		this.#audio = null;
@@ -1409,12 +1417,17 @@ var BoardSession = class {
 			const changed = voice.state === "on" !== (this.#view.voice.state === "on");
 			this.#set({ voice });
 			if (changed) this.player.narrationChanged();
+		}, void 0, () => {
+			this.player.pause();
 		});
 		this.player = new LecturePlayer({
 			narration: this.#speech,
 			bufferMs: 1e4
 		});
 		const player = this.player, visible = () => this.#visible;
+		player.subscribe(() => {
+			if (!PLAYING.has(player.getSnapshot().state)) this.#speech.quiet();
+		});
 		this.#presence = {
 			topicId,
 			get playing() {
