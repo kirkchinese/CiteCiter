@@ -57,6 +57,8 @@ pnpm lab walk --dsh <path to dsh.cmd> --package <plugin.tgz>
 - The report is `packages/lab/.artifacts/walk/<time>/index.html`: one line per step with a picture, then page errors, host warnings and idle traffic. The same list prints in the terminal, and the exit code is 1 when a step failed.
 - `--dsh` walks on another DSH, such as a 0.4 CLI installed with npm; the default is `CITER_LAB_DSH`, else the Desktop app's CLI. The steps accept both versions' words and markup, with no version check. `--package` installs a ready tarball instead of building; the tarball's `engines.dsh` must admit that DSH.
 - `--keep` leaves the host running and prints its folder; its address with the token is in the folder's `web.log`, and the host's process id in `walk.json`. Later walks leave a kept folder alone, so delete it yourself. `--dark` walks in the dark scheme.
+- Install the tarball under test nowhere else while a walk runs: pnpm shares its files between homes, so DSH takes that for a new build, reloads the plugin and the idle step fails.
+- From DSH 0.4.1 on, `CITER_LAB_DIR` must be a folder your Windows account has full control of, because the default preset runs every tool of a conversation in DSH's sandbox, which sets permissions there.
 
 The walk does not judge what a real model writes, how lectures and marks read, voice, other window widths and seats, the English interface, conversion of older data, or system dialogs such as adding a workspace. Look at those yourself in an isolated home after changing them, with a model you are allowed to spend on.
 
