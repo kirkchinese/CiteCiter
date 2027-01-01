@@ -14,6 +14,7 @@
 - An action whose cue the narration lacks starts after the one before it, and the result names the cue; `at: 0` starts with the beat. Before, the beat was refused; this was the most common refusal left.
 - A width the element does not use, an empty label and the centre of a circle written as one pair no longer cost the beat, and the board no longer warns about sizes an element has no use for.
 - A graph's axes and its curve written as one element are drawn as the axes with the curve in them.
+- The anchors `above` and `below` put the element above or below its point, a `square` with a width or height is a square, and a size outside 24–120 is named with those bounds.
 
 ## 1.0.0 — 2027-01-01
 

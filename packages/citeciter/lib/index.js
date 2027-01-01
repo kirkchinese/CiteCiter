@@ -773,7 +773,7 @@ function boardLectureParameters(options = {}) {
 					header: bool,
 					shape: {
 						type: "string",
-						description: "line arrow doubleArrow brace: from, to or 2 points; rect: 2 corners; circle dot: center, r; ellipse: center, w, h or 2 corners; polygon polyline: points; path: SVG d. Without points, rect ellipse circle fill their place, a line spans it."
+						description: "line arrow doubleArrow brace: from, to or 2 points; rect: 2 corners; circle dot: 1 point (the center) and r; ellipse: 1 point and w, h, or 2 corners; polygon polyline: points; path: SVG d. Without points, rect ellipse circle fill their cells, a line spans them."
 					},
 					points: {
 						type: "array",
@@ -800,7 +800,7 @@ function boardLectureParameters(options = {}) {
 					geo: { type: "json" },
 					frame: {
 						type: "string",
-						description: "Axes id whose units plot, geo and this element's points, from, to, pos, near, r and d use; a dot's r stays in board units."
+						description: "Axes id whose units plot, geo and this element's points, from, to, pos, near, r and d use; w, h and a dot's r stay in board units."
 					},
 					svg: str,
 					group: {
@@ -842,7 +842,7 @@ function boardLectureParameters(options = {}) {
 			bend: num,
 			place: {
 				type: "json",
-				description: "move: where the target goes, as element placement keys."
+				description: "move: the target's new placement keys."
 			},
 			into: str,
 			along: str,
@@ -913,7 +913,7 @@ function boardLectureParameters(options = {}) {
 		},
 		replaceFrom: {
 			type: "string",
-			description: "Drop this beat of the scene and the later ones, then append."
+			description: "Replace this beat of the scene and the ones after it."
 		},
 		beats: {
 			type: "array",

@@ -276,6 +276,7 @@ interface Def {
   readonly in?: z.ZodType
   readonly entries?: Readonly<Record<string, string | number>>
   readonly values?: readonly unknown[]
+  readonly checks?: readonly { readonly _zod: { readonly def: { readonly check?: string; readonly format?: string; readonly value?: unknown; readonly inclusive?: boolean } } }[]
 }
 const defOf = (schema: z.ZodType): Def => (schema as unknown as { readonly _zod: { readonly def: Def } })._zod.def
 
@@ -328,7 +329,17 @@ function formOf(schema: z.ZodType): string {
     case 'array': return d.element === undefined ? 'a list' : `a list of ${formOf(d.element)}`
     case 'union': return (d.options ?? []).map(formOf).join(' or ')
     case 'string': return 'text'
-    case 'number': return 'a number'
+    case 'number': {
+      // The bounds a value must keep, so a refusal of 1.5 or 20 says why.
+      const checks = (d.checks ?? []).map(c => c._zod.def)
+      const kind = checks.some(c => c.format === 'safeint' || c.format === 'int32') ? 'a whole number' : 'a number'
+      const min = checks.find(c => c.check === 'greater_than')
+      const max = checks.find(c => c.check === 'less_than')
+      if (min !== undefined && max !== undefined && min.inclusive === true && max.inclusive === true) return `${kind} from ${String(min.value)} to ${String(max.value)}`
+      if (min !== undefined) return `${kind} ${min.inclusive === true ? 'of at least' : 'above'} ${String(min.value)}`
+      if (max !== undefined) return `${kind} ${max.inclusive === true ? 'up to' : 'below'} ${String(max.value)}`
+      return kind
+    }
     case 'boolean': return 'true or false'
     default: return d.type
   }
@@ -365,7 +376,10 @@ function described(issue: z.core.$ZodIssue, schema: z.ZodType, value: unknown): 
     case 'invalid_value': {
       const field = issue.path.at(-1)
       const values = issue.values.map(v => String(v)).join(', ')
-      return `${shown(valueAt(value, issue.path))} is not one of ${values}${field === 'shape' ? `; ${OWN_KINDS} are keys of their own, beside id` : ''}`
+      const given = valueAt(value, issue.path)
+      if (given === undefined) return `missing; give one of ${values}`
+      const square = field === 'shape' && typeof given === 'string' && given.toLowerCase() === 'square' ? '; a square is a rect with w or h' : ''
+      return `${shown(given)} is not one of ${values}${field === 'shape' ? `; ${OWN_KINDS} are keys of their own, beside id` : ''}${square}`
     }
     case 'invalid_union':
       // A union with its own message says it best; the others list their forms.
@@ -373,6 +387,10 @@ function described(issue: z.core.$ZodIssue, schema: z.ZodType, value: unknown): 
     case 'invalid_type':
       if (at === undefined) return issue.message
       return valueAt(value, issue.path) === undefined ? `missing; give ${formOf(at)}` : `expected ${formOf(at)}, not ${shown(valueAt(value, issue.path))}`
+    case 'too_big':
+    case 'too_small':
+      // A point or range of the wrong length is the wrong form, not a long list.
+      return at !== undefined && defOf(bare(at)).type === 'tuple' ? `expected ${formOf(at)}, not ${shown(valueAt(value, issue.path))}` : issue.message
     default:
       return issue.message
   }
@@ -429,6 +447,13 @@ function sidesOf(word: string): { readonly v?: 'top' | 'bottom'; readonly h?: 'l
 function placeWord(key: 'align' | 'dir' | 'anchor', word: string): string | undefined {
   if (key === 'align' && Object.hasOwn(ALIGN, word)) return ALIGN[word]
   if (key === 'dir' && Object.hasOwn(DIRECTION, word)) return DIRECTION[word]
+  // "above" says where the element goes, not which of its sides stands at the point: the anchor is its other side.
+  // With another side word it could be either, so it is refused with the anchors there are; align has no use for it.
+  const going = word.trim().toLowerCase().match(/above|below|up(?!per)|down/gu)
+  if (going !== null && key !== 'dir') {
+    if (key === 'align' || word.trim().toLowerCase() !== going[0]) return undefined
+    return going[0] === 'above' || going[0] === 'up' ? 'bottom' : 'top'
+  }
   const sides = sidesOf(word)
   if (sides === null) return undefined
   const { v, h } = sides
@@ -442,7 +467,7 @@ const SHAPES: ReadonlySet<string> = new Set(elementSchema.shape.shape.unwrap().o
 /** Shape names models use for the board's own, by their letters only ("double-arrow", "Rectangle"). */
 const SHAPE_WORDS: Readonly<Record<string, string>> = {
   ...Object.fromEntries([...SHAPES].map(shape => [shape.toLowerCase(), shape])),
-  rectangle: 'rect', square: 'rect', box: 'rect', oval: 'ellipse', point: 'dot', segment: 'line', vector: 'arrow', triangle: 'polygon',
+  rectangle: 'rect', box: 'rect', oval: 'ellipse', point: 'dot', segment: 'line', vector: 'arrow', triangle: 'polygon',
 }
 /** Content keys other than shape, by the names models give them as a shape. */
 const OTHER_CONTENT: Readonly<Record<string, string>> = {
@@ -472,6 +497,11 @@ function wordsNormalized(value: Record<string, unknown>): Record<string, unknown
     const named = Object.hasOwn(SHAPE_WORDS, word) ? SHAPE_WORDS[word] : undefined
     if (other !== undefined && value[other] !== undefined) dropShape = true
     else if (named !== undefined && !Object.values(OTHER_CONTENT).some(key => value[key] !== undefined)) out['shape'] = named
+    else if (word === 'square' && ['points', 'from', 'to', 'd'].every(key => value[key] === undefined) && [value['w'], value['h']].some(side => typeof side === 'number')) {
+      // A square placed by its size: one side, the smaller if both are given. From corners or cells alone it is refused.
+      const side = Math.min(900, ...[value['w'], value['h']].filter((s): s is number => typeof s === 'number'))
+      Object.assign(out, { shape: 'rect', w: side, h: side })
+    }
   }
   if (!dropShape && Object.keys(out).length === 0) return value
   const next = { ...value, ...out }
@@ -511,21 +541,27 @@ function elementCleaned(value: Record<string, unknown>): Record<string, unknown>
 const elementNormalized = (value: Record<string, unknown>): Record<string, unknown> => elementCleaned(wordsNormalized(value))
 
 /** What of an element with axes and a plot belongs to the plot; everything else is the axes'. */
-const PLOT_PART: ReadonlySet<string> = new Set(['plot', 'param', 'domain', 'color', 'stroke', 'dash', 'label'])
+const PLOT_PART: ReadonlySet<string> = new Set(['plot', 'param', 'domain', 'color', 'stroke', 'dash', 'fill', 'label'])
+
+/** The id a curve split from its axes gets: the axes' id and "-plot", within the 32 characters of an id. */
+export const plotIdOf = (axes: string): string => `${axes.slice(0, 27)}-plot`
 
 /**
  * Axes and their curve written as one element with an id (`{"id":"g","axes":{…},"plot":"2*x"}`) are the axes, then
- * the plot in their frame: the axes keep the id, the placement and the cue, the plot takes the curve and its style.
+ * the plot in their frame: the axes keep the id, the placement, the cue and the duration; the plot takes the curve and
+ * its style and the id `<id>-plot`, which the warning names so the model can point at it.
  * @returns the actions it stands for.
  */
-function splitGraph(action: unknown): unknown[] {
+function splitGraph(action: unknown, warnings: string[]): unknown[] {
   if (!plainObject(action) || (action['op'] !== 'write' && action['op'] !== 'draw' && action['op'] !== 'show')) return [action]
   const el = action['el']
   if (!plainObject(el) || el['axes'] === undefined || (el['plot'] === undefined && el['param'] === undefined) || typeof el['id'] !== 'string' || el['frame'] !== undefined) return [action]
   if (['text', 'math', 'list', 'code', 'table', 'shape', 'geo', 'svg', 'image', 'group'].some(key => el[key] !== undefined)) return [action]
+  const id = plotIdOf(el['id'])
   const axes = Object.fromEntries(Object.entries(el).filter(([key]) => !PLOT_PART.has(key)))
-  const plot = { ...Object.fromEntries(Object.entries(el).filter(([key]) => PLOT_PART.has(key))), frame: el['id'] }
-  const { at: _cue, with: _with, ...later } = action
+  const plot = { id, ...Object.fromEntries(Object.entries(el).filter(([key]) => PLOT_PART.has(key))), frame: el['id'] }
+  const { at: _cue, with: _with, dur: _dur, ...later } = action
+  warnings.push(`${el['id']}: axes and their plot are two elements; the curve is "${id}", drawn in the frame of "${el['id']}"`)
   return [{ ...action, el: axes }, { ...later, op: 'draw', el: plot }]
 }
 
@@ -545,6 +581,12 @@ function normalizeAction(action: unknown): unknown {
   if (typeof action['label'] === 'string' && action['label'].trim() === '') {
     const { label: _empty, ...rest } = action
     return normalizeAction(rest)
+  }
+  // A cue written as it stands in say, or with spaces, is that cue: "[[1]]" and " 1" are cue 1.
+  const cue = action['at']
+  if (typeof cue === 'string') {
+    const name = cue.trim().replace(/^\[\[\s*(.*?)\s*\]\]$/u, '$1')
+    if (name !== cue && name !== '') return normalizeAction({ ...action, at: name })
   }
   // A content key written as the op names what is written or drawn: `{"op":"list","list":[…]}`.
   if (typeof op === 'string' && Object.hasOwn(CONTENT_OPS, op)) {
@@ -702,18 +744,28 @@ function levelled(beat: Record<string, unknown>): Record<string, unknown> {
   return { ...out, do: actions }
 }
 
-/** A beat with misplaced keys moved, its actions normalized by {@link normalizeAction} and multi-target marks expanded. */
-function normalizeBeat(value: unknown, warnings: string[]): unknown {
-  if (!plainObject(value)) return value
+/**
+ * A beat with misplaced keys moved, its actions normalized by {@link normalizeAction}, multi-target marks expanded and
+ * graphs split ({@link splitGraph}).
+ * @returns the beat, and for each of its actions the index of the action the model wrote, for messages.
+ */
+function normalizeBeat(value: unknown, warnings: string[]): { readonly beat: unknown; readonly written: readonly number[] } {
+  if (!plainObject(value)) return { beat: value, written: [] }
   const beat = dropStray(levelled(value), BEAT_KEYS, message => { warnings.push(message) })
-  if (!Array.isArray(beat['do'])) return beat
+  if (!Array.isArray(beat['do'])) return { beat, written: [] }
   const actions = beat['do'] as unknown[]
-  const normalized = actions.flatMap(expandMarks).map(action => styles(normalizeAction(action), actionSchema, warnings)).flatMap(splitGraph)
-  return { ...beat, do: normalized }
+  const normalized: unknown[] = []
+  const written: number[] = []
+  actions.forEach((action, i) => {
+    for (const mark of expandMarks(action)) {
+      for (const part of splitGraph(styles(normalizeAction(mark), actionSchema, warnings), warnings)) { normalized.push(part); written.push(i) }
+    }
+  })
+  return { beat: { ...beat, do: normalized }, written }
 }
 
 /** Check one beat's shape. @returns the parsed beat or the first issue. */
-export function parseBeat(value: unknown, prefix: string, replay = false, compiled = replay): { readonly beat: BeatSpec; readonly warnings: string[] } | { readonly issue: ShapeIssue } {
+export function parseBeat(value: unknown, prefix: string, replay = false, compiled = replay): { readonly beat: BeatSpec; readonly warnings: string[]; readonly written: readonly number[] } | { readonly issue: ShapeIssue } {
   const warnings: string[] = []
   // A union of then values reports only "Invalid input" for a check with too few or too many choices.
   const choices = plainObject(value) && plainObject(value['then']) && plainObject(value['then']['check']) ? value['then']['check']['choices'] : undefined
@@ -721,7 +773,7 @@ export function parseBeat(value: unknown, prefix: string, replay = false, compil
     return { issue: { path: `${prefix}.then.check.choices`, message: `a check takes 2–5 choices, not ${choices.length}; ask the rest in a second check` } }
   }
   const schema = compiled ? compiledBeat : beatSchema
-  const normalized = normalizeBeat(value, warnings)
+  const { beat: normalized, written } = normalizeBeat(value, warnings)
   const result = schema.safeParse(normalized)
   const then = result.data?.then
   if (typeof then === 'object' && then.check.choices !== undefined) then.check.choices = unlabelChoices(then.check.choices)
@@ -730,7 +782,11 @@ export function parseBeat(value: unknown, prefix: string, replay = false, compil
     // Older pins accepted any index in 0..4. Strip only the invalid grade from the parsed copy, never the log.
     delete then.check.answer
   }
-  return result.success ? { beat: result.data as BeatSpec, warnings } : { issue: firstIssue(prefix, result.error, schema, normalized) }
+  if (result.success) return { beat: result.data as BeatSpec, warnings, written }
+  // The path names the action as the model wrote it, though a mark of several targets or a graph became several.
+  const issue = firstIssue('', result.error, schema, normalized)
+  const path = issue.path.replace(/^do\[(\d+)\]/u, (_all, i: string) => `do[${written[Number(i)] ?? i}]`)
+  return { issue: { path: `${prefix}${path === '' ? '' : path.startsWith('[') ? path : `.${path}`}`, message: issue.message } }
 }
 
 /** Check a scene header. */

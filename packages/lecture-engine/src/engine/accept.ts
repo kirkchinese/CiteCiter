@@ -967,9 +967,11 @@ function ignoredKeys(el: ElementSpec, kind: ElementKind, label: string, reading?
   const out: string[] = []
   const fixed = kind === 'plot' || kind === 'geo' || (kind === 'shape' && drawnFromPoints(el, reading))
   if (fixed) {
-    const keys = [...PLACEMENT_ONLY, ...(centredInFrame(el) ? [] : ['pos'] as const)].filter(k => el[k] !== undefined)
+    // A path does not scale to a w or h the model gave it: that it is drawn at its own size is worth saying.
+    const keys = [...PLACEMENT_ONLY, ...(centredInFrame(el) ? [] : ['pos'] as const), ...(el.shape === 'path' ? ['w', 'h'] as const : [])].filter(k => el[k] !== undefined)
     if (keys.length > 0) out.push(`${label}: ${keys.join(', ')} ${keys.length === 1 ? 'does' : 'do'} nothing for a ${kind === 'shape' ? `${el.shape} drawn from its points` : `${kind} drawn in its frame`}; its coordinates place it`)
   }
+  if (kind === 'shape' && el.shape === 'dot' && el.size !== undefined && el.label === undefined) out.push(`${label}: size sets only the size of a label; give r for a bigger dot`)
   if (kind === 'shape' && el.shape === 'dot' && el.label !== undefined && !fixed) out.push(`${label}: a dot placed by cells or pos draws no label; give it points: [[x, y]] or write the label as its own element with near`)
   if (kind === 'shape' && el.points !== undefined && el.from !== undefined && el.to !== undefined) out.push(`${label}: points are not used when from and to are given; give one of them`)
   if (el.label !== undefined && kind !== 'shape' && kind !== 'plot' && kind !== 'geo') out.push(`${label}: label is drawn by shapes, plots and geo only; write it as its own element with near`)
@@ -1146,8 +1148,9 @@ function buildElement(d: Draft, el: ElementSpec, op: 'write' | 'draw' | 'show', 
     role = 'frame'
     // Axes squeezed into a cell or two have no room for one readable tick (from engine 0.8).
     const [, , aw, ah] = frameMap.area
-    // Only a drawn axis needs room along itself: a number line may be flat.
-    if (fine && !axesHidden(el.axes!) && ((el.axes!.x.hidden !== true && aw < 60) || (el.axes!.y.hidden !== true && ah < 60))) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`)
+    // Only a drawn axis needs room along itself: a number line may be flat, though not lower than its own numbers.
+    const xShown = el.axes!.x.hidden !== true
+    if (fine && !axesHidden(el.axes!) && ((xShown && (aw < 60 || box[3] < 86)) || (el.axes!.y.hidden !== true && ah < 60))) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`)
   }
   if (spec.near !== undefined) role = 'annotation'
   if (spec.near !== undefined && typeof spec.near === 'string') Object.assign(extra, { target: spec.near.split('#')[0]! })
@@ -1999,6 +2002,8 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
   if (index >= LIMITS.beatsPerScene) return { ok: false, path, message: `a scene has at most ${LIMITS.beatsPerScene} beats; start a new scene`, beatId: id }
   const narration = parseNarration(spec.say)
   const actions = spec.do ?? []
+  // Messages name an action by its place in what the model wrote, though marks of several targets and graphs split.
+  const written = (i: number): number => parsed.written[i] ?? i
   const cueNames = new Set<string>()
   for (const cue of narration.cues) {
     // Cue names become record keys in the pinned timing: names Object.prototype already has would read as data.
@@ -2011,7 +2016,7 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
   for (let i = 0; i < actions.length; i += 1) {
     const at = actions[i]!.at
     if (at !== undefined && !cueNames.has(cueKey(at)) && cueKey(at) !== '0') {
-      cueWarnings.push(`do[${i}]: cue [[${cueKey(at)}]] is not in say${cueNames.size > 0 ? ` (cues: ${[...cueNames].map(c => `[[${c}]]`).join(' ')})` : ''}, so it starts after the previous action`)
+      cueWarnings.push(`do[${written(i)}]: cue [[${cueKey(at)}]] is not in say${cueNames.size > 0 ? ` (cues: ${[...cueNames].map(c => `[[${c}]]`).join(' ')})` : ''}, so it starts after the previous action`)
     }
   }
   const draft = new Draft(scene, options, index, pinned)
@@ -2024,7 +2029,7 @@ export function acceptBeat(lecture: LectureState, raw: unknown, path: string, op
   const items: ScheduleItem[] = []
   for (let i = 0; i < actions.length; i += 1) {
     const action = actions[i]!
-    const actionPath = `${path}.do[${i}]`
+    const actionPath = `${path}.do[${written(i)}]`
     // An action of the first beat that acts on Citer's title keeps it there for the rest of the beat.
     if (index === 0 && names(action, TITLE_ID)) draft.titleNamed = true
     try {

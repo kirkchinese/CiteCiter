@@ -5,9 +5,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { acceptCall, renderCallResult } from '../src/engine/call.ts'
-import { EMPTY_LECTURE } from '../src/engine/state.ts'
+import { EMPTY_LECTURE, sceneModel } from '../src/engine/state.ts'
 import { LectureProjection } from '../src/projection/fold.ts'
 import { FORMAT_COMPLETE } from '../src/protocol/guidance.ts'
+import { boardLectureParameters } from '../src/protocol/tool-schemas.ts'
+import { LIMITS } from '../src/protocol/limits.ts'
+import { FONT_SIZES } from '../src/engine/style.ts'
+import { retimeBeat } from '../src/engine/timeline.ts'
 import type { Ink } from '../src/engine/model.ts'
 import type { LectureCallMeta } from '../src/protocol/types.ts'
 import { options } from './helpers.ts'
@@ -242,4 +246,90 @@ test('axes and their plot in one element are the axes, then the plot in their fr
   // Without an id the plot has no frame to name: the refusal says how it is written.
   const bare = run([{ do: [{ op: 'draw', el: { plot: '2*x', axes: { x: { range: [0, 1] }, y: { range: [0, 1] } } } }] }])
   assert.match(bare.rejection!.message, /axes and their plot are two elements: give the axes an id, then draw the plot with "frame": that id/u)
+})
+
+test('a split graph names its curve, counts its duration once, keeps its fill, and messages keep the written numbers', () => {
+  const graph = { op: 'draw', dur: 3000, el: { id: 'g', axes: { x: { range: [0, 10] }, y: { range: [0, 10] } }, plot: 'x', fill: 'yellow' } }
+  const o = run([{ say: '看曲线[[1]]。', do: [graph, { op: 'write', el: { id: 't', text: '说明' }, at: 9 }] }, { do: [{ op: 'point', target: { el: 'g-plot', x: 5 } }, { op: 'trace', target: 'g-plot', along: 'g-plot' }] }])
+  assert.ok(o.accepted >= 1, o.rejection?.message)
+  const all = o.warnings.join('; ')
+  assert.match(all, /g: axes and their plot are two elements; the curve is "g-plot", drawn in the frame of "g"/u)
+  assert.match(all, /g-plot: a plot is not filled/u)
+  // The second written action is do[1], though the graph became two.
+  assert.match(all, /b1 do\[1\]: cue \[\[9\]\] is not in say/u)
+  const [axes, curve] = o.meta.beats[0]!.actions
+  assert.equal(axes![1] - axes![0], 3000)
+  assert.notEqual(curve![1] - curve![0], 3000, 'the curve draws at its own speed')
+  assert.equal(o.state.scenes[0]!.live.get('g-plot')!.model.kind, 'plot')
+  // A refusal after the graph names the action as written.
+  const bad = run([{ do: [graph, { op: 'mark', target: 'nothing', as: 'box' }] }])
+  assert.match(bad.rejection!.path, /do\[1\]/u)
+  // A long id keeps the curve's id within 32 characters.
+  const long = run([{ do: [{ op: 'draw', el: { id: 'a'.repeat(32), axes: { x: { range: [0, 1] }, y: { range: [0, 1] } }, plot: 'x' } }] }])
+  assert.equal(long.accepted, 1, long.rejection?.message)
+  assert.ok(long.state.scenes[0]!.live.has(`${'a'.repeat(27)}-plot`))
+})
+
+test('anchor words that say where the element goes put it there; a square is a square or refused', () => {
+  const box = (anchor: string) => {
+    const o = run([{ do: [{ op: 'write', el: { id: 'l', text: '标签', pos: [600, 400], anchor } }] }])
+    return o.accepted === 1 ? live(o, 'l').box : o.rejection!.message
+  }
+  const above = box('above') as readonly number[]
+  assert.ok(above[1]! + above[3]! <= 401, `above: ${above}`)
+  assert.deepEqual(box('above'), box('bottom'))
+  assert.deepEqual(box('below'), box('top'))
+  assert.deepEqual(box('up'), box('bottom'))
+  assert.deepEqual(box('upper left'), box('topLeft'))
+  assert.match(String(box('above-left')), /"above-left" is not one of center, top/u)
+  const square = (el: object) => run([{ do: [{ op: 'draw', el: { id: 's', shape: 'square', ...el } }] }])
+  for (const [el, side] of [[{ pos: [300, 300], w: 200 }, 200], [{ pos: [300, 300], w: 300, h: 180 }, 180]] as const) {
+    const o = square(el)
+    assert.equal(o.accepted, 1, o.rejection?.message)
+    const w = live(o, 's').box[2]!, h = live(o, 's').box[3]!
+    assert.ok(Math.abs(w - side) <= 1 && Math.abs(h - side) <= 1, `${w}×${h}`)
+  }
+  assert.match(square({ cells: 'B2:H4' }).rejection!.message, /"square" is not one of line, .*; a square is a rect with w or h/u)
+})
+
+test('size out of range names its bounds, and the schema states the board\'s sizes and limits', () => {
+  const o = run([{ do: [{ op: 'write', el: { text: 'x', size: 20 } }] }])
+  assert.match(o.warnings.join('; '), /ignored style size; use size: "xs" \| "s" \| "m" \| "l" \| "xl" or a number from 24 to 120/u)
+  const schema = JSON.stringify(boardLectureParameters())
+  const sizes = Object.entries(FONT_SIZES).map(([k, v]) => `${k} ${v}`).join(', ')
+  assert.ok(schema.includes(`${sizes} or ${LIMITS.minFontSize}-${LIMITS.maxFontSize}`), sizes)
+  assert.ok(schema.includes(`1-${LIMITS.beatsPerCall} beats of at most ${LIMITS.beatMs / 1000} s`))
+})
+
+test('refusals of a number, a missing op and a point of the wrong length say the form; a cue as written in say is that cue', () => {
+  assert.match(run([{ say: '一[[1]]。', do: [{ op: 'write', el: { text: 'x' }, at: 1.5 }] }]).rejection!.message, /expected a whole number from 0 to 99 or text, not 1\.5/u)
+  const noOp = run([{ do: [{ el: { text: 'x' } }] }]).rejection!
+  assert.match(noOp.path, /do\[0\]\.op$/u)
+  assert.match(noOp.message, /^missing; give one of write, draw/u)
+  assert.match(run([{ do: [{ op: 'draw', el: { shape: 'polygon', points: [[1, 2, 3], [4, 5], [6, 7]] } }] }]).rejection!.message, /expected \[x, y\], not \[1,2,3\]/u)
+  for (const at of ['[[1]]', ' 1', '[[ 1 ]]']) {
+    const o = run([{ say: '先说[[1]]再写。', do: [{ op: 'write', el: { text: 'x' } }, { op: 'write', el: { text: 'y' }, at }] }])
+    assert.equal(o.accepted, 1, o.rejection?.message)
+    assert.deepEqual(o.warnings, [], `${at}: ${o.warnings.join('; ')}`)
+  }
+})
+
+test('a missing cue keeps its place when measured speech retimes the beat', () => {
+  const o = run([{ say: '一[[1]]二。', do: [{ op: 'write', el: { text: 'a' }, at: 1 }, { op: 'write', el: { text: 'b' }, at: 7 }, { op: 'write', el: { text: 'c' }, at: 0 }] }])
+  assert.equal(o.accepted, 1, o.rejection?.message)
+  const beat = sceneModel(o.state.scenes[0]!).beats[0]!
+  const timing = retimeBeat(beat, 4000, { 1: 2500 }, 'tts')
+  const [a, b, c] = timing.actions
+  assert.equal(a![0], 2500)
+  assert.equal(b![0], a![1], 'after the previous action')
+  assert.equal(c![0], 0, 'cue 0 is the start')
+})
+
+test('a flat number line lower than its numbers says so; a dot\'s size and a path\'s w still say what they do not do', () => {
+  const low = run([{ do: [{ op: 'draw', el: { id: 'g', axes: { x: { range: [0, 10] }, y: { range: [0, 1], hidden: true } }, pos: [100, 300], w: 1200, h: 50 } }] }])
+  assert.match(low.warnings.join('; '), /g: its plotting area is only \d+×\d+, too small to read/u)
+  const dot = run([{ do: [{ op: 'draw', el: { id: 'd', shape: 'dot', points: [[300, 300]], size: 'l' } }] }])
+  assert.match(dot.warnings.join('; '), /d: size sets only the size of a label; give r for a bigger dot/u)
+  const path = run([{ do: [{ op: 'draw', el: { id: 'p', shape: 'path', d: 'M0 0 L100 100', w: 600, h: 400 } }] }])
+  assert.match(path.warnings.join('; '), /p: w, h do nothing for a path drawn from its points/u)
 })

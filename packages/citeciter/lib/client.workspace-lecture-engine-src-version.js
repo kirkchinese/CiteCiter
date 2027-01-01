@@ -2,7 +2,7 @@ window.__ModuleLoader__.load({ id: "@kirkchinese/dsh-citeciter", chunk: "client.
 var module = { exports: {} }; var exports = module.exports;
 let zod = require("zod");
 
-const LECTURE_ENGINE_VERSION = "0.8.0";
+const LECTURE_ENGINE_VERSION = "0.8.1";
 const ENGINE_ID = `lecture-engine@${LECTURE_ENGINE_VERSION}`;
 
 const LIMITS = {
@@ -533,7 +533,16 @@ function formOf(schema) {
 		case "array": return d.element === void 0 ? "a list" : `a list of ${formOf(d.element)}`;
 		case "union": return (d.options ?? []).map(formOf).join(" or ");
 		case "string": return "text";
-		case "number": return "a number";
+		case "number": {
+			const checks = (d.checks ?? []).map((c) => c._zod.def);
+			const kind = checks.some((c) => c.format === "safeint" || c.format === "int32") ? "a whole number" : "a number";
+			const min = checks.find((c) => c.check === "greater_than");
+			const max = checks.find((c) => c.check === "less_than");
+			if (min !== void 0 && max !== void 0 && min.inclusive === true && max.inclusive === true) return `${kind} from ${String(min.value)} to ${String(max.value)}`;
+			if (min !== void 0) return `${kind} ${min.inclusive === true ? "of at least" : "above"} ${String(min.value)}`;
+			if (max !== void 0) return `${kind} ${max.inclusive === true ? "up to" : "below"} ${String(max.value)}`;
+			return kind;
+		}
 		case "boolean": return "true or false";
 		default: return d.type;
 	}
@@ -561,12 +570,17 @@ function described(issue, schema, value) {
 		case "invalid_value": {
 			const field = issue.path.at(-1);
 			const values = issue.values.map((v) => String(v)).join(", ");
-			return `${shown(valueAt(value, issue.path))} is not one of ${values}${field === "shape" ? `; ${OWN_KINDS} are keys of their own, beside id` : ""}`;
+			const given = valueAt(value, issue.path);
+			if (given === void 0) return `missing; give one of ${values}`;
+			const square = field === "shape" && typeof given === "string" && given.toLowerCase() === "square" ? "; a square is a rect with w or h" : "";
+			return `${shown(given)} is not one of ${values}${field === "shape" ? `; ${OWN_KINDS} are keys of their own, beside id` : ""}${square}`;
 		}
 		case "invalid_union": return issue.message === "Invalid input" && at !== void 0 ? `expected ${formOf(at)}, not ${shown(valueAt(value, issue.path))}` : issue.message;
 		case "invalid_type":
 			if (at === void 0) return issue.message;
 			return valueAt(value, issue.path) === void 0 ? `missing; give ${formOf(at)}` : `expected ${formOf(at)}, not ${shown(valueAt(value, issue.path))}`;
+		case "too_big":
+		case "too_small": return at !== void 0 && defOf(bare(at)).type === "tuple" ? `expected ${formOf(at)}, not ${shown(valueAt(value, issue.path))}` : issue.message;
 		default: return issue.message;
 	}
 }
@@ -691,6 +705,11 @@ function sidesOf(word) {
 function placeWord(key, word) {
 	if (key === "align" && Object.hasOwn(ALIGN, word)) return ALIGN[word];
 	if (key === "dir" && Object.hasOwn(DIRECTION, word)) return DIRECTION[word];
+	const going = word.trim().toLowerCase().match(/above|below|up(?!per)|down/gu);
+	if (going !== null && key !== "dir") {
+		if (key === "align" || word.trim().toLowerCase() !== going[0]) return void 0;
+		return going[0] === "above" || going[0] === "up" ? "bottom" : "top";
+	}
 	const sides = sidesOf(word);
 	if (sides === null) return void 0;
 	const { v, h } = sides;
@@ -703,7 +722,6 @@ const SHAPES = new Set(elementSchema.shape.shape.unwrap().options);
 const SHAPE_WORDS = {
 	...Object.fromEntries([...SHAPES].map((shape) => [shape.toLowerCase(), shape])),
 	rectangle: "rect",
-	square: "rect",
 	box: "rect",
 	oval: "ellipse",
 	point: "dot",
@@ -749,6 +767,19 @@ function wordsNormalized(value) {
 		const named = Object.hasOwn(SHAPE_WORDS, word) ? SHAPE_WORDS[word] : void 0;
 		if (other !== void 0 && value[other] !== void 0) dropShape = true;
 		else if (named !== void 0 && !Object.values(OTHER_CONTENT).some((key) => value[key] !== void 0)) out["shape"] = named;
+		else if (word === "square" && [
+			"points",
+			"from",
+			"to",
+			"d"
+		].every((key) => value[key] === void 0) && [value["w"], value["h"]].some((side) => typeof side === "number")) {
+			const side = Math.min(900, ...[value["w"], value["h"]].filter((s) => typeof s === "number"));
+			Object.assign(out, {
+				shape: "rect",
+				w: side,
+				h: side
+			});
+		}
 	}
 	if (!dropShape && Object.keys(out).length === 0) return value;
 	const next = {
@@ -806,9 +837,11 @@ const PLOT_PART = /* @__PURE__ */ new Set([
 	"color",
 	"stroke",
 	"dash",
+	"fill",
 	"label"
 ]);
-function splitGraph(action) {
+const plotIdOf = (axes) => `${axes.slice(0, 27)}-plot`;
+function splitGraph(action, warnings) {
 	if (!plainObject(action) || action["op"] !== "write" && action["op"] !== "draw" && action["op"] !== "show") return [action];
 	const el = action["el"];
 	if (!plainObject(el) || el["axes"] === void 0 || el["plot"] === void 0 && el["param"] === void 0 || typeof el["id"] !== "string" || el["frame"] !== void 0) return [action];
@@ -824,12 +857,15 @@ function splitGraph(action) {
 		"image",
 		"group"
 	].some((key) => el[key] !== void 0)) return [action];
+	const id = plotIdOf(el["id"]);
 	const axes = Object.fromEntries(Object.entries(el).filter(([key]) => !PLOT_PART.has(key)));
 	const plot = {
+		id,
 		...Object.fromEntries(Object.entries(el).filter(([key]) => PLOT_PART.has(key))),
 		frame: el["id"]
 	};
-	const { at: _cue, with: _with, ...later } = action;
+	const { at: _cue, with: _with, dur: _dur, ...later } = action;
+	warnings.push(`${el["id"]}: axes and their plot are two elements; the curve is "${id}", drawn in the frame of "${el["id"]}"`);
 	return [{
 		...action,
 		el: axes
@@ -849,6 +885,14 @@ function normalizeAction(action) {
 	if (typeof action["label"] === "string" && action["label"].trim() === "") {
 		const { label: _empty, ...rest } = action;
 		return normalizeAction(rest);
+	}
+	const cue = action["at"];
+	if (typeof cue === "string") {
+		const name = cue.trim().replace(/^\[\[\s*(.*?)\s*\]\]$/u, "$1");
+		if (name !== cue && name !== "") return normalizeAction({
+			...action,
+			at: name
+		});
 	}
 	if (typeof op === "string" && Object.hasOwn(CONTENT_OPS, op)) {
 		const el = action["el"];
@@ -1031,15 +1075,32 @@ function levelled(beat) {
 	};
 }
 function normalizeBeat(value, warnings) {
-	if (!plainObject(value)) return value;
+	if (!plainObject(value)) return {
+		beat: value,
+		written: []
+	};
 	const beat = dropStray(levelled(value), BEAT_KEYS, (message) => {
 		warnings.push(message);
 	});
-	if (!Array.isArray(beat["do"])) return beat;
-	const normalized = beat["do"].flatMap(expandMarks).map((action) => styles(normalizeAction(action), actionSchema, warnings)).flatMap(splitGraph);
+	if (!Array.isArray(beat["do"])) return {
+		beat,
+		written: []
+	};
+	const actions = beat["do"];
+	const normalized = [];
+	const written = [];
+	actions.forEach((action, i) => {
+		for (const mark of expandMarks(action)) for (const part of splitGraph(styles(normalizeAction(mark), actionSchema, warnings), warnings)) {
+			normalized.push(part);
+			written.push(i);
+		}
+	});
 	return {
-		...beat,
-		do: normalized
+		beat: {
+			...beat,
+			do: normalized
+		},
+		written
 	};
 }
 function parseBeat(value, prefix, replay = false, compiled = replay) {
@@ -1050,7 +1111,7 @@ function parseBeat(value, prefix, replay = false, compiled = replay) {
 		message: `a check takes 2–5 choices, not ${choices.length}; ask the rest in a second check`
 	} };
 	const schema = compiled ? compiledBeat : beatSchema;
-	const normalized = normalizeBeat(value, warnings);
+	const { beat: normalized, written } = normalizeBeat(value, warnings);
 	const result = schema.safeParse(normalized);
 	const then = result.data?.then;
 	if (typeof then === "object" && then.check.choices !== void 0) then.check.choices = unlabelChoices(then.check.choices);
@@ -1061,10 +1122,17 @@ function parseBeat(value, prefix, replay = false, compiled = replay) {
 		} };
 		delete then.check.answer;
 	}
-	return result.success ? {
+	if (result.success) return {
 		beat: result.data,
-		warnings
-	} : { issue: firstIssue(prefix, result.error, schema, normalized) };
+		warnings,
+		written
+	};
+	const issue = firstIssue("", result.error, schema, normalized);
+	const path = issue.path.replace(/^do\[(\d+)\]/u, (_all, i) => `do[${written[Number(i)] ?? i}]`);
+	return { issue: {
+		path: `${prefix}${path === "" ? "" : path.startsWith("[") ? path : `.${path}`}`,
+		message: issue.message
+	} };
 }
 function parseScene(value, prefix = "scene", compiled = false) {
 	const schema = compiled ? compiledScene : sceneSchema;
@@ -5496,7 +5564,7 @@ function dirOf(dx, dy) {
 	][(Math.round(a / 45) % 8 + 8) % 8];
 }
 
-const CURRENT = Number(/^0\.(\d+)\./u.exec("0.8.0")?.[1] ?? 0);
+const CURRENT = Number(/^0\.(\d+)\./u.exec("0.8.1")?.[1] ?? 0);
 function eraOf(engine) {
 	const m = engine === void 0 ? null : /@0\.(\d+)\./u.exec(engine);
 	const minor = m === null ? CURRENT : Number(m[1]);
@@ -8198,9 +8266,14 @@ function ignoredKeys(el, kind, label, reading) {
 	const out = [];
 	const fixed = kind === "plot" || kind === "geo" || kind === "shape" && drawnFromPoints(el, reading);
 	if (fixed) {
-		const keys = [...PLACEMENT_ONLY, ...centredInFrame(el) ? [] : ["pos"]].filter((k) => el[k] !== void 0);
+		const keys = [
+			...PLACEMENT_ONLY,
+			...centredInFrame(el) ? [] : ["pos"],
+			...el.shape === "path" ? ["w", "h"] : []
+		].filter((k) => el[k] !== void 0);
 		if (keys.length > 0) out.push(`${label}: ${keys.join(", ")} ${keys.length === 1 ? "does" : "do"} nothing for a ${kind === "shape" ? `${el.shape} drawn from its points` : `${kind} drawn in its frame`}; its coordinates place it`);
 	}
+	if (kind === "shape" && el.shape === "dot" && el.size !== void 0 && el.label === void 0) out.push(`${label}: size sets only the size of a label; give r for a bigger dot`);
 	if (kind === "shape" && el.shape === "dot" && el.label !== void 0 && !fixed) out.push(`${label}: a dot placed by cells or pos draws no label; give it points: [[x, y]] or write the label as its own element with near`);
 	if (kind === "shape" && el.points !== void 0 && el.from !== void 0 && el.to !== void 0) out.push(`${label}: points are not used when from and to are given; give one of them`);
 	if (el.label !== void 0 && kind !== "shape" && kind !== "plot" && kind !== "geo") out.push(`${label}: label is drawn by shapes, plots and geo only; write it as its own element with near`);
@@ -8428,7 +8501,8 @@ function buildElement(d, el, op, path, reading) {
 		Object.assign(extra, { frameMap });
 		role = "frame";
 		const [, , aw, ah] = frameMap.area;
-		if (fine && !axesHidden(el.axes) && (el.axes.x.hidden !== true && aw < 60 || el.axes.y.hidden !== true && ah < 60)) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`);
+		const xShown = el.axes.x.hidden !== true;
+		if (fine && !axesHidden(el.axes) && (xShown && (aw < 60 || box[3] < 86) || el.axes.y.hidden !== true && ah < 60)) warnings.push(`${label}: its plotting area is only ${Math.round(aw)}×${Math.round(ah)}, too small to read; give it more cells or a larger w and h`);
 	}
 	if (spec.near !== void 0) role = "annotation";
 	if (spec.near !== void 0 && typeof spec.near === "string") Object.assign(extra, { target: spec.near.split("#")[0] });
@@ -9609,6 +9683,7 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 	};
 	const narration = parseNarration(spec.say);
 	const actions = spec.do ?? [];
+	const written = (i) => parsed.written[i] ?? i;
 	const cueNames = /* @__PURE__ */ new Set();
 	for (const cue of narration.cues) {
 		if (!CUE_NAME.test(cue.name) || cue.name in Object.prototype) return {
@@ -9628,7 +9703,7 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 	const cueWarnings = [];
 	for (let i = 0; i < actions.length; i += 1) {
 		const at = actions[i].at;
-		if (at !== void 0 && !cueNames.has(cueKey(at)) && cueKey(at) !== "0") cueWarnings.push(`do[${i}]: cue [[${cueKey(at)}]] is not in say${cueNames.size > 0 ? ` (cues: ${[...cueNames].map((c) => `[[${c}]]`).join(" ")})` : ""}, so it starts after the previous action`);
+		if (at !== void 0 && !cueNames.has(cueKey(at)) && cueKey(at) !== "0") cueWarnings.push(`do[${written(i)}]: cue [[${cueKey(at)}]] is not in say${cueNames.size > 0 ? ` (cues: ${[...cueNames].map((c) => `[[${c}]]`).join(" ")})` : ""}, so it starts after the previous action`);
 	}
 	const draft = new Draft(scene, options, index, pinned);
 	draft.boxCells = actions.flatMap((a) => {
@@ -9640,7 +9715,7 @@ function acceptBeat(lecture, raw, path, options, pinned, compiled = pinned !== v
 	const items = [];
 	for (let i = 0; i < actions.length; i += 1) {
 		const action = actions[i];
-		const actionPath = `${path}.do[${i}]`;
+		const actionPath = `${path}.do[${written(i)}]`;
 		if (index === 0 && names(action, "title")) draft.titleNamed = true;
 		try {
 			const result = runAction(draft, action, i, actionPath);

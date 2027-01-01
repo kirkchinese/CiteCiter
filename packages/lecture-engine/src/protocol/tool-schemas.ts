@@ -62,13 +62,13 @@ export function boardLectureParameters(options: SchemaOptions = {}): DshParamete
       table: { type: 'array', items: { type: 'array', items: str } }, header: bool,
       shape: {
         type: 'string',
-        description: 'line arrow doubleArrow brace: from, to or 2 points; rect: 2 corners; circle dot: center, r; ellipse: center, w, h or 2 corners; polygon polyline: points; path: SVG d. Without points, rect ellipse circle fill their place, a line spans it.',
+        description: 'line arrow doubleArrow brace: from, to or 2 points; rect: 2 corners; circle dot: 1 point (the center) and r; ellipse: 1 point and w, h, or 2 corners; polygon polyline: points; path: SVG d. Without points, rect ellipse circle fill their cells, a line spans them.',
       },
       points: { type: 'array', items: vec }, d: str, r: num,
       from: { type: 'json', description: 'A target.' }, to: ref, label: str,
       axes: { type: 'json', description: '{x:{range:[a,b],step,label,hidden}, y, grid, equal, hidden}; hidden keeps units, draws nothing.' },
       plot: str, param: { type: 'json' }, domain: { type: 'array', items: num }, geo: { type: 'json' },
-      frame: { type: 'string', description: 'Axes id whose units plot, geo and this element\'s points, from, to, pos, near, r and d use; a dot\'s r stays in board units.' }, svg: str,
+      frame: { type: 'string', description: 'Axes id whose units plot, geo and this element\'s points, from, to, pos, near, r and d use; w, h and a dot\'s r stay in board units.' }, svg: str,
       group: { type: 'array', items: str },
       ...placement,
       color, size: { type: 'json', description: 'xs 24, s 30, m 38, l 50, xl 68 or 24-120.' }, font: str, stroke: str, dash: bool, fill: str,
@@ -84,7 +84,7 @@ export function boardLectureParameters(options: SchemaOptions = {}): DshParamete
       el: element,
       target, targets: { type: 'json', description: 'Targets, "all" or "region:<id>".' },
       as: { type: 'string', enum: ['underline', 'circle', 'box', 'highlight', 'strike', 'check', 'cross', 'brace'] },
-      from: ref, to: ref, bend: num, place: { type: 'json', description: 'move: where the target goes, as element placement keys.' },
+      from: ref, to: ref, bend: num, place: { type: 'json', description: 'move: the target\'s new placement keys.' },
       into: str, along: str, param: str, value: num, zoom: num, tap: bool, ms: int, id: str, label: str, color: str,
       at: { type: 'json', description: 'Start at cue [[at]] of say.' },
       with: { type: 'boolean', description: 'Start with the previous action.' },
@@ -103,7 +103,7 @@ export function boardLectureParameters(options: SchemaOptions = {}): DshParamete
         params: { type: 'json', description: 'Parameters, e.g. {"k": 1}.' },
       },
     },
-    replaceFrom: { type: 'string', description: 'Drop this beat of the scene and the later ones, then append.' },
+    replaceFrom: { type: 'string', description: 'Replace this beat of the scene and the ones after it.' },
     beats: {
       type: 'array', required: true, description: '1-24 beats of at most 60 s.',
       items: {
