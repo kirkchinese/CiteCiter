@@ -382,21 +382,19 @@ function registerReadAloud(slots, ports, topic) {
 		}
 		return found;
 	};
-	let action, notice;
+	let action, notice, clear;
 	const outside = () => {
+		clear?.();
+		clear = void 0;
 		if (action === void 0 || notice === void 0) {
-			require_voice.setOutsideVoice(void 0);
 			reader.dispose();
 			return;
 		}
 		const verbsOf = (entry, ...args) => entry.inject(...args);
 		const store = verbsOf(action, "").hooks?.reader;
-		if (typeof store?.getSnapshot !== "function" || typeof store.subscribe !== "function") {
-			require_voice.setOutsideVoice(void 0);
-			return;
-		}
+		if (typeof store?.getSnapshot !== "function" || typeof store.subscribe !== "function") return;
 		const noticeOf = notice;
-		require_voice.setOutsideVoice({
+		clear = require_voice.setOutsideVoice({
 			silence() {
 				const { reading, sample } = store.getSnapshot();
 				const sessionId = reading?.sessionId;

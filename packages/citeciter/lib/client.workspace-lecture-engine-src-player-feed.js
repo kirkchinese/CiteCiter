@@ -1197,6 +1197,7 @@ var SpeechNarration = class {
 	#publish(status) {
 		if (this.#status.state === status.state) return;
 		this.#status = status;
+		if (status.state !== "on") require_voice.releaseVoice(this);
 		this.#changed(status);
 	}
 	setEnabled(on, activated) {
@@ -1291,7 +1292,7 @@ var SpeechNarration = class {
 			source: "tts",
 			start: (offsetMs, rate) => {
 				stop();
-				require_voice.claimVoice(this, this.#interrupted);
+				if (this.#status.state === "on") require_voice.claimVoice(this, this.#interrupted);
 				try {
 					node = audio.createBufferSource();
 					node.buffer = buffer;

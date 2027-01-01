@@ -76,15 +76,17 @@ export function registerReadAloud<T extends { readonly topicId: string }>(slots:
     }
     return found
   }
-  let action: SlotEntry | undefined, notice: SlotEntry | undefined
+  let action: SlotEntry | undefined, notice: SlotEntry | undefined, clear: (() => void) | undefined
   const outside = (): void => {
-    if (action === undefined || notice === undefined) { setOutsideVoice(undefined); reader.dispose(); return }
+    clear?.()
+    clear = undefined
+    if (action === undefined || notice === undefined) { reader.dispose(); return }
     const verbsOf = (entry: SlotEntry, ...args: unknown[]) => (entry.inject as (...args: unknown[]) => Record<string, unknown>)(...args)
     // The bundle's reader is one store for every conversation; the session argument only binds its verbs.
     const store = (verbsOf(action, '').hooks as { reader?: ReaderStore } | undefined)?.reader
-    if (typeof store?.getSnapshot !== 'function' || typeof store.subscribe !== 'function') { setOutsideVoice(undefined); return }
+    if (typeof store?.getSnapshot !== 'function' || typeof store.subscribe !== 'function') return
     const noticeOf = notice
-    setOutsideVoice({
+    clear = setOutsideVoice({
       silence() {
         const { reading, sample } = store.getSnapshot()
         const sessionId = (reading as { sessionId?: unknown } | null | undefined)?.sessionId

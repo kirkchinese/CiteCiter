@@ -16,11 +16,13 @@ let owner: { readonly key: object; readonly stop: () => void; unfollow?: (() => 
 let outside: OutsideVoice | undefined
 
 /**
- * Set or clear the port to DSH's read-aloud, while its entries are registered.
- * @param port - the port, or `undefined` once they left.
+ * Set the port to DSH's read-aloud, while its entries are registered.
+ * @param port - the port.
+ * @returns clears the port, unless a newer registration has replaced it.
  */
-export function setOutsideVoice(port: OutsideVoice | undefined): void {
+export function setOutsideVoice(port: OutsideVoice): () => void {
   outside = port
+  return () => { if (outside === port) outside = undefined }
 }
 
 /**

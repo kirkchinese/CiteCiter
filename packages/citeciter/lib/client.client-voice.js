@@ -4,6 +4,9 @@ let owner;
 let outside;
 function setOutsideVoice(port) {
 	outside = port;
+	return () => {
+		if (outside === port) outside = void 0;
+	};
 }
 function claimVoice(key, stop) {
 	if (owner?.key === key) return;

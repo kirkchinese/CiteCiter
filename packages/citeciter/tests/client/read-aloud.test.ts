@@ -165,5 +165,22 @@ test('one voice in the window: the one started last wins, and DSH\'s reader is f
   releaseVoice(reading)
   assert.equal(b.listeners, 0, 'a reading that ended by itself follows nothing')
   l.unload()
-  setOutsideVoice(undefined)
+  const calls = b.calls.length
+  b.set({ reading: { sessionId: 'session-main', messageId: 'm' }, sample: null })
+  claimVoice(reading, () => {})
+  releaseVoice(reading)
+  assert.equal(b.calls.length, calls, 'without Citer\'s entries DSH\'s reading is left alone')
+})
+
+test('a registration that leaves after a newer one came keeps the newer port to DSH\'s reading', () => {
+  const calls: string[] = []
+  const port = (name: string) => ({ silence: () => { calls.push(name) }, follow: () => () => {} })
+  const speak = (): void => { const key = {}; claimVoice(key, () => {}); releaseVoice(key) }
+  const older = setOutsideVoice(port('older')), newer = setOutsideVoice(port('newer'))
+  older()
+  speak()
+  assert.deepEqual(calls, ['newer'])
+  newer()
+  speak()
+  assert.deepEqual(calls, ['newer'])
 })

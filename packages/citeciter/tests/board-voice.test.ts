@@ -33,17 +33,21 @@ test('voice autoplay unlocks only after activation; a suspended context never sp
   speech.dispose()
 })
 
-test('narration that starts takes the window\'s voice, and a reading started later pauses the board', async () => {
+/** An audio output that is always running and plays nothing. */
+function silentAudio(): AudioContext {
   const node = { buffer: null, playbackRate: { value: 1 }, connect() {}, start() {}, stop() {}, disconnect() {} }
-  const audio = {
+  return {
     state: 'running', destination: {}, resume: async () => undefined, close: async () => undefined,
     createBuffer: (_channels: number, length: number) => ({ getChannelData: () => new Float32Array(length) }),
     createBufferSource: () => node,
   } as unknown as AudioContext
+}
+
+test('narration that starts takes the window\'s voice, and a reading started later pauses the board', async () => {
   let paused = 0
   const speech = new SpeechNarration({
     async *speak() { yield { type: 'format', encoding: 'pcm-s16le', sampleRate: 24_000 }; yield { type: 'audio', data: 'AAAAAAAA' } },
-  }, 'topic', () => undefined, () => audio, () => { paused++ })
+  }, 'topic', () => undefined, silentAudio, () => { paused++ })
   speech.setEnabled(true, true)
   const narration = await speech.prepare({ scene: 0, sceneId: 's1', beat: 'b1', index: 0, text: 'Hello', cues: [] }, new AbortController().signal)
   assert.ok(narration)
@@ -57,5 +61,41 @@ test('narration that starts takes the window\'s voice, and a reading started lat
   claimVoice(reading, () => {})
   assert.equal(paused, 1, 'a board that stopped playing is not paused again')
   releaseVoice(reading)
+  speech.dispose()
+})
+
+test('a board that goes on without its voice is not paused by a reading', async () => {
+  let paused = 0, broken = false
+  const speech = new SpeechNarration({
+    async *speak() {
+      if (broken) { yield { type: 'failed', code: 'quota', message: '' }; return }
+      yield { type: 'format', encoding: 'pcm-s16le', sampleRate: 24_000 }
+      yield { type: 'audio', data: 'AAAAAAAA' }
+    },
+  }, 'topic', () => undefined, silentAudio, () => { paused++ })
+  const beat = { scene: 0, sceneId: 's1', beat: 'b1', index: 0, text: 'Hello', cues: [] }, signal = new AbortController().signal
+  const reading = {}
+  const read = (): void => { claimVoice(reading, () => {}); releaseVoice(reading) }
+
+  speech.setEnabled(true, true)
+  const first = await speech.prepare(beat, signal)
+  assert.ok(first)
+  first.start(0, 1)
+  speech.setEnabled(false, true)
+  read()
+  assert.equal(paused, 0, 'the voice was switched off while the lecture went on')
+
+  speech.setEnabled(true, true)
+  const second = await speech.prepare(beat, signal)
+  assert.ok(second)
+  first.start(0, 1)
+  broken = true
+  assert.equal(await speech.prepare(beat, signal), null)
+  assert.equal(speech.status.state, 'failed')
+  read()
+  assert.equal(paused, 0, 'a later beat could not be spoken')
+  second.start(0, 1)
+  read()
+  assert.equal(paused, 0, 'the last beat that was ready takes the voice no more')
   speech.dispose()
 })

@@ -84,7 +84,7 @@ The translation is kept in the Topic, so it shows at once after you fold it, rel
 
 With DSH's **Read Aloud** bundle enabled and a DeepSeek sign-in or API key, every answer in a Topic has the read-aloud button too. Voice, pacing and notices are those of the main conversation, and it is billed per character in the same way. Click it again to stop.
 
-One voice speaks in a window at a time: starting a reading stops another reading, a voice audition or board narration, and the one started last goes on.
+One voice speaks in a window at a time. Starting a reading stops another reading or a voice audition and pauses a lecture that is being narrated. Playing the lecture again stops the reading.
 
 ## Check a Topic's context statistics
 

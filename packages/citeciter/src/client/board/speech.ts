@@ -56,6 +56,8 @@ export class SpeechNarration implements NarrationSource {
   #publish(status: VoiceStatus): void {
     if (this.#status.state === status.state) return
     this.#status = status
+    // The lecture goes on in silence, so a reading that starts from here on must not pause it.
+    if (status.state !== 'on') releaseVoice(this)
     this.#changed(status)
   }
 
@@ -151,7 +153,7 @@ export class SpeechNarration implements NarrationSource {
       source: 'tts',
       start: (offsetMs, rate) => {
         stop()
-        claimVoice(this, this.#interrupted)
+        if (this.#status.state === 'on') claimVoice(this, this.#interrupted)
         try {
           node = audio.createBufferSource()
           node.buffer = buffer
